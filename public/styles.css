@@ -8939,3 +8939,267 @@ body.ski-idle-active #ski-btn::before {
   width: 40px; height: 40px; flex: 0 0 40px; border-radius: 10px;
 }
 .ski-qr-split .ski-detail-qr { max-width: 128px; margin: 0 auto; }
+
+
+/* ─── Contract Registry (MVR + ENS) ───────────────────────────────── */
+
+.ski-header-left {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: auto;
+  order: -1;
+}
+.ski-header-left .ski-tools-toggle {
+  order: 0;
+  margin-right: 0;
+}
+.ski-mvr-toggle {
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+  line-height: 1;
+  font-family: inherit;
+}
+.ski-mvr-toggle:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--text);
+}
+.ski-mvr-toggle--active {
+  color: #4da2ff;
+  border-color: rgba(77, 162, 255, 0.55);
+  background: rgba(77, 162, 255, 0.1);
+}
+
+.mvr-panel {
+  max-width: 640px;
+  margin: 8px 0 24px;
+  padding: 16px 18px 18px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 0.84rem;
+}
+.mvr-header {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.mvr-title-block { flex: 1; min-width: 0; }
+.mvr-title {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+.mvr-tag {
+  margin: 2px 0 0;
+  font-size: 0.72rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.mvr-close {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 1.4rem;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 2px;
+}
+.mvr-close:hover { color: var(--text); }
+.mvr-lead {
+  margin: 10px 0 12px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+.mvr-lead--tight { margin: 8px 0 12px; }
+.mvr-lead code {
+  font-size: 0.8em;
+  color: #c8cde0;
+}
+.mvr-search, .mvr-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.mvr-input {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  padding: 7px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text);
+  font-size: 0.82rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  outline: none;
+}
+.mvr-input:focus { border-color: rgba(77, 162, 255, 0.6); }
+.mvr-input::placeholder { color: #475569; font-family: inherit; }
+.mvr-btn {
+  padding: 7px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s, border-color 0.15s;
+}
+.mvr-btn:hover { background: rgba(255, 255, 255, 0.12); }
+.mvr-btn:disabled { opacity: 0.5; cursor: default; }
+.mvr-btn--go {
+  border-color: rgba(77, 162, 255, 0.5);
+  background: linear-gradient(135deg, rgba(29, 78, 216, 0.4), rgba(37, 99, 235, 0.3));
+  color: #93c5fd;
+}
+.mvr-btn--go:hover {
+  background: linear-gradient(135deg, rgba(29, 78, 216, 0.6), rgba(37, 99, 235, 0.5));
+  color: #bfdbfe;
+}
+.mvr-status {
+  margin: 10px 0 0;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+.mvr-status--ok { color: #86efac; }
+.mvr-status--error { color: #f87171; }
+.mvr-results, .mvr-payload {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.mvr-resolved-name {
+  font-weight: 600;
+  margin-bottom: 4px;
+  color: #e6ebf5;
+}
+.mvr-dot { color: var(--muted); font-weight: 400; }
+.mvr-row, .mvr-payload-row {
+  display: grid;
+  grid-template-columns: minmax(110px, 140px) minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid rgba(148, 163, 184, 0.12);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+}
+.mvr-row--alt { opacity: 0.85; }
+.mvr-row--meta { grid-template-columns: minmax(110px, 140px) minmax(0, 1fr) auto; }
+.mvr-chain {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: #c8cde0;
+}
+.mvr-cointype {
+  display: inline-block;
+  margin-left: 4px;
+  font-weight: 500;
+  font-size: 0.64rem;
+  color: var(--muted);
+}
+.mvr-addr {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.74rem;
+  color: #e6ebf5;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-decoration: none;
+}
+a.mvr-addr:hover { color: #60a5fa; }
+.mvr-copy {
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  background: transparent;
+  color: var(--muted);
+  border-radius: 4px;
+  cursor: pointer;
+  padding: 0 6px;
+  line-height: 1.5;
+}
+.mvr-copy:hover { color: var(--text); background: rgba(255, 255, 255, 0.08); }
+.mvr-src {
+  font-size: 0.64rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.mvr-chain--sui .mvr-chain { color: #4da2ff; }
+.mvr-chain--eth .mvr-chain { color: #627eea; }
+.mvr-chain--base .mvr-chain { color: #0052ff; }
+.mvr-chain--arb .mvr-chain { color: #28a0f0; }
+.mvr-chain--op .mvr-chain { color: #ff0420; }
+.mvr-chain--matic .mvr-chain { color: #8247e5; }
+.mvr-chain--sol .mvr-chain { color: #00ffa3; }
+.mvr-chain--btc .mvr-chain { color: #f7931a; }
+.mvr-empty, .mvr-errors {
+  font-size: 0.76rem;
+  color: var(--muted);
+  padding: 4px 2px;
+}
+.mvr-errors { color: #f87171; }
+.mvr-publish {
+  margin-top: 16px;
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+}
+.mvr-publish summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--text);
+  list-style-position: outside;
+}
+.mvr-form { margin-top: 10px; display: flex; flex-direction: column; gap: 10px; }
+.mvr-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.7rem;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.mvr-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 8px 10px;
+}
+.mvr-field--wide { grid-column: 1 / -1; }
+.mvr-calldata {
+  width: 100%;
+  min-height: 88px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.04);
+  color: #c8cde0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.7rem;
+  resize: vertical;
+}
+.mvr-payload-head { font-size: 0.76rem; color: #86efac; }
+
+@media (max-width: 600px) {
+  .mvr-row, .mvr-payload-row {
+    grid-template-columns: 1fr auto;
+    grid-template-rows: auto auto;
+  }
+  .mvr-chain { grid-column: 1 / -1; }
+}

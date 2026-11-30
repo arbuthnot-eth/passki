@@ -18332,6 +18332,11 @@ export function initUI() {
 
   bindEvents();
 
+  // Contract Registry (MVR + ENS) — always available, even before sign-in.
+  import('./client/mvr-registry-ui.js').then(({ mountMvrRegistry }) => {
+    mountMvrRegistry({ showToast });
+  }).catch(() => {});
+
   // Tools panel toggle (Splash + Sign Message)
   const _toolsToggle = document.getElementById('ski-tools-toggle');
   if (_toolsToggle) {
