@@ -7,6 +7,7 @@ import { describe, test, expect } from 'bun:test';
 import {
   decodeFunctionData,
   encodeAbiParameters,
+  encodeErrorResult,
   encodeFunctionData,
   type Hex,
 } from 'viem';
@@ -38,6 +39,9 @@ import {
   resolveMvrName,
   resolveMvrNamesBulk,
   resolveMultichainContract,
+  resolveEnsAddr,
+  isSafeCcipGatewayUrl,
+  ccipLookup,
   MVR_ENDPOINTS,
 } from './ens-mvr.js';
 
@@ -412,9 +416,17 @@ describe('mocked MVR + ENS resolution', () => {
     const sol = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA';
 
     const fetcher: typeof fetch = async (input) => {
-      const url = String(input);
-      if (url.includes('mvr.mystenlabs.com') && url.includes('%40org/pkg') && !url.includes('/bulk')) {
-        if (url.includes('testnet')) return jsonResponse({}, 404);
+      let parsed: URL;
+      try {
+        parsed = new URL(String(input));
+      } catch {
+        return jsonResponse({}, 404);
+      }
+      const isMainnet = parsed.hostname === new URL(MVR_ENDPOINTS.mainnet).hostname;
+      const isTestnet = parsed.hostname === new URL(MVR_ENDPOINTS.testnet).hostname;
+      const isResolution = parsed.pathname.includes('%40org/pkg') && !parsed.pathname.endsWith('/bulk') && !parsed.pathname.includes('/bulk/');
+      if ((isMainnet || isTestnet) && isResolution) {
+        if (isTestnet) return jsonResponse({}, 404);
         return jsonResponse({ package_id: mvrId });
       }
       return jsonResponse({}, 404);
@@ -524,6 +536,269 @@ describe('mocked MVR + ENS resolution', () => {
     const resolved = await resolveMultichainContract('pkg.org.eth', { fetch: fetcher, ethCall, network: 'mainnet' });
     expect(resolved.addresses.sui?.address).toBe(EXAMPLE_SUI_PACKAGE_ID);
     expect(resolved.addresses.sui?.source).toBe('ens-text');
+  });
+});
+
+// ─── Address validation edge cases ───────────────────────────────────
+
+describe('address validation edge cases', () => {
+  test('rejects malformed Sui, EVM, Solana, and Bitcoin addresses', () => {
+    expect(() => normalizeSuiAddress('0xzz')).toThrow(/invalid Sui/);
+    expect(() => normalizeSuiAddress('0x' + 'aa'.repeat(33))).toThrow(/invalid Sui/);
+    expect(() => encodeAddressForCoinType(SLIP44.ETH, '0x1234')).toThrow(/invalid EVM/);
+    expect(() => encodeAddressForCoinType(SLIP44.SOL, 'short')).toThrow();
+    expect(() => encodeAddressForCoinType(SLIP44.BTC, 'not-a-btc-address')).toThrow(/unrecognized Bitcoin/);
+    expect(() => encodeAddressForCoinType(999, '0x1234')).toThrow(/unsupported coin type/);
+  });
+
+  test('P2PKH and P2TR Bitcoin scriptPubKeys round-trip', () => {
+    const p2pkh = '1BgGZ9tcN4rm9KBzDn7KprQz87SZ26SAMH';
+    const p2pkhScript = encodeBtcScriptPubKey(p2pkh);
+    expect(p2pkhScript[0]).toBe(0x76);
+    expect(decodeBtcScriptPubKey(p2pkhScript)).toBe(p2pkh);
+
+    const p2tr = 'bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqzk5jj0';
+    const p2trScript = encodeBtcScriptPubKey(p2tr);
+    expect(p2trScript[0]).toBe(0x51);
+    expect(p2trScript[1]).toBe(0x20);
+    expect(decodeBtcScriptPubKey(p2trScript)).toBe(p2tr);
+  });
+});
+
+// ─── Homoglyph / UTS-46 ──────────────────────────────────────────────
+
+describe('ENS identifier anti-spoofing', () => {
+  test('Cyrillic homoglyph labels do not collide with the ASCII name', () => {
+    const spoof = 'аlice.eth'; // Cyrillic а (U+0430)
+    const ascii = 'alice.eth';
+    expect(parseContractIdentifier(ascii).ensName).toBe('alice.eth');
+    let parsed: ReturnType<typeof parseContractIdentifier> | null = null;
+    let threw = false;
+    try {
+      parsed = parseContractIdentifier(spoof);
+    } catch {
+      threw = true;
+    }
+    if (threw) {
+      expect(isLikelyContractIdentifier(spoof)).toBe(false);
+    } else {
+      expect(parsed!.ensName).not.toBe(ascii);
+      expect(parsed!.ensName).toMatch(/^xn--/i);
+    }
+  });
+
+  test('empty labels and overlong labels are rejected', () => {
+    expect(() => parseContractIdentifier('foo..eth')).toThrow();
+    expect(() => parseContractIdentifier(`${'a'.repeat(64)}.eth`)).toThrow(/invalid ENS label/);
+  });
+});
+
+// ─── MVR path canonicalization ───────────────────────────────────────
+
+describe('MVR path canonicalization', () => {
+  test('resolveMvrName rejects path-traversal and non-MVR identifiers', async () => {
+    const fetcher: typeof fetch = async () => {
+      throw new Error('fetch should not be called');
+    };
+    await expect(resolveMvrName('../../evil', { fetch: fetcher })).rejects.toThrow();
+    await expect(resolveMvrName('whelm.eth', { fetch: fetcher })).rejects.toThrow(/not an MVR package name/);
+    await expect(resolveMvrName('@org/pkg/../../../etc', { fetch: fetcher })).rejects.toThrow();
+  });
+
+  test('resolveMvrName canonicalizes org.sui/pkg onto the official @org/pkg path', async () => {
+    const urls: string[] = [];
+    const fetcher: typeof fetch = async (input) => {
+      urls.push(String(input));
+      return jsonResponse({ package_id: '0x' + 'ab'.repeat(32) });
+    };
+    const r = await resolveMvrName('DeepBook.sui/core', { fetch: fetcher });
+    expect(r?.packageId).toBe('0x' + 'ab'.repeat(32));
+    expect(urls).toEqual([`${MVR_ENDPOINTS.mainnet}/v1/resolution/%40deepbook/core`]);
+  });
+
+  test('resolveMvrNamesBulk canonicalizes aliases and indexes both keys', async () => {
+    const fetcher: typeof fetch = async (_input, init) => {
+      const body = JSON.parse(String(init?.body));
+      expect(body.names).toEqual(['@deepbook/core']);
+      return jsonResponse({
+        resolution: { '@deepbook/core': { package_id: '0x' + 'cd'.repeat(32) } },
+      });
+    };
+    const map = await resolveMvrNamesBulk(['deepbook.sui/core'], { fetch: fetcher });
+    expect(map.get('@deepbook/core')).toBe('0x' + 'cd'.repeat(32));
+    expect(map.get('deepbook.sui/core')).toBe('0x' + 'cd'.repeat(32));
+  });
+
+  test('resolveMvrNamesBulk returns an empty map for an empty input', async () => {
+    const map = await resolveMvrNamesBulk([], { fetch: async () => { throw new Error('no fetch'); } });
+    expect(map.size).toBe(0);
+  });
+});
+
+// ─── ERC-3668 CCIP-Read ──────────────────────────────────────────────
+
+const OFFCHAIN_LOOKUP_ABI = [
+  {
+    type: 'error',
+    name: 'OffchainLookup',
+    inputs: [
+      { name: 'sender', type: 'address' },
+      { name: 'urls', type: 'string[]' },
+      { name: 'callData', type: 'bytes' },
+      { name: 'callbackFunction', type: 'bytes4' },
+      { name: 'extraData', type: 'bytes' },
+    ],
+  },
+] as const;
+
+function offchainRevert(args: {
+  sender?: `0x${string}`;
+  urls: string[];
+  callData?: Hex;
+  callbackFunction?: Hex;
+  extraData?: Hex;
+}): Hex {
+  return encodeErrorResult({
+    abi: OFFCHAIN_LOOKUP_ABI,
+    errorName: 'OffchainLookup',
+    args: [
+      args.sender ?? ENS_UNIVERSAL_RESOLVER,
+      args.urls,
+      args.callData ?? '0x11',
+      args.callbackFunction ?? '0xabcdef01',
+      args.extraData ?? '0x22',
+    ],
+  });
+}
+
+describe('isSafeCcipGatewayUrl', () => {
+  test('accepts https DNS hosts, including {sender}/{data} templates', () => {
+    expect(isSafeCcipGatewayUrl('https://ccip.passki.xyz/{sender}/{data}')).toBe(true);
+    expect(isSafeCcipGatewayUrl('https://gateway.example.com/ccip')).toBe(true);
+  });
+
+  test('rejects http, credentials, localhost, IP literals, and odd schemes', () => {
+    expect(isSafeCcipGatewayUrl('http://gateway.example.com/{data}')).toBe(false);
+    expect(isSafeCcipGatewayUrl('https://user:pass@gateway.example.com/{data}')).toBe(false);
+    expect(isSafeCcipGatewayUrl('https://127.0.0.1/{data}')).toBe(false);
+    expect(isSafeCcipGatewayUrl('https://169.254.169.254/latest/meta-data/')).toBe(false);
+    expect(isSafeCcipGatewayUrl('https://localhost/{data}')).toBe(false);
+    expect(isSafeCcipGatewayUrl('https://foo.localhost/{data}')).toBe(false);
+    expect(isSafeCcipGatewayUrl('https://gateway.internal/{data}')).toBe(false);
+    expect(isSafeCcipGatewayUrl('javascript:alert(1)')).toBe(false);
+    expect(isSafeCcipGatewayUrl('ftp://gateway.example.com')).toBe(false);
+    expect(isSafeCcipGatewayUrl('')).toBe(false);
+    expect(isSafeCcipGatewayUrl('not a url')).toBe(false);
+  });
+});
+
+describe('ERC-3668 CCIP-Read', () => {
+  const evm = '0x231b0Ee14048e9dCcD1d247744d114a4EB5E8E63';
+  const callbackSel = '0xabcdef01' as Hex;
+
+  test('follows an HTTPS {data} gateway and returns the addr', async () => {
+    const fetched: string[] = [];
+    const fetcher: typeof fetch = async (input) => {
+      fetched.push(String(input));
+      return jsonResponse({ data: '0x9999' });
+    };
+    const ethCall = async (_to: string, data: Hex): Promise<Hex> => {
+      if (data.startsWith(callbackSel)) {
+        return encodeResolveReturn(encodeAbiParameters([{ type: 'bytes' }], [evm as Hex]));
+      }
+      const err = new Error('OffchainLookup') as Error & { data: Hex };
+      err.data = offchainRevert({
+        urls: ['https://ccip.example/{sender}/{data}'],
+        callbackFunction: callbackSel,
+      });
+      throw err;
+    };
+
+    const r = await resolveEnsAddr('pkg.org.eth', SLIP44.ETH, { fetch: fetcher, ethCall });
+    expect(r.address).toBe(evm);
+    expect(fetched).toHaveLength(1);
+    expect(fetched[0].startsWith('https://ccip.example/')).toBe(true);
+    const parsed = new URL(fetched[0]);
+    expect(parsed.hostname).toBe('ccip.example');
+    expect(parsed.protocol).toBe('https:');
+  });
+
+  test('skips http and loopback URLs, then uses the next https gateway', async () => {
+    const fetched: Array<{ url: string; method?: string }> = [];
+    const fetcher: typeof fetch = async (input, init) => {
+      fetched.push({ url: String(input), method: init?.method });
+      return jsonResponse({ data: '0x9999' });
+    };
+    const ethCall = async (_to: string, data: Hex): Promise<Hex> => {
+      if (data.startsWith(callbackSel)) {
+        return encodeResolveReturn(encodeAbiParameters([{ type: 'bytes' }], [evm as Hex]));
+      }
+      const err = new Error('OffchainLookup') as Error & { data: Hex };
+      err.data = offchainRevert({
+        urls: [
+          'http://insecure.example/{data}',
+          'https://127.0.0.1/{data}',
+          'https://ccip.example/lookup',
+        ],
+        callbackFunction: callbackSel,
+      });
+      throw err;
+    };
+
+    const r = await resolveEnsAddr('pkg.org.eth', SLIP44.ETH, { fetch: fetcher, ethCall });
+    expect(r.address).toBe(evm);
+    expect(fetched).toEqual([{ url: 'https://ccip.example/lookup', method: 'POST' }]);
+  });
+
+  test('rejects OffchainLookup whose sender does not match the resolver', async () => {
+    const fetcher: typeof fetch = async () => {
+      throw new Error('fetch should not be called');
+    };
+    await expect(ccipLookup(
+      offchainRevert({
+        sender: '0x0000000000000000000000000000000000000123',
+        urls: ['https://ccip.example/{data}'],
+      }),
+      ENS_UNIVERSAL_RESOLVER,
+      fetcher,
+      async () => '0x',
+    )).rejects.toThrow(/sender does not match/);
+  });
+
+  test('enforces the CCIP-Read hop limit', async () => {
+    const revert = offchainRevert({ urls: ['https://ccip.example/{data}'] });
+    const fetcher: typeof fetch = async () => jsonResponse({ data: '0x9999' });
+    const ethCall = async (): Promise<Hex> => {
+      const err = new Error('OffchainLookup') as Error & { data: Hex };
+      err.data = revert;
+      throw err;
+    };
+    await expect(ccipLookup(revert, ENS_UNIVERSAL_RESOLVER, fetcher, ethCall)).rejects.toThrow(/hop limit/);
+  });
+
+  test('fails over when the first https gateway returns an error', async () => {
+    const fetched: string[] = [];
+    const fetcher: typeof fetch = async (input) => {
+      const url = String(input);
+      fetched.push(url);
+      if (new URL(url).hostname === 'bad-gateway.example') return jsonResponse({}, 500);
+      return jsonResponse({ data: '0x9999' });
+    };
+    const ethCall = async (_to: string, data: Hex): Promise<Hex> => {
+      if (data.startsWith(callbackSel)) {
+        return encodeResolveReturn(encodeAbiParameters([{ type: 'bytes' }], [evm as Hex]));
+      }
+      const err = new Error('OffchainLookup') as Error & { data: Hex };
+      err.data = offchainRevert({
+        urls: ['https://bad-gateway.example/{data}', 'https://ok-gateway.example/{data}'],
+        callbackFunction: callbackSel,
+      });
+      throw err;
+    };
+    const r = await resolveEnsAddr('pkg.org.eth', SLIP44.ETH, { fetch: fetcher, ethCall });
+    expect(r.address).toBe(evm);
+    expect(fetched.some((u) => new URL(u).hostname === 'bad-gateway.example')).toBe(true);
+    expect(fetched.some((u) => new URL(u).hostname === 'ok-gateway.example')).toBe(true);
   });
 });
 

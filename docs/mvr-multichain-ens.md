@@ -18,7 +18,7 @@ Main functionality lives in passki first (`src/client/ens-mvr.ts`), with a Worke
 
 1. **Sui Move (SLIP-44 `784`)**
    - Official MVR REST: `GET https://mainnet.mvr.mystenlabs.com/v1/resolution/@org/pkg` (and `/v1/resolution/bulk` POST), plus the testnet host.
-   - Fallback: ENSIP-9 `addr(node, 784)` via the [ENS Universal Resolver](https://docs.ens.domains/web/resolution/) at `0xeEeEEEeE14D718C2B47D9923Deab1335E144EeEe`, including ERC-3668 CCIP-Read (HTTPS gateways only).
+   - Fallback: ENSIP-9 `addr(node, 784)` via the [ENS Universal Resolver](https://docs.ens.domains/web/resolution/) at `0xeEeEEEeE14D718C2B47D9923Deab1335E144EeEe`, including ERC-3668 CCIP-Read. Gateways must be HTTPS with a DNS hostname — `http://`, credentials, localhost, and IP literals are skipped so a malicious `OffchainLookup` cannot SSRF the Worker.
    - Last resort: `mvr.sui` text record.
 2. **EVM (`60`) + L2s (ENSIP-11 `0x80000000 \| chainId`)**
    - Ethereum mainnet `60`
@@ -46,6 +46,6 @@ as `personal-vault.whelm.eth`.
 ## Files
 
 - `src/client/ens-mvr.ts` — isomorphic parser, coin types, calldata, resolution
-- `src/client/ens-mvr.test.ts` — parsing, ENSIP-9/11, multicall, mocked resolution
+- `src/client/ens-mvr.test.ts` — parsing, ENSIP-9/11, multicall, mocked resolution, CCIP-Read URL safety, homoglyph / address edge cases
 - `src/client/mvr-registry-ui.ts` — Contract Registry panel
 - `src/server/mvr-resolve.ts` — Worker routes

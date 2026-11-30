@@ -566,9 +566,12 @@ export interface ResolveMvrResult {
 }
 
 function mvrPathName(name: string): string {
-  // Official GET is `/v1/resolution/@org/pkg` or `/v1/resolution/org.sui/pkg`.
-  // Encode `@` but keep slashes so the path matches the published API.
-  return name.replace(/^@/, '%40');
+  // Official GET is `/v1/resolution/@org/pkg` (or versioned `@org/pkg/2`).
+  // Canonicalize through the parser so caller-supplied `..` / extra
+  // slashes cannot path-traverse the MVR endpoint.
+  const parsed = parseContractIdentifier(name);
+  if (!parsed.mvrName) throw new Error(`not an MVR package name: ${name}`);
+  return parsed.mvrName.replace(/^@/, '%40');
 }
 
 export async function resolveMvrName(
@@ -595,15 +598,25 @@ export async function resolveMvrNamesBulk(
   if (names.length === 0) return out;
   const network = opts?.network ?? 'mainnet';
   const fetcher = opts?.fetch ?? fetch;
+  const canonical = names.map((n) => {
+    const parsed = parseContractIdentifier(n);
+    if (!parsed.mvrName) throw new Error(`not an MVR package name: ${n}`);
+    return parsed.mvrName;
+  });
   const res = await fetcher(`${MVR_ENDPOINTS[network]}/v1/resolution/bulk`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', accept: 'application/json' },
-    body: JSON.stringify({ names }),
+    body: JSON.stringify({ names: canonical }),
   });
   if (!res.ok) throw new Error(`MVR bulk ${network} ${res.status}`);
   const body = await res.json() as { resolution?: Record<string, { package_id?: string }> };
   for (const [key, value] of Object.entries(body.resolution ?? {})) {
     if (value?.package_id) out.set(key, normalizeSuiAddress(value.package_id));
+  }
+  // Also index the caller's original aliases (e.g. org.sui/pkg → @org/pkg).
+  for (let i = 0; i < names.length; i++) {
+    const id = out.get(canonical[i]);
+    if (id && names[i] !== canonical[i]) out.set(names[i], id);
   }
   return out;
 }
@@ -727,7 +740,42 @@ function isOffchainLookup(data: Hex | null): boolean {
   return !!data && data.slice(0, 10).toLowerCase() === '0x556f1830';
 }
 
-async function ccipLookup(
+/**
+ * ERC-3668 gateways must be HTTPS with a DNS hostname. Credentials,
+ * localhost, and bare IP literals are rejected so a malicious
+ * OffchainLookup cannot steer the Worker resolver at an internal
+ * address (SSRF). Placeholders `{sender}` / `{data}` are stubbed
+ * before parsing so templates can be checked before substitution.
+ */
+export function isSafeCcipGatewayUrl(url: string): boolean {
+  const trimmed = url.trim();
+  if (!/^https:\/\//i.test(trimmed)) return false;
+  try {
+    const stubbed = trimmed
+      .replaceAll('{sender}', `0x${'11'.repeat(20)}`)
+      .replaceAll('{data}', '0x00');
+    const parsed = new URL(stubbed);
+    if (parsed.protocol !== 'https:') return false;
+    if (parsed.username || parsed.password) return false;
+    const host = parsed.hostname.toLowerCase().replace(/\.$/, '');
+    if (!host) return false;
+    // Reject IPv4 / IPv6 literals (hostname IPv6 is reported without brackets).
+    if (host.includes(':') || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host)) return false;
+    if (
+      host === 'localhost' ||
+      host.endsWith('.localhost') ||
+      host.endsWith('.local') ||
+      host.endsWith('.internal')
+    ) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function ccipLookup(
   revertData: Hex,
   expectedSender: string,
   fetcher: FetchLike,
@@ -742,12 +790,13 @@ async function ccipLookup(
   }
   let lastErr: unknown;
   for (const template of urls) {
-    if (!template.startsWith('https://')) continue;
+    if (!isSafeCcipGatewayUrl(template)) continue;
     try {
       const usesPath = template.includes('{data}');
       const url = template
         .replaceAll('{sender}', sender)
         .replaceAll('{data}', callData);
+      if (!isSafeCcipGatewayUrl(url)) continue;
       const res = usesPath
         ? await fetcher(url, { method: 'GET', headers: { accept: 'application/json' } })
         : await fetcher(template, {
