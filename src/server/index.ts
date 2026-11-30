@@ -406,6 +406,16 @@ app.get('/api/ens-signer-address', async (c) => {
   return handleEnsSignerAddress(c);
 });
 
+// Multichain MVR + ENS universal-name contract registry.
+app.get('/api/mvr/resolve', async (c) => {
+  const { handleMvrResolve } = await import('./mvr-resolve.js');
+  return handleMvrResolve(c);
+});
+app.post('/api/mvr/register', async (c) => {
+  const { handleMvrRegister } = await import('./mvr-resolve.js');
+  return handleMvrRegister(c);
+});
+
 // Test: can IKA WASM run in CF Workers?
 app.get('/api/test-ika-wasm', async (c) => {
   const { testIkaWasm } = await import('./test-ika-wasm.js');

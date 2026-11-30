@@ -287,6 +287,10 @@ Single-column overlay with key detail pane, Splash legend (keys grouped by shape
 
 Dropdown with SuiNS name management, marketplace purchase (Tradeport/kiosk), Shade orders, Thunder messaging, coin chip swaps, SUIAMI identity proofs, and key management.
 
+### Contract Registry (MVR + ENS)
+
+The **MVR** toggle in the header (also `#mvr` / `#registry`) opens a Contract Registry that extends Sui's [Move Registry](https://docs.sui.io/sui-stack/mvr/move-registry) UX across the main chains, anchored to ENS universal names. Paste `@org/pkg`, `org.sui/pkg/2`, or `pkg.org.eth` to resolve the Sui Move package (official MVR API + ENSIP-9 coin type `784`), Ethereum / Base / Arbitrum / Optimism / Polygon contract addresses (ENSIP-11), Solana program ID (`501`), Bitcoin address (`0`), and `mvr.*` text records. The publish form builds a single ENS Public Resolver `multicall` (`setAddr` + `setText`) so a team can bind every chain under one name; it comes prefilled with the live Sui Testnet `personal_vault` package. See [docs/mvr-multichain-ens.md](docs/mvr-multichain-ens.md).
+
 ---
 
 ## Thunder — Seal-Encrypted Messaging
