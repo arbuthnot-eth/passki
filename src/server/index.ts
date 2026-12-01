@@ -18,6 +18,7 @@ import { normalizeSuiAddress } from '@mysten/sui/utils';
 import { raceJsonRpc } from './rpc.js';
 import { createZkLoginApp } from './zklogin-proxy.js';
 import { BRAVE_REWARDS_VERIFICATION_BODY, BRAVE_REWARDS_VERIFICATION_PATH } from './brave-rewards-verification.js';
+import { ROBOTS_HEADERS, SITEMAP_HEADERS, robotsTxt, sitemapXml } from './sitemap.js';
 import { encryptProxy } from './encrypt-proxy.js';
 import mintRoutes from './mint/routes.js';
 import { verifyVectorIntent } from './vector-intent.js';
@@ -396,6 +397,12 @@ app.get(BRAVE_REWARDS_VERIFICATION_PATH, (c) => {
   c.header('Cache-Control', 'public, max-age=86400');
   return c.text(BRAVE_REWARDS_VERIFICATION_BODY);
 });
+
+// Public sitemap + robots. These must be Worker-first: the SPA asset
+// fallback would otherwise serve index.html for /sitemap.xml and
+// /robots.txt (as it did before these routes existed).
+app.get('/sitemap.xml', (c) => c.body(sitemapXml(), 200, SITEMAP_HEADERS));
+app.get('/robots.txt', (c) => c.body(robotsTxt(), 200, ROBOTS_HEADERS));
 
 
 // ENS CCIP-read gateway — Beldum Iron Defense (#167). Serves

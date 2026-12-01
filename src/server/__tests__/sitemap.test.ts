@@ -1,0 +1,69 @@
+import { describe, expect, test } from 'bun:test';
+import { Hono } from 'hono';
+import {
+  ROBOTS_HEADERS,
+  SITEMAP_HEADERS,
+  SITEMAP_ORIGIN,
+  SITEMAP_PATHS,
+  robotsTxt,
+  sitemapXml,
+} from '../sitemap.js';
+
+function appWithSitemap() {
+  const app = new Hono();
+  app.get('/sitemap.xml', (c) => c.body(sitemapXml(), 200, SITEMAP_HEADERS));
+  app.get('/robots.txt', (c) => c.body(robotsTxt(), 200, ROBOTS_HEADERS));
+  return app;
+}
+
+describe('passki.xyz sitemap and robots.txt', () => {
+  test('lists only public HTML pages with real content', () => {
+    const xml = sitemapXml();
+    expect(SITEMAP_PATHS).toEqual([
+      '/',
+      '/squids',
+      '/suiami-identity.html',
+      '/portfolio.html',
+      '/embed.html',
+    ]);
+    for (const path of SITEMAP_PATHS) {
+      expect(xml).toContain(`<loc>${SITEMAP_ORIGIN}${path}</loc>`);
+    }
+    expect(xml).toContain('<?xml version="1.0" encoding="UTF-8"?>');
+    expect(xml).toContain('xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"');
+    // APIs, agents, auth, admin, and client-only / dev pages stay out.
+    for (const banned of [
+      '/api/',
+      '/agents/',
+      '/ens-resolver',
+      '/.well-known/change-password',
+      '/lsp-setup.html',
+      '/whelm-ultron.html',
+      '/encrypt-demo.html',
+      '/#settings',
+      'sui.ski',
+    ]) {
+      expect(xml).not.toContain(banned);
+    }
+  });
+
+  test('GET /sitemap.xml returns 200 application/xml', async () => {
+    const res = await appWithSitemap().request('/sitemap.xml');
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type') || '').toMatch(/^application\/xml\b/);
+    const body = await res.text();
+    expect(body).toBe(sitemapXml());
+    expect(body).toContain(`${SITEMAP_ORIGIN}/squids`);
+  });
+
+  test('GET /robots.txt returns 200 and references the sitemap', async () => {
+    const res = await appWithSitemap().request('/robots.txt');
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type') || '').toMatch(/^text\/plain\b/);
+    const body = await res.text();
+    expect(body).toBe(robotsTxt());
+    expect(body).toContain(`Sitemap: ${SITEMAP_ORIGIN}/sitemap.xml`);
+    expect(body).toContain('Disallow: /api/');
+    expect(body).toContain('Disallow: /agents/');
+  });
+});
