@@ -91,6 +91,7 @@ The browser-facing agents treat their state as server-authoritative: client atte
 - Third-party GitHub Actions are pinned to commit SHAs, and the Bun version is pinned, including in the npm publish workflows that hold the publish token.
 - Vulnerable transitive dependencies are patched with same-major `overrides` in `package.json`.
 - [`/.well-known/security.txt`](https://passki.xyz/.well-known/security.txt) (RFC 9116) points to private reporting.
+- [`/.well-known/brave-rewards-verification.txt`](https://passki.xyz/.well-known/brave-rewards-verification.txt) is the Brave Creators publisher verification file.
 
 ### Known gaps
 

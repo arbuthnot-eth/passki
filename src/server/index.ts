@@ -17,6 +17,7 @@ import { requireUltronAdmin, todayUtc } from './ultron-policy.js';
 import { normalizeSuiAddress } from '@mysten/sui/utils';
 import { raceJsonRpc } from './rpc.js';
 import { createZkLoginApp } from './zklogin-proxy.js';
+import { BRAVE_REWARDS_VERIFICATION_BODY, BRAVE_REWARDS_VERIFICATION_PATH } from './brave-rewards-verification.js';
 import { encryptProxy } from './encrypt-proxy.js';
 import mintRoutes from './mint/routes.js';
 import { verifyVectorIntent } from './vector-intent.js';
@@ -388,6 +389,14 @@ app.get('/.well-known/security.txt', (c) => {
 });
 
 app.get('/.well-known/change-password', (c) => c.redirect('/#settings', 303));
+
+// Brave Creators publisher verification. Worker-first on /.well-known/*
+// would otherwise 404 this path (Hono does not fall through to assets).
+app.get(BRAVE_REWARDS_VERIFICATION_PATH, (c) => {
+  c.header('Cache-Control', 'public, max-age=86400');
+  return c.text(BRAVE_REWARDS_VERIFICATION_BODY);
+});
+
 
 // ENS CCIP-read gateway — Beldum Iron Defense (#167). Serves
 // wildcard `*.waap.eth` resolver callbacks from the on-chain
