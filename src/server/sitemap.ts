@@ -2,18 +2,20 @@
  * Public sitemap for passki.xyz.
  *
  * Only URLs that return real HTML (static files in public/ or a Worker
- * page such as /squids). Client-only hash routes and the SPA fallback
- * for missing paths are omitted, as are APIs, agent RPC, auth
- * callbacks, admin tools, and one-off setup pages.
+ * page such as /squids). Workers Assets serve public/*.html at the
+ * extensionless path and 307 /page.html → /page, so the sitemap uses
+ * the canonical 200 URLs. Client-only hash routes and the SPA
+ * fallback for missing paths are omitted, as are APIs, agent RPC,
+ * auth callbacks, admin tools, and one-off setup pages.
  */
 export const SITEMAP_ORIGIN = 'https://passki.xyz';
 
 export const SITEMAP_PATHS = [
   '/',
   '/squids',
-  '/suiami-identity.html',
-  '/portfolio.html',
-  '/embed.html',
+  '/suiami-identity',
+  '/portfolio',
+  '/embed',
 ] as const;
 
 export function sitemapXml(origin = SITEMAP_ORIGIN): string {

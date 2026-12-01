@@ -22,9 +22,9 @@ describe('passki.xyz sitemap and robots.txt', () => {
     expect(SITEMAP_PATHS).toEqual([
       '/',
       '/squids',
-      '/suiami-identity.html',
-      '/portfolio.html',
-      '/embed.html',
+      '/suiami-identity',
+      '/portfolio',
+      '/embed',
     ]);
     for (const path of SITEMAP_PATHS) {
       expect(xml).toContain(`<loc>${SITEMAP_ORIGIN}${path}</loc>`);
@@ -32,14 +32,17 @@ describe('passki.xyz sitemap and robots.txt', () => {
     expect(xml).toContain('<?xml version="1.0" encoding="UTF-8"?>');
     expect(xml).toContain('xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"');
     // APIs, agents, auth, admin, and client-only / dev pages stay out.
+    // .html variants 307 to the extensionless canonical URLs, so they
+    // are also omitted.
     for (const banned of [
       '/api/',
       '/agents/',
       '/ens-resolver',
       '/.well-known/change-password',
-      '/lsp-setup.html',
-      '/whelm-ultron.html',
-      '/encrypt-demo.html',
+      '/lsp-setup',
+      '/whelm-ultron',
+      '/encrypt-demo',
+      '.html',
       '/#settings',
       'sui.ski',
     ]) {
