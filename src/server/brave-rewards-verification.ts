@@ -10,5 +10,5 @@ export const BRAVE_REWARDS_VERIFICATION_PATH =
 export const BRAVE_REWARDS_VERIFICATION_BODY = `This is a Brave Creators publisher verification file.
 
 Domain: passki.xyz
-Token: 25dcbfab16bc18ac32edf9b2390e8fcd26e4d16613d9b3403c667514735ddcbe
+Token: c6d1077a99885a181bf735b5ca10b2c6866c67a89be290eacf8ad504485f34f9
 `;
