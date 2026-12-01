@@ -5252,6 +5252,17 @@ a.ski-idle-bubble-name:hover {
   background: #1a1a1a;
   border-color: rgba(255, 255, 255, 0.4);
 }
+.ski-idle-tip {
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.85);
+  background: transparent;
+  border-color: rgba(255, 255, 255, 0.16);
+}
+.ski-idle-tip:hover {
+  color: #fff;
+  background: #1a1a1a;
+  border-color: rgba(255, 255, 255, 0.4);
+}
 /* Quest Prism — Solana Pay QR overlay */
 .ski-quest-qr-overlay {
   position: fixed;
@@ -5790,6 +5801,14 @@ a.ski-idle-bubble-name:hover {
 .wk-settings-value {
   font-size: 0.78rem;
   color: rgba(255, 255, 255, 0.5);
+}
+a.wk-settings-tip {
+  color: rgba(255, 255, 255, 0.65);
+  text-decoration: none;
+}
+a.wk-settings-tip:hover {
+  color: #fff;
+  text-decoration: underline;
 }
 
 .wk-settings-value--mono {

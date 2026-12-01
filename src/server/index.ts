@@ -18,6 +18,7 @@ import { normalizeSuiAddress } from '@mysten/sui/utils';
 import { raceJsonRpc } from './rpc.js';
 import { createZkLoginApp } from './zklogin-proxy.js';
 import { BRAVE_REWARDS_VERIFICATION_BODY, BRAVE_REWARDS_VERIFICATION_PATH } from './brave-rewards-verification.js';
+import { BRAVE_CREATORS_TIP_PATH, BRAVE_CREATORS_TIP_URL } from '../brave-creators-tip.js';
 import { ROBOTS_HEADERS, SITEMAP_HEADERS, robotsTxt, sitemapXml } from './sitemap.js';
 import { encryptProxy } from './encrypt-proxy.js';
 import mintRoutes from './mint/routes.js';
@@ -403,6 +404,11 @@ app.get(BRAVE_REWARDS_VERIFICATION_PATH, (c) => {
 // /robots.txt (as it did before these routes existed).
 app.get('/sitemap.xml', (c) => c.body(sitemapXml(), 200, SITEMAP_HEADERS));
 app.get('/robots.txt', (c) => c.body(robotsTxt(), 200, ROBOTS_HEADERS));
+
+// Brave Creators public tip page. Worker-first on /tip so the SPA
+// asset fallback does not serve index.html. 302 (not 301) so the
+// destination slug can be updated later.
+app.get(BRAVE_CREATORS_TIP_PATH, (c) => c.redirect(BRAVE_CREATORS_TIP_URL, 302));
 
 
 // ENS CCIP-read gateway — Beldum Iron Defense (#167). Serves

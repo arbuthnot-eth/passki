@@ -11,6 +11,7 @@
 
 // @ts-ignore — bun resolves JSON imports at build time
 import { version as SKI_VERSION } from '../package.json';
+import { BRAVE_CREATORS_TIP_PATH } from './brave-creators-tip.js';
 
 import {
   subscribe,
@@ -6483,6 +6484,10 @@ function _skiSettingsHtml(): string {
           <span class="wk-settings-label">SKI</span>
           <span class="wk-settings-value">v0.1.90</span>
         </div>
+        <div class="wk-settings-row">
+          <span class="wk-settings-label">Support</span>
+          <a href="${BRAVE_CREATORS_TIP_PATH}" target="_blank" rel="noopener" class="wk-settings-value wk-settings-tip" title="Support passki on Brave Creators">Tip with Brave</a>
+        </div>
       </div>
     </div>`;
 }
@@ -10756,6 +10761,7 @@ function bindEvents() {
         </div>
         <div class="ski-idle-bottom-row">
           <a href="https://x.com/intent/follow?screen_name=brando_sui" target="_blank" rel="noopener" class="ski-idle-follow" title="Follow @brando_sui on X"><svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" style="flex-shrink:0"><path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></svg> Follow</a>
+          <a href="${BRAVE_CREATORS_TIP_PATH}" target="_blank" rel="noopener" class="ski-idle-follow ski-idle-tip" title="Support passki on Brave Creators">Tip with Brave</a>
           ${_rumbleDone ? '' : `<button class="ski-idle-rumble" id="ski-idle-rumble" type="button" title="Rumble Your Squids">\ud83e\udd91 Rumble</button>`}
           <button class="ski-idle-send" id="ski-idle-send" type="button" title="Send via *.whelm.eth" hidden style="display:none">\u2708\ufe0f Send</button>
           <button class="ski-idle-next" id="ski-idle-next" type="button" title="Guest Manager">\u203a</button>

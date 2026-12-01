@@ -34,7 +34,7 @@
   "assets": {
     "directory": "public",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/agents/*", "/api/*", "/ens-resolver/*", "/squids", "/sitemap.xml", "/robots.txt", "/.well-known/*"]
+    "run_worker_first": ["/agents/*", "/api/*", "/ens-resolver/*", "/squids", "/sitemap.xml", "/robots.txt", "/.well-known/*", "/tip"]
   },
 
   // Durable Objects
