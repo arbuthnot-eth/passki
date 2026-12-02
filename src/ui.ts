@@ -46,6 +46,7 @@ import {
   resolveNameToAddress,
 } from './sponsor.js';
 import { fetchOwnedDomains, buildSubnameTx, buildRegisterSplashNsTx, buildConsolidateToUsdcTx, buildSendTx, buildSelfSwapTx, buildSwapTx, buildTransferNftTx, fetchDomainPriceUsd, checkDomainStatus, buildSetDefaultNsTx, buildSetTargetAddressTx, buildSubnameTxBytes, lookupNftOwner, buildCreateShadeOrderTx, buildCreateStableShadeOrderTx, buildCreateStableShadeOrderAutoTx, buildExecuteShadeOrderTx, buildCancelShadeOrderTx, buildCancelRefundShadeOrderTx, buildCancelStableShadeOrderTx, buildCancelRefundStableShadeOrderTx, buildKioskPurchaseTx, buildTradeportPurchaseTx, buildSwapAndPurchaseTx, buildIusdBurnAndPurchaseTx, findShadeOrder, addShadeOrder, removeShadeOrder, removeShadeOrderByDomain, pruneShadeOrders, findCreatedShadeOrderId, findCreatedStableShadeOrderRef, extractShadeOrderIdFromEffects, getShadeOrders, fetchOnChainShadeOrders, resolveSuiNSName, fetchTradeportListing, type OwnedDomain, type DomainStatusResult, type ShadeOrderInfo, type TradeportListing } from './suins.js';
+import { imbibedUsernameGroupHtml, wireImbibedUsername } from './client/imbibed-username.js';
 import { connectShadeExecutor, scheduleShadeExecution, scheduleStableShadeExecution, cancelShadeExecution, resetFailedShadeOrders, reapCancelledShadeOrder, disconnectShadeExecutor, pokeIouSweeper, ownerProofHeaders, type ShadeExecutorState, type ShadeExecutorOrder } from './client/shade.js';
 import { buildSuiamiMessage, createSuiamiProof, type SuiamiProof } from './suiami.js';
 import { ethToTron } from './client/chains.js';
@@ -6477,6 +6478,7 @@ function _skiSettingsHtml(): string {
           <span class="wk-settings-value">${ws.walletName || 'Unknown'}</span>
         </div>
       </div>
+      ${imbibedUsernameGroupHtml(ws.address)}
       ${_skiAdminGroupHtml()}
       <div class="wk-settings-group">
         <span class="wk-settings-group-label">About</span>
@@ -7290,6 +7292,17 @@ function renderSkiMenu() {
       e.preventDefault();
       coinBreakdownEl.scrollLeft += (e as WheelEvent).deltaY;
     }, { passive: false });
+  }
+
+  // imbibed.eth username claim (settings panel)
+  {
+    const addr = getState().address;
+    if (addr) wireImbibedUsername({
+      address: addr,
+      addrs: () => ({ eth: app.ethAddress, btc: app.btcAddress, sol: app.solAddress }),
+      headers: ownerProofHeaders,
+      toast: (m) => showToast(m),
+    });
   }
 
   // Settings slide-in

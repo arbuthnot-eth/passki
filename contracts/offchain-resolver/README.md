@@ -27,7 +27,7 @@ Constructor args:
 
 ```solidity
 address[] memory signers = new address[](2);
-signers[0] = 0xe7AC32BfF3B1A0af5F3E9a0c9E44A1E0B4e3De0a11; // ENS_SIGNER_PRIVATE_KEY addr (Smeargle 2026-04-17)
+signers[0] = 0xe7ac32bf8f8bc705a269687bf7c730e44f840a11; // ENS_SIGNER_PRIVATE_KEY addr (Smeargle 2026-04-17)
 signers[1] = 0xcaA8d6F00f465129eF0B7D7ABBeA9f2C8a90882d; // ultron ETH dWallet (threshold co-signer)
 
 string memory url = "https://sui.ski/ens-resolver/{sender}/{data}.json";
@@ -69,3 +69,12 @@ See `docs/superpowers/handoff-2026-04-17-metang-arc.md` — Smeargle rotated the
 signer key on 2026-04-17 (old `0x04354d56…3902` printed to terminal, rotated to
 `0xe7AC32Bf…0a11`). The ultron ETH dWallet `0xcaA8d6F0…882d` is the imported-key
 IKA dWallet earmarked for this threshold role.
+
+## imbibed.eth (ENSv2)
+
+The same deployed instance (`0x82a75f7bf6a92207dc15b52fc266855382d8334d`) also
+serves `imbibed.eth` and every `<name>.imbibed.eth` through ENSv2 wildcard
+resolution. See [`docs/imbibed-subnames.md`](../../docs/imbibed-subnames.md).
+Note: the gateway must sign `keccak256(abi.encode(name, data))` (the
+`resolve` calldata *without* its 4-byte selector) as `extraData`; see
+`resolverExtraData` in `src/server/ens-resolver.ts`.

@@ -334,3 +334,24 @@ describe('setupPlan', () => {
     expect(s2.calldata).toBe(encodeFunctionData({ abi: [{ type: 'function', name: 'setResolver', inputs: [{ type: 'uint256' }, { type: 'address' }], outputs: [], stateMutability: 'nonpayable' }], functionName: 'setResolver', args: [BigInt(s2.args[0] as string), s2.args[1] as `0x${string}`] }));
   });
 });
+
+// ─── client claim body ──────────────────────────────────────────────
+
+import { buildClaimBody, looksClaimable } from '../../client/imbibed-username.js';
+
+describe('client claim flow', () => {
+  test('the UI body passes server validation and carries Ika addresses + Atlas', () => {
+    const b = buildClaimBody(ALICE, ' Alice ', { eth: ETH, sol: SOL, btc: '' }, BLOB);
+    expect(b.label).toBe('alice');
+    const r = validateRecords(b.owner, b.records);
+    expect(r.eth).toBe(ETH);
+    expect(r.sol).toBe(SOL);
+    expect(r.btc).toBeUndefined();
+    expect(r.text['xyz.atlas.endpoint']).toBe('https://atlas.imbibed.workers.dev');
+    expect(r.text['xyz.walrus.blob']).toBe(BLOB);
+  });
+  test('looksClaimable mirrors the server label rule', () => {
+    for (const l of ['alice', 'bob-42', 'a'.repeat(63)]) expect(looksClaimable(l)).toBe(normalizeLabel(l) !== null);
+    for (const l of ['ab', 'xn--abc', '-abc', 'аlice']) expect(looksClaimable(l)).toBe(false);
+  });
+});
