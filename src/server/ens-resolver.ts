@@ -406,7 +406,7 @@ export interface EphemeralKeySource {
 
 const defaultEphemeralSource: EphemeralKeySource = {
   freshEd25519Seed(): Uint8Array {
-    return ed25519.utils.randomPrivateKey();
+    return ed25519.utils.randomSecretKey();
   },
 };
 
@@ -505,12 +505,12 @@ export function signResolverMessage(
     keccak_256(result),
   ]);
   const digest = keccak_256(msg);
-  const sig = secp256k1.sign(digest, privKey);
-  // Serialize to 65-byte (r||s||v) compact form Ethereum expects.
-  const r = hexToBytes(pad(toHex(sig.r), { size: 32 }));
-  const s = hexToBytes(pad(toHex(sig.s), { size: 32 }));
-  const v = sig.recovery! + 27;
-  return concat([r, s, new Uint8Array([v])]);
+  // @noble/curves v2: `sign` returns bytes (not a Signature object) and
+  // sha256-prehashes by default. We already hold the keccak digest, so
+  // disable prehash and ask for the 65-byte recovered form, laid out as
+  // recovery(1) || r(32) || s(32). Ethereum wants r || s || v (v = 27/28).
+  const rec = secp256k1.sign(digest, privKey, { prehash: false, format: 'recovered' });
+  return concat([rec.slice(1, 65), new Uint8Array([rec[0] + 27])]);
 }
 
 // ─── ABI encoders per inner selector ────────────────────────────────
