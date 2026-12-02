@@ -22,6 +22,7 @@ import { secp256k1 } from '@noble/curves/secp256k1.js';
 import { ed25519 } from '@noble/curves/ed25519.js';
 import { keccak_256 } from '@noble/hashes/sha3.js';
 import { senderDeriveSuiStealth } from './agents/weavile-stealth-derive.js';
+import { IMBIBED_PARENT, resolveImbibed, doClient } from './imbibed-subnames.js';
 
 // Inlined meta-address parser — mirrors `parseMetaAddress` in
 // `src/client/weavile-meta.ts` but avoids the transitive `@noble/curves`
@@ -477,7 +478,19 @@ function privateKeyBytes(hex: string): Uint8Array {
   return hexToBytes(`0x${stripped}`);
 }
 
-function signResolverMessage(
+/**
+ * What OffchainResolver.resolveWithProof hashes: the `extraData` it put in
+ * the OffchainLookup revert, i.e. `abi.encode(name, data)` — the gateway
+ * request *without* the 4-byte resolve() selector. Hashing the full request
+ * (selector included) made every signature fail on-chain with "signer not
+ * allowed" (verified against 0x82a75f7b… with an eth_call state override,
+ * 2026-12-02).
+ */
+export function resolverExtraData(callData: Uint8Array): Uint8Array {
+  return bytesToHex(callData.slice(0, 4)).toLowerCase() === SEL_RESOLVE ? callData.slice(4) : callData;
+}
+
+export function signResolverMessage(
   privKey: Uint8Array,
   resolver: `0x${string}`,
   expires: bigint,
@@ -488,7 +501,7 @@ function signResolverMessage(
     hexToBytes('0x1900'),
     hexToBytes(resolver),
     hexToBytes(pad(toHex(expires), { size: 8 })),
-    keccak_256(callData),
+    keccak_256(resolverExtraData(callData)),
     keccak_256(result),
   ]);
   const digest = keccak_256(msg);
@@ -580,6 +593,26 @@ export async function handleEnsCcipRead(c: Context): Promise<Response> {
   ) as [`0x${string}`, `0x${string}`];
 
   const labels = decodeDnsName(hexToBytes(dnsName));
+
+  // imbibed.eth universal usernames — served from the ImbibedSubnames
+  // Durable Object (claims made in the passki UI), not the SUIAMI roster.
+  // Handles the bare parent too, since imbibed.eth's own resolver is this
+  // gateway once bound (see docs/imbibed-subnames.md).
+  if (labels.length >= 2 && labels.slice(-2).join('.') === IMBIBED_PARENT) {
+    const ns = (c.env as any).ImbibedSubnames;
+    if (!ns) return c.json({ error: 'ImbibedSubnames not bound' }, 500);
+    const out = await resolveImbibed(labels, hexToBytes(innerCall), doClient(ns));
+    if ('error' in out) return c.json({ error: out.error }, out.status as 400);
+    const expires = BigInt(Math.floor(Date.now() / 1000)) + SIG_TTL_SEC;
+    const signature = signResolverMessage(privateKeyBytes(signerHex), sender, expires, data, out.result);
+    return c.json({
+      data: encodeAbiParameters(
+        [{ type: 'bytes' }, { type: 'uint64' }, { type: 'bytes' }],
+        [bytesToHex(out.result), expires, bytesToHex(signature)],
+      ),
+    });
+  }
+
   // Expect `<label>.<parent>.<tld>` or `<guest>.<label>.<parent>.<tld>` with
   // `<parent>.<tld>` ∈ ACCEPTED_PARENTS (whelm.eth, waap.eth).
   if (labels.length < 3) {

@@ -34,6 +34,7 @@ interface Env {
   Chronicom: DurableObjectNamespace;
   TimestreamAgent: DurableObjectNamespace;
   NameIndex: DurableObjectNamespace;
+  ImbibedSubnames: DurableObjectNamespace;
   Pokedex: DurableObjectNamespace;
   UltronSigningAgent: DurableObjectNamespace;
   Aegislash: DurableObjectNamespace;
@@ -423,6 +424,35 @@ app.post('/ens-resolver/:sender/:data', async (c) => {
   const { handleEnsCcipRead } = await import('./ens-resolver.js');
   return handleEnsCcipRead(c);
 });
+// imbibed.eth universal usernames (docs/imbibed-subnames.md). Reads are
+// public; claim/release need the `.SKI` owner proof for the Sui address.
+app.get('/api/ens/imbibed/setup', async (c) => {
+  const { setupPlan } = await import('./imbibed-subnames.js');
+  return c.json(setupPlan());
+});
+app.get('/api/ens/imbibed/name/:label', async (c) => {
+  const m = await import('./imbibed-subnames.js');
+  return m.handleGetName(c.req.param('label'), m.doClient(c.env.ImbibedSubnames as any), (b, s) => c.json(b, (s ?? 200) as 200));
+});
+app.get('/api/ens/imbibed/owner/:owner', async (c) => {
+  const m = await import('./imbibed-subnames.js');
+  return m.handleGetOwner(c.req.param('owner'), m.doClient(c.env.ImbibedSubnames as any), (b, s) => c.json(b, (s ?? 200) as 200));
+});
+for (const kind of ['claim', 'release'] as const) {
+  app.post(`/api/ens/imbibed/${kind}`, async (c) => {
+    const m = await import('./imbibed-subnames.js');
+    const { verifyOwnerProof, ownerProofFromHeader, OWNER_PROOF_HEADER } = await import('./owner-proof.js');
+    const body = await c.req.json().catch(() => null);
+    return m.handleWrite(
+      kind,
+      body,
+      c.req.header(OWNER_PROOF_HEADER) ?? null,
+      m.doClient(c.env.ImbibedSubnames as any),
+      async (h, owner) => (await verifyOwnerProof(ownerProofFromHeader(h), owner)) !== null,
+      (b, s) => c.json(b, (s ?? 200) as 200),
+    );
+  });
+}
 app.get('/api/ens-signer-address', async (c) => {
   const { handleEnsSignerAddress } = await import('./ens-resolver.js');
   return handleEnsSignerAddress(c);
@@ -5356,6 +5386,7 @@ export { TreasuryAgents } from './agents/treasury-agents.js';
 export { Chronicom } from './agents/chronicom.js';
 export { TimestreamAgent } from './agents/timestream.js';
 export { NameIndex } from './agents/name-index.js';
+export { ImbibedSubnames } from './imbibed-subnames.js';
 export { Pokedex } from './agents/pokedex.js';
 export { UltronSigningAgent } from './agents/ultron-signing-agent.js';
 export { SponsorQuota } from './agents/sponsor-quota.js';

@@ -115,6 +115,10 @@
       {
         "name": "IntentRegistry",
         "class_name": "IntentRegistry"
+      },
+      {
+        "name": "ImbibedSubnames",
+        "class_name": "ImbibedSubnames"
       }
     ]
   },
@@ -195,6 +199,10 @@
     {
       "tag": "v19",
       "new_sqlite_classes": ["SponsorQuota"]
+    },
+    {
+      "tag": "v20",
+      "new_sqlite_classes": ["ImbibedSubnames"]
     }
   ],
 
