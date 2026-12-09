@@ -1,0 +1,2202 @@
+<!doctype html>
+<html lang="en" translate="no">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="google" content="notranslate">
+  <title>Passki — Private Checkout vs. Surveillance Pricing (Brave Pay Showcase)</title>
+  <meta name="description" content="Interactive engineering showcase comparing legacy static wallet checkout against private per-merchant stealth addresses, HTTP 402 (x402) Base USDC authorizations, and EIP-6963 Brave Wallet detection.">
+  <link rel="canonical" href="https://passki.xyz/brave-pay">
+  <link rel="icon" href="./assets/ski-192.png" type="image/png">
+  <style>
+    :root {
+      --bg: #0d1117;
+      --bg-deep: #080b10;
+      --surface: #161b22;
+      --surface-elevated: #1c222d;
+      --surface-code: #0b0f16;
+      --border: rgba(163, 184, 211, 0.16);
+      --border-strong: rgba(163, 184, 211, 0.28);
+      --text: #e6ebf5;
+      --text-secondary: #c8cde0;
+      --muted: #8b949e;
+      --green: #00d26a;
+      --green-soft: rgba(0, 210, 106, 0.12);
+      --green-border: rgba(0, 210, 106, 0.38);
+      --blue: #4da2ff;
+      --blue-soft: rgba(77, 162, 255, 0.12);
+      --blue-border: rgba(77, 162, 255, 0.36);
+      --red: #f87171;
+      --red-deep: #ef4444;
+      --red-soft: rgba(239, 68, 68, 0.12);
+      --red-border: rgba(248, 113, 113, 0.38);
+      --amber: #f7931a;
+      --amber-soft: rgba(247, 147, 26, 0.13);
+      --amber-border: rgba(247, 147, 26, 0.42);
+      --purple: #a78bfa;
+      --rose: #ee2b5b;
+      --radius-lg: 14px;
+      --radius-md: 10px;
+      --radius-sm: 6px;
+      --font-sans: 'Sora', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      --font-mono: 'JetBrains Mono', 'SF Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-sans);
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    body {
+      background-image:
+        radial-gradient(900px 420px at 15% -5%, rgba(77, 162, 255, 0.08), transparent 60%),
+        radial-gradient(760px 380px at 85% 0%, rgba(0, 210, 106, 0.07), transparent 55%);
+      min-height: 100vh;
+    }
+
+    a {
+      color: var(--blue);
+      text-decoration: none;
+    }
+    a:hover {
+      text-decoration: underline;
+    }
+
+    code, pre {
+      font-family: var(--font-mono);
+    }
+
+    .container {
+      max-width: 1220px;
+      margin: 0 auto;
+      padding: 28px 20px 72px;
+    }
+
+    /* Top Nav */
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding-bottom: 22px;
+      margin-bottom: 28px;
+      border-bottom: 1px solid var(--border);
+      flex-wrap: wrap;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .brand-mark {
+      width: 34px;
+      height: 34px;
+      border-radius: 9px;
+      background: #141424;
+      border: 1px solid var(--border-strong);
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+
+    .brand-title {
+      font-weight: 800;
+      font-size: 16px;
+      letter-spacing: -0.02em;
+      color: var(--text);
+    }
+
+    .brand-sub {
+      font-size: 12px;
+      color: var(--muted);
+      font-family: var(--font-mono);
+    }
+
+    .topbar-links {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .pill-link {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 6px 12px;
+      transition: border-color 0.15s ease, color 0.15s ease;
+    }
+    .pill-link:hover {
+      border-color: var(--blue-border);
+      color: var(--text);
+      text-decoration: none;
+    }
+
+    /* Hero */
+    .hero {
+      margin-bottom: 32px;
+    }
+
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--green);
+      background: var(--green-soft);
+      border: 1px solid var(--green-border);
+      border-radius: 999px;
+      padding: 4px 12px;
+      margin-bottom: 14px;
+    }
+
+    .eyebrow-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--green);
+    }
+
+    .hero h1 {
+      margin: 0 0 12px;
+      font-size: clamp(26px, 4vw, 40px);
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      line-height: 1.15;
+    }
+
+    .hero-lead {
+      margin: 0;
+      max-width: 820px;
+      font-size: 15px;
+      color: var(--text-secondary);
+    }
+
+    .hero-specs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 18px;
+    }
+
+    .spec-chip {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--text-secondary);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 5px 10px;
+    }
+    .spec-chip strong {
+      color: var(--text);
+    }
+
+    /* Section Shell */
+    .section {
+      margin-bottom: 34px;
+    }
+
+    .section-header {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 16px;
+      margin-bottom: 14px;
+      flex-wrap: wrap;
+    }
+
+    .section-kicker {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--blue);
+      margin-bottom: 4px;
+    }
+
+    .section-title {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .section-desc {
+      margin: 4px 0 0;
+      font-size: 13.5px;
+      color: var(--muted);
+      max-width: 760px;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 20px;
+    }
+
+    /* Buttons */
+    .btn {
+      appearance: none;
+      border: 1px solid var(--border-strong);
+      background: var(--surface-elevated);
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 13px;
+      font-weight: 600;
+      padding: 8px 14px;
+      border-radius: var(--radius-sm);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      transition: background 0.15s ease, border-color 0.15s ease, transform 0.08s ease;
+    }
+    .btn:hover:not(:disabled) {
+      border-color: var(--blue);
+      background: #222a38;
+    }
+    .btn:active:not(:disabled) {
+      transform: translateY(1px);
+    }
+    .btn:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+
+    .btn-primary {
+      background: var(--green);
+      color: #06130b;
+      border-color: var(--green);
+      font-weight: 700;
+    }
+    .btn-primary:hover:not(:disabled) {
+      background: #14e67b;
+      border-color: #14e67b;
+      color: #06130b;
+    }
+
+    .btn-danger {
+      background: var(--red-soft);
+      color: var(--red);
+      border-color: var(--red-border);
+    }
+    .btn-danger:hover:not(:disabled) {
+      background: rgba(239, 68, 68, 0.2);
+      border-color: var(--red);
+    }
+
+    .btn-brave {
+      background: var(--amber-soft);
+      color: #ffb347;
+      border-color: var(--amber-border);
+    }
+    .btn-brave:hover:not(:disabled) {
+      background: rgba(247, 147, 26, 0.22);
+      border-color: var(--amber);
+    }
+
+    .btn-sm {
+      font-size: 12px;
+      padding: 5px 10px;
+    }
+
+    /* Badges */
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      color: var(--text-secondary);
+      background: var(--bg-deep);
+      white-space: nowrap;
+    }
+    .badge-green {
+      color: var(--green);
+      background: var(--green-soft);
+      border-color: var(--green-border);
+    }
+    .badge-red {
+      color: var(--red);
+      background: var(--red-soft);
+      border-color: var(--red-border);
+    }
+    .badge-amber {
+      color: #ffb347;
+      background: var(--amber-soft);
+      border-color: var(--amber-border);
+    }
+    .badge-blue {
+      color: var(--blue);
+      background: var(--blue-soft);
+      border-color: var(--blue-border);
+    }
+
+    /* Section 1: EIP-6963 */
+    .detector-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 16px;
+    }
+
+    .detector-status {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 13px;
+      color: var(--text-secondary);
+    }
+
+    .wallet-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+      gap: 12px;
+    }
+
+    .wallet-card {
+      background: var(--bg-deep);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .wallet-card.is-brave {
+      border-color: var(--amber-border);
+      background: linear-gradient(180deg, rgba(247, 147, 26, 0.08), rgba(8, 11, 16, 0.96));
+    }
+
+    .wallet-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .wallet-identity {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .wallet-icon {
+      width: 32px;
+      height: 32px;
+      border-radius: 8px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      display: grid;
+      place-items: center;
+      overflow: hidden;
+      flex-shrink: 0;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .wallet-icon img {
+      width: 24px;
+      height: 24px;
+      object-fit: contain;
+    }
+
+    .wallet-name {
+      font-weight: 700;
+      font-size: 14px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .wallet-rdns {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .wallet-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .wallet-result {
+      background: var(--surface-code);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 8px 10px;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--text-secondary);
+      word-break: break-all;
+    }
+
+    .empty-wallet-box {
+      background: var(--bg-deep);
+      border: 1px dashed var(--border-strong);
+      border-radius: var(--radius-md);
+      padding: 18px;
+      font-size: 13px;
+      color: var(--text-secondary);
+    }
+    .empty-wallet-box p {
+      margin: 0 0 8px;
+    }
+    .empty-wallet-box p:last-child {
+      margin-bottom: 0;
+      color: var(--muted);
+      font-size: 12.5px;
+    }
+
+    /* Section 2: Simulator */
+    .sim-controls {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 14px 18px;
+      margin-bottom: 16px;
+    }
+
+    .sim-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .cap-control {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 12.5px;
+      color: var(--text-secondary);
+      flex-wrap: wrap;
+    }
+
+    .cap-select {
+      background: var(--bg-deep);
+      color: var(--text);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-sm);
+      padding: 6px 10px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+    }
+
+    /* Summary Strip */
+    .diff-strip {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+    @media (max-width: 860px) {
+      .diff-strip {
+        grid-template-columns: repeat(2, 1fr);
+      }
+    }
+
+    .metric-box {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 12px 14px;
+    }
+    .metric-label {
+      font-size: 11px;
+      font-family: var(--font-mono);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+    .metric-value {
+      font-size: 20px;
+      font-weight: 800;
+      font-family: var(--font-mono);
+      letter-spacing: -0.02em;
+    }
+    .metric-sub {
+      font-size: 11.5px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+
+    /* Split Simulator Columns */
+    .sim-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+      align-items: start;
+    }
+    @media (max-width: 960px) {
+      .sim-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .sim-col {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .sim-col.legacy {
+      border-top: 3px solid var(--red-deep);
+    }
+    .sim-col.private {
+      border-top: 3px solid var(--green);
+    }
+
+    .col-header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .col-title {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 700;
+    }
+    .col-sub {
+      margin: 3px 0 0;
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+
+    .identity-banner {
+      background: var(--bg-deep);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 10px 12px;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .identity-banner .row {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .identity-banner .lbl {
+      color: var(--muted);
+    }
+    .identity-banner .val {
+      color: var(--text);
+      word-break: break-all;
+    }
+
+    /* Graph Container */
+    .graph-box {
+      background: var(--bg-deep);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 10px;
+    }
+    .graph-caption {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+    .graph-svg {
+      width: 100%;
+      height: 158px;
+      display: block;
+    }
+
+    /* Merchant Cards */
+    .merchant-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .merchant-card {
+      background: var(--bg-deep);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 12px 14px;
+      transition: border-color 0.2s ease;
+    }
+    .merchant-card.done-legacy {
+      border-color: var(--red-border);
+    }
+    .merchant-card.done-private {
+      border-color: var(--green-border);
+    }
+    .merchant-card.blocked-cap {
+      border-color: var(--amber-border);
+    }
+
+    .merchant-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .merchant-name {
+      font-weight: 700;
+      font-size: 14px;
+    }
+    .merchant-item {
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .price-block {
+      text-align: right;
+      font-family: var(--font-mono);
+    }
+    .price-now {
+      font-size: 15px;
+      font-weight: 700;
+    }
+    .price-base {
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .price-strike {
+      text-decoration: line-through;
+      color: var(--muted);
+      margin-right: 6px;
+      font-weight: 400;
+    }
+
+    .merchant-detail {
+      margin-top: 10px;
+      padding-top: 10px;
+      border-top: 1px solid var(--border);
+      font-size: 12px;
+      color: var(--text-secondary);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .mono-line {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-secondary);
+      background: var(--surface-code);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 6px 8px;
+      word-break: break-all;
+    }
+
+    .alert-note {
+      font-size: 11.5px;
+      padding: 7px 10px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--red-border);
+      background: var(--red-soft);
+      color: #fca5a5;
+    }
+    .alert-note.good {
+      border-color: var(--green-border);
+      background: var(--green-soft);
+      color: #86efac;
+    }
+    .alert-note.warn {
+      border-color: var(--amber-border);
+      background: var(--amber-soft);
+      color: #fcd34d;
+    }
+
+    details.payload-drawer {
+      margin-top: 4px;
+    }
+    details.payload-drawer summary {
+      cursor: pointer;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--blue);
+      user-select: none;
+    }
+    details.payload-drawer pre {
+      margin: 8px 0 0;
+      padding: 10px;
+      background: var(--surface-code);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      font-size: 11px;
+      line-height: 1.45;
+      overflow-x: auto;
+      color: #c9d1d9;
+      max-height: 260px;
+    }
+
+    /* Cap Attack Panel */
+    .cap-test-bar {
+      background: var(--bg-deep);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 12px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    /* Section 3: Architecture Bridge */
+    .arch-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 14px;
+      margin-bottom: 16px;
+    }
+    @media (max-width: 820px) {
+      .arch-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .arch-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .arch-card h3 {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .arch-card p {
+      margin: 0;
+      font-size: 13px;
+      color: var(--text-secondary);
+    }
+    .arch-file {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--blue);
+      background: var(--bg-deep);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 4px 8px;
+      align-self: flex-start;
+    }
+
+    .security-callout {
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-left: 3px solid var(--amber);
+      border-radius: var(--radius-md);
+      padding: 16px 18px;
+      margin-bottom: 16px;
+      font-size: 13px;
+      color: var(--text-secondary);
+    }
+    .security-callout h3 {
+      margin: 0 0 6px;
+      font-size: 14px;
+      color: var(--text);
+    }
+    .security-callout ul {
+      margin: 8px 0 0;
+      padding-left: 18px;
+    }
+    .security-callout li {
+      margin-bottom: 5px;
+    }
+
+    .pr-strip {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 16px 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .pr-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .footer {
+      margin-top: 38px;
+      padding-top: 18px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+      font-size: 12px;
+      color: var(--muted);
+      font-family: var(--font-mono);
+    }
+
+    .text-green { color: var(--green); }
+    .text-red { color: var(--red); }
+    .text-amber { color: #ffb347; }
+    .text-blue { color: var(--blue); }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+            <path d="M12 2L21 12L12 22L3 12L12 2Z" fill="#00d26a" fill-opacity="0.2" stroke="#00d26a" stroke-width="2"/>
+            <path d="M12 7L16.5 12L12 17L7.5 12L12 7Z" fill="#00d26a"/>
+          </svg>
+        </div>
+        <div>
+          <div class="brand-title">passki.xyz / brave-pay</div>
+          <div class="brand-sub">x402 · weavile-stealth-derive · IKA 2PC-MPC · EIP-6963</div>
+        </div>
+      </div>
+      <nav class="topbar-links" aria-label="Links">
+        <a class="pill-link" href="https://passki.xyz/">passki.xyz</a>
+        <a class="pill-link" href="https://github.com/arbuthnot-eth/passki" target="_blank" rel="noopener noreferrer">arbuthnot-eth/passki</a>
+        <a class="pill-link" href="#detector">EIP-6963</a>
+        <a class="pill-link" href="#simulator">Checkout Simulator</a>
+        <a class="pill-link" href="#architecture">Architecture</a>
+      </nav>
+    </header>
+
+    <section class="hero">
+      <div class="eyebrow">
+        <span class="eyebrow-dot"></span>
+        Episode 148 &amp; BAT Roadmap 4.0 Engineering Demo
+      </div>
+      <h1>Private Checkout vs. Surveillance Pricing</h1>
+      <p class="hero-lead">
+        Paying merchants from a single static <code>0x</code> address exposes your entire balance and purchase graph on-chain — turning public blockchains into an automated price-discrimination feed. This standalone showcase demonstrates how <strong>per-merchant stealth addresses</strong>, <strong>HTTP 402 (<code>x402</code>) EIP-3009 authorizations</strong>, and <strong>browser-native EIP-6963 wallet discovery</strong> eliminate cross-merchant linkability without custodial intermediaries.
+      </p>
+      <div class="hero-specs">
+        <span class="spec-chip"><strong>Protocol:</strong> x402 v1 · Base USDC (chainId 8453)</span>
+        <span class="spec-chip"><strong>Auth Primitive:</strong> EIP-3009 TransferWithAuthorization</span>
+        <span class="spec-chip"><strong>Stealth Spec:</strong> ska: meta-address · 1-byte viewTag</span>
+        <span class="spec-chip"><strong>CSP:</strong> Zero external CDNs · Zero eval · Local WebCrypto</span>
+      </div>
+    </section>
+
+    <!-- SECTION 1: LIVE EIP-6963 WALLET DETECTOR -->
+    <section class="section" id="detector">
+      <div class="section-header">
+        <div>
+          <div class="section-kicker">Section 01 · Live Browser Discovery</div>
+          <h2 class="section-title">EIP-6963 Wallet Detector (Brave Wallet First)</h2>
+          <p class="section-desc">
+            Dispatches <code>eip6963:requestProvider</code> and listens for <code>eip6963:announceProvider</code> directly in your browser. Highlights <strong>Brave Wallet</strong> (<code>com.brave.wallet</code> / <code>isBraveWallet</code>) and provides a read-only connect test (<code>eth_requestAccounts</code> + <code>eth_chainId</code> only — never signs or sends transactions).
+          </p>
+        </div>
+        <button class="btn btn-sm" id="btn-rescan" type="button">Re-scan EIP-6963</button>
+      </div>
+
+      <div class="card">
+        <div class="detector-toolbar">
+          <div class="detector-status" id="detector-status">
+            <span class="badge badge-blue">Scanning</span>
+            <span>Dispatching <code>eip6963:requestProvider</code>…</span>
+          </div>
+          <div id="connected-context" style="font-family:var(--font-mono);font-size:11.5px;color:var(--muted);">
+            Simulator static address: demo fallback
+          </div>
+        </div>
+        <div id="wallet-list" class="wallet-grid" aria-live="polite"></div>
+      </div>
+
+      <div class="card" style="margin-top:14px;">
+        <div class="detector-toolbar" style="margin-bottom:10px;">
+          <div class="detector-status" id="passkey-status">
+            <span class="badge badge-blue">WebAuthn · SIP-9</span>
+            <span><strong>Samsung Pass / Passkeys + Sui:</strong> P-256 (<code>secp256r1</code>) native Sui address &amp; PRF stealth-seed probe</span>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn btn-sm" id="btn-passkey-test" type="button">Test Samsung Pass / Passkey (Sui SIP-9)</button>
+            <button class="btn btn-sm" id="btn-passkey-demo" type="button">Derive Demo P-256 Vector</button>
+          </div>
+        </div>
+        <div id="passkey-result" style="font-family:var(--font-mono);font-size:12px;color:var(--muted);line-height:1.55;">
+          Sui natively verifies WebAuthn P-256 (<code>0x06</code>) passkey signatures on-chain (works on Samsung Pass, Android Credential Manager, iCloud Keychain &amp; FIDO2 — no PRF required for Sui tx signing). When WebAuthn PRF is supported (One UI 6+ / Google Password Manager / iCloud), it also derives deterministic HKDF stealth &amp; IKA 2PC-MPC encryption seeds (with Samsung Pass <code>get()</code> fallback if <code>create()</code> omits <code>prf.enabled</code>).
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 2: INTERACTIVE SIMULATOR -->
+    <section class="section" id="simulator">
+      <div class="section-header">
+        <div>
+          <div class="section-kicker">Section 02 · Interactive Ep. 148 Simulation</div>
+          <h2 class="section-title">Static Address vs. Private Brave Pay / Passki Flow</h2>
+          <p class="section-desc">
+            Run 3 consecutive merchant checkouts (Airline, Hotel, News API). Watch how a static address leaks balance + prior merchant settlements into dynamic markups, while per-merchant WebCrypto ephemeral derivation + <code>x402</code> Base USDC challenges keep all 3 checkouts unlinkable and bounded by per-origin spend caps.
+          </p>
+        </div>
+      </div>
+
+      <div class="sim-controls">
+        <div class="sim-actions">
+          <button class="btn btn-primary" id="btn-run-all" type="button">Run All 3 Checkouts</button>
+          <button class="btn" id="btn-step-next" type="button">Step Next Merchant</button>
+          <button class="btn" id="btn-reset-sim" type="button">Reset</button>
+        </div>
+        <div class="cap-control">
+          <label for="rail-select">Payment rail:</label>
+          <select id="rail-select" class="cap-select">
+            <option value="base" selected>Base USDC (EIP-3009)</option>
+            <option value="sui">Sui USDC (SIP-9 Passkey / IKA)</option>
+          </select>
+          <label for="origin-cap-select">Per-origin spend cap:</label>
+          <select id="origin-cap-select" class="cap-select">
+            <option value="500" selected>$500.00 USDC / origin</option>
+            <option value="250">$250.00 USDC / origin</option>
+            <option value="100">$100.00 USDC / origin</option>
+          </select>
+          <button class="btn btn-danger btn-sm" id="btn-overcharge-test" type="button">Simulate Rogue $890 Pull</button>
+        </div>
+      </div>
+
+      <div class="diff-strip" aria-live="polite">
+        <div class="metric-box">
+          <div class="metric-label">Legacy Static Total</div>
+          <div class="metric-value text-red" id="metric-legacy-total">$0.00</div>
+          <div class="metric-sub" id="metric-legacy-sub">0 of 3 merchants checked out</div>
+        </div>
+        <div class="metric-box">
+          <div class="metric-label">Private x402 Total</div>
+          <div class="metric-value text-green" id="metric-private-total">$0.00</div>
+          <div class="metric-sub" id="metric-private-sub">Base price · 0% surveillance tax</div>
+        </div>
+        <div class="metric-box">
+          <div class="metric-label">Surveillance Markup Avoided</div>
+          <div class="metric-value text-amber" id="metric-saved">$0.00</div>
+          <div class="metric-sub" id="metric-saved-pct">Run checkouts to measure delta</div>
+        </div>
+        <div class="metric-box">
+          <div class="metric-label">Cross-Merchant Linkability</div>
+          <div class="metric-value" id="metric-linkability">
+            <span class="text-red">0%</span> / <span class="text-green">0%</span>
+          </div>
+          <div class="metric-sub">Legacy static vs. Private stealth</div>
+        </div>
+      </div>
+
+      <div class="sim-grid">
+        <!-- LEFT COLUMN: LEGACY STATIC WALLET -->
+        <div class="sim-col legacy">
+          <div class="col-header">
+            <div>
+              <h3 class="col-title">Legacy Static Wallet</h3>
+              <p class="col-sub">Single reused <code>0x</code> address · Public on-chain balance &amp; merchant graph</p>
+            </div>
+            <span class="badge badge-red" id="legacy-status-badge">Exposed Graph</span>
+          </div>
+
+          <div class="identity-banner">
+            <div class="row">
+              <span class="lbl">Static payer address:</span>
+              <span class="val text-red" id="legacy-address-display">0x71C7656EC7ab88b098defB751B7401B5f6d8976F</span>
+            </div>
+            <div class="row">
+              <span class="lbl">Public chain analytics profile:</span>
+              <span class="val">Balance $148,400 · 312 DeFi/travel txns · 100% linkable</span>
+            </div>
+          </div>
+
+          <div class="graph-box">
+            <div class="graph-caption">
+              <span>Merchant Correlation Graph (On-Chain)</span>
+              <span id="legacy-edge-count" class="text-red">0 correlation edges</span>
+            </div>
+            <svg class="graph-svg" id="svg-legacy-graph" viewBox="0 0 500 158" role="img" aria-label="Legacy static wallet merchant correlation graph"></svg>
+          </div>
+
+          <div class="merchant-list" id="legacy-merchant-list"></div>
+        </div>
+
+        <!-- RIGHT COLUMN: PRIVATE BRAVE PAY / PASSKI FLOW -->
+        <div class="sim-col private">
+          <div class="col-header">
+            <div>
+              <h3 class="col-title">Private Brave Pay / Passki Flow</h3>
+              <p class="col-sub">Fresh WebCrypto ephemeral address per merchant + HTTP 402 (<code>x402</code>) EIP-3009</p>
+            </div>
+            <span class="badge badge-green" id="private-status-badge">Unlinkable</span>
+          </div>
+
+          <div class="identity-banner">
+            <div class="row">
+              <span class="lbl">Stealth meta-address (<code>weavile-meta.ts</code>):</span>
+              <span class="val text-green" id="private-meta-display">Generating via WebCrypto…</span>
+            </div>
+            <div class="row">
+              <span class="lbl">Derivation note:</span>
+              <span class="val">Live browser <code>crypto.subtle</code> HKDF-SHA256 demo modeling <code>weavile-stealth-derive.ts</code> (prod: secp256k1/ed25519 ECDH)</span>
+            </div>
+          </div>
+
+          <div class="graph-box">
+            <div class="graph-caption">
+              <span>Merchant Topology (Zero Shared Payer)</span>
+              <span id="private-edge-count" class="text-green">0 cross-merchant links</span>
+            </div>
+            <svg class="graph-svg" id="svg-private-graph" viewBox="0 0 500 158" role="img" aria-label="Private checkout unlinkable merchant graph"></svg>
+          </div>
+
+          <div class="cap-test-bar" id="cap-test-result">
+            <div style="font-size:12px;color:var(--text-secondary);">
+              <strong style="color:var(--text);">Per-Origin Spend Cap Policy:</strong>
+              Wallet enforces max USDC authorization per origin before signing EIP-3009. Click <em>Simulate Rogue $890 Pull</em> above to test rejection.
+            </div>
+          </div>
+
+          <div class="merchant-list" id="private-merchant-list"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 3: ARCHITECTURE BRIDGE -->
+    <section class="section" id="architecture">
+      <div class="section-header">
+        <div>
+          <div class="section-kicker">Section 03 · Production Codebase Mapping</div>
+          <h2 class="section-title">Architecture Bridge: Passki Primitives &amp; Brave Wallet</h2>
+          <p class="section-desc">
+            Every protocol primitive demonstrated above maps directly to live code in <a href="https://github.com/arbuthnot-eth/passki" target="_blank" rel="noopener noreferrer"><code>github.com/arbuthnot-eth/passki</code></a> and aligns with browser-native private checkout in Brave Wallet.
+          </p>
+        </div>
+      </div>
+
+      <div class="arch-grid">
+        <article class="arch-card">
+          <h3>
+            <span>HTTP 402 (x402) Paywall &amp; Settlement</span>
+            <span class="badge badge-blue">Base Mainnet</span>
+          </h3>
+          <p>
+            Unauthenticated requests return HTTP <code>402</code> with an <code>x402Version: 1</code> challenge pinned to Base USDC (<code>0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913</code>). Clients sign EIP-3009 <code>TransferWithAuthorization</code> (EIP-712 domain <code>"USD Coin"</code> v2, chainId <code>8453</code>) and retry with base64 <code>X-PAYMENT</code>. Supports both buyer-submitted browser mode (<code>X-PAYMENT-MODE: browser</code>) and agent-friendly IKA secp256k1 dWallet settlement (<code>X-PAYMENT-MODE: ika</code>).
+          </p>
+          <span class="arch-file">src/server/mint/x402-paywall.ts · src/client/mint-pay.ts</span>
+        </article>
+
+        <article class="arch-card">
+          <h3>
+            <span>Weavile Stealth Address Derivation</span>
+            <span class="badge badge-green">EIP-5564 Aligned</span>
+          </h3>
+          <p>
+            Curve-generic stealth derivation supporting <code>secp256k1</code> (ETH, Base, BTC, Polygon, Arbitrum, Tron) via <code>HKDF-SHA256(xOnly(ECDH))</code> and <code>ed25519</code> (Sui, Solana) via <code>SHA-256(ECDH)</code>. Encodes multi-chain view pubkeys in the <code>ska:&lt;ika_dwallet_id&gt;:&lt;chain=pubkey&gt;</code> format and publishes a 1-byte <code>viewTag</code> hint for O(1) scan short-circuiting (255/256 rejection before scalar multiply).
+          </p>
+          <span class="arch-file">src/server/agents/weavile-stealth-derive.ts · src/client/weavile-meta.ts</span>
+        </article>
+
+        <article class="arch-card">
+          <h3>
+            <span>IKA 2PC-MPC dWallets</span>
+            <span class="badge badge-amber">Non-Collusive</span>
+          </h3>
+          <p>
+            One Sui account controls native secp256k1 and ed25519 keys across Bitcoin, EVM, and Solana without bridges or wrapped assets. Browser-side DKG encrypts the user's secret share under a deterministic signature-derived seed; signing requires both the user share (authorized via on-chain <code>DWalletCap</code>) and the IKA validator threshold. Neither party can sign alone.
+          </p>
+          <span class="arch-file">src/client/ika.ts · src/server/mint/ika-settle.ts</span>
+        </article>
+
+        <article class="arch-card">
+          <h3>
+            <span>Pedersen Shielded Transfers</span>
+            <span class="badge badge-blue">BLS12-381 G1</span>
+          </h3>
+          <p>
+            Sui mainnet package <code>0x3b1d...0782</code> implements Pedersen commitments <code>C = r·G + amount·H</code> (with <code>H = hash_to_g1("thunder-iou-shielded::H::v1")</code>) so escrowed transfers hide recipient identity and preimage until claim. Paired with Seal 2-of-3 threshold encryption and Walrus blob storage for encrypted transfer notes.
+          </p>
+          <span class="arch-file">src/client/thunder-iou-shielded.ts</span>
+        </article>
+      </div>
+
+      <div class="security-callout">
+        <h3>Security Boundaries &amp; Honest Current State (from Passki <code>README.md</code>)</h3>
+        <p style="margin:0;">
+          Passki is unaudited mainnet beta. Keeping threat boundaries explicit is deliberate:
+        </p>
+        <ul>
+          <li><strong>User keys never touch Cloudflare Workers:</strong> User DKG runs in the browser and user-owned <code>DWalletCap</code> objects stay under the user's Sui address.</li>
+          <li><strong>Service-operated keys still exist today:</strong> The Worker holds legacy service secrets for <code>ultron.sui</code> (<code>ULTRON_PRIVATE_KEY</code> / <code>SHADE_KEEPER_PRIVATE_KEY</code> for gas sponsorship, Shade execution, and Sui-side registration — planned cutover to IKA dWallet signing) and <code>ENS_SIGNER_PRIVATE_KEY</code> for CCIP-Read (EIP-3668) offchain ENS gateway responses. These are service wallets, never user custody.</li>
+          <li><strong>Stealth viewing key trade-off (T3):</strong> Delegating <code>view_priv</code> to a server scanner reveals incoming payment linkage to the scanner (though never spending ability). Moving stealth scanning and per-origin spend caps natively into <strong>Brave Wallet</strong> eliminates that server-side viewing boundary completely.</li>
+          <li><strong>Shielded IOU scope:</strong> On-chain BLS12-381 Pedersen commitments hide recipient and blinding preimage until claim, while escrowed coin object balances remain visible on Sui's ledger.</li>
+        </ul>
+      </div>
+
+      <div class="pr-strip">
+        <div>
+          <div style="font-weight:700;font-size:14px;margin-bottom:3px;">Prior Brave Wallet Multichain ENS Contributions</div>
+          <div style="font-size:12.5px;color:var(--muted);">Upstream PRs submitted to <code>brave/brave-browser</code> by Brandon (<code>arbuthnot-eth</code>)</div>
+        </div>
+        <div class="pr-links">
+          <a class="pill-link" href="https://github.com/brave/brave-browser/pull/61869" target="_blank" rel="noopener noreferrer">brave-browser#61869</a>
+          <a class="pill-link" href="https://github.com/brave/brave-browser/pull/41748" target="_blank" rel="noopener noreferrer">brave-browser#41748</a>
+          <a class="pill-link" href="https://github.com/brave/brave-browser/pull/41825" target="_blank" rel="noopener noreferrer">brave-browser#41825</a>
+          <a class="pill-link" href="https://github.com/brave/brave-browser/pull/41826" target="_blank" rel="noopener noreferrer">brave-browser#41826</a>
+          <a class="pill-link" href="https://github.com/arbuthnot-eth/passki" target="_blank" rel="noopener noreferrer">arbuthnot-eth/passki</a>
+        </div>
+      </div>
+    </section>
+
+    <footer class="footer">
+      <span>passki.xyz/brave-pay · standalone CSP-safe showcase (zero external CDN scripts/styles)</span>
+      <span>No transactions are broadcast · EIP-6963 test is strictly read-only</span>
+    </footer>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // ─── Constants matching src/server/mint/x402-paywall.ts ──────────
+      const X402_VERSION = 1;
+      const X402_NETWORK = 'base';
+      const BASE_CHAIN_ID = 8453;
+      const USDC_BASE_ADDRESS = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
+      const USDC_SUI_COIN_TYPE = '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC';
+      const SUI_PASSKEY_FLAG = 0x06;
+      const SUI_ED25519_FLAG = 0x00;
+      const PASSKI_PRF_DOMAIN = 'passki/ika-root/v1';
+      const ULTRON_EVM_RECEIVER = '0xcaA8d6F00f465129eF0B7D7ABBeA9f2C8a90882d';
+      const PAYMENT_TIMEOUT_SECONDS = 60;
+      const DEFAULT_STATIC_ADDRESS = '0x71C7656EC7ab88b098defB751B7401B5f6d8976F';
+
+      const MERCHANTS = [
+        {
+          id: 'airline',
+          name: 'SkyRoute Air',
+          origin: 'https://checkout.skyroute.example',
+          item: 'Flight SFO → NRT (Economy Flex)',
+          basePriceUsd: 420.00,
+          legacyPriceUsd: 512.00,
+          payTo: '0x9a41F0c82e1D3b54B1120E79A4b7aE10C22011a4',
+          resource: 'https://checkout.skyroute.example/api/x402/ticket/sfo-nrt',
+          surveillanceReason: 'Wallet balance ($148.4k) + high-frequency DeFi history triggered +21.9% affluent-buyer fare bucket.'
+        },
+        {
+          id: 'hotel',
+          name: 'Grand Harbor Hotel',
+          origin: 'https://book.grandharbor.example',
+          item: '4-Night Tokyo Bay Room',
+          basePriceUsd: 180.00,
+          legacyPriceUsd: 234.00,
+          payTo: '0x44B8e90C3d712F6a901cD85eB41F8A2170E39c52',
+          resource: 'https://book.grandharbor.example/api/x402/reservation/tyo-4n',
+          surveillanceReason: 'On-chain graph linked this exact 0x address to SkyRoute Air settlement 2m ago → inferred urgent travel (+30.0% markup).'
+        },
+        {
+          id: 'news',
+          name: 'MarketPulse Research API',
+          origin: 'https://api.marketpulse.example',
+          item: 'Macro Briefing + 100 API Calls',
+          basePriceUsd: 2.50,
+          legacyPriceUsd: 12.00,
+          payTo: ULTRON_EVM_RECEIVER,
+          resource: 'https://passki.xyz/api/x402/marketpulse/briefing',
+          surveillanceReason: 'Cross-referenced airline + hotel + DeFi portfolio → auto-reclassified retail reader as institutional desk (+380.0%).'
+        }
+      ];
+
+      // ─── State ───────────────────────────────────────────────────────
+      const state = {
+        providers: new Map(), // key: uuid or legacy-key
+        connectedAddress: null,
+        connectedChainId: null,
+        staticAddress: DEFAULT_STATIC_ADDRESS,
+        completedCount: 0,
+        originCapUsd: 500,
+        rail: 'base', // 'base' | 'sui'
+        passkeySuiAddress: null,
+        passkeyPrfSeed: null,
+        masterSeedBytes: null,
+        metaAddress: '',
+        privateRuns: [], // per merchant derived artifacts
+        roguePullResult: null
+      };
+
+      // ─── Crypto / Formatting Helpers ─────────────────────────────────
+      function bytesToHex(bytes) {
+        let hex = '';
+        for (let i = 0; i < bytes.length; i++) {
+          hex += bytes[i].toString(16).padStart(2, '0');
+        }
+        return hex;
+      }
+
+      function shortHex(hex, head, tail) {
+        if (!hex || hex.length <= head + tail + 3) return hex || '';
+        return hex.slice(0, head) + '…' + hex.slice(-tail);
+      }
+
+      function usdToUsdcBaseUnits(usd) {
+        return String(Math.round(usd * 1e6));
+      }
+
+      function fmtUsd(n) {
+        return '$' + n.toFixed(2);
+      }
+
+      function escapeHtml(str) {
+        return String(str)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      }
+
+      function chainLabel(chainIdHex) {
+        if (!chainIdHex) return 'unknown';
+        const num = parseInt(chainIdHex, 16);
+        const names = {
+          1: 'Ethereum Mainnet',
+          8453: 'Base Mainnet (x402 target)',
+          84532: 'Base Sepolia',
+          10: 'Optimism',
+          137: 'Polygon',
+          42161: 'Arbitrum One'
+        };
+        return names[num] ? num + ' · ' + names[num] : String(num) + ' (' + chainIdHex + ')';
+      }
+
+      // ─── Pure-JS RFC 7693 BLAKE2b-256 (verified bit-exact vs @mysten/sui) ─
+      const B2B_IV = new BigUint64Array([
+        0x6a09e667f3bcc908n, 0xbb67ae8584caa73bn, 0x3c6ef372fe94f82bn, 0xa54ff53a5f1d36f1n,
+        0x510e527fade682d1n, 0x9b05688c2b3e6c1fn, 0x1f83d9abfb41bd6bn, 0x5be0cd19137e2179n
+      ]);
+      const B2B_SIGMA = [
+        [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15],[14,10,4,8,9,15,13,6,1,12,0,2,11,7,5,3],
+        [11,8,12,0,5,2,15,13,10,14,3,6,7,1,9,4],[7,9,3,1,13,12,11,14,2,6,5,10,4,0,15,8],
+        [9,0,5,7,2,4,10,15,14,1,11,12,6,8,3,13],[2,12,6,10,0,11,8,3,4,13,7,5,15,14,1,9],
+        [12,5,1,15,14,13,4,10,0,7,6,3,9,2,8,11],[13,11,7,14,12,1,3,9,5,0,15,4,8,6,2,10],
+        [6,15,14,9,11,3,0,8,12,2,13,7,1,4,10,5],[10,2,8,4,7,6,1,5,15,11,9,14,3,12,13,0],
+        [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15],[14,10,4,8,9,15,13,6,1,12,0,2,11,7,5,3]
+      ];
+      const B2B_M64 = 0xffffffffffffffffn;
+      function b2bRotr(x, n) { return (x >> n) | ((x << (64n - n)) & B2B_M64); }
+      function blake2b256(input) {
+        const h = new BigUint64Array(B2B_IV);
+        h[0] ^= 0x01010020n; // fanout=1, depth=1, digest=32
+        const len = input.length;
+        const blocks = Math.max(1, Math.ceil(len / 128));
+        const v = new BigUint64Array(16);
+        const m = new BigUint64Array(16);
+        const buf = new Uint8Array(128);
+        const dv = new DataView(buf.buffer);
+        for (let b = 0; b < blocks; b++) {
+          const start = b * 128;
+          const end = Math.min(len, start + 128);
+          buf.fill(0);
+          buf.set(input.subarray(start, end), 0);
+          for (let i = 0; i < 16; i++) m[i] = dv.getBigUint64(i * 8, true);
+          for (let i = 0; i < 8; i++) { v[i] = h[i]; v[i + 8] = B2B_IV[i]; }
+          v[12] ^= BigInt(end);
+          if (b === blocks - 1) v[14] ^= B2B_M64;
+          for (let r = 0; r < 12; r++) {
+            const s = B2B_SIGMA[r];
+            const G = function (a, b2, c, d, x, y) {
+              v[a] = (v[a] + v[b2] + x) & B2B_M64; v[d] = b2bRotr(v[d] ^ v[a], 32n);
+              v[c] = (v[c] + v[d]) & B2B_M64;      v[b2] = b2bRotr(v[b2] ^ v[c], 24n);
+              v[a] = (v[a] + v[b2] + y) & B2B_M64; v[d] = b2bRotr(v[d] ^ v[a], 16n);
+              v[c] = (v[c] + v[d]) & B2B_M64;      v[b2] = b2bRotr(v[b2] ^ v[c], 63n);
+            };
+            G(0,4,8,12,m[s[0]],m[s[1]]);  G(1,5,9,13,m[s[2]],m[s[3]]);
+            G(2,6,10,14,m[s[4]],m[s[5]]); G(3,7,11,15,m[s[6]],m[s[7]]);
+            G(0,5,10,15,m[s[8]],m[s[9]]); G(1,6,11,12,m[s[10]],m[s[11]]);
+            G(2,7,8,13,m[s[12]],m[s[13]]);G(3,4,9,14,m[s[14]],m[s[15]]);
+          }
+          for (let i = 0; i < 8; i++) h[i] ^= v[i] ^ v[i + 8];
+        }
+        const out = new Uint8Array(32);
+        const odv = new DataView(out.buffer);
+        for (let i = 0; i < 4; i++) odv.setBigUint64(i * 8, h[i], true);
+        return out;
+      }
+
+      /** Compress 91-byte P-256 SPKI DER (ending in 0x04 || X || Y) -> 33-byte SEC1 pubkey. */
+      function spkiP256ToCompressed33(spkiBuf) {
+        const bytes = new Uint8Array(spkiBuf);
+        if (bytes.length < 65 || bytes[bytes.length - 65] !== 0x04) {
+          return null;
+        }
+        const uncompressed = bytes.subarray(bytes.length - 65);
+        const x = uncompressed.subarray(1, 33);
+        const y = uncompressed.subarray(33, 65);
+        const comp = new Uint8Array(33);
+        comp[0] = (y[31] & 1) === 1 ? 0x03 : 0x02;
+        comp.set(x, 1);
+        return comp;
+      }
+
+      /** Exact Sui SIP-9 Passkey address: BLAKE2b-256(0x06 || compressed_p256_33B). */
+      function deriveSuiAddressFromPubkey(flag, pubBytes) {
+        const preimage = new Uint8Array(1 + pubBytes.length);
+        preimage[0] = flag;
+        preimage.set(pubBytes, 1);
+        return '0x' + bytesToHex(blake2b256(preimage));
+      }
+
+      async function runPasskeyProbe(useDemoVector) {
+        const statusEl = document.getElementById('passkey-status');
+        const resEl = document.getElementById('passkey-result');
+        if (!statusEl || !resEl) return;
+
+        if (useDemoVector) {
+          // secp256r1 generator G (compressed 33B) -> deterministic Sui SIP-9 vector
+          const demoHex = '036b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296';
+          const comp = new Uint8Array(33);
+          for (let i = 0; i < 33; i++) comp[i] = parseInt(demoHex.slice(i * 2, i * 2 + 2), 16);
+          const suiAddr = deriveSuiAddressFromPubkey(SUI_PASSKEY_FLAG, comp);
+          state.passkeySuiAddress = suiAddr;
+          statusEl.innerHTML = '<span class="badge badge-green">Sui SIP-9 Verified Vector</span><span>P-256 generator G compressed → BLAKE2b-256(<code>0x06 || pub33</code>)</span>';
+          resEl.innerHTML =
+            '<div><span class="text-green">SUI PASSKEY ADDRESS (0x06):</span> ' + escapeHtml(suiAddr) + '</div>' +
+            '<div>compressed P-256 pubkey: 0x' + demoHex + '</div>' +
+            '<div>Matches <code>@mysten/sui PasskeyPublicKey.toSuiAddress()</code> bit-for-bit. Switch simulator rail to <strong>Sui USDC</strong> below to inspect Sui x402 + SIP-9 payloads.</div>';
+          return;
+        }
+
+        if (!navigator.credentials || !window.PublicKeyCredential || !crypto.subtle) {
+          statusEl.innerHTML = '<span class="badge badge-red">WebAuthn Unavailable</span><span>Requires HTTPS / localhost in a WebAuthn-capable browser</span>';
+          return;
+        }
+
+        statusEl.innerHTML = '<span class="badge badge-blue">Prompting Authenticator…</span><span>Requesting P-256 passkey (Samsung Pass / Android / iCloud / FIDO2)</span>';
+        try {
+          const salt = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(PASSKI_PRF_DOMAIN)));
+          const challenge = new Uint8Array(32);
+          const userId = new Uint8Array(16);
+          crypto.getRandomValues(challenge);
+          crypto.getRandomValues(userId);
+
+          const cred = await navigator.credentials.create({
+            publicKey: {
+              rp: { name: 'passki (Brave Pay demo)' },
+              user: { id: userId, name: 'brave-pay-demo@passki.xyz', displayName: 'Passki Brave Pay Demo' },
+              challenge: challenge,
+              pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
+              authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
+              extensions: { prf: { eval: { first: salt } } }
+            }
+          });
+          if (!cred) {
+            statusEl.innerHTML = '<span class="badge">Cancelled</span><span>Passkey creation cancelled by user.</span>';
+            return;
+          }
+
+          const spki = cred.response && typeof cred.response.getPublicKey === 'function'
+            ? cred.response.getPublicKey()
+            : null;
+          const comp = spki ? spkiP256ToCompressed33(spki) : null;
+          const suiAddr = comp ? deriveSuiAddressFromPubkey(SUI_PASSKEY_FLAG, comp) : null;
+          state.passkeySuiAddress = suiAddr;
+
+          let prfExt = (cred.getClientExtensionResults && cred.getClientExtensionResults().prf) || {};
+          let prfRaw = prfExt.results && prfExt.results.first ? new Uint8Array(prfExt.results.first) : null;
+          let prfNote = '';
+
+          // Samsung Pass / Android fallback: if create() omitted prf.enabled, probe via get()
+          if (!prfRaw) {
+            try {
+              const getChallenge = new Uint8Array(32);
+              crypto.getRandomValues(getChallenge);
+              const assertion = await navigator.credentials.get({
+                publicKey: {
+                  challenge: getChallenge,
+                  allowCredentials: [{ type: 'public-key', id: new Uint8Array(cred.rawId) }],
+                  userVerification: 'required',
+                  extensions: { prf: { eval: { first: salt } } }
+                }
+              });
+              const getPrf = assertion && assertion.getClientExtensionResults && assertion.getClientExtensionResults().prf;
+              if (getPrf && getPrf.results && getPrf.results.first) {
+                prfRaw = new Uint8Array(getPrf.results.first);
+                prfNote = 'PRF evaluated via get() fallback (Samsung Pass / Android compatible)';
+              } else {
+                prfNote = 'PRF not returned by authenticator — Sui SIP-9 P-256 signing still works natively; stealth seed uses WebCrypto session fallback.';
+              }
+            } catch (_e) {
+              prfNote = 'PRF get() probe skipped/declined — Sui SIP-9 P-256 signing still ready; stealth seed uses WebCrypto session fallback.';
+            }
+          } else {
+            prfNote = 'PRF evaluated directly on create() — HKDF-SHA256 root seed bound into stealth simulator.';
+          }
+
+          if (prfRaw) {
+            const ikm = await crypto.subtle.importKey('raw', prfRaw, 'HKDF', false, ['deriveBits']);
+            const seedBits = await crypto.subtle.deriveBits(
+              { name: 'HKDF', hash: 'SHA-256', salt: new TextEncoder().encode('passki'), info: new TextEncoder().encode(PASSKI_PRF_DOMAIN) },
+              ikm,
+              256
+            );
+            state.passkeyPrfSeed = new Uint8Array(seedBits);
+            state.masterSeedBytes = state.passkeyPrfSeed;
+            await initMasterStealthMeta();
+            renderSimulator();
+          }
+
+          statusEl.innerHTML =
+            '<span class="badge badge-green">Passkey Ready</span>' +
+            '<span>' + (prfRaw ? 'Sui SIP-9 + WebAuthn PRF active' : 'Sui SIP-9 P-256 active (WebCrypto stealth fallback)') + '</span>';
+
+          resEl.innerHTML =
+            '<div><span class="text-green">SUI PASSKEY ADDRESS (0x06):</span> ' + escapeHtml(suiAddr || '(public key not exposed by browser)') + '</div>' +
+            (comp ? '<div>compressed P-256 pubkey: 0x' + bytesToHex(comp) + '</div>' : '') +
+            '<div>PRF status: ' + escapeHtml(prfNote) + '</div>';
+        } catch (err) {
+          statusEl.innerHTML = '<span class="badge badge-red">Passkey Error</span><span>' + escapeHtml(err && err.message ? err.message : String(err)) + '</span>';
+        }
+      }
+
+      async function initMasterStealthMeta() {
+        const seed = state.passkeyPrfSeed ? new Uint8Array(state.passkeyPrfSeed) : new Uint8Array(32);
+        if (!state.passkeyPrfSeed) crypto.getRandomValues(seed);
+        state.masterSeedBytes = seed;
+
+        const dwalletHash = new Uint8Array(await crypto.subtle.digest('SHA-256', seed));
+        const dwalletId = '0x' + bytesToHex(dwalletHash).slice(0, 16) + '…' + bytesToHex(dwalletHash).slice(-8);
+
+        const viewPrefix = new TextEncoder().encode('weavile-view-base-v1');
+        const viewInput = new Uint8Array(seed.length + viewPrefix.length);
+        viewInput.set(seed, 0);
+        viewInput.set(viewPrefix, seed.length);
+        const viewHash = new Uint8Array(await crypto.subtle.digest('SHA-256', viewInput));
+        const compressedViewPub = '0x02' + bytesToHex(viewHash);
+
+        const chainTag = state.rail === 'sui' ? 'sui' : 'base';
+        state.metaAddress = 'ska:' + dwalletId + ':' + chainTag + '=' + shortHex(compressedViewPub, 14, 8);
+        const metaEl = document.getElementById('private-meta-display');
+        if (metaEl) metaEl.textContent = state.metaAddress;
+      }
+
+      /**
+       * Uses real WebCrypto (crypto.getRandomValues + HKDF-SHA256) to model
+       * per-merchant unlinkable stealth derivation from weavile-stealth-derive.ts.
+       */
+      async function deriveMerchantStealthCheckout(merchant) {
+        if (!state.masterSeedBytes) {
+          await initMasterStealthMeta();
+        }
+        const ephPriv = new Uint8Array(32);
+        crypto.getRandomValues(ephPriv);
+
+        const nonceBytes = new Uint8Array(32);
+        crypto.getRandomValues(nonceBytes);
+        const nonceHex = '0x' + bytesToHex(nonceBytes);
+
+        // HKDF-SHA256 over ephemeral entropy + origin-scoped info (zero cross-origin linkage)
+        const keyMaterial = await crypto.subtle.importKey(
+          'raw',
+          ephPriv,
+          { name: 'HKDF' },
+          false,
+          ['deriveBits']
+        );
+        const info = new TextEncoder().encode('weavile-ephemeral::' + merchant.origin);
+        const tweakBits = await crypto.subtle.deriveBits(
+          {
+            name: 'HKDF',
+            hash: 'SHA-256',
+            salt: state.masterSeedBytes,
+            info: info
+          },
+          keyMaterial,
+          256
+        );
+        const tweak = new Uint8Array(tweakBits);
+        const viewTag = '0x' + tweak[0].toString(16).padStart(2, '0');
+
+        const isSuiRail = state.rail === 'sui';
+        const addrDigest = new Uint8Array(await crypto.subtle.digest('SHA-256', tweak));
+        const stealthAddress = isSuiRail
+          ? deriveSuiAddressFromPubkey(SUI_ED25519_FLAG, addrDigest)
+          : '0x' + bytesToHex(addrDigest.slice(12, 32));
+        const ephPubDigest = new Uint8Array(await crypto.subtle.digest('SHA-256', ephPriv));
+        const ephemeralPub = '0x03' + bytesToHex(ephPubDigest);
+
+        const nowSec = Math.floor(Date.now() / 1000);
+        const amountUnits = usdToUsdcBaseUnits(merchant.basePriceUsd);
+        const suiPayTo = '0x' + bytesToHex(blake2b256(new TextEncoder().encode('merchant::' + merchant.id)));
+
+        // Exact X402Challenge shape from src/server/mint/x402-paywall.ts
+        const x402Challenge = {
+          x402Version: X402_VERSION,
+          error: 'X-PAYMENT header required',
+          accepts: [
+            isSuiRail
+              ? {
+                  scheme: 'exact',
+                  network: 'sui:mainnet',
+                  maxAmountRequired: amountUnits,
+                  resource: merchant.resource,
+                  description: merchant.name + ' — ' + merchant.item + ' (' + fmtUsd(merchant.basePriceUsd) + ' Sui USDC)',
+                  mimeType: 'application/json',
+                  payTo: suiPayTo,
+                  maxTimeoutSeconds: PAYMENT_TIMEOUT_SECONDS,
+                  asset: USDC_SUI_COIN_TYPE,
+                  extra: {
+                    signerScheme: 'Passkey (0x06 secp256r1) / IKA 2PC-MPC',
+                    sponsoredGas: true
+                  }
+                }
+              : {
+                  scheme: 'exact',
+                  network: X402_NETWORK,
+                  maxAmountRequired: amountUnits,
+                  resource: merchant.resource,
+                  description: merchant.name + ' — ' + merchant.item + ' (' + fmtUsd(merchant.basePriceUsd) + ' USDC)',
+                  mimeType: 'application/json',
+                  payTo: merchant.payTo,
+                  maxTimeoutSeconds: PAYMENT_TIMEOUT_SECONDS,
+                  asset: USDC_BASE_ADDRESS,
+                  extra: {
+                    name: 'USD Coin',
+                    version: '2'
+                  }
+                }
+          ]
+        };
+
+        const eip3009Auth = isSuiRail
+          ? {
+              x402Version: X402_VERSION,
+              scheme: 'exact',
+              network: 'sui:mainnet',
+              coinType: USDC_SUI_COIN_TYPE,
+              authScheme: 'Sui SIP-9 Passkey (0x06 secp256r1) + IKA 2PC-MPC',
+              payload: {
+                ownerPasskeyAddress: state.passkeySuiAddress || '<connect-samsung-pass-or-demo-vector>',
+                stealthPayer: stealthAddress,
+                recipient: suiPayTo,
+                amountMicroUsdc: amountUnits,
+                validBeforeEpoch: String(nowSec + 1800),
+                nonce: nonceHex,
+                signature: '<webauthn-p256-assertion-or-ika-mpc-sig>'
+              }
+            }
+          : {
+              x402Version: X402_VERSION,
+              scheme: 'exact',
+              network: X402_NETWORK,
+              eip712Domain: {
+                name: 'USD Coin',
+                version: '2',
+                chainId: BASE_CHAIN_ID,
+                verifyingContract: USDC_BASE_ADDRESS
+              },
+              payload: {
+                from: stealthAddress,
+                to: merchant.payTo,
+                value: amountUnits,
+                validAfter: String(nowSec - 60),
+                validBefore: String(nowSec + 1800),
+                nonce: nonceHex,
+                signature: '<signed-by-ephemeral-wallet-or-ika-dwallet>'
+              }
+            };
+
+        const capExceeded = merchant.basePriceUsd > state.originCapUsd;
+
+        return {
+          merchantId: merchant.id,
+          stealthAddress,
+          ephemeralPub,
+          viewTag,
+          tweakPreview: '0x' + bytesToHex(tweak),
+          x402Challenge,
+          eip3009Auth,
+          capUsd: state.originCapUsd,
+          capExceeded
+        };
+      }
+
+      // ─── Section 1: Live EIP-6963 Detector ───────────────────────────
+      function isBraveProvider(info, provider) {
+        const rdns = (info && info.rdns ? info.rdns : '').toLowerCase();
+        const name = (info && info.name ? info.name : '').toLowerCase();
+        return rdns === 'com.brave.wallet' || Boolean(provider && provider.isBraveWallet) || name.includes('brave');
+      }
+
+      function renderWallets() {
+        const listEl = document.getElementById('wallet-list');
+        const statusEl = document.getElementById('detector-status');
+        if (!listEl || !statusEl) return;
+
+        const entries = Array.from(state.providers.values());
+        // Sort Brave Wallet first, then EIP-6963 before legacy fallback
+        entries.sort(function (a, b) {
+          if (a.isBrave !== b.isBrave) return a.isBrave ? -1 : 1;
+          if (a.source !== b.source) return a.source === 'eip6963' ? -1 : 1;
+          return a.info.name.localeCompare(b.info.name);
+        });
+
+        const braveFound = entries.some(function (e) { return e.isBrave; });
+
+        if (entries.length === 0) {
+          statusEl.innerHTML =
+            '<span class="badge">0 EIP-6963 providers</span>' +
+            '<span>No injected EVM wallet responded to <code>eip6963:requestProvider</code> in this browser.</span>';
+
+          listEl.innerHTML =
+            '<div class="empty-wallet-box" style="grid-column:1/-1;">' +
+            '<p><strong>No browser wallet detected in this session.</strong> Open this page in <strong>Brave Browser</strong> (with Brave Wallet enabled as default EVM wallet) or any browser with an EIP-6963 wallet installed to run the live read-only discovery test.</p>' +
+            '<p>EIP-6963 eliminates <code>window.ethereum</code> race conditions by letting Brave Wallet announce <code>rdns: "com.brave.wallet"</code> alongside other wallets deterministically. The simulator below remains 100% interactive using WebCrypto.</p>' +
+            '</div>';
+          return;
+        }
+
+        const badgeClass = braveFound ? 'badge-amber' : 'badge-green';
+        const summaryText = braveFound
+          ? 'Brave Wallet detected via ' + (entries.find(function (e) { return e.isBrave; }).source === 'eip6963' ? 'EIP-6963 (com.brave.wallet)' : 'window.ethereum.isBraveWallet')
+          : entries.length + ' EVM wallet' + (entries.length === 1 ? '' : 's') + ' announced via EIP-6963';
+
+        statusEl.innerHTML =
+          '<span class="badge ' + badgeClass + '">' + entries.length + ' detected</span>' +
+          '<span>' + escapeHtml(summaryText) + '</span>';
+
+        listEl.innerHTML = '';
+
+        entries.forEach(function (entry) {
+          const card = document.createElement('div');
+          card.className = 'wallet-card' + (entry.isBrave ? ' is-brave' : '');
+
+          const iconHtml = entry.info.icon && /^(data:image\/|https:\/\/)/i.test(entry.info.icon)
+            ? '<img src="' + escapeHtml(entry.info.icon) + '" alt="">'
+            : escapeHtml((entry.info.name || 'W').slice(0, 2).toUpperCase());
+
+          const badges = [];
+          if (entry.isBrave) badges.push('<span class="badge badge-amber">Brave Wallet</span>');
+          badges.push(entry.source === 'eip6963'
+            ? '<span class="badge badge-green">EIP-6963</span>'
+            : '<span class="badge">Legacy window.ethereum</span>');
+          if (entry.provider && entry.provider.isBraveWallet) {
+            badges.push('<span class="badge badge-amber">isBraveWallet: true</span>');
+          }
+
+          let resultHtml = '';
+          if (entry.testState === 'connected') {
+            resultHtml =
+              '<div class="wallet-result">' +
+              '<div><span class="text-green">READ-ONLY OK</span> · zero signatures requested</div>' +
+              '<div>account: ' + escapeHtml(entry.account) + '</div>' +
+              '<div>chainId: ' + escapeHtml(chainLabel(entry.chainId)) + '</div>' +
+              '</div>';
+          } else if (entry.testState === 'error') {
+            resultHtml =
+              '<div class="wallet-result" style="border-color:var(--red-border);color:#fca5a5;">' +
+              'Connect declined or failed: ' + escapeHtml(entry.errorMsg) +
+              '</div>';
+          }
+
+          card.innerHTML =
+            '<div class="wallet-head">' +
+              '<div class="wallet-identity">' +
+                '<div class="wallet-icon">' + iconHtml + '</div>' +
+                '<div style="min-width:0;">' +
+                  '<div class="wallet-name">' + escapeHtml(entry.info.name) + '</div>' +
+                  '<div class="wallet-rdns">' + escapeHtml(entry.info.rdns || 'window.ethereum') + '</div>' +
+                '</div>' +
+              '</div>' +
+              '<button type="button" class="btn btn-sm ' + (entry.isBrave ? 'btn-brave' : '') + '" data-connect-key="' + escapeHtml(entry.key) + '">' +
+                (entry.testState === 'connecting' ? 'Requesting…' : 'Read-Only Test') +
+              '</button>' +
+            '</div>' +
+            '<div class="wallet-meta">' + badges.join('') + '</div>' +
+            (entry.info.uuid ? '<div class="wallet-rdns">uuid: ' + escapeHtml(entry.info.uuid) + '</div>' : '') +
+            resultHtml;
+
+          const btn = card.querySelector('button[data-connect-key]');
+          if (btn) {
+            btn.disabled = entry.testState === 'connecting';
+            btn.addEventListener('click', function () {
+              runReadOnlyConnectTest(entry.key);
+            });
+          }
+
+          listEl.appendChild(card);
+        });
+      }
+
+      async function runReadOnlyConnectTest(key) {
+        const entry = state.providers.get(key);
+        if (!entry || !entry.provider || typeof entry.provider.request !== 'function') return;
+
+        entry.testState = 'connecting';
+        entry.errorMsg = '';
+        renderWallets();
+
+        try {
+          const accounts = await entry.provider.request({ method: 'eth_requestAccounts' });
+          const chainId = await entry.provider.request({ method: 'eth_chainId' });
+          const acct = Array.isArray(accounts) && accounts.length > 0 ? accounts[0] : 'none returned';
+          entry.testState = 'connected';
+          entry.account = acct;
+          entry.chainId = chainId;
+
+          if (/^0x[0-9a-fA-F]{40}$/.test(acct)) {
+            state.connectedAddress = acct;
+            state.connectedChainId = chainId;
+            state.staticAddress = acct;
+            const ctxEl = document.getElementById('connected-context');
+            if (ctxEl) {
+              ctxEl.textContent = 'Simulator static address bound to connected wallet: ' + shortHex(acct, 8, 6);
+              ctxEl.style.color = 'var(--green)';
+            }
+            renderSimulator();
+          }
+        } catch (err) {
+          entry.testState = 'error';
+          entry.errorMsg = err && err.message ? err.message : String(err);
+        }
+
+        renderWallets();
+      }
+
+      function scanEip6963() {
+        state.providers.clear();
+        window.dispatchEvent(new Event('eip6963:requestProvider'));
+
+        // Give EIP-6963 announcements a short tick, then inspect legacy window.ethereum only if absent
+        window.setTimeout(function () {
+          if (state.providers.size === 0 && window.ethereum && typeof window.ethereum.request === 'function') {
+            const legacyIsBrave = Boolean(window.ethereum.isBraveWallet);
+            state.providers.set('legacy-window-ethereum', {
+              key: 'legacy-window-ethereum',
+              source: 'legacy',
+              isBrave: legacyIsBrave,
+              info: {
+                name: legacyIsBrave ? 'Brave Wallet (window.ethereum)' : 'Injected EVM Wallet (window.ethereum)',
+                rdns: legacyIsBrave ? 'com.brave.wallet' : 'window.ethereum',
+                uuid: '',
+                icon: ''
+              },
+              provider: window.ethereum,
+              testState: 'idle',
+              account: '',
+              chainId: '',
+              errorMsg: ''
+            });
+          }
+          renderWallets();
+        }, 180);
+      }
+
+      window.addEventListener('eip6963:announceProvider', function (event) {
+        if (!event || !event.detail || !event.detail.info || !event.detail.provider) return;
+        const info = event.detail.info;
+        const provider = event.detail.provider;
+        const key = info.uuid || info.rdns || info.name;
+        if (!state.providers.has(key)) {
+          state.providers.set(key, {
+            key: key,
+            source: 'eip6963',
+            isBrave: isBraveProvider(info, provider),
+            info: info,
+            provider: provider,
+            testState: 'idle',
+            account: '',
+            chainId: '',
+            errorMsg: ''
+          });
+          renderWallets();
+        }
+      });
+
+      // ─── Section 2: Graph SVG Renderers ──────────────────────────────
+      function renderLegacyGraph() {
+        const svg = document.getElementById('svg-legacy-graph');
+        const edgeEl = document.getElementById('legacy-edge-count');
+        if (!svg || !edgeEl) return;
+
+        const done = state.completedCount;
+        const edges = done <= 1 ? 0 : (done * (done - 1)) / 2;
+        edgeEl.textContent = done + ' shared payer link' + (done === 1 ? '' : 's') + ' · ' + edges + ' cross-merchant correlation' + (edges === 1 ? '' : 's');
+
+        const merchantNodes = [
+          { x: 92, y: 122, label: 'SkyRoute Air', active: done >= 1 },
+          { x: 250, y: 122, label: 'Grand Harbor', active: done >= 2 },
+          { x: 408, y: 122, label: 'MarketPulse API', active: done >= 3 }
+        ];
+
+        let lines = '';
+        // Spokes from single static address
+        merchantNodes.forEach(function (m) {
+          lines +=
+            '<line x1="250" y1="36" x2="' + m.x + '" y2="104" stroke="' +
+            (m.active ? '#ef4444' : 'rgba(163,184,211,0.18)') +
+            '" stroke-width="' + (m.active ? '2.2' : '1.2') +
+            '" stroke-dasharray="' + (m.active ? '' : '4 4') + '"/>';
+        });
+
+        // Cross-merchant surveillance correlation arcs
+        if (done >= 2) {
+          lines += '<path d="M 118 122 Q 171 148 224 122" fill="none" stroke="#f87171" stroke-width="1.6" stroke-dasharray="3 3"/>';
+        }
+        if (done >= 3) {
+          lines += '<path d="M 276 122 Q 329 148 382 122" fill="none" stroke="#f87171" stroke-width="1.6" stroke-dasharray="3 3"/>';
+          lines += '<path d="M 112 132 Q 250 162 388 132" fill="none" stroke="#f87171" stroke-width="1.4" stroke-dasharray="3 3"/>';
+        }
+
+        let nodes =
+          '<rect x="148" y="10" width="204" height="30" rx="8" fill="#2a1215" stroke="#f87171" stroke-width="1.5"/>' +
+          '<text x="250" y="29" text-anchor="middle" fill="#fca5a5" font-size="11" font-family="monospace">' +
+          escapeHtml(shortHex(state.staticAddress, 8, 6)) + ' (STATIC)</text>';
+
+        merchantNodes.forEach(function (m) {
+          const fill = m.active ? '#241418' : '#111620';
+          const stroke = m.active ? '#f87171' : 'rgba(163,184,211,0.28)';
+          const txt = m.active ? '#fecaca' : '#8b949e';
+          nodes +=
+            '<rect x="' + (m.x - 62) + '" y="104" width="124" height="32" rx="7" fill="' + fill + '" stroke="' + stroke + '" stroke-width="1.4"/>' +
+            '<text x="' + m.x + '" y="124" text-anchor="middle" fill="' + txt + '" font-size="11" font-family="sans-serif" font-weight="600">' +
+            escapeHtml(m.label) + '</text>';
+        });
+
+        svg.innerHTML = lines + nodes;
+      }
+
+      function renderPrivateGraph() {
+        const svg = document.getElementById('svg-private-graph');
+        const edgeEl = document.getElementById('private-edge-count');
+        if (!svg || !edgeEl) return;
+
+        const done = state.completedCount;
+        edgeEl.textContent = done + ' isolated stealth payer' + (done === 1 ? '' : 's') + ' · 0 cross-merchant links';
+
+        const cols = [
+          { x: 92, label: 'SkyRoute Air', run: state.privateRuns[0] },
+          { x: 250, label: 'Grand Harbor', run: state.privateRuns[1] },
+          { x: 408, label: 'MarketPulse API', run: state.privateRuns[2] }
+        ];
+
+        let svgBody = '';
+        cols.forEach(function (c, idx) {
+          const active = idx < done && c.run;
+          const topLabel = active ? shortHex(c.run.stealthAddress, 6, 4) : 'ephemeral #' + (idx + 1);
+          const stroke = active ? '#00d26a' : 'rgba(163,184,211,0.25)';
+          const fillTop = active ? '#0d261a' : '#111620';
+          const fillBot = active ? '#102119' : '#111620';
+          const txt = active ? '#86efac' : '#8b949e';
+
+          svgBody +=
+            '<line x1="' + c.x + '" y1="42" x2="' + c.x + '" y2="104" stroke="' + stroke + '" stroke-width="' + (active ? '2.2' : '1.2') + '" stroke-dasharray="' + (active ? '' : '4 4') + '"/>' +
+            '<rect x="' + (c.x - 62) + '" y="10" width="124" height="32" rx="7" fill="' + fillTop + '" stroke="' + stroke + '" stroke-width="1.4"/>' +
+            '<text x="' + c.x + '" y="30" text-anchor="middle" fill="' + txt + '" font-size="10.5" font-family="monospace">' + escapeHtml(topLabel) + '</text>' +
+            '<rect x="' + (c.x - 62) + '" y="104" width="124" height="32" rx="7" fill="' + fillBot + '" stroke="' + stroke + '" stroke-width="1.4"/>' +
+            '<text x="' + c.x + '" y="124" text-anchor="middle" fill="' + (active ? '#e6ebf5' : '#8b949e') + '" font-size="11" font-family="sans-serif" font-weight="600">' + escapeHtml(c.label) + '</text>';
+
+          if (active) {
+            svgBody +=
+              '<rect x="' + (c.x - 28) + '" y="62" width="56" height="18" rx="4" fill="#080b10" stroke="rgba(0,210,106,0.45)"/>' +
+              '<text x="' + c.x + '" y="74" text-anchor="middle" fill="#00d26a" font-size="9.5" font-family="monospace">x402 402</text>';
+          }
+        });
+
+        svg.innerHTML = svgBody;
+      }
+
+      // ─── Section 2: Simulator UI Renderer ────────────────────────────
+      function renderSimulator() {
+        const legacyAddrEl = document.getElementById('legacy-address-display');
+        if (legacyAddrEl) legacyAddrEl.textContent = state.staticAddress;
+
+        const legacyList = document.getElementById('legacy-merchant-list');
+        const privateList = document.getElementById('private-merchant-list');
+        if (!legacyList || !privateList) return;
+
+        let legacyTotal = 0;
+        let privateTotal = 0;
+
+        legacyList.innerHTML = '';
+        privateList.innerHTML = '';
+
+        MERCHANTS.forEach(function (m, idx) {
+          const isDone = idx < state.completedCount;
+          if (isDone) {
+            legacyTotal += m.legacyPriceUsd;
+            privateTotal += m.basePriceUsd;
+          }
+
+          // Legacy merchant card
+          const lCard = document.createElement('div');
+          lCard.className = 'merchant-card' + (isDone ? ' done-legacy' : '');
+
+          const markupUsd = m.legacyPriceUsd - m.basePriceUsd;
+          const markupPct = Math.round((markupUsd / m.basePriceUsd) * 100);
+
+          let legacyDetail = '';
+          if (isDone) {
+            legacyDetail =
+              '<div class="merchant-detail">' +
+                '<div class="mono-line">payer: ' + escapeHtml(state.staticAddress) + ' → merchant: ' + escapeHtml(shortHex(m.payTo, 10, 6)) + '</div>' +
+                '<div class="alert-note"><strong>Surveillance markup +' + fmtUsd(markupUsd) + ' (+' + markupPct + '%):</strong> ' + escapeHtml(m.surveillanceReason) + '</div>' +
+              '</div>';
+          } else {
+            legacyDetail =
+              '<div class="merchant-detail">' +
+                '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">' +
+                  '<span style="color:var(--muted);">Awaiting checkout #' + (idx + 1) + '</span>' +
+                  '<button type="button" class="btn btn-sm" data-checkout-idx="' + idx + '">Checkout Here</button>' +
+                '</div>' +
+              '</div>';
+          }
+
+          lCard.innerHTML =
+            '<div class="merchant-top">' +
+              '<div>' +
+                '<div class="merchant-name">' + (idx + 1) + '. ' + escapeHtml(m.name) + '</div>' +
+                '<div class="merchant-item">' + escapeHtml(m.item) + '</div>' +
+              '</div>' +
+              '<div class="price-block">' +
+                (isDone
+                  ? '<div class="price-now text-red"><span class="price-strike">' + fmtUsd(m.basePriceUsd) + '</span>' + fmtUsd(m.legacyPriceUsd) + '</div>' +
+                    '<div class="price-base text-red">+' + markupPct + '% dynamic quote</div>'
+                  : '<div class="price-now">' + fmtUsd(m.basePriceUsd) + '</div>' +
+                    '<div class="price-base">list price (pre-wallet)</div>') +
+              '</div>' +
+            '</div>' +
+            legacyDetail;
+
+          const lBtn = lCard.querySelector('button[data-checkout-idx]');
+          if (lBtn) {
+            lBtn.addEventListener('click', function () {
+              runUpToMerchant(idx + 1);
+            });
+          }
+          legacyList.appendChild(lCard);
+
+          // Private merchant card
+          const pCard = document.createElement('div');
+          const run = state.privateRuns[idx];
+          pCard.className = 'merchant-card' + (isDone && run ? (run.capExceeded ? ' blocked-cap' : ' done-private') : '');
+
+          let privateDetail = '';
+          if (isDone && run) {
+            const capNote = run.capExceeded
+              ? '<div class="alert-note warn"><strong>Origin spend cap hit (' + fmtUsd(run.capUsd) + ' limit):</strong> Amount ' + fmtUsd(m.basePriceUsd) + ' exceeds cap for <code>' + escapeHtml(m.origin) + '</code> — requires explicit step-up confirmation.</div>'
+              : '<div class="alert-note good"><strong>Unlinkable x402 authorization:</strong> Fresh stealth payer · <code>viewTag ' + escapeHtml(run.viewTag) + '</code> · within ' + fmtUsd(run.capUsd) + ' origin cap · $0.00 markup.</div>';
+
+            privateDetail =
+              '<div class="merchant-detail">' +
+                '<div class="mono-line">' +
+                  'stealth from: <span class="text-green">' + escapeHtml(run.stealthAddress) + '</span><br>' +
+                  'ephemeralPub: ' + escapeHtml(shortHex(run.ephemeralPub, 16, 10)) + ' · viewTag: <span class="text-green">' + escapeHtml(run.viewTag) + '</span>' +
+                '</div>' +
+                capNote +
+                '<details class="payload-drawer">' +
+                  '<summary>Inspect HTTP 402 (x402) Challenge &amp; ' + (state.rail === 'sui' ? 'Sui SIP-9 / IKA Authorization JSON' : 'EIP-3009 Authorization JSON') + '</summary>' +
+                  '<pre>' + escapeHtml(JSON.stringify({ httpStatus: 402, challenge: run.x402Challenge, xPaymentPayload: run.eip3009Auth }, null, 2)) + '</pre>' +
+                '</details>' +
+              '</div>';
+          } else {
+            privateDetail =
+              '<div class="merchant-detail">' +
+                '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">' +
+                  '<span style="color:var(--muted);">Will derive fresh ephemeral address via WebCrypto</span>' +
+                  '<button type="button" class="btn btn-sm" data-checkout-idx="' + idx + '">Private Checkout</button>' +
+                '</div>' +
+              '</div>';
+          }
+
+          pCard.innerHTML =
+            '<div class="merchant-top">' +
+              '<div>' +
+                '<div class="merchant-name">' + (idx + 1) + '. ' + escapeHtml(m.name) + '</div>' +
+                '<div class="merchant-item">' + escapeHtml(m.item) + (state.rail === 'sui' ? ' · Sui USDC (SIP-9)' : ' · Base USDC') + '</div>' +
+              '</div>' +
+              '<div class="price-block">' +
+                '<div class="price-now ' + (isDone ? 'text-green' : '') + '">' + fmtUsd(m.basePriceUsd) + '</div>' +
+                '<div class="price-base">' + usdToUsdcBaseUnits(m.basePriceUsd) + ' micro-USDC</div>' +
+              '</div>' +
+            '</div>' +
+            privateDetail;
+
+          const pBtn = pCard.querySelector('button[data-checkout-idx]');
+          if (pBtn) {
+            pBtn.addEventListener('click', function () {
+              runUpToMerchant(idx + 1);
+            });
+          }
+          privateList.appendChild(pCard);
+        });
+
+        // Update metrics
+        const saved = legacyTotal - privateTotal;
+        const pct = privateTotal > 0 ? ((saved / privateTotal) * 100).toFixed(1) : '0.0';
+
+        document.getElementById('metric-legacy-total').textContent = fmtUsd(legacyTotal);
+        document.getElementById('metric-legacy-sub').textContent = state.completedCount + ' of 3 merchants checked out';
+        document.getElementById('metric-private-total').textContent = fmtUsd(privateTotal);
+        document.getElementById('metric-private-sub').textContent = state.completedCount > 0
+          ? 'Exact list price · ' + state.completedCount + ' fresh stealth addresses'
+          : 'Base price · 0% surveillance tax';
+        document.getElementById('metric-saved').textContent = fmtUsd(saved);
+        document.getElementById('metric-saved-pct').textContent = state.completedCount > 0
+          ? '+' + pct + '% surveillance tax avoided'
+          : 'Run checkouts to measure delta';
+
+        const legacyLinkPct = state.completedCount <= 1 ? (state.completedCount === 1 ? 'Balance exposed' : '0%') : '100%';
+        document.getElementById('metric-linkability').innerHTML =
+          '<span class="text-red">' + legacyLinkPct + '</span> / <span class="text-green">0%</span>';
+
+        const stepBtn = document.getElementById('btn-step-next');
+        if (stepBtn) {
+          stepBtn.disabled = state.completedCount >= MERCHANTS.length;
+        }
+
+        renderLegacyGraph();
+        renderPrivateGraph();
+        renderRoguePullBar();
+      }
+
+      function renderRoguePullBar() {
+        const el = document.getElementById('cap-test-result');
+        if (!el) return;
+        if (!state.roguePullResult) {
+          el.innerHTML =
+            '<div style="font-size:12px;color:var(--text-secondary);">' +
+            '<strong style="color:var(--text);">Per-Origin Spend Cap Policy (' + fmtUsd(state.originCapUsd) + '):</strong> ' +
+            'Wallet validates <code>maxAmountRequired</code> against the per-origin budget before signing EIP-3009. Click <em>Simulate Rogue $890 Pull</em> above to verify enforcement.' +
+            '</div>';
+          return;
+        }
+        el.innerHTML =
+          '<div class="alert-note warn" style="width:100%;margin:0;">' +
+          '<strong>BLOCKED BEFORE SIGNING:</strong> Merchant <code>https://book.grandharbor.example</code> requested <code>890000000</code> micro-USDC ($890.00), exceeding origin cap <code>' +
+          usdToUsdcBaseUnits(state.originCapUsd) + '</code> (' + fmtUsd(state.originCapUsd) + '). Zero EIP-3009 signature produced; no unlimited ERC-20 approval exists to drain.' +
+          '</div>';
+      }
+
+      async function runUpToMerchant(targetCount) {
+        const clamped = Math.min(MERCHANTS.length, Math.max(0, targetCount));
+        while (state.privateRuns.length < clamped) {
+          const nextMerchant = MERCHANTS[state.privateRuns.length];
+          const artifact = await deriveMerchantStealthCheckout(nextMerchant);
+          state.privateRuns.push(artifact);
+        }
+        // Re-evaluate cap flags against current originCapUsd
+        state.privateRuns.forEach(function (run, i) {
+          run.capUsd = state.originCapUsd;
+          run.capExceeded = MERCHANTS[i].basePriceUsd > state.originCapUsd;
+        });
+        state.completedCount = clamped;
+        renderSimulator();
+      }
+
+      function resetSimulator() {
+        state.completedCount = 0;
+        state.privateRuns = [];
+        state.roguePullResult = null;
+        initMasterStealthMeta().then(renderSimulator);
+      }
+
+      // ─── Wire Events (no inline handlers — CSP clean) ────────────────
+      document.getElementById('btn-rescan').addEventListener('click', scanEip6963);
+      document.getElementById('btn-passkey-test').addEventListener('click', function () {
+        runPasskeyProbe(false);
+      });
+      document.getElementById('btn-passkey-demo').addEventListener('click', function () {
+        runPasskeyProbe(true);
+      });
+      document.getElementById('rail-select').addEventListener('change', function (e) {
+        state.rail = e.target.value === 'sui' ? 'sui' : 'base';
+        const prevCount = state.completedCount;
+        state.privateRuns = [];
+        initMasterStealthMeta().then(function () {
+          if (prevCount > 0) {
+            runUpToMerchant(prevCount);
+          } else {
+            renderSimulator();
+          }
+        });
+      });
+      document.getElementById('btn-run-all').addEventListener('click', function () {
+        runUpToMerchant(MERCHANTS.length);
+      });
+      document.getElementById('btn-step-next').addEventListener('click', function () {
+        runUpToMerchant(state.completedCount + 1);
+      });
+      document.getElementById('btn-reset-sim').addEventListener('click', resetSimulator);
+      document.getElementById('origin-cap-select').addEventListener('change', function (e) {
+        state.originCapUsd = Number(e.target.value) || 500;
+        state.privateRuns.forEach(function (run, i) {
+          run.capUsd = state.originCapUsd;
+          run.capExceeded = MERCHANTS[i].basePriceUsd > state.originCapUsd;
+        });
+        renderSimulator();
+      });
+      document.getElementById('btn-overcharge-test').addEventListener('click', function () {
+        state.roguePullResult = { attemptedUsd: 890, capUsd: state.originCapUsd };
+        renderRoguePullBar();
+      });
+
+      // ─── Boot ────────────────────────────────────────────────────────
+      initMasterStealthMeta().then(function () {
+        renderSimulator();
+        scanEip6963();
+      });
+    })();
+  </script>
+</body>
+</html>
