@@ -7077,8 +7077,8 @@ function _skiSettingsHtml(): string {
       <div class="wk-settings-group">
         <span class="wk-settings-group-label">About</span>
         <div class="wk-settings-row">
-          <span class="wk-settings-label">SKI</span>
-          <span class="wk-settings-value">v0.1.90</span>
+          <span class="wk-settings-label">Passki</span>
+          <a href="https://www.npmjs.com/package/passki" target="_blank" rel="noopener" class="wk-settings-value wk-settings-tip" title="Passki on npm">passki.xyz &#8599;</a>
         </div>
         <div class="wk-settings-row">
           <span class="wk-settings-label">Brave Hub</span>
@@ -7111,22 +7111,22 @@ function _skiAdminGroupHtml(): string {
   // visibility should match intended audience.
   const ensGroup = isAdmin ? `
       <div class="wk-settings-group">
-        <span class="wk-settings-group-label">ENS · whelm.eth</span>
+        <span class="wk-settings-group-label">ENS · passki.eth</span>
         <div class="wk-settings-row wk-settings-row--button">
           <span class="wk-settings-label">My ETH addr</span>
           <button class="wk-settings-value wk-settings-button" id="wk-show-eth-addr" type="button" title="Read window.ethereum active account + copy to clipboard">Show ETH addr</button>
         </div>
         <div class="wk-settings-row wk-settings-row--button">
           <span class="wk-settings-label">Delegate to Ultron</span>
-          <button class="wk-settings-value wk-settings-button" id="wk-delegate-whelm-eth" type="button" title="One-time: approve eth@ultron to manage whelm.eth (run from the whelm.eth wrapped-owner Phantom account)">Delegate whelm.eth</button>
+          <button class="wk-settings-value wk-settings-button" id="wk-delegate-whelm-eth" type="button" title="One-time: approve eth@ultron to manage passki.eth">Delegate passki.eth</button>
         </div>
         <div class="wk-settings-row wk-settings-row--button">
           <span class="wk-settings-label">Resolver</span>
-          <button class="wk-settings-value wk-settings-button" id="wk-deploy-resolver" type="button" title="Deploy OffchainResolver.sol on Ethereum mainnet (~$0.57 gas)">Deploy Resolver</button>
+          <button class="wk-settings-value wk-settings-button" id="wk-deploy-resolver" type="button" title="Deploy OffchainResolver.sol on Ethereum mainnet (~$0.25 gas)">Deploy Resolver</button>
         </div>
         <div class="wk-settings-row wk-settings-row--button">
-          <span class="wk-settings-label">Bind whelm.eth</span>
-          <button class="wk-settings-value wk-settings-button" id="wk-bind-whelm-eth" type="button" title="Bind whelm.eth to the deployed resolver (~$0.024 gas)">Bind whelm.eth</button>
+          <span class="wk-settings-label">Bind passki.eth</span>
+          <button class="wk-settings-value wk-settings-button" id="wk-bind-whelm-eth" type="button" title="Bind passki.eth to the deployed OffchainResolver">Bind passki.eth</button>
         </div>
       </div>` : '';
 
@@ -12423,7 +12423,6 @@ function bindEvents() {
           const _bal = Math.max(0, totalUsd);
           const _balLabel = _bal >= 1 ? Math.round(_bal).toLocaleString() : _bal.toFixed(2);
           const balHtml = `<span class="ski-idle-card-bal"><span class="ski-idle-card-bal-icon">$</span><span class="ski-idle-card-bal-whole">${_balLabel}</span></span> `;
-          const iusdBadge = _suiamiVerifyHtml ? ' <img src="/assets/iusd-256.png" class="ski-idle-card-iusd" width="16" height="16" alt="iUSD">' : '';
           const ensBadgeLabel = hasPasskiEth ? '\u2713 .passki.eth' : '.passki.eth';
           const ensBadgeTitle = hasPasskiEth
             ? `Manage ${_claimedPasskiEth!.fullName} multi-chain ENS records ($0 ETH)`
@@ -12431,7 +12430,7 @@ function bindEvents() {
           const ensBadge = `<button class="ski-idle-card-ens-badge" data-open-passki-eth="${esc(primaryName)}" type="button" title="${esc(ensBadgeTitle)}">${ensBadgeLabel}</button>`;
           const _atBtn = `<button class="ski-idle-card-at" id="ski-idle-thunder-at" type="button" title=""><svg width="22" height="22" viewBox="0 0 20 20"><rect x="2" y="2" width="16" height="16" rx="3" fill="#4da2ff" stroke="white" stroke-width="1.8"/></svg></button>`;
           const _recallBtn = `<button class="ski-idle-card-recall" id="ski-idle-recall-vaults" type="button" title="Recall all unclaimed vaults">\u21A9</button>`;
-          card.innerHTML = `${_atBtn}<span class="ski-idle-card-name" title="Populate input">${esc(primaryName)}</span>${ensBadge}${balHtml}${iusdBadge}${badgeHtml ? ` <span class="ski-idle-card-badges">${badgeHtml}</span>` : ''}${_recallBtn}`;
+          card.innerHTML = `${_atBtn}<span class="ski-idle-card-name" title="Populate input">${esc(primaryName)}</span>${ensBadge}${balHtml}${badgeHtml ? ` <span class="ski-idle-card-badges">${badgeHtml}</span>` : ''}${_recallBtn}`;
           return;
         }
         if (dismissBtn) dismissBtn.style.display = '';

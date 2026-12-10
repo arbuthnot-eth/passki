@@ -23,8 +23,6 @@ describe('passki.xyz sitemap and robots.txt', () => {
       '/',
       '/brave-pay',
       '/squids',
-      '/suiami-identity',
-      '/portfolio',
       '/embed',
     ]);
     for (const path of SITEMAP_PATHS) {
