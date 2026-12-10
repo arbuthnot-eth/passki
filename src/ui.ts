@@ -943,7 +943,19 @@ let _hydrating = false;
 
 // ─── Wallet Modal ────────────────────────────────────────────────────
 
-let modalOpen = (() => { try { return localStorage.getItem('ski:lift') === '2'; } catch { return false; } })();
+let modalOpen = (() => {
+  try {
+    const lift = localStorage.getItem('ski:lift');
+    if (lift === '2') return true;
+    // Open the Passki screen by default for fresh / logged-out visitors
+    // unless they explicitly closed it (`ski:lift === '0'`).
+    const hasSession = Boolean(localStorage.getItem('ski:last-wallet'));
+    if (!hasSession && lift !== '0') return true;
+    return false;
+  } catch {
+    return true;
+  }
+})();
 let headerCyclerUnmount: (() => void) | null = null;
 const suinsCache: Record<string, string> = {}; // address -> name
 // Active detail slot: tracks which address + balance is shown in the modal detail
@@ -1314,19 +1326,24 @@ function showKeyDetail(w: Wallet, detailEl: HTMLElement, connectedAddr: string) 
     : `${walletLogoHtml || activePfpHtml}${providerBadgeHtml}`;
 
   // With an address the name/logo/LOCKIN live in the QR card below and this
-  // card hides. Without one (green circle), this card takes the same split
-  // layout, with a placeholder where the QR will appear.
-  const qrPlaceholderHtml = `<div class="ski-detail-qr-col"><div class="ski-detail-qr ski-detail-qr--placeholder" aria-hidden="true"><span>QR after<br>LOCKIN</span></div></div>`;
+  // card hides. Without one (green circle / fresh blank state), show the full
+  // New Passki 3×(2×2) lockin launchpad instead of an empty QR placeholder.
+  const newPasskiEmptyHtml = `
+    <div class="ski-detail-header ski-detail-header--keyed ski-detail-header--green ski-detail-header--split ski-detail-header--create-waap" data-detail-wallet="${esc(w.name || 'WaaP')}" data-detail-create-waap="true" role="button" tabindex="0" aria-label="Create a new passki">
+      <div class="ski-detail-qr-col ski-detail-qr-col--pad">${buildNewPasskiPadHtml(w.name || 'WaaP')}</div>
+      <div class="ski-np-footer-row">
+        <button type="button" class="ski-detail-lockin-btn ski-detail-lockin-btn--new-passki" aria-label="New Passki">
+          <span class="ski-detail-name-shape" aria-hidden="true">${_shapeOnlySvg('green-circle', 16)}</span>
+          <span>New Passki</span>
+        </button>
+        <button type="button" class="ski-np-import-btn" data-new-passki-import="true" data-waap-wallet="${esc(w.name || 'WaaP')}" title="Import private key or seed phrase locally">
+          ${SOCIAL_ICON_IMPORT}<span>Import Key</span>
+        </button>
+      </div>
+    </div>`;
   detailEl.innerHTML = activeQrHtml
     ? `<div class="ski-detail-header ski-detail-header--keyed" data-detail-wallet="${esc(w.name)}" hidden></div>`
-    : `<div class="ski-detail-header ski-detail-header--keyed ski-detail-header--green ski-detail-header--split" data-detail-wallet="${esc(w.name)}">
-        <div class="ski-qr-split-left">
-          ${bigNameHtml}
-          <div class="ski-qr-split-badges">${splitBadgesInnerHtml}</div>
-          ${lockInBtnHtml}
-        </div>
-        ${qrPlaceholderHtml}
-      </div>`;
+    : newPasskiEmptyHtml;
 
   // Render the shared split row (legend color icons on the left, QR on the
   // right) just above the legend rows. Lives outside the key-details pane.
@@ -1895,10 +1912,11 @@ function buildSplashLegend(): string {
     `<div class="ski-legend-scroll">${items}</div>`;
 
   // Build the dedicated "New Passki" row for the green tier (no WaaP logo).
+  // Always available immediately on boot even before WaaP's async preflight finishes.
   const buildWaapCreateRow = () => {
     const waapWallet = allWallets.find(w => /waap/i.test(w.name));
-    if (!waapWallet) return '';
-    const html = `<div class="ski-legend-row ski-legend-row--create-waap" data-legend-idx="${rowIdx}" data-legend-wallet="${esc(waapWallet.name)}" data-legend-create-waap="true" tabindex="0" role="option" aria-selected="false"><span class="ski-legend-shape">${LEGEND_GREEN}</span><span class="ski-legend-row-mid"><span class="ski-legend-name ski-legend-name--wallet">New Passki</span></span></div>`;
+    const wName = waapWallet?.name || 'WaaP';
+    const html = `<div class="ski-legend-row ski-legend-row--create-waap" data-legend-idx="${rowIdx}" data-legend-wallet="${esc(wName)}" data-legend-create-waap="true" tabindex="0" role="option" aria-selected="false"><span class="ski-legend-shape">${LEGEND_GREEN}</span><span class="ski-legend-row-mid"><span class="ski-legend-name ski-legend-name--wallet">New Passki</span></span></div>`;
     rowIdx++;
     return html;
   };
@@ -2753,9 +2771,10 @@ function renderModal(): void {
       }
       const targetIdx = parseInt(targetRow.dataset.legendIdx || '0', 10);
       activateLegendRow(targetIdx);
-      // Populate right pane immediately — no "Hover a key" on open
+      // Populate right pane immediately ONLY when targetRow is NOT the New Passki
+      // launchpad (otherwise showKeyDetail would clobber the 2×2 squares pad).
       const detailEl = document.getElementById('ski-modal-detail');
-      if (detailEl) {
+      if (detailEl && !targetRow.dataset.legendCreateWaap) {
         const wName = targetRow.dataset.legendWallet;
         const w = wName ? getSuiWallets().find((w) => w.name === wName) : null;
         if (w && wName !== connectedName) showKeyDetail(w, detailEl, targetRow.dataset.legendAddr || getState().address);
