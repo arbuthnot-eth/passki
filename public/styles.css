@@ -9365,6 +9365,141 @@ a.mvr-addr:hover { color: #60a5fa; }
 .ski-detail-header--split .ski-qr-split-badges .ski-detail-icon-wrap svg { width: 100%; height: 100%; display: block; }
 .ski-detail-header--split .ski-detail-name-shape svg { width: 20px; height: 20px; }
 
+/* New Passki frictionless 1-tap launchpad (socials, email/phone, detected wallets, WalletConnect, Import) */
+#ski-modal-detail .ski-detail-header--create-waap.ski-detail-header--split {
+  grid-template-columns: minmax(0, 0.84fr) minmax(0, 1.16fr);
+  gap: 10px;
+  align-items: stretch;
+}
+.ski-detail-qr-col--pad {
+  justify-content: center;
+  min-width: 0;
+}
+.ski-new-passki-pad {
+  width: 100%;
+  background: rgba(5, 28, 18, 0.56);
+  border: 1px solid rgba(134, 239, 172, 0.28);
+  border-radius: 10px;
+  padding: 7px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  box-sizing: border-box;
+}
+.ski-np-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+.ski-np-divider {
+  height: 1px;
+  background: rgba(134, 239, 172, 0.22);
+  margin: 1px 0;
+}
+.ski-np-ext-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+.ski-np-tile {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1;
+  max-width: 38px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 9px;
+  background: rgba(15, 23, 42, 0.72);
+  cursor: pointer;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
+}
+.ski-np-tile:hover,
+.ski-np-tile:focus-visible {
+  transform: translateY(-1px) scale(1.06);
+  border-color: rgba(187, 247, 208, 0.92);
+  box-shadow: 0 0 10px rgba(34, 197, 94, 0.35);
+  outline: none;
+}
+.ski-np-tile:active {
+  transform: scale(0.96);
+}
+.ski-np-tile svg,
+.ski-np-ext-img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+  border-radius: 8px;
+}
+.ski-np-ext-fallback {
+  color: #e2e8f0;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+.ski-np-subpanel {
+  gap: 5px;
+}
+.ski-np-subhead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #bbf7d0;
+  text-transform: uppercase;
+}
+.ski-np-back {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid rgba(134, 239, 172, 0.35);
+  background: rgba(34, 197, 94, 0.14);
+  color: #dcfce7;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.ski-np-back:hover {
+  background: rgba(34, 197, 94, 0.32);
+}
+.ski-np-action {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  padding: 5px 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(134, 239, 172, 0.25);
+  background: rgba(15, 23, 42, 0.65);
+  color: #e2e8f0;
+  font-size: 11px;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+  box-sizing: border-box;
+  transition: background 0.12s, border-color 0.12s;
+}
+.ski-np-action:hover {
+  background: rgba(34, 197, 94, 0.22);
+  border-color: rgba(187, 247, 208, 0.75);
+  color: #ffffff;
+}
+.ski-np-action--primary {
+  background: rgba(34, 197, 94, 0.28);
+  border-color: rgba(134, 239, 172, 0.65);
+  color: #f0fdf4;
+}
+
 /* SKI menu balance row: it's the expand control for the QR / coins section */
 .wk-popout-balance {
   cursor: pointer;
