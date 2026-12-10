@@ -1997,6 +1997,47 @@ let activeLegendIdx = -1;
 // Long-press detail lock: when true, hover doesn't update the right pane
 let detailLocked = false;
 let lockedWallet: Wallet | null = null;
+// Remember which SKI modal row was selected before handing off to WaaP so
+// closing WaaP (×) brings the user right back to the open SKI modal on that row.
+let _waapReturnTarget: { createWaap?: boolean; addr?: string } | null = null;
+
+function isWaapCancelError(err: unknown): boolean {
+  const msg = _errMsg(err).toLowerCase();
+  return /cancel|close|reject|abort|dismiss|no accounts authorized/.test(msg);
+}
+
+function restoreModalAfterWaapDismiss(): void {
+  const target = _waapReturnTarget;
+  _waapReturnTarget = null;
+  if (!target) return;
+  if (getState().status === 'connected' && /waap/i.test(getState().walletName)) return;
+  openModal();
+  requestAnimationFrame(() => {
+    let row: HTMLElement | null = null;
+    if (target.createWaap) {
+      row = document.querySelector<HTMLElement>('.ski-legend-row[data-legend-create-waap="true"]');
+    } else if (target.addr) {
+      const targetNorm = normalizeSuiAddress(target.addr);
+      row = Array.from(document.querySelectorAll<HTMLElement>('.ski-legend-row[data-legend-addr]'))
+        .find((el) => el.dataset.legendAddr && normalizeSuiAddress(el.dataset.legendAddr) === targetNorm) ?? null;
+    }
+    if (row && row.dataset.legendIdx !== undefined) {
+      activateLegendRow(Number(row.dataset.legendIdx));
+    }
+  });
+}
+
+window.addEventListener('ski:wallet-connected', () => {
+  _waapReturnTarget = null;
+});
+window.addEventListener('ski:waap-modal-closed', () => {
+  if (!_waapReturnTarget) return;
+  setTimeout(() => {
+    if (_waapReturnTarget && getState().status !== 'connected') {
+      restoreModalAfterWaapDismiss();
+    }
+  }, 260);
+});
 
 /** A legend group's expanded state: what the user left it at, else the default. */
 function legendGroupOpen(key: string, fallback: boolean): boolean {
@@ -2770,6 +2811,7 @@ async function tryWaapProofConnect(wallet: Wallet, targetAddress?: string): Prom
   // If switching away from a different live WaaP account, sign out the iframe first so
   // WaaP doesn't return the wrong session. If this account has a verified provider tag,
   // lock WaaP to ONLY that 1 login option so relogging is 1-tap and accurate.
+  _waapReturnTarget = { addr: targetAddress || '' };
   closeModal();
   const { logoutWaaPSession, configureWaaPLoginMethod } = await import('./waap.js');
   if (targetNorm && liveAccounts.length > 0) {
@@ -2779,13 +2821,15 @@ async function tryWaapProofConnect(wallet: Wallet, targetAddress?: string): Prom
   const { locked, tag } = await configureWaaPLoginMethod(knownMethod ?? 'all');
   try {
     await connect(wallet, { skipSilent: true });
+    _waapReturnTarget = null;
     const nextState = getState();
     if (locked && tag && nextState.status === 'connected' && nextState.address && /waap/i.test(nextState.walletName)) {
       storeWaapProvider(nextState.address, tag);
       render();
     }
   } catch (err) {
-    showToast('Failed to connect: ' + _errMsg(err));
+    restoreModalAfterWaapDismiss();
+    if (!isWaapCancelError(err)) showToast('Failed to connect: ' + _errMsg(err));
   } finally {
     void configureWaaPLoginMethod('all');
   }
@@ -18988,6 +19032,7 @@ export function initUI() {
         rawMethod === 'phone'
       ) ? rawMethod : 'all';
       void (async () => {
+        _waapReturnTarget = { createWaap: true };
         closeModal();
         try { await disconnect(); } catch {}
         const { logoutWaaPSession, configureWaaPLoginMethod } = await import('./waap.js');
@@ -19003,6 +19048,7 @@ export function initUI() {
         const { locked, tag } = await configureWaaPLoginMethod(method);
         try {
           await connect(wallet, { skipSilent: true });
+          _waapReturnTarget = null;
           const nextState = getState();
           if (nextState.status === 'connected' && nextState.address && /waap/i.test(nextState.walletName)) {
             // Preserve the account in WaaP's known-key list so it displays accurately on the login screen.
@@ -19019,7 +19065,8 @@ export function initUI() {
             render();
           }
         } catch (err) {
-          showToast('Failed to connect: ' + _errMsg(err));
+          restoreModalAfterWaapDismiss();
+          if (!isWaapCancelError(err)) showToast('Failed to connect: ' + _errMsg(err));
         } finally {
           // Restore the full WaaP picker for future generic LOCKIN flows.
           void configureWaaPLoginMethod('all');
@@ -19179,6 +19226,7 @@ export function initUI() {
         // the user decides how to log in.
         if (clickedDetailHeader.dataset.detailCreateWaap) {
           void (async () => {
+            _waapReturnTarget = { createWaap: true };
             closeModal();
             try { await disconnect(); } catch {}
             // Sign out of WaaP's iframe session (SILK_METHOD.logout) and restore full picker
@@ -19192,8 +19240,13 @@ export function initUI() {
                 if (k && !k.startsWith('ski:')) localStorage.removeItem(k);
               }
             } catch {}
-            try { await connect(wallet, { skipSilent: true }); }
-            catch (err) { showToast('Failed to connect: ' + _errMsg(err)); }
+            try {
+              await connect(wallet, { skipSilent: true });
+              _waapReturnTarget = null;
+            } catch (err) {
+              restoreModalAfterWaapDismiss();
+              if (!isWaapCancelError(err)) showToast('Failed to connect: ' + _errMsg(err));
+            }
           })();
           return;
         }

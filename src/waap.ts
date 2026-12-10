@@ -274,6 +274,11 @@ export async function registerWaaP(providerHint?: SocialProvider): Promise<void>
     });
     waapWallet = wallet;
     currentProvider = providerHint ?? null;
+    // Notify the SKI modal when the user closes WaaP's overlay (× button)
+    // so we can immediately cancel any pending connect() and return to SKI.
+    (wallet as unknown as { ui?: { on?: (ev: string, fn: () => void) => void } }).ui?.on?.('hide_modal', () => {
+      window.dispatchEvent(new CustomEvent('ski:waap-modal-closed'));
+    });
     // Override the built-in icon with our custom branded SVG
     Object.defineProperty(wallet, 'icon', { value: WAAP_ICON, writable: false, enumerable: true, configurable: true });
     registerWallet(wallet as unknown as Parameters<typeof registerWallet>[0]);
