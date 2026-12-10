@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { secp256k1 } from '@noble/curves/secp256k1.js';
 import { createPasskiMcpApp, PASSKI_MCP_PROTOCOL_VERSION } from '../mcp.js';
+import { createBraveSearchRouteApp } from '../brave-search-route.js';
 import { formatStealthMetaAddress, CAIP2_BASE_MAINNET, CAIP2_SUI_MAINNET } from '../mint/x402-v2-stealth.js';
 import mintRoutes from '../mint/routes.js';
 
@@ -57,7 +58,8 @@ describe('Passki Streamable HTTP MCP (/mcp)', () => {
     });
     expect(listRes.status).toBe(200);
     const listJson = (await listRes.json()) as { result: { tools: Array<{ name: string }> } };
-    expect(listJson.result.tools.length).toBe(5);
+    expect(listJson.result.tools.length).toBe(6);
+    expect(listJson.result.tools.map((t) => t.name)).toContain('passki_mvr_resolve');
   });
 
   it('resolves SuiNS identity and parses Passki email identity', async () => {
@@ -154,6 +156,141 @@ describe('Passki Streamable HTTP MCP (/mcp)', () => {
     const out = JSON.parse(json.result.content[0].text);
     expect(out.status).toBe('x402_payer_required');
     expect(out.endpointUrl).toContain('https://search.agent.s.brave.app');
+  });
+
+  it('resolves MVR contract identifiers via passki_mvr_resolve', async () => {
+    const mvrMcp = createPasskiMcpApp({
+      resolveMvr: async (query, network) => ({
+        query,
+        network: network ?? 'mainnet',
+        suiPackageId: '0x0000000000000000000000000000000000000000000000000000000000000002',
+      }),
+    });
+    const res = await mvrMcp.request('https://passki.xyz/', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 8,
+        method: 'tools/call',
+        params: { name: 'passki_mvr_resolve', arguments: { query: '@suins/core', network: 'mainnet' } },
+      }),
+    });
+    const json = (await res.json()) as { result: { content: Array<{ text: string }> } };
+    const out = JSON.parse(json.result.content[0].text);
+    expect(out.query).toBe('@suins/core');
+    expect(out.suiPackageId).toMatch(/^0x[0-9a-f]{64}$/);
+  });
+});
+
+describe('Keyless Brave Search x402 Gateway (/api/search/brave)', () => {
+  const sampleChallenge = {
+    x402Version: 2,
+    error: 'Payment required',
+    resource: { url: 'https://search.agent.s.brave.app/res/v1/llm/context?q=passki' },
+    accepts: [
+      {
+        scheme: 'exact',
+        network: CAIP2_BASE_MAINNET,
+        amount: '5000',
+        asset: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
+        payTo: '0xFFa76529d7e733C7671190b374819d8eDA2b9D04',
+        maxTimeoutSeconds: 300,
+      },
+    ],
+  };
+
+  it('returns discovery metadata on GET / without query', async () => {
+    const route = createBraveSearchRouteApp();
+    const res = await route.request('https://passki.xyz/', { method: 'GET' });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { keyless: boolean; upstream: string };
+    expect(body.keyless).toBe(true);
+    expect(body.upstream).toBe('https://search.agent.s.brave.app');
+  });
+
+  it('passes through live HTTP 402 PAYMENT-REQUIRED and decodes challenge JSON', async () => {
+    const encoded = btoa(JSON.stringify(sampleChallenge));
+    const mockFetch = (async () =>
+      new Response(null, {
+        status: 402,
+        headers: { 'PAYMENT-REQUIRED': encoded },
+      })) as unknown as typeof fetch;
+
+    const route = createBraveSearchRouteApp({ fetchFn: mockFetch });
+    const res = await route.request('https://passki.xyz/', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ query: 'passki', mode: 'llm-context', count: 3 }),
+    });
+    expect(res.status).toBe(402);
+    expect(res.headers.get('PAYMENT-REQUIRED')).toBe(encoded);
+    const body = (await res.json()) as {
+      status: number;
+      challenge: { x402Version: number; accepts: Array<{ amount: string; payTo: string }> };
+    };
+    expect(body.status).toBe(402);
+    expect(body.challenge.x402Version).toBe(2);
+    expect(body.challenge.accepts[0].amount).toBe('5000');
+    expect(body.challenge.accepts[0].payTo).toBe('0xFFa76529d7e733C7671190b374819d8eDA2b9D04');
+  });
+
+  it('forwards caller PAYMENT-SIGNATURE and returns normalized results + receipt', async () => {
+    let seenSig = '';
+    const receipt = btoa(
+      JSON.stringify({
+        success: true,
+        network: CAIP2_BASE_MAINNET,
+        transaction: '0xabc123',
+        payer: '0x1111111111111111111111111111111111111111',
+      }),
+    );
+    const mockFetch = (async (_url: RequestInfo | URL, init?: RequestInit) => {
+      seenSig = (init?.headers as Record<string, string>)['PAYMENT-SIGNATURE'] || '';
+      return new Response(
+        JSON.stringify({
+          grounding: {
+            generic: [
+              {
+                title: 'Passki — Sui Key-In',
+                url: 'https://passki.xyz/',
+                snippets: ['Keyless IKA 2PC-MPC and SIP-9 passkeys on Sui.'],
+              },
+            ],
+          },
+        }),
+        {
+          status: 200,
+          headers: {
+            'content-type': 'application/json',
+            'PAYMENT-RESPONSE': receipt,
+          },
+        },
+      );
+    }) as unknown as typeof fetch;
+
+    const route = createBraveSearchRouteApp({ fetchFn: mockFetch });
+    const res = await route.request('https://passki.xyz/', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'PAYMENT-SIGNATURE': 'signed-x402-v2-token',
+      },
+      body: JSON.stringify({ query: 'passki', mode: 'llm-context' }),
+    });
+    expect(seenSig).toBe('signed-x402-v2-token');
+    expect(res.status).toBe(200);
+    expect(res.headers.get('PAYMENT-RESPONSE')).toBe(receipt);
+    const body = (await res.json()) as {
+      ok: boolean;
+      resultCount: number;
+      results: Array<{ title: string; url: string }>;
+      paymentReceipt: { success: boolean; transaction: string };
+    };
+    expect(body.ok).toBe(true);
+    expect(body.resultCount).toBe(1);
+    expect(body.results[0].url).toBe('https://passki.xyz/');
+    expect(body.paymentReceipt.transaction).toBe('0xabc123');
   });
 });
 

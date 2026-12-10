@@ -894,6 +894,133 @@
     .text-red { color: var(--red); }
     .text-amber { color: #ffb347; }
     .text-blue { color: var(--blue); }
+
+    /* Tip, Live Search & Sweep Panels */
+    .hub-grid {
+      display: grid;
+      grid-template-columns: 1.15fr 0.85fr;
+      gap: 16px;
+      align-items: start;
+    }
+    @media (max-width: 900px) {
+      .hub-grid { grid-template-columns: 1fr; }
+    }
+    .field-row {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+    .text-input {
+      flex: 1;
+      min-width: 180px;
+      background: var(--bg-deep);
+      color: var(--text);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-sm);
+      padding: 8px 12px;
+      font-family: var(--font-sans);
+      font-size: 13px;
+    }
+    .text-input:focus {
+      outline: none;
+      border-color: var(--blue);
+    }
+    .text-input.mono {
+      font-family: var(--font-mono);
+      font-size: 12px;
+    }
+    .chip-row {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin: 10px 0 12px;
+    }
+    .amt-chip {
+      background: var(--bg-deep);
+      color: var(--text-secondary);
+      border: 1px solid var(--border-strong);
+      border-radius: 999px;
+      padding: 5px 12px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .amt-chip.active, .amt-chip:hover {
+      border-color: var(--amber);
+      color: #ffb347;
+      background: var(--amber-soft);
+    }
+    .addr-card {
+      background: var(--bg-deep);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 10px 12px;
+      margin-bottom: 10px;
+    }
+    .addr-card:last-child { margin-bottom: 0; }
+    .addr-card-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 4px;
+    }
+    .addr-card-label {
+      font-size: 11px;
+      font-family: var(--font-mono);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+    }
+    .addr-card-val {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--text-secondary);
+      word-break: break-all;
+    }
+    .search-result-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      margin-top: 12px;
+    }
+    .search-result-item {
+      background: var(--bg-deep);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 12px 14px;
+    }
+    .search-result-title {
+      font-weight: 700;
+      font-size: 14px;
+      margin-bottom: 3px;
+    }
+    .search-result-url {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--green);
+      margin-bottom: 6px;
+      word-break: break-all;
+    }
+    .search-result-desc {
+      font-size: 12.5px;
+      color: var(--text-secondary);
+      margin: 0;
+    }
+    .code-panel {
+      margin: 10px 0 0;
+      padding: 12px;
+      background: var(--surface-code);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      font-size: 11px;
+      line-height: 1.45;
+      overflow-x: auto;
+      color: #c9d1d9;
+      max-height: 300px;
+    }
   </style>
 </head>
 <body>
@@ -913,31 +1040,158 @@
       </div>
       <nav class="topbar-links" aria-label="Links">
         <a class="pill-link" href="https://passki.xyz/">passki.xyz</a>
-        <a class="pill-link" href="https://github.com/arbuthnot-eth/passki" target="_blank" rel="noopener noreferrer">arbuthnot-eth/passki</a>
+        <a class="pill-link" href="#tip">Tip Passki</a>
+        <a class="pill-link" href="#search">Brave Search x402</a>
         <a class="pill-link" href="#detector">EIP-6963</a>
+        <a class="pill-link" href="#sweep">Stealth Sweep</a>
         <a class="pill-link" href="#simulator">Checkout Simulator</a>
-        <a class="pill-link" href="#architecture">Architecture</a>
+        <a class="pill-link" href="/mcp" target="_blank" rel="noopener noreferrer">MCP</a>
+        <a class="pill-link" href="https://github.com/arbuthnot-eth/passki" target="_blank" rel="noopener noreferrer">GitHub</a>
       </nav>
     </header>
 
     <section class="hero">
       <div class="eyebrow">
         <span class="eyebrow-dot"></span>
-        Episode 148 &amp; BAT Roadmap 4.0 Engineering Demo
+        Passki × Brave Hub · x402 v2 · Brave Search API · EIP-5564 Stealth
       </div>
-      <h1>Private Checkout vs. Surveillance Pricing</h1>
+      <h1>Brave Search x402, Private Checkout &amp; Direct Brave Pay</h1>
       <p class="hero-lead">
-        Paying merchants from a single static <code>0x</code> address exposes your entire balance and purchase graph on-chain — turning public blockchains into an automated price-discrimination feed. This standalone showcase demonstrates how <strong>per-merchant stealth addresses</strong>, <strong>HTTP 402 (<code>x402</code>) EIP-3009 authorizations</strong>, and <strong>browser-native EIP-6963 wallet discovery</strong> eliminate cross-merchant linkability without custodial intermediaries.
+        Accountless <strong>Brave Search API over x402</strong> (<code>$0.005</code> Base USDC/query via EIP-3009), direct <strong>Brave Wallet / Sui tipping</strong>, <strong>EIP-5564 stealth sweeps</strong>, and a live <strong>Private Checkout vs. Surveillance Pricing</strong> simulator — all 100% keyless on the server.
       </p>
       <div class="hero-specs">
-        <span class="spec-chip"><strong>Protocol:</strong> x402 v1 · Base USDC (chainId 8453)</span>
-        <span class="spec-chip"><strong>Auth Primitive:</strong> EIP-3009 TransferWithAuthorization</span>
-        <span class="spec-chip"><strong>Stealth Spec:</strong> ska: meta-address · 1-byte viewTag</span>
-        <span class="spec-chip"><strong>CSP:</strong> Zero external CDNs · Zero eval · Local WebCrypto</span>
+        <span class="spec-chip"><strong>Brave Search x402:</strong> /api/search/brave · $0.005 Base USDC</span>
+        <span class="spec-chip"><strong>MCP Server:</strong> https://passki.xyz/mcp (6 tools)</span>
+        <span class="spec-chip"><strong>Stealth Spec:</strong> EIP-5564 + ska: meta-address</span>
+        <span class="spec-chip"><strong>CSP:</strong> Zero external CDNs · Zero server private keys</span>
       </div>
     </section>
 
-    <!-- SECTION 1: LIVE EIP-6963 WALLET DETECTOR -->
+    <!-- SECTION 0: WORKING TIP PASSKI & BRAVE PAY -->
+    <section class="section" id="tip">
+      <div class="section-header">
+        <div>
+          <div class="section-kicker">Direct Support · Brave Pay &amp; Verified Publisher</div>
+          <h2 class="section-title">Tip Passki (Base USDC · Sui · Brave Rewards)</h2>
+          <p class="section-desc">
+            Send a direct tip with <strong>Brave Wallet</strong> (Base USDC, zero middleman) or copy a direct Sui / Base address. <code>passki.xyz</code> is also verified for Brave Rewards via <code>/.well-known/brave-rewards-verification.txt</code> — Brave Browser users can tip directly from the Rewards triangle in the address bar.
+          </p>
+        </div>
+        <span class="badge badge-amber">Brave Verified Domain</span>
+      </div>
+
+      <div class="hub-grid">
+        <div class="card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
+            <strong style="font-size:15px;">1-Click Base USDC Tip (Brave Wallet / EIP-6963)</strong>
+            <span class="badge badge-blue">Base Mainnet · Chain 8453</span>
+          </div>
+          <p style="margin:0;font-size:12.5px;color:var(--muted);">
+            Select an amount and send native Base USDC directly to Passki's open-source treasury. Your wallet prompts you to confirm every transfer.
+          </p>
+          <div class="chip-row" id="tip-amount-chips">
+            <button type="button" class="amt-chip" data-tip-usd="1">$1 USDC</button>
+            <button type="button" class="amt-chip active" data-tip-usd="5">$5 USDC</button>
+            <button type="button" class="amt-chip" data-tip-usd="10">$10 USDC</button>
+            <button type="button" class="amt-chip" data-tip-usd="25">$25 USDC</button>
+          </div>
+          <div class="field-row">
+            <input type="number" id="tip-usd-input" class="text-input mono" min="0.01" step="0.01" value="5" aria-label="Tip amount in USDC">
+            <button type="button" class="btn btn-brave" id="btn-tip-send-usdc">Send Base USDC Tip</button>
+          </div>
+          <div id="tip-status" style="margin-top:10px;font-family:var(--font-mono);font-size:12px;color:var(--muted);">
+            Ready — connects to Brave Wallet (or any EIP-6963 EVM wallet) and switches to Base Mainnet if needed.
+          </div>
+        </div>
+
+        <div class="card">
+          <div style="font-weight:700;font-size:14px;margin-bottom:10px;">Direct Multi-Chain Addresses</div>
+          <div class="addr-card">
+            <div class="addr-card-top">
+              <span class="addr-card-label">Base / EVM (USDC · ETH · BAT)</span>
+              <button type="button" class="btn btn-sm" data-copy-addr="0xcaA8d6F00f465129eF0B7D7ABBeA9f2C8a90882d">Copy</button>
+            </div>
+            <div class="addr-card-val">0xcaA8d6F00f465129eF0B7D7ABBeA9f2C8a90882d</div>
+          </div>
+          <div class="addr-card">
+            <div class="addr-card-top">
+              <span class="addr-card-label">Sui Mainnet (ultron.sui · SUI · USDC)</span>
+              <button type="button" class="btn btn-sm" data-copy-addr="0x3db42086e9271787046859d60af7933fa7ea70148df37c9fd693195533eabb57">Copy</button>
+            </div>
+            <div class="addr-card-val">0x3db42086e9271787046859d60af7933fa7ea70148df37c9fd693195533eabb57</div>
+          </div>
+          <div style="margin-top:10px;font-size:12px;color:var(--muted);">
+            Verification file: <a href="/.well-known/brave-rewards-verification.txt" target="_blank" rel="noopener noreferrer"><code>/.well-known/brave-rewards-verification.txt</code></a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 1: LIVE BRAVE SEARCH API OVER X402 CONSOLE -->
+    <section class="section" id="search">
+      <div class="section-header">
+        <div>
+          <div class="section-kicker">Live Keyless x402 Gateway · search.agent.s.brave.app</div>
+          <h2 class="section-title">Brave Search API over x402 Console</h2>
+          <p class="section-desc">
+            Query Brave's independent 40B+ page search index with <strong>zero API keys</strong> and <strong>zero accounts</strong>. Probe the live HTTP <code>402</code> challenge from <code>search.agent.s.brave.app</code>, or sign the <code>$0.005</code> Base USDC EIP-3009 authorization directly in Brave Wallet to fetch live grounded results.
+          </p>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <a class="btn btn-sm" href="/.well-known/x402.json" target="_blank" rel="noopener noreferrer">x402.json</a>
+          <a class="btn btn-sm" href="/.well-known/mcp.json" target="_blank" rel="noopener noreferrer">mcp.json</a>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="field-row" style="margin-bottom:10px;">
+          <input type="text" id="brave-search-query" class="text-input" value="Passki Sui SIP-9 passkey wallet" placeholder="Search Brave's independent web index…" aria-label="Brave Search query">
+          <select id="brave-search-mode" class="cap-select" aria-label="Search mode">
+            <option value="llm-context" selected>LLM Context (grounded snippets)</option>
+            <option value="web">Web Search (URLs + descriptions)</option>
+          </select>
+          <select id="brave-search-freshness" class="cap-select" aria-label="Freshness">
+            <option value="">Any time</option>
+            <option value="pd">Past 24h</option>
+            <option value="pw">Past week</option>
+            <option value="pm">Past month</option>
+            <option value="py">Past year</option>
+          </select>
+          <select id="brave-search-count" class="cap-select" aria-label="Result count">
+            <option value="3">3 results</option>
+            <option value="5" selected>5 results</option>
+            <option value="10">10 results</option>
+          </select>
+        </div>
+
+        <div class="field-row" style="justify-content:space-between;">
+          <div class="sim-actions">
+            <button type="button" class="btn btn-primary" id="btn-brave-probe">Probe Live x402 Challenge</button>
+            <button type="button" class="btn btn-brave" id="btn-brave-pay-search">Sign $0.005 &amp; Search (Brave Wallet)</button>
+          </div>
+          <div id="brave-search-status" style="font-family:var(--font-mono);font-size:12px;color:var(--muted);">
+            Endpoint: <code>POST /api/search/brave</code> → <code>search.agent.s.brave.app</code>
+          </div>
+        </div>
+
+        <div id="brave-search-output" style="margin-top:14px;"></div>
+
+        <details class="payload-drawer" style="margin-top:14px;">
+          <summary>Agent / MCP Integration Snippet (curl &amp; JSON-RPC 2.0)</summary>
+          <pre class="code-panel"># 1. Probe live x402 v2 challenge via Passki gateway:
+curl -i -X POST https://passki.xyz/api/search/brave \
+  -H "Content-Type: application/json" \
+  -d '{"query":"SuiNS passkeys","mode":"llm-context","count":5}'
+
+# 2. Or invoke over Streamable HTTP MCP (6 tools incl. brave_search_x402 &amp; passki_mvr_resolve):
+curl -s -X POST https://passki.xyz/mcp \
+  -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"brave_search_x402","arguments":{"query":"SuiNS passkeys","probeLive":true}}}'</pre>
+        </details>
+      </div>
+    </section>
+
+    <!-- SECTION 2: LIVE EIP-6963 WALLET DETECTOR -->
     <section class="section" id="detector">
       <div class="section-header">
         <div>
@@ -976,6 +1230,34 @@
         </div>
         <div id="passkey-result" style="font-family:var(--font-mono);font-size:12px;color:var(--muted);line-height:1.55;">
           Sui natively verifies WebAuthn P-256 (<code>0x06</code>) passkey signatures on-chain (works on Samsung Pass, Android Credential Manager, iCloud Keychain &amp; FIDO2 — no PRF required for Sui tx signing). When WebAuthn PRF is supported (One UI 6+ / Google Password Manager / iCloud), it also derives deterministic HKDF stealth &amp; IKA 2PC-MPC encryption seeds (with Samsung Pass <code>get()</code> fallback if <code>create()</code> omits <code>prf.enabled</code>).
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 3: LIVE BRAVE PAY STEALTH SWEEP PLANNER -->
+    <section class="section" id="sweep">
+      <div class="section-header">
+        <div>
+          <div class="section-kicker">Live Worker API · POST /api/brave-pay/sweep-plan</div>
+          <h2 class="section-title">Brave Pay / Rewards Card Stealth Sweep Planner</h2>
+          <p class="section-desc">
+            Plan a non-custodial USDC sweep from Passki x402 / Paid Inbox revenue to your Brave Pay destination. Pass an EIP-5564 stealth meta-address (<code>st:eth:0x…</code>) to derive a fresh one-time stealth recipient live on the Worker, or target a direct Base / gas-sponsored Sui address.
+          </p>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="field-row" style="margin-bottom:10px;">
+          <input type="text" id="sweep-dest" class="text-input mono" value="0xcaA8d6F00f465129eF0B7D7ABBeA9f2C8a90882d" placeholder="st:eth:0x... (EIP-5564 meta-address) or 0x... destination" aria-label="Sweep destination">
+          <input type="number" id="sweep-usd" class="text-input mono" style="max-width:140px;" min="0.01" step="0.50" value="12.50" aria-label="Available USDC">
+          <select id="sweep-network" class="cap-select" aria-label="Sweep network">
+            <option value="eip155:8453" selected>Base Mainnet (eip155:8453)</option>
+            <option value="sui:mainnet">Sui Mainnet (gas-sponsored)</option>
+          </select>
+          <button type="button" class="btn btn-primary" id="btn-plan-sweep">Plan Live Sweep</button>
+        </div>
+        <div id="sweep-output" style="font-family:var(--font-mono);font-size:12px;color:var(--muted);">
+          Calls live <code>POST /api/brave-pay/sweep-plan</code> — returns zero-custody sweep instructions and EIP-5564 ephemeral announcement when given a <code>st:eth:0x…</code> meta-address.
         </div>
       </div>
     </section>
@@ -1200,8 +1482,8 @@
     </section>
 
     <footer class="footer">
-      <span>passki.xyz/brave-pay · standalone CSP-safe showcase (zero external CDN scripts/styles)</span>
-      <span>No transactions are broadcast · EIP-6963 test is strictly read-only</span>
+      <span>passki.xyz/brave-pay · CSP-safe Passki × Brave Hub (zero external CDN scripts/styles · zero server private keys)</span>
+      <span>All wallet tips &amp; x402 EIP-3009 signatures require explicit user approval in your wallet</span>
     </footer>
   </div>
 
@@ -2151,7 +2433,400 @@
         initMasterStealthMeta().then(renderSimulator);
       }
 
+      // ─── Live Tip (Base USDC via Brave Wallet / EIP-6963) ────────────
+      function pickPreferredEvmProvider() {
+        const entries = Array.from(state.providers.values());
+        entries.sort(function (a, b) {
+          if (a.isBrave !== b.isBrave) return a.isBrave ? -1 : 1;
+          if (a.testState === 'connected' && b.testState !== 'connected') return -1;
+          if (b.testState === 'connected' && a.testState !== 'connected') return 1;
+          return 0;
+        });
+        if (entries.length > 0 && entries[0].provider) return entries[0].provider;
+        if (window.ethereum && typeof window.ethereum.request === 'function') return window.ethereum;
+        return null;
+      }
+
+      async function ensureWalletOnBase(provider) {
+        const accounts = await provider.request({ method: 'eth_requestAccounts' });
+        const from = Array.isArray(accounts) && accounts[0] ? accounts[0] : null;
+        if (!from) throw new Error('No wallet account returned');
+        const chainId = await provider.request({ method: 'eth_chainId' });
+        if (parseInt(chainId, 16) !== BASE_CHAIN_ID) {
+          try {
+            await provider.request({
+              method: 'wallet_switchEthereumChain',
+              params: [{ chainId: '0x2105' }]
+            });
+          } catch (switchErr) {
+            if (switchErr && switchErr.code === 4902) {
+              await provider.request({
+                method: 'wallet_addEthereumChain',
+                params: [{
+                  chainId: '0x2105',
+                  chainName: 'Base',
+                  nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
+                  rpcUrls: ['https://mainnet.base.org'],
+                  blockExplorerUrls: ['https://basescan.org']
+                }]
+              });
+            } else {
+              throw switchErr;
+            }
+          }
+        }
+        state.connectedAddress = from;
+        state.connectedChainId = '0x2105';
+        return from;
+      }
+
+      function encodeErc20Transfer(toAddress, amountMicroUsdc) {
+        const cleanTo = toAddress.replace(/^0x/i, '').toLowerCase().padStart(64, '0');
+        const amtHex = BigInt(amountMicroUsdc).toString(16).padStart(64, '0');
+        return '0xa9059cbb' + cleanTo + amtHex;
+      }
+
+      async function sendBaseUsdcTip() {
+        const statusEl = document.getElementById('tip-status');
+        const inputEl = document.getElementById('tip-usd-input');
+        const usd = Number(inputEl && inputEl.value);
+        if (!Number.isFinite(usd) || usd < 0.01) {
+          if (statusEl) statusEl.innerHTML = '<span class="text-red">Enter a valid USDC amount (&ge; $0.01).</span>';
+          return;
+        }
+        const provider = pickPreferredEvmProvider();
+        if (!provider) {
+          if (statusEl) statusEl.innerHTML = '<span class="text-amber">No EVM wallet detected in this browser. Open in Brave Browser (with Brave Wallet enabled) or copy a direct address on the right.</span>';
+          return;
+        }
+        if (statusEl) statusEl.innerHTML = '<span class="text-blue">Connecting wallet &amp; checking Base Mainnet (8453)…</span>';
+        try {
+          const from = await ensureWalletOnBase(provider);
+          const micro = usdToUsdcBaseUnits(usd);
+          const data = encodeErc20Transfer(ULTRON_EVM_RECEIVER, micro);
+          if (statusEl) statusEl.innerHTML = '<span class="text-amber">Confirm ' + escapeHtml(fmtUsd(usd)) + ' Base USDC transfer in your wallet…</span>';
+          const txHash = await provider.request({
+            method: 'eth_sendTransaction',
+            params: [{
+              from: from,
+              to: USDC_BASE_ADDRESS,
+              value: '0x0',
+              data: data
+            }]
+          });
+          if (statusEl) {
+            statusEl.innerHTML =
+              '<span class="text-green">Thank you! Tip broadcast on Base:</span> ' +
+              '<a href="https://basescan.org/tx/' + escapeHtml(txHash) + '" target="_blank" rel="noopener noreferrer">' +
+              escapeHtml(shortHex(txHash, 12, 10)) + ' ↗</a>';
+          }
+        } catch (err) {
+          if (statusEl) {
+            statusEl.innerHTML = '<span class="text-red">Tip cancelled or failed:</span> ' + escapeHtml(err && err.message ? err.message : String(err));
+          }
+        }
+      }
+
+      // ─── Live Brave Search API over x402 Console ─────────────────────
+      let lastBraveChallenge = null;
+
+      function getBraveSearchParams() {
+        const query = (document.getElementById('brave-search-query')?.value || '').trim();
+        const mode = document.getElementById('brave-search-mode')?.value === 'web' ? 'web' : 'llm-context';
+        const freshness = document.getElementById('brave-search-freshness')?.value || '';
+        const count = Number(document.getElementById('brave-search-count')?.value || 5);
+        return {
+          query: query,
+          mode: mode,
+          count: count,
+          freshness: freshness || undefined
+        };
+      }
+
+      function renderBraveSearchChallenge(data) {
+        const outEl = document.getElementById('brave-search-output');
+        if (!outEl) return;
+        const ch = data && data.challenge;
+        const accept = ch && Array.isArray(ch.accepts) && ch.accepts[0] ? ch.accepts[0] : null;
+        const micro = accept ? Number(accept.amount || accept.maxAmountRequired || 5000) : 5000;
+        const usdStr = '$' + (micro / 1e6).toFixed(4);
+        const payTo = accept ? accept.payTo : 'unknown';
+        const network = accept ? accept.network : 'eip155:8453';
+        outEl.innerHTML =
+          '<div class="alert-note warn" style="margin-bottom:10px;">' +
+            '<strong>HTTP 402 Payment Required (Live from <code>search.agent.s.brave.app</code>):</strong> ' +
+            'Price <strong>' + escapeHtml(usdStr) + ' USDC</strong> (' + escapeHtml(String(micro)) + ' micro-USDC) on <code>' + escapeHtml(network) + '</code> → payTo <code>' + escapeHtml(shortHex(payTo, 10, 8)) + '</code>.' +
+          '</div>' +
+          '<div class="mono-line" style="margin-bottom:8px;">' +
+            'endpoint: ' + escapeHtml(data.endpointUrl || '') + '<br>' +
+            'payTo: ' + escapeHtml(payTo) + ' · asset: ' + escapeHtml(accept && accept.asset ? accept.asset : USDC_BASE_ADDRESS) + ' · scheme: ' + escapeHtml(accept && accept.scheme ? accept.scheme : 'exact') +
+          '</div>' +
+          '<details class="payload-drawer" open>' +
+            '<summary>Decoded Live Brave x402 v2 Challenge JSON (PAYMENT-REQUIRED)</summary>' +
+            '<pre>' + escapeHtml(JSON.stringify(ch || data, null, 2)) + '</pre>' +
+          '</details>';
+      }
+
+      function renderBraveSearchResults(data) {
+        const outEl = document.getElementById('brave-search-output');
+        if (!outEl) return;
+        const results = Array.isArray(data.results) ? data.results : [];
+        let html =
+          '<div class="alert-note good" style="margin-bottom:10px;">' +
+            '<strong>HTTP 200 Settled (' + escapeHtml(data.source || 'brave-x402') + '):</strong> ' +
+            results.length + ' result' + (results.length === 1 ? '' : 's') + ' returned for <code>' + escapeHtml(data.query || '') + '</code>.' +
+            (data.paymentReceipt && data.paymentReceipt.transaction
+              ? ' Receipt tx: <code>' + escapeHtml(shortHex(data.paymentReceipt.transaction, 10, 8)) + '</code>.'
+              : '') +
+          '</div>';
+        if (results.length > 0) {
+          html += '<div class="search-result-list">';
+          results.forEach(function (r) {
+            const snippetHtml = Array.isArray(r.snippets) && r.snippets.length > 0
+              ? r.snippets.slice(0, 3).map(function (s) { return '<p class="search-result-desc" style="margin-top:4px;">• ' + escapeHtml(s) + '</p>'; }).join('')
+              : '<p class="search-result-desc">' + escapeHtml(r.description || '') + '</p>';
+            html +=
+              '<div class="search-result-item">' +
+                '<div class="search-result-title"><a href="' + escapeHtml(r.url || '#') + '" target="_blank" rel="noopener noreferrer">' + escapeHtml(r.title || r.url || 'Result') + '</a></div>' +
+                '<div class="search-result-url">' + escapeHtml(r.url || '') + '</div>' +
+                snippetHtml +
+              '</div>';
+          });
+          html += '</div>';
+        }
+        html +=
+          '<details class="payload-drawer" style="margin-top:10px;">' +
+            '<summary>Inspect Full Response &amp; PAYMENT-RESPONSE Receipt JSON</summary>' +
+            '<pre>' + escapeHtml(JSON.stringify({ paymentReceipt: data.paymentReceipt, results: results }, null, 2)) + '</pre>' +
+          '</details>';
+        outEl.innerHTML = html;
+      }
+
+      async function probeBraveSearchX402(forceX402) {
+        const statusEl = document.getElementById('brave-search-status');
+        const params = getBraveSearchParams();
+        if (!params.query) {
+          if (statusEl) statusEl.innerHTML = '<span class="text-red">Enter a search query first.</span>';
+          return null;
+        }
+        if (statusEl) statusEl.innerHTML = '<span class="text-blue">Querying live /api/search/brave → search.agent.s.brave.app…</span>';
+        try {
+          const res = await fetch('/api/search/brave', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              query: params.query,
+              mode: params.mode,
+              count: params.count,
+              freshness: params.freshness,
+              forceX402: Boolean(forceX402)
+            })
+          });
+          const data = await res.json();
+          if (res.status === 402) {
+            lastBraveChallenge = data;
+            if (statusEl) statusEl.innerHTML = '<span class="text-amber">HTTP 402 · Live Brave x402 v2 challenge received</span>';
+            renderBraveSearchChallenge(data);
+            return data;
+          }
+          if (res.ok && data.ok) {
+            if (statusEl) statusEl.innerHTML = '<span class="text-green">HTTP 200 · Live Brave Search results received</span>';
+            renderBraveSearchResults(data);
+            return data;
+          }
+          if (statusEl) statusEl.innerHTML = '<span class="text-red">Error ' + res.status + ': ' + escapeHtml(data.error || 'Unknown error') + '</span>';
+          return null;
+        } catch (err) {
+          if (statusEl) statusEl.innerHTML = '<span class="text-red">Network error: ' + escapeHtml(err && err.message ? err.message : String(err)) + '</span>';
+          return null;
+        }
+      }
+
+      async function payAndSearchWithBraveWallet() {
+        const statusEl = document.getElementById('brave-search-status');
+        const params = getBraveSearchParams();
+        if (!params.query) {
+          if (statusEl) statusEl.innerHTML = '<span class="text-red">Enter a search query first.</span>';
+          return;
+        }
+        const provider = pickPreferredEvmProvider();
+        if (!provider) {
+          if (statusEl) statusEl.innerHTML = '<span class="text-amber">No EVM wallet detected. Open in Brave Browser (Brave Wallet) to sign the $0.005 Base USDC x402 EIP-3009 authorization.</span>';
+          return;
+        }
+        // Always probe fresh for this query so resource & payTo match 100%
+        const probed = await probeBraveSearchX402(true);
+        if (!probed || !probed.challenge || !Array.isArray(probed.challenge.accepts) || !probed.challenge.accepts[0]) {
+          return;
+        }
+        const challenge = probed.challenge;
+        const accept = challenge.accepts[0];
+        try {
+          if (statusEl) statusEl.innerHTML = '<span class="text-blue">Connecting Brave Wallet on Base Mainnet (8453)…</span>';
+          const from = await ensureWalletOnBase(provider);
+          const nowSec = Math.floor(Date.now() / 1000);
+          const validAfter = String(nowSec - 60);
+          const validBefore = String(nowSec + Math.min(Number(accept.maxTimeoutSeconds || 300), 600));
+          const nonceBytes = new Uint8Array(32);
+          crypto.getRandomValues(nonceBytes);
+          const nonce = '0x' + bytesToHex(nonceBytes);
+          const value = String(accept.amount || accept.maxAmountRequired || '5000');
+
+          const typedData = {
+            types: {
+              EIP712Domain: [
+                { name: 'name', type: 'string' },
+                { name: 'version', type: 'string' },
+                { name: 'chainId', type: 'uint256' },
+                { name: 'verifyingContract', type: 'address' }
+              ],
+              TransferWithAuthorization: [
+                { name: 'from', type: 'address' },
+                { name: 'to', type: 'address' },
+                { name: 'value', type: 'uint256' },
+                { name: 'validAfter', type: 'uint256' },
+                { name: 'validBefore', type: 'uint256' },
+                { name: 'nonce', type: 'bytes32' }
+              ]
+            },
+            primaryType: 'TransferWithAuthorization',
+            domain: {
+              name: (accept.extra && accept.extra.name) || 'USD Coin',
+              version: (accept.extra && accept.extra.version) || '2',
+              chainId: BASE_CHAIN_ID,
+              verifyingContract: accept.asset || USDC_BASE_ADDRESS
+            },
+            message: {
+              from: from,
+              to: accept.payTo,
+              value: value,
+              validAfter: validAfter,
+              validBefore: validBefore,
+              nonce: nonce
+            }
+          };
+
+          if (statusEl) statusEl.innerHTML = '<span class="text-amber">Sign $' + (Number(value) / 1e6).toFixed(4) + ' Base USDC EIP-3009 authorization in Brave Wallet…</span>';
+          const signature = await provider.request({
+            method: 'eth_signTypedData_v4',
+            params: [from, JSON.stringify(typedData)]
+          });
+
+          const paymentEnvelope = {
+            x402Version: 2,
+            resource: challenge.resource,
+            accepted: accept,
+            payload: {
+              signature: signature,
+              authorization: {
+                from: from,
+                to: accept.payTo,
+                value: value,
+                validAfter: validAfter,
+                validBefore: validBefore,
+                nonce: nonce
+              }
+            }
+          };
+          const paymentSignatureB64 = btoa(unescape(encodeURIComponent(JSON.stringify(paymentEnvelope))));
+
+          if (statusEl) statusEl.innerHTML = '<span class="text-blue">Submitting PAYMENT-SIGNATURE to Brave Search x402…</span>';
+          const paidRes = await fetch('/api/search/brave', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'PAYMENT-SIGNATURE': paymentSignatureB64
+            },
+            body: JSON.stringify({
+              query: params.query,
+              mode: params.mode,
+              count: params.count,
+              freshness: params.freshness
+            })
+          });
+          const paidData = await paidRes.json();
+          if (paidRes.ok && paidData.ok) {
+            if (statusEl) statusEl.innerHTML = '<span class="text-green">HTTP 200 · Settled via x402 v2! Live Brave results below</span>';
+            renderBraveSearchResults(paidData);
+          } else {
+            if (statusEl) statusEl.innerHTML = '<span class="text-red">Settlement returned HTTP ' + paidRes.status + '</span>';
+            const outEl = document.getElementById('brave-search-output');
+            if (outEl) {
+              outEl.innerHTML = '<pre class="code-panel">' + escapeHtml(JSON.stringify(paidData, null, 2)) + '</pre>';
+            }
+          }
+        } catch (err) {
+          if (statusEl) statusEl.innerHTML = '<span class="text-red">x402 sign/search failed: ' + escapeHtml(err && err.message ? err.message : String(err)) + '</span>';
+        }
+      }
+
+      // ─── Live Brave Pay Stealth Sweep Planner ────────────────────────
+      async function runLiveSweepPlanner() {
+        const outEl = document.getElementById('sweep-output');
+        const dest = (document.getElementById('sweep-dest')?.value || '').trim();
+        const usd = Number(document.getElementById('sweep-usd')?.value || 0);
+        const network = document.getElementById('sweep-network')?.value || 'eip155:8453';
+        if (!dest || !Number.isFinite(usd) || usd <= 0) {
+          if (outEl) outEl.innerHTML = '<span class="text-red">Enter a valid destination and USDC amount.</span>';
+          return;
+        }
+        if (outEl) outEl.innerHTML = '<span class="text-blue">Calling live POST /api/brave-pay/sweep-plan…</span>';
+        try {
+          const res = await fetch('/api/brave-pay/sweep-plan', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              availableUsdc: usdToUsdcBaseUnits(usd),
+              destination: dest,
+              network: network
+            })
+          });
+          const data = await res.json();
+          if (!res.ok || !data.ok) {
+            if (outEl) outEl.innerHTML = '<span class="text-red">Planner error: ' + escapeHtml(data.error || 'Unknown error') + '</span>';
+            return;
+          }
+          const plan = data.plan;
+          const badge = plan.shouldSweep ? '<span class="badge badge-green">Ready to Sweep</span>' : '<span class="badge badge-amber">Below Min Threshold</span>';
+          outEl.innerHTML =
+            '<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap;">' +
+              badge +
+              '<span>Network: <code>' + escapeHtml(plan.network) + '</code></span>' +
+              '<span>Recipient: <code class="text-green">' + escapeHtml(plan.recipientAddress) + '</code></span>' +
+              '<span>Server private key required: <strong>' + escapeHtml(String(plan.requiresServerPrivateKey)) + '</strong></span>' +
+            '</div>' +
+            '<pre class="code-panel">' + escapeHtml(JSON.stringify(plan, null, 2)) + '</pre>';
+        } catch (err) {
+          if (outEl) outEl.innerHTML = '<span class="text-red">Sweep planner error: ' + escapeHtml(err && err.message ? err.message : String(err)) + '</span>';
+        }
+      }
+
       // ─── Wire Events (no inline handlers — CSP clean) ────────────────
+      document.querySelectorAll('#tip-amount-chips .amt-chip').forEach(function (chip) {
+        chip.addEventListener('click', function () {
+          document.querySelectorAll('#tip-amount-chips .amt-chip').forEach(function (c) { c.classList.remove('active'); });
+          chip.classList.add('active');
+          const input = document.getElementById('tip-usd-input');
+          if (input) input.value = chip.getAttribute('data-tip-usd') || '5';
+        });
+      });
+      document.getElementById('btn-tip-send-usdc')?.addEventListener('click', sendBaseUsdcTip);
+      document.querySelectorAll('button[data-copy-addr]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const val = btn.getAttribute('data-copy-addr') || '';
+          if (navigator.clipboard && val) {
+            navigator.clipboard.writeText(val).then(function () {
+              const orig = btn.textContent;
+              btn.textContent = 'Copied!';
+              setTimeout(function () { btn.textContent = orig; }, 1400);
+            }).catch(function () {});
+          }
+        });
+      });
+      document.getElementById('btn-brave-probe')?.addEventListener('click', function () { probeBraveSearchX402(true); });
+      document.getElementById('btn-brave-pay-search')?.addEventListener('click', payAndSearchWithBraveWallet);
+      document.getElementById('btn-plan-sweep')?.addEventListener('click', runLiveSweepPlanner);
+
       document.getElementById('btn-rescan').addEventListener('click', scanEip6963);
       document.getElementById('btn-passkey-test').addEventListener('click', function () {
         runPasskeyProbe(false);

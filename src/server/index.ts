@@ -18,11 +18,12 @@ import { normalizeSuiAddress } from '@mysten/sui/utils';
 import { raceJsonRpc } from './rpc.js';
 import { createZkLoginApp } from './zklogin-proxy.js';
 import { BRAVE_REWARDS_VERIFICATION_BODY, BRAVE_REWARDS_VERIFICATION_PATH } from './brave-rewards-verification.js';
-import { BRAVE_CREATORS_TIP_PATH, BRAVE_CREATORS_TIP_URL } from '../brave-creators-tip.js';
+import { BRAVE_CREATORS_TIP_PATH, PASSKI_TIP_LANDING_PATH } from '../brave-creators-tip.js';
 import { ROBOTS_HEADERS, SITEMAP_HEADERS, robotsTxt, sitemapXml } from './sitemap.js';
 import { encryptProxy } from './encrypt-proxy.js';
 import mintRoutes from './mint/routes.js';
-import { createPasskiMcpApp } from './mcp.js';
+import { createPasskiMcpApp, PASSKI_MCP_PROTOCOL_VERSION, PASSKI_MCP_TOOLS } from './mcp.js';
+import { createBraveSearchRouteApp } from './brave-search-route.js';
 import {
   extractSimpleMimeEmail,
   parsePasskiEmailHandle,
@@ -61,6 +62,7 @@ interface Env {
   EMAIL?: { send(message: unknown): Promise<{ messageId?: string } | void> };
   ULTRON_STEALTH_META_ADDRESS?: string;
   ULTRON_SUI_RECEIVER?: string;
+  BRAVE_SEARCH_API_KEY?: string; // Optional standard Brave Search subscription token (zero wallet private key)
   TRADEPORT_API_KEY: string;
   TRADEPORT_API_USER: string;
   SHADE_KEEPER_PRIVATE_KEY?: string; // ultron.sui signing key (legacy name — consume via ultronKeypair(env))
@@ -85,7 +87,9 @@ app.route('/api/zklogin', createZkLoginApp());
 app.route('/api/encrypt', encryptProxy);
 // Gholdengo Make It Rain + Gold Rush — Mint x402 v2 dual-rail paywall
 app.route('/api/mint', mintRoutes);
-// Passki Streamable HTTP MCP endpoint (Brave Search x402, SuiNS, Mint, Brave Pay)
+// Keyless Brave Search API over x402 gateway (search.agent.s.brave.app)
+app.route('/api/search/brave', createBraveSearchRouteApp());
+// Passki Streamable HTTP MCP endpoint (Brave Search x402, SuiNS, Mint, Brave Pay, MVR)
 app.route('/mcp', createPasskiMcpApp());
 
 // ── CF edge context for SUIAMI CF-history enrichment ────────────────
@@ -418,16 +422,83 @@ app.get(BRAVE_REWARDS_VERIFICATION_PATH, (c) => {
   return c.text(BRAVE_REWARDS_VERIFICATION_BODY);
 });
 
+// Agent & wallet auto-discovery for Passki's x402 v2 rails and MCP server.
+app.get('/.well-known/x402.json', (c) => {
+  const origin = new URL(c.req.url).origin;
+  c.header('Cache-Control', 'public, max-age=300');
+  c.header('Access-Control-Allow-Origin', '*');
+  return c.json({
+    x402Version: 2,
+    provider: 'passki',
+    homepage: origin,
+    bravePayHub: `${origin}/brave-pay`,
+    mcpEndpoint: `${origin}/mcp`,
+    networks: ['eip155:8453', 'sui:mainnet'],
+    keylessServer: true,
+    endpoints: [
+      {
+        id: 'brave-search-x402',
+        method: 'POST',
+        url: `${origin}/api/search/brave`,
+        upstream: 'https://search.agent.s.brave.app/res/v1/llm/context',
+        description:
+          'Keyless Brave Search API over x402 gateway (LLM Context & Web Search, ~$0.005 Base USDC/query via EIP-3009).',
+        networks: ['eip155:8453'],
+      },
+      {
+        id: 'suins-mint-x402',
+        method: 'POST',
+        url: `${origin}/api/mint/register/:name`,
+        specUrl: `${origin}/api/mint/x402-spec`,
+        description:
+          'Dual-rail x402 v2 SuiNS name minting (Base EIP-3009 USDC with optional EIP-5564 stealth payTo + gas-sponsored Sui USDC).',
+        networks: ['eip155:8453', 'sui:mainnet'],
+      },
+      {
+        id: 'paid-inbox-x402',
+        method: 'GET',
+        url: `${origin}/api/email/inbox/:handle/summary`,
+        description:
+          'Anti-spam x402 v2 paid inbox for <handle>@passki.xyz identities with Seal-to-Walrus encryption & 1-click refund.',
+        networks: ['eip155:8453', 'sui:mainnet'],
+      },
+      {
+        id: 'brave-pay-stealth-sweep',
+        method: 'POST',
+        url: `${origin}/api/brave-pay/sweep-plan`,
+        description:
+          'Non-custodial EIP-5564 stealth / gas-sponsored Sui USDC sweep planner for Brave Pay & Rewards Card.',
+        networks: ['eip155:8453', 'sui:mainnet'],
+      },
+    ],
+  });
+});
+
+app.get('/.well-known/mcp.json', (c) => {
+  const origin = new URL(c.req.url).origin;
+  c.header('Cache-Control', 'public, max-age=300');
+  c.header('Access-Control-Allow-Origin', '*');
+  return c.json({
+    name: 'passki-x402-mcp',
+    version: '2.0.0',
+    protocolVersion: PASSKI_MCP_PROTOCOL_VERSION,
+    transport: 'streamable-http-jsonrpc',
+    endpoint: `${origin}/mcp`,
+    x402Discovery: `${origin}/.well-known/x402.json`,
+    tools: PASSKI_MCP_TOOLS.map((t) => ({ name: t.name, description: t.description })),
+  });
+});
+
 // Public sitemap + robots. These must be Worker-first: the SPA asset
 // fallback would otherwise serve index.html for /sitemap.xml and
 // /robots.txt (as it did before these routes existed).
 app.get('/sitemap.xml', (c) => c.body(sitemapXml(), 200, SITEMAP_HEADERS));
 app.get('/robots.txt', (c) => c.body(robotsTxt(), 200, ROBOTS_HEADERS));
 
-// Brave Creators public tip page. Worker-first on /tip so the SPA
-// asset fallback does not serve index.html. 302 (not 301) so the
-// destination slug can be updated later.
-app.get(BRAVE_CREATORS_TIP_PATH, (c) => c.redirect(BRAVE_CREATORS_TIP_URL, 302));
+// Passki Tip & Brave Pay landing. Worker-first on /tip so the SPA
+// asset fallback does not serve index.html. Routes to /brave-pay#tip
+// (live working Base USDC / Sui / Brave Rewards tip experience — zero 404).
+app.get(BRAVE_CREATORS_TIP_PATH, (c) => c.redirect(PASSKI_TIP_LANDING_PATH, 302));
 
 
 // ENS CCIP-read gateway — Beldum Iron Defense (#167). Serves
@@ -709,7 +780,7 @@ app.get('/', async (c) => {
        <div class="actions">
          <button type="button" class="btn primary" id="copy-btn">Copy Address</button>
          <a class="btn" href="https://suivision.xyz/account/${safeAddr}" target="_blank" rel="noopener">View on SuiVision &#8599;</a>
-         <a class="btn" href="https://passki.xyz/brave-pay" rel="noopener">Brave Pay</a>
+         <a class="btn" href="https://passki.xyz/brave-pay#search" rel="noopener">Brave Search &amp; Pay</a>
          <a class="btn" href="https://passki.xyz/" rel="noopener">Open passki.xyz</a>
        </div>`
     : `<div class="badge">Unregistered</div>
@@ -737,6 +808,8 @@ app.get('/', async (c) => {
   <meta name="twitter:description" content="${desc}">
   <meta name="twitter:image" content="https://passki.xyz/assets/ski-512.png">
   <link rel="icon" href="https://passki.xyz/assets/ski-192.png" type="image/png">
+  <link rel="alternate" type="application/json" href="https://passki.xyz/.well-known/mcp.json" title="Passki MCP Server">
+  <link rel="alternate" type="application/json" href="https://passki.xyz/.well-known/x402.json" title="Passki x402 Discovery">
   <style>
     * { box-sizing: border-box; }
     body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px; background: #0d1117; color: #e6edf3; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }

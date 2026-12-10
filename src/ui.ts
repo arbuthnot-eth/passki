@@ -6702,8 +6702,12 @@ function _skiSettingsHtml(): string {
           <span class="wk-settings-value">v0.1.90</span>
         </div>
         <div class="wk-settings-row">
+          <span class="wk-settings-label">Brave Hub</span>
+          <a href="/brave-pay#search" target="_blank" rel="noopener" class="wk-settings-value wk-settings-tip" title="Live Brave Search x402 & Brave Pay Hub">Search &amp; Pay &#8599;</a>
+        </div>
+        <div class="wk-settings-row">
           <span class="wk-settings-label">Support</span>
-          <a href="${BRAVE_CREATORS_TIP_PATH}" target="_blank" rel="noopener" class="wk-settings-value wk-settings-tip" title="Support passki on Brave Creators">Tip with Brave</a>
+          <a href="${BRAVE_CREATORS_TIP_PATH}" target="_blank" rel="noopener" class="wk-settings-value wk-settings-tip" title="Tip Passki with Brave Wallet, Base USDC, or Sui">Tip with Brave</a>
         </div>
       </div>
     </div>`;
@@ -18552,11 +18556,6 @@ export function initUI() {
   } catch {}
 
   bindEvents();
-
-  // Contract Registry (MVR + ENS) — always available, even before sign-in.
-  import('./client/mvr-registry-ui.js').then(({ mountMvrRegistry }) => {
-    mountMvrRegistry({ showToast });
-  }).catch(() => {});
 
   // Tools panel toggle (Splash + Sign Message)
   const _toolsToggle = document.getElementById('ski-tools-toggle');

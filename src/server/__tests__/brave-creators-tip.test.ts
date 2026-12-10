@@ -6,6 +6,7 @@ import {
   BRAVE_CREATORS_TIP_PATH,
   BRAVE_CREATORS_TIP_SLUG,
   BRAVE_CREATORS_TIP_URL,
+  PASSKI_TIP_LANDING_PATH,
 } from '../../brave-creators-tip.js';
 
 const UI_PATH = join(import.meta.dir, '../../../src/ui.ts');
@@ -14,23 +15,24 @@ const WRANGLER_PATH = join(import.meta.dir, '../../../wrangler.jsonc');
 function appWithTip() {
   const app = new Hono();
   app.get(BRAVE_CREATORS_TIP_PATH, (c) =>
-    c.redirect(BRAVE_CREATORS_TIP_URL, 302),
+    c.redirect(PASSKI_TIP_LANDING_PATH, 302),
   );
   return app;
 }
 
 describe('Brave Creators tip link', () => {
-  test('uses the official /c/<slug> URL on creators.brave.com', () => {
+  test('uses the official /c/<slug> URL on creators.brave.com and routes /tip to working /brave-pay#tip', () => {
     expect(BRAVE_CREATORS_TIP_SLUG).toBe('passki');
     expect(BRAVE_CREATORS_TIP_PATH).toBe('/tip');
     expect(BRAVE_CREATORS_TIP_URL).toBe('https://creators.brave.com/c/passki');
+    expect(PASSKI_TIP_LANDING_PATH).toBe('/brave-pay#tip');
     expect(BRAVE_CREATORS_TIP_URL).not.toContain('444884cd-5248-40c6-84ca-710ad441a5e2');
   });
 
-  test('GET /tip 302s to the Creators contribution page', async () => {
+  test('GET /tip 302s to /brave-pay#tip (zero 404)', async () => {
     const res = await appWithTip().request(BRAVE_CREATORS_TIP_PATH);
     expect(res.status).toBe(302);
-    expect(res.headers.get('location')).toBe(BRAVE_CREATORS_TIP_URL);
+    expect(res.headers.get('location')).toBe(PASSKI_TIP_LANDING_PATH);
   });
 
   test('idle footer and Settings About link to /tip', () => {

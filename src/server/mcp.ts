@@ -10,6 +10,7 @@
  *   - `passki_mint_quote`            — Live SuiNS mint quote + dual-rail x402 v2 requirements
  *   - `passki_plan_brave_pay_sweep`  — Plan non-custodial EIP-5564 stealth / Sui USDC sweep to Brave Pay
  *   - `passki_email_identity`        — Parse `<handle>@passki.xyz` unified Passki identity
+ *   - `passki_mvr_resolve`           — Resolve Move (`@org/pkg`) & ENS (`pkg.org.eth`) multichain contracts
  */
 
 import { Hono } from 'hono';
@@ -26,6 +27,12 @@ import {
   SUI_MAINNET_NETWORK,
   parsePasskiEmailHandle,
 } from './agents/email-paywall.js';
+import { executeBraveSearchGateway } from './brave-search-route.js';
+import {
+  parseContractIdentifier,
+  resolveMultichainContract,
+  type MvrNetwork,
+} from '../client/ens-mvr.js';
 import { quoteMint } from './mint/pricing.js';
 import {
   buildX402V2Challenge,
@@ -37,8 +44,26 @@ import { handleSuiJsonRpc } from './sui-jsonrpc-shim.js';
 
 export const PASSKI_MCP_PROTOCOL_VERSION = '2025-03-26';
 
-const PASSKI_MCP_TOOLS = [
-  BRAVE_SEARCH_X402_MCP_TOOL,
+export const PASSKI_MCP_TOOLS = [
+  {
+    ...BRAVE_SEARCH_X402_MCP_TOOL,
+    inputSchema: {
+      ...BRAVE_SEARCH_X402_MCP_TOOL.inputSchema,
+      properties: {
+        ...BRAVE_SEARCH_X402_MCP_TOOL.inputSchema.properties,
+        probeLive: {
+          type: 'boolean',
+          description:
+            'When true, probes search.agent.s.brave.app live and returns the decoded x402 v2 PAYMENT-REQUIRED challenge.',
+        },
+        paymentSignature: {
+          type: 'string',
+          description:
+            'Optional caller-signed x402 v2 PAYMENT-SIGNATURE header (Base64) to execute a paid Brave Search query without any server private key.',
+        },
+      },
+    },
+  },
   {
     name: 'passki_resolve_suins',
     description:
@@ -108,6 +133,26 @@ const PASSKI_MCP_TOOLS = [
       required: ['email'],
     },
   },
+  {
+    name: 'passki_mvr_resolve',
+    description:
+      'Resolve a Move package (@org/pkg) or ENS multichain contract identifier (pkg.org.eth) across Sui MVR and ENS coinType records.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: {
+          type: 'string',
+          description: 'Contract identifier, e.g. "@suins/core" or "uniswap.eth".',
+        },
+        network: {
+          type: 'string',
+          enum: ['mainnet', 'testnet'],
+          description: 'Optional MVR network filter (defaults to probing mainnet then testnet).',
+        },
+      },
+      required: ['query'],
+    },
+  },
 ] as const;
 
 interface JsonRpcRequest {
@@ -119,7 +164,10 @@ interface JsonRpcRequest {
 
 export interface PasskiMcpDependencies {
   braveSearchClient?: BraveSearchX402Client;
+  fetchFn?: typeof fetch;
+  braveSearchApiKey?: string;
   resolveSuins?: (suinsName: string) => Promise<string | null>;
+  resolveMvr?: (query: string, network?: MvrNetwork) => Promise<unknown>;
   quoteMintFn?: typeof quoteMint;
   ultronStealthMetaAddress?: string;
   ultronSuiReceiver?: string;
@@ -208,9 +256,9 @@ export async function handleMcpJsonRpc(
         const result = await handleBraveSearchMcpCall(deps.braveSearchClient, args);
         return { status: 200, body: { jsonrpc: '2.0', id, result } };
       }
-      // Keyless server mode: validate & return exact x402 Brave Search target URL so
-      // the caller's IKA 2PC-MPC agent or x402 wallet can settle directly without any
-      // server-held private key.
+      // Keyless server mode: validate & either probe/execute via the x402 gateway
+      // when `probeLive` / `paymentSignature` is supplied, or return exact target URL
+      // so the caller's IKA 2PC-MPC agent or passkey wallet can settle directly.
       const query = typeof args.query === 'string' ? args.query : '';
       const mode = args.mode === 'web' || args.mode === 'llm-context' ? args.mode : 'llm-context';
       const count = typeof args.count === 'number' ? args.count : undefined;
@@ -221,11 +269,35 @@ export async function handleMcpJsonRpc(
         args.freshness === 'py'
           ? args.freshness
           : undefined;
+      const paymentSignature =
+        typeof args.paymentSignature === 'string' && args.paymentSignature.trim()
+          ? args.paymentSignature.trim()
+          : null;
+      const probeLive = args.probeLive === true;
       try {
         const endpointUrl = buildBraveSearchUrl(
           { query, mode, count, freshness },
           BRAVE_SEARCH_X402_BASE_URL,
         );
+        if (paymentSignature || probeLive || deps.braveSearchApiKey) {
+          const gw = await executeBraveSearchGateway(
+            { query, mode, count, freshness },
+            { paymentSignature },
+            {
+              fetchFn: deps.fetchFn,
+              subscriptionApiKey: deps.braveSearchApiKey,
+              forceX402: probeLive && !paymentSignature,
+            },
+          );
+          return {
+            status: 200,
+            body: {
+              jsonrpc: '2.0',
+              id,
+              result: mcpTextResult(gw.body, gw.status >= 400 && gw.status !== 402),
+            },
+          };
+        }
         return {
           status: 200,
           body: {
@@ -234,8 +306,9 @@ export async function handleMcpJsonRpc(
             result: mcpTextResult({
               status: 'x402_payer_required',
               message:
-                'Passki holds zero server private keys. Sign the Brave Search x402 challenge with your IKA 2PC-MPC agent or passkey wallet via createBraveSearchX402Client().',
+                'Passki holds zero server private keys. Pass probeLive: true to fetch the live Brave x402 v2 challenge, or sign the EIP-3009 Base USDC authorization with Brave Wallet / IKA 2PC-MPC and pass paymentSignature.',
               endpointUrl,
+              gatewayUrl: `${origin}/api/search/brave`,
               network: CAIP2_BASE_MAINNET,
               estimatedPriceUsdcBaseUnits: '5000',
             }),
@@ -386,6 +459,40 @@ export async function handleMcpJsonRpc(
       };
     }
 
+    if (toolName === 'passki_mvr_resolve') {
+      const query = typeof args.query === 'string' ? args.query.trim() : '';
+      const network: MvrNetwork | undefined =
+        args.network === 'mainnet' || args.network === 'testnet' ? args.network : undefined;
+      if (!query) {
+        return {
+          status: 200,
+          body: { jsonrpc: '2.0', id, result: mcpTextResult('Missing MVR/ENS query', true) },
+        };
+      }
+      try {
+        parseContractIdentifier(query);
+        const resolved = deps.resolveMvr
+          ? await deps.resolveMvr(query, network)
+          : await resolveMultichainContract(query, {
+              network,
+              tryBothMvrNetworks: !network,
+            });
+        return {
+          status: 200,
+          body: { jsonrpc: '2.0', id, result: mcpTextResult(resolved) },
+        };
+      } catch (err) {
+        return {
+          status: 200,
+          body: {
+            jsonrpc: '2.0',
+            id,
+            result: mcpTextResult(err instanceof Error ? err.message : String(err), true),
+          },
+        };
+      }
+    }
+
     return {
       status: 200,
       body: {
@@ -411,6 +518,7 @@ export function createPasskiMcpApp(deps: PasskiMcpDependencies = {}) {
     Bindings: {
       ULTRON_STEALTH_META_ADDRESS?: string;
       ULTRON_SUI_RECEIVER?: string;
+      BRAVE_SEARCH_API_KEY?: string;
     };
   }>();
 
@@ -449,6 +557,7 @@ export function createPasskiMcpApp(deps: PasskiMcpDependencies = {}) {
     const origin = new URL(c.req.url).origin;
     const { status, body } = await handleMcpJsonRpc(payload, origin, {
       ...deps,
+      braveSearchApiKey: deps.braveSearchApiKey ?? c.env?.BRAVE_SEARCH_API_KEY,
       ultronStealthMetaAddress:
         deps.ultronStealthMetaAddress ?? c.env?.ULTRON_STEALTH_META_ADDRESS,
       ultronSuiReceiver: deps.ultronSuiReceiver ?? c.env?.ULTRON_SUI_RECEIVER,

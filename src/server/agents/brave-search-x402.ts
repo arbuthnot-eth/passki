@@ -277,7 +277,7 @@ export class EphemeralPayerPool {
 
 // ─── Response Normalization ─────────────────────────────────────────────────
 
-function extractBraveResults(payload: unknown): BraveSearchResultItem[] {
+export function extractBraveResults(payload: unknown): BraveSearchResultItem[] {
   if (!payload || typeof payload !== 'object') return [];
   const obj = payload as Record<string, unknown>;
 
