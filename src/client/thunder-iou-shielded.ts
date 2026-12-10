@@ -16,10 +16,10 @@
  */
 
 import { Transaction } from '@mysten/sui/transactions';
-import { SuiGraphQLClient } from '@mysten/sui/graphql';
 import { normalizeSuiAddress, toBase64, fromBase64 } from '@mysten/sui/utils';
 import { bls12_381 } from '@noble/curves/bls12-381.js';
 import { randomBytes } from '@noble/curves/utils.js';
+import { grpcClient } from '../rpc.js';
 
 const THUNDER_IOU_SHIELDED_PACKAGE = '0x3b1dcced3f585157f48afd14a84f42e65ee57dd38be9dd73d7d94a0a1b690782';
 const GQL_URL = 'https://graphql.mainnet.sui.io/graphql';
@@ -130,8 +130,7 @@ export async function buildShieldedDepositTx(opts: {
       tx.object('0x6'),
     ],
   });
-  const gql = new SuiGraphQLClient({ url: GQL_URL, network: 'mainnet' });
-  return await tx.build({ client: gql as never });
+  return await tx.build({ client: grpcClient as never });
 }
 
 /**
@@ -197,8 +196,7 @@ export async function buildShieldedDepositManyTx(opts: {
       ],
     });
   }
-  const gql = new SuiGraphQLClient({ url: GQL_URL, network: 'mainnet' });
-  const bytes = await tx.build({ client: gql as never });
+  const bytes = await tx.build({ client: grpcClient as never });
   return { tx, bytes };
 }
 
@@ -240,8 +238,7 @@ export async function buildShieldedClaimTx(opts: {
       tx.object('0x6'),
     ],
   });
-  const gql = new SuiGraphQLClient({ url: GQL_URL, network: 'mainnet' });
-  return await tx.build({ client: gql as never });
+  return await tx.build({ client: grpcClient as never });
 }
 
 /** Build the recall PTB. Permissionless after TTL. */
@@ -275,8 +272,7 @@ export async function buildShieldedRecallTx(opts: {
       tx.object('0x6'),
     ],
   });
-  const gql = new SuiGraphQLClient({ url: GQL_URL, network: 'mainnet' });
-  return await tx.build({ client: gql as never });
+  return await tx.build({ client: grpcClient as never });
 }
 
 /**

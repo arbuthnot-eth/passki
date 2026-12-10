@@ -1051,7 +1051,7 @@ export async function buildSetDefaultNsTx(rawAddress: string, domain: string): P
   });
   maybeAppendRoster(tx);
   appendWaapDeterministicEcdsaJitter(tx, walletAddress);
-  const bytes = await tx.build({ client: transport as never });
+  const bytes = await buildWithTx(tx, transport);
   return { bytes, tx };
 }
 
@@ -2929,7 +2929,7 @@ export async function buildCreateShadeOrderTx(
     ],
   });
 
-  const txBytes = await tx.build({ client: transport as never });
+  const txBytes = await buildWithTx(tx, transport);
 
   const orderInfo: Omit<ShadeOrderInfo, 'objectId'> = {
     domain,
@@ -3979,7 +3979,7 @@ export async function buildConsolidateToUsdcTx(
     swaps.push({ symbol: 'IKA', amount: Number(totalIka) / 1e9 });
   }
 
-  const txBytes = await tx.build({ client: transport as never });
+  const txBytes = await buildWithTx(tx, transport);
   return {
     txBytes,
     swaps,
@@ -4756,8 +4756,7 @@ export async function buildSendTx(
     tx.transferObjects([sendCoin], tx.pure.address(recipient));
   }
 
-  const bytes = await tx.build({ client: transport as never }) as Uint8Array & { tx?: InstanceType<typeof Transaction> };
-  bytes.tx = tx;
+  const bytes = await buildWithTx(tx, transport);
   return bytes;
 }
 

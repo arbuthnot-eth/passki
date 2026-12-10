@@ -4121,6 +4121,75 @@ function resetEnsMultiChainBalance() {
   ensMultiChainFetchedAt = 0;
 }
 
+/**
+ * Automatically plug `<label>.passki.eth` ENS records (SUI + IKA ETH/Base/SOL/BTC + URL)
+ * right after setting a primary `.sui` name. Costs $0 ETH (1 off-chain Passki signature).
+ */
+async function _autoPlugPasskiEthForPrimary(domain: string, ownerAddress: string): Promise<void> {
+  const ownerSui = normalizeSuiAddress(ownerAddress).toLowerCase();
+  const bare = domain.replace(/\.sui$/i, '').trim().toLowerCase().replace(/_/g, '-').replace(/[^a-z0-9-]/g, '');
+  if (bare.length < 3 || bare.length > 48) return;
+
+  let cachedIka: { eth?: string; sol?: string; btc?: string } = {};
+  try {
+    const raw = localStorage.getItem(`ski:ika-addrs:${ownerAddress}`) || localStorage.getItem(`ski:ika-addrs:${ownerSui}`);
+    if (raw) cachedIka = JSON.parse(raw) as { eth?: string; sol?: string; btc?: string };
+  } catch {}
+
+  const chains: Record<string, string> = { sui: ownerSui };
+  const ethVal = (app.ethAddress || cachedIka.eth || '').trim().toLowerCase();
+  const solVal = (app.solAddress || cachedIka.sol || '').trim();
+  const btcVal = (app.btcAddress || cachedIka.btc || '').trim();
+  if (ethVal) {
+    chains.eth = ethVal;
+    chains.base = ethVal;
+  }
+  if (solVal) chains.sol = solVal;
+  if (btcVal) chains.btc = btcVal;
+  const texts: Record<string, string> = { url: `https://${bare}.passki.xyz` };
+
+  const fullName = `${bare}.passki.eth`;
+  const timestamp = Date.now();
+  const lines = [
+    'Passki ENS Claim',
+    `Name: ${fullName}`,
+    `Owner: ${ownerSui}`,
+    `Timestamp: ${timestamp}`,
+    `Chains: ${Object.entries(chains).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${k}=${v}`).join(',')}`,
+    `Texts: ${Object.entries(texts).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${k}=${v}`).join(',')}`,
+  ];
+  try {
+    showToast(`Sign once to plug ${fullName} ENS records ($0 ETH)\u2026`);
+    const signed = await signPersonalMessage(new TextEncoder().encode(lines.join('\n')));
+    const res = await fetch('/api/ens/claim', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        label: bare,
+        parent: 'passki.eth',
+        ownerSui,
+        timestamp,
+        signature: signed.signature,
+        chains,
+        texts,
+      }),
+    });
+    const data = (await res.json()) as { ok?: boolean; error?: string; record?: unknown };
+    if (!res.ok || !data.ok || !data.record) {
+      throw new Error(data.error || `HTTP ${res.status}`);
+    }
+    window.dispatchEvent(new CustomEvent('ski:ens-record-updated', { detail: { record: data.record } }));
+    void refreshEnsMultiChainBalance(true);
+    const plugged = Object.keys(chains).map((k) => k.toUpperCase()).join('/');
+    showToast(`\u2713 ${fullName} plugged (${plugged}) \u2014 $0 ETH`);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (!msg.toLowerCase().includes('reject')) {
+      showToast(`ENS plug skipped: ${msg} (tap .passki.eth anytime)`);
+    }
+  }
+}
+
 export async function refreshEnsMultiChainBalance(force = false): Promise<void> {
   const ws = getState();
   const addr = ws.address?.toLowerCase() || '';
@@ -10339,8 +10408,8 @@ function renderSkiMenu() {
     if (icon) icon.style.opacity = '0.4';
     try {
       if (icon) icon.style.opacity = '0.1';
-      const { tx: setDefaultTx } = await buildSetDefaultNsTx(ws2.address, domain);
-      const result = await signAndExecuteTransaction(setDefaultTx);
+      const { bytes: setDefaultBytes } = await buildSetDefaultNsTx(ws2.address, domain);
+      const result = await signAndExecuteTransaction(setDefaultBytes);
       // Verify the tx actually landed
       if (!result.digest) throw new Error('Transaction returned no digest');
       const eff = result.effects as Record<string, unknown> | undefined;
@@ -10359,6 +10428,7 @@ function renderSkiMenu() {
       // Notify idle overlay to update card with new primary + trigger resize
       window.dispatchEvent(new CustomEvent('ski:primary-changed', { detail: { name: domain } }));
       window.dispatchEvent(new Event('resize'));
+      void _autoPlugPasskiEthForPrimary(domain, ws2.address);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed';
       if (!msg.toLowerCase().includes('reject')) showToast(msg);
@@ -13765,8 +13835,7 @@ function bindEvents() {
             }
             if (claimCount === 0) { showToast('No vaults found'); return; }
             showToast(`\u26a1 Claiming ${claimCount} transfer${claimCount > 1 ? 's' : ''}\u2026`);
-            const buildClient = new SuiGraphQLClient({ url: 'https://graphql.mainnet.sui.io/graphql', network: 'mainnet' });
-            const txBytes = await tx.build({ client: buildClient as never });
+            const txBytes = await tx.build({ client: grpcClient as never });
             const _isWaaP = /waap/i.test(ws.walletName || '');
             const { digest } = (!_isWaaP && sponsor)
               ? await signAndExecuteSponsoredTx(txBytes)
@@ -15312,6 +15381,7 @@ function bindEvents() {
           _updateIdleStatus();
           // Trigger layout recalculation
           window.dispatchEvent(new Event('resize'));
+          void _autoPlugPasskiEthForPrimary(domain, ws.address);
         } catch (err) {
           const msg = err instanceof Error ? err.message : 'Failed';
           if (!msg.toLowerCase().includes('reject')) showToast(msg);
@@ -19297,6 +19367,17 @@ function bindEvents() {
       } catch {}
 
       {
+        const onEnsUpdated = (ev: Event) => {
+          if (_isStaleIdleMount()) { window.removeEventListener('ski:ens-record-updated', onEnsUpdated); return; }
+          const rec = (ev as CustomEvent<{ record?: ClaimedPasskiEthRecord }>).detail?.record;
+          if (rec) {
+            _claimedPasskiEth = rec;
+            _cardCacheKey = '';
+            _updateIdleCard(nsLabel || '');
+          }
+        };
+        window.addEventListener('ski:ens-record-updated', onEnsUpdated);
+
         const initAddr = getState().address;
         if (initAddr && /^0x[0-9a-fA-F]{64}$/.test(initAddr)) {
           fetch(`/api/ens/by-address/${encodeURIComponent(initAddr)}`)
