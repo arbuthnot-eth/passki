@@ -1,6 +1,8 @@
 # passki
 
-**Transferable multi-chain IKA dWallets, Post-Quantum Sui Passkeys (ML-DSA-65), and `$0`-gas `.passki.eth` ENS identity — once, everywhere.**
+**Tokenless, transferable multi-chain wallets & identity — once, everywhere.**
+
+No static access tokens. No API keys. No seed-phrase lock-in. Passki pairs **Post-Quantum Sui Passkeys (ML-DSA-65)** with **aliasable IKA dWallets**, **`$0`-gas `.passki.eth` ENS identity**, and **keyless x402 payments**.
 
 [![npm](https://img.shields.io/npm/v/passki)](https://www.npmjs.com/package/passki)
 [![Live](https://img.shields.io/badge/live-passki.xyz-22c55e)](https://passki.xyz)
@@ -12,15 +14,16 @@
 
 ## Why Passki
 
-Most wallets weld a single private key to a single public address forever. Lose a device, rotate a key, or hand off an account, and every address breaks.
+Static access tokens expire and leak. Traditional wallets permanently weld one private key to one public address — rotate a key, lose a device, or transfer an account and every address breaks.
 
-**Passki decouples control from public addresses** using Sui + IKA dWallets:
+**Passki replaces static credentials and brittle keys with cryptographic capabilities:**
 
-- **Transferable multi-chain wallets (key aliasing on Sui):** A Sui `DWalletCap` controls native **Ethereum, Base, Bitcoin, Solana, and Sui** addresses via 2PC-MPC. Because custody lives in a transferable Move capability on Sui, you can shift underlying keys, rotate signers, or transfer ownership **without ever changing the public addresses** or breaking inbound payments.
-- **Post-Quantum Sui Passkeys (Protocol 145 ML-DSA-65):** Hardware-backed WebAuthn PRF passkeys (Brave, Samsung Pass with automatic `get()` PRF fallback, iCloud Keychain, Google Password Manager, Proton Pass, 1Password) with deterministic ML-DSA-65 signing and optional seed extraction — alongside **WaaP** social/email/phone sign-in and standard Sui Wallet Standard extensions.
+- **Zero static access tokens or API keys:** Users and agents authenticate with hardware Passkeys, short-lived Sui signatures (including PQ ML-DSA-65), or pay-per-request **x402 v2** cryptographic proofs — never copy-pasted bearer tokens.
+- **Transferable multi-chain wallets (key aliasing on Sui):** A Sui `DWalletCap` controls native **Ethereum, Base, Bitcoin, Solana, and Sui** addresses via IKA 2PC-MPC. Because custody lives in a transferable Move capability on Sui, you can shift underlying private keys, rotate authenticators, or hand off ownership **without ever changing the public addresses** or breaking ENS records and inbound payments.
+- **Post-Quantum Sui Passkeys (Protocol 145 ML-DSA-65):** Hardware-backed WebAuthn PRF passkeys (Brave, Samsung Pass with automatic `get()` PRF fallback, iCloud Keychain, Google Password Manager, Proton Pass, 1Password) with deterministic ML-DSA-65 signing and on-demand seed extraction — alongside **WaaP** social/email/phone onboarding and Sui Wallet Standard wallets.
 - **Free `$0`-gas `.passki.eth` ENS subnames (CCIP-Read):** Claim `<name>.passki.eth` with 1 Passki or WaaP signature (or X verification) and publish official ENSIP-10 / ENSIP-9 / ENSIP-19 records for **SUI (`784`), ETH (`60`), Base, SOL (`501`), BTC (`0`), and `com.twitter`** with **$0 ETH gas**.
-- **Unified multi-chain balance view:** Aggregates live USD + native + stablecoin balances across SUI, ETH, Base, SOL, and BTC from your `.passki.eth` / dWallet records.
-- **Encrypted messaging & agent rails:** Seal 2-of-3 threshold encryption on Walrus, x402 v2 stealth payments (EIP-5564 + gas-sponsored Sui USDC), paid `<handle>@passki.xyz` inbox, and keyless Brave Search MCP.
+- **Unified cross-chain portfolio view:** Aggregates live USD + native + stablecoin balances across SUI, ETH, Base, SOL, and BTC directly from your `.passki.eth` / dWallet records.
+- **Encrypted messaging & agent rails:** Seal 2-of-3 threshold encryption on Walrus, x402 v2 stealth payments (EIP-5564 + gas-sponsored Sui USDC), anti-spam `<handle>@passki.xyz` inbox, and keyless Brave Search MCP.
 
 ---
 

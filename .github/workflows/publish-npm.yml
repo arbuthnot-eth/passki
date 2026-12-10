@@ -30,49 +30,28 @@ jobs:
           node-version: 22
           registry-url: https://registry.npmjs.org
 
-      # ── Klefki Lv.30 (#109) — fail fast on broken token ─────────────
-      # Run BEFORE install/build so we don't waste 2 minutes of CI on
-      # a token that can't publish. The real npm error on E404 is
-      # misleading ("package not in this registry" when the package
-      # clearly exists); these checks surface the actual root cause.
-      - name: NPM token preflight
+      # ── Auth preflight (OIDC Trusted Publishing first; token fallback) ──
+      # When NODE_AUTH_TOKEN is unset, npm >= 11.5.1 uses GitHub Actions OIDC
+      # Trusted Publishing directly (`id-token: write`) with zero static tokens.
+      - name: Upgrade npm for OIDC Trusted Publishing
+        run: npm install -g npm@latest
+
+      - name: NPM auth preflight
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NODE_AUTH_TOKEN }}
         run: |
           set -e
           if [ -z "$NODE_AUTH_TOKEN" ]; then
-            echo "::error::NODE_AUTH_TOKEN secret is empty or missing. Fix: gh secret set NODE_AUTH_TOKEN --repo arbuthnot-eth/passki"
-            exit 1
+            echo "No NODE_AUTH_TOKEN secret set — using tokenless GitHub OIDC Trusted Publishing."
+            exit 0
           fi
           echo "Checking npm whoami..."
           if ! WHO=$(npm whoami 2>&1); then
             echo "::error::npm whoami failed. Token is invalid/expired/revoked. Root cause: $WHO"
-            echo "::error::Fix: create a new Granular Access Token at https://www.npmjs.com/settings/<user>/tokens with Read and write + passki in the Packages list, then update NODE_AUTH_TOKEN."
+            echo "::error::Fix: configure Trusted Publisher at https://www.npmjs.com/package/passki/access and delete NODE_AUTH_TOKEN, or rotate NODE_AUTH_TOKEN."
             exit 1
           fi
           echo "npm whoami: $WHO"
-          echo ""
-          echo "Checking that token can publish to passki..."
-          # npm access list packages returns the packages this token can access.
-          # Grep for the exact package name to catch wrong-scope tokens.
-          if ! PKGS=$(npm access list packages 2>&1); then
-            echo "::warning::npm access list packages failed — continuing anyway, publish will tell us the real answer. Output: $PKGS"
-          else
-            if ! echo "$PKGS" | grep -q '"passki"'; then
-              echo "::error::Token does not have access to passki. Granular tokens must explicitly include the package in their Packages list."
-              echo "::error::Current accessible packages:"
-              echo "$PKGS"
-              echo "::error::Fix: https://www.npmjs.com/settings/$WHO/tokens → Edit token → add passki to Packages, OR regenerate as a Classic Automation token."
-              exit 1
-            fi
-            ACCESS=$(echo "$PKGS" | grep '"passki"')
-            if echo "$ACCESS" | grep -q '"read-only"'; then
-              echo "::error::Token has READ-ONLY access to passki. Need Read and write to publish."
-              echo "::error::Fix: https://www.npmjs.com/settings/$WHO/tokens → Edit token → change passki to Read and write."
-              exit 1
-            fi
-            echo "Token has write access to passki. Proceeding."
-          fi
 
       - name: Install dependencies
         run: bun install
