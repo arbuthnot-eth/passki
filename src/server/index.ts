@@ -851,6 +851,36 @@ app.get('/brave', async () => {
   });
 });
 
+// ── Mobile Real-World Store Spend (`/spend`, `/spend/:handle`) & Paid-to-Delete-Spam Inbox (`/inbox`, `/inbox/:handle`) ──
+app.get('/spend', async () => {
+  const { renderSpendPageHtml } = await import('./spend-inbox-pages.js');
+  return new Response(renderSpendPageHtml('brando'), {
+    status: 200,
+    headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'public, max-age=120, s-maxage=300' },
+  });
+});
+app.get('/spend/:handle', async (c) => {
+  const { renderSpendPageHtml } = await import('./spend-inbox-pages.js');
+  return new Response(renderSpendPageHtml(c.req.param('handle')), {
+    status: 200,
+    headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'public, max-age=120, s-maxage=300' },
+  });
+});
+app.get('/inbox', async () => {
+  const { renderInboxPageHtml } = await import('./spend-inbox-pages.js');
+  return new Response(renderInboxPageHtml('brando'), {
+    status: 200,
+    headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'public, max-age=60, s-maxage=180' },
+  });
+});
+app.get('/inbox/:handle', async (c) => {
+  const { renderInboxPageHtml } = await import('./spend-inbox-pages.js');
+  return new Response(renderInboxPageHtml(c.req.param('handle')), {
+    status: 200,
+    headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'public, max-age=60, s-maxage=180' },
+  });
+});
+
 app.get('/api/stealth/derive/:handle', async (c) => {
   const { resolveHandleProfile, deriveEip5564StealthForHandle } = await import('./handle-profile.js');
   const data = await resolveHandleProfile(c.req.param('handle'), c.env);

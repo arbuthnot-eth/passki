@@ -1200,6 +1200,8 @@ export function renderHandleProfileHtml(
       <div class="hero-actions">
         <button type="button" class="btn flex" id="copy-profile-url" data-copy="${safeUrl}">${payment ? 'Copy Pay Link' : 'Copy Handle Link'}</button>
         <a class="btn" href="${escapeHtml(xShareUrl)}" target="_blank" rel="noopener">Flex on &#120143;</a>
+        ${data.registered ? `<a class="btn" href="/spend/${encodeURIComponent(data.label)}">Spend at Stores</a>` : ''}
+        ${data.registered ? `<a class="btn" href="/inbox/${encodeURIComponent(data.label)}">Paid Inbox</a>` : ''}
         ${data.registered ? `<a class="btn" href="${escapeHtml(tvUrl)}">TV Screen</a>` : ''}
         ${data.registered ? `<button type="button" class="btn" data-copy="${escapeHtml(badgeMd)}">README Badge</button>` : ''}
         ${data.registered ? `<a class="btn" href="https://app.ens.domains/${encodeURIComponent(data.ensName)}" target="_blank" rel="noopener">ENSv2 &#8599;</a>` : ''}
@@ -2862,9 +2864,9 @@ export function renderBraveDemoHtml(): string {
     <div class="top-in">
       <a class="brand" href="/"><span class="sq"></span><span>Passki &times; Brave Wallet vNext</span></a>
       <nav class="nav">
+        <a href="/spend/brando">Spend (10,500+ Stores)</a>
+        <a href="/inbox/brando">Paid Inbox</a>
         <a href="/privacy">Privacy</a>
-        <a href="/u/brando">brando.passki.eth</a>
-        <a href="/manifesto">Manifesto</a>
         <a class="launch" href="/">Open Full Wallet &rarr;</a>
       </nav>
     </div>
