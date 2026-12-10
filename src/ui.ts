@@ -1556,10 +1556,14 @@ function showKeyDetail(w: Wallet, detailEl: HTMLElement, connectedAddr: string) 
   if (qrEl) {
     const qrAddr = qrEl.dataset.qrAddr;
     if (qrAddr) {
-      const qrMode = suinsName0 ? 'sui' : 'bw';
-      _getAddrQrSvg(qrAddr, qrMode as 'sui' | 'usd').then(svg => {
-        qrEl.innerHTML = svg;
-      }).catch(() => {});
+      if (suinsName0) {
+        _getAddrQrSvg(qrAddr, 'sui').then(svg => {
+          qrEl.innerHTML = svg;
+        }).catch(() => {});
+      } else {
+        // Black-diamond card (no SuiNS name yet): full-size black diamond on a transparent slot.
+        qrEl.innerHTML = `<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" style="forced-color-adjust:none;-webkit-forced-color-adjust:none"><polygon points="50,3 97,50 50,97 3,50" fill="#000000" stroke="#ffffff" stroke-width="4" stroke-linejoin="miter"/></svg>`;
+      }
     }
   }
 
