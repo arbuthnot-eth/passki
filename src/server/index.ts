@@ -30,6 +30,7 @@ import {
 } from './agents/cryptorefills-ens.js';
 import { createBraveSearchRouteApp } from './brave-search-route.js';
 import { createEnsSubnameApp, createXOAuthSubnameApp } from './ens-subname-routes.js';
+import { createAliasRoutesApp } from './alias-routes.js';
 import {
   extractSimpleMimeEmail,
   parsePasskiEmailHandle,
@@ -100,6 +101,7 @@ app.route('/api/search/brave', createBraveSearchRouteApp());
 // Free `.passki.eth` ENS subnames (X OAuth 2.0 PKCE + Passki-signed multi-chain records)
 app.route('/api/ens', createEnsSubnameApp());
 app.route('/api/x', createXOAuthSubnameApp());
+app.route('/api/alias', createAliasRoutesApp());
 // Passki Streamable HTTP MCP endpoint (Brave Search x402, SuiNS, Mint, Brave Pay, MVR)
 app.route('/mcp', createPasskiMcpApp());
 

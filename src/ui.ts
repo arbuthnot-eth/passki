@@ -57,6 +57,14 @@ import { fetchOwnedDomains, buildBurnExpiredDomainTx, buildSubnameTx, buildRegis
 import { connectShadeExecutor, scheduleShadeExecution, scheduleStableShadeExecution, cancelShadeExecution, resetFailedShadeOrders, reapCancelledShadeOrder, disconnectShadeExecutor, pokeIouSweeper, ownerProofHeaders, type ShadeExecutorState, type ShadeExecutorOrder } from './client/shade.js';
 import { buildSuiamiMessage, createSuiamiProof, type SuiamiProof } from './suiami.js';
 import { ethToTron } from './client/chains.js';
+import {
+  scanRelinquishInventory,
+  buildRelinquishSweepTx,
+  buildClientAliasActionMsg,
+  fetchAliasVault,
+  type RelinquishInventory,
+  type AliasVaultApiRecord,
+} from './client/alias-relinquish.js';
 import SKI_SVG_TEXT from '../public/assets/ski.svg';
 import SUI_DROP_SVG_TEXT from '../public/assets/sui-drop.svg';
 import SUI_SKI_QR_SVG_TEXT from '../public/assets/sui-ski-qr.svg';
@@ -2307,15 +2315,10 @@ function buildNewPasskiPadHtml(waapWalletName: string): string {
     `<button type="button" class="ski-np-tile${braveTileCls}" data-new-passki-brave="true" data-waap-wallet="${esc(waapWalletName)}" title="${env.isBraveMobile ? 'Brave Mobile detected — use Brave Passkey (PQ ML-DSA-65)' : 'Brave Passkey & Brave Pay'}" aria-label="Brave Passkey & Brave Pay">${BRAVE_LION_ICON_SVG}</button>`,
   ];
 
-  // 3. Wallets (2×2 square):
+  // 3. Wallets:
   //   - Desktop with extensions OR mobile wallet explorer → actual detected Sui wallets (1-tap connect)
   //   - Brave Mobile / regular mobile browser (NOT a wallet explorer) → native mobile deep-link wallets (no broken WaaP WalletConnect)
-  //   - Desktop with zero Sui extensions → direct Slush / Phantom / Backpack / Suiet links
-  const pageUrl = typeof window !== 'undefined' ? window.location.href : 'https://passki.xyz/';
-  const originUrl = typeof window !== 'undefined' ? window.location.origin : 'https://passki.xyz';
-  const phantomUrl = env.isMobile
-    ? `https://phantom.app/ul/browse/${encodeURIComponent(pageUrl)}?ref=${encodeURIComponent(originUrl)}`
-    : 'https://phantom.app/';
+  //   - Desktop with zero Sui extensions → direct Slush / Backpack / Suiet links (Phantom dropped Sui on Sept 24, 2026)
   const slushUrl = 'https://my.slush.app/';
   const backpackUrl = 'https://backpack.app/';
   const suietUrl = 'https://suiet.app/';
@@ -2334,7 +2337,6 @@ function buildNewPasskiPadHtml(waapWalletName: string): string {
     walletsHeading = env.isRegularMobile ? 'Open In' : 'Wallets';
     walletTiles = [
       tile(`data-new-passki-open-url="${esc(slushUrl)}" data-open-mobile="${env.isMobile ? '1' : '0'}"`, env.isMobile ? 'Open in Slush Wallet' : 'Slush Wallet', WALLET_ICON_SLUSH),
-      tile(`data-new-passki-open-url="${esc(phantomUrl)}" data-open-mobile="${env.isMobile ? '1' : '0'}"`, env.isMobile ? 'Open passki.xyz in Phantom Mobile' : 'Phantom Wallet', WALLET_ICON_PHANTOM),
       tile(`data-new-passki-open-url="${esc(backpackUrl)}" data-open-mobile="${env.isMobile ? '1' : '0'}"`, env.isMobile ? 'Open in Backpack Wallet' : 'Backpack Wallet', WALLET_ICON_BACKPACK),
       tile(`data-new-passki-open-url="${esc(suietUrl)}" data-open-mobile="${env.isMobile ? '1' : '0'}"`, 'Suiet Wallet', WALLET_ICON_SUIET),
     ];
@@ -7195,6 +7197,44 @@ function _skiSettingsHtml(): string {
           <span class="wk-settings-value">${ws.walletName || 'Unknown'}</span>
         </div>
       </div>
+      ${ws.address ? `
+      <div class="wk-settings-group" id="wk-alias-group">
+        <span class="wk-settings-group-label">Key Aliasing &amp; Relinquish</span>
+        <p class="wk-alias-hint">Link multiple logins (WaaP, PQ Passkey, Slush) to one identity, or hand off all DWalletCaps, SuiNS NFTs &amp; coins to a fresh Sui key.</p>
+        <div class="wk-alias-list" id="wk-alias-list">
+          <div class="wk-alias-hint">Open Settings to load linked logins\u2026</div>
+        </div>
+        <div class="wk-alias-form">
+          <div class="wk-alias-input-row">
+            <input id="wk-alias-new-addr" class="wk-alias-input wk-alias-input--mono" type="text" placeholder="0x\u2026 or name.sui to link" autocomplete="off" spellcheck="false" />
+            <select id="wk-alias-new-provider" class="wk-alias-select" title="Login provider">
+              <option value="passkey-pq">Passkey PQ</option>
+              <option value="waap">WaaP</option>
+              <option value="slush">Slush</option>
+              <option value="passki">Other</option>
+            </select>
+          </div>
+          <div class="wk-alias-actions">
+            <input id="wk-alias-new-label" class="wk-alias-input" type="text" placeholder="Label (optional, e.g. Phone PQ)" autocomplete="off" />
+            <button id="wk-alias-link-btn" class="wk-settings-button wk-settings-button--primary" type="button">Link Login</button>
+          </div>
+        </div>
+        <hr class="wk-relinquish-divider" />
+        <div class="wk-alias-form">
+          <div class="wk-alias-input-row">
+            <input id="wk-relinquish-addr" class="wk-alias-input wk-alias-input--mono" type="text" placeholder="Fresh 0x\u2026 or name.sui (new owner)" autocomplete="off" spellcheck="false" />
+            <button id="wk-relinquish-scan" class="wk-settings-button wk-settings-button--subtle" type="button">Scan</button>
+          </div>
+          <div class="wk-relinquish-preview" id="wk-relinquish-preview" style="display:none"></div>
+          <div class="wk-alias-actions">
+            <label class="wk-alias-check">
+              <input id="wk-relinquish-sweep-sui" type="checkbox" checked />
+              <span>Sweep remaining SUI</span>
+            </label>
+            <button id="wk-relinquish-go" class="wk-settings-button wk-settings-button--danger" type="button">Relinquish &amp; Sweep</button>
+          </div>
+        </div>
+      </div>` : ''}
       ${_skiAdminGroupHtml()}
       <div class="wk-settings-group">
         <span class="wk-settings-group-label">About</span>
@@ -8001,14 +8041,299 @@ function renderSkiMenu() {
     }, { passive: false });
   }
 
-  // Settings slide-in
+  // Settings slide-in + Key Aliasing / Relinquish bindings
+  let _cachedRelinquishInv: RelinquishInventory | null = null;
+
+  const _readIkaAddrsForAlias = (addr: string) => {
+    const out: { eth?: string; base?: string; sol?: string; btc?: string; sui?: string } = { sui: addr };
+    let cached: { eth?: string; sol?: string; btc?: string } = {};
+    try {
+      const raw = localStorage.getItem(`ski:ika-addrs:${addr}`);
+      if (raw) cached = JSON.parse(raw) as { eth?: string; sol?: string; btc?: string };
+    } catch {}
+    const eth = app.ethAddress || cached.eth || '';
+    const sol = app.solAddress || cached.sol || '';
+    const btc = app.btcAddress || cached.btc || '';
+    if (eth) { out.eth = eth; out.base = eth; }
+    if (sol) out.sol = sol;
+    if (btc) out.btc = btc;
+    return out;
+  };
+
+  const _resolveInputSuiAddr = async (raw: string): Promise<string> => {
+    const trimmed = raw.trim();
+    if (!trimmed) throw new Error('Enter a 0x\u2026 Sui address or name.sui');
+    if (trimmed.startsWith('0x') && /^0x[0-9a-fA-F]{1,64}$/.test(trimmed)) {
+      return normalizeSuiAddress(trimmed).toLowerCase();
+    }
+    const resolved = await resolveNameToAddress(trimmed.endsWith('.sui') ? trimmed : `${trimmed}.sui`);
+    if (!resolved) throw new Error(`Could not resolve "${trimmed}" to a Sui address`);
+    return normalizeSuiAddress(resolved).toLowerCase();
+  };
+
+  const _renderAliasVaultList = (vault: AliasVaultApiRecord | null, activeAddr: string) => {
+    const listEl = document.getElementById('wk-alias-list');
+    if (!listEl) return;
+    const normActive = normalizeSuiAddress(activeAddr).toLowerCase();
+    if (!vault || vault.aliases.length === 0) {
+      listEl.innerHTML = `<div class="wk-alias-row">
+        <div class="wk-alias-row-info">
+          <span class="wk-alias-badge wk-alias-badge--primary">Active</span>
+          <span class="wk-alias-addr" title="${esc(normActive)}">${esc(normActive.slice(0, 8))}\u2026${esc(normActive.slice(-6))}</span>
+        </div>
+        <span class="wk-settings-value">1 login</span>
+      </div>`;
+      return;
+    }
+    listEl.innerHTML = vault.aliases.map((al) => {
+      const isPrimary = al.address.toLowerCase() === vault.primaryAddress.toLowerCase();
+      const isSelf = al.address.toLowerCase() === normActive;
+      const canRevoke = vault.aliases.length > 1;
+      const short = `${al.address.slice(0, 8)}\u2026${al.address.slice(-6)}`;
+      const badgeLabel = al.label || al.provider || (isPrimary ? 'Primary' : 'Alias');
+      return `<div class="wk-alias-row">
+        <div class="wk-alias-row-info">
+          <span class="wk-alias-badge${isPrimary ? ' wk-alias-badge--primary' : ''}">${esc(badgeLabel)}</span>
+          <span class="wk-alias-addr" title="${esc(al.address)}">${esc(short)}${isSelf ? ' (you)' : ''}</span>
+        </div>
+        ${canRevoke ? `<button type="button" class="wk-settings-button" data-alias-revoke="${esc(al.address)}">Revoke</button>` : `<span class="wk-settings-value">sole key</span>`}
+      </div>`;
+    }).join('');
+
+    listEl.querySelectorAll<HTMLButtonElement>('[data-alias-revoke]').forEach((btn) => {
+      btn.addEventListener('click', async (ev) => {
+        ev.stopPropagation();
+        const targetAddr = btn.dataset.aliasRevoke || '';
+        const cur = getState().address;
+        if (!cur || !targetAddr) return;
+        if (!confirm(`Revoke login alias ${targetAddr.slice(0, 10)}\u2026${targetAddr.slice(-6)}?`)) return;
+        btn.disabled = true;
+        btn.textContent = '\u2026';
+        try {
+          const ts = Date.now();
+          const msg = buildClientAliasActionMsg({ action: 'revoke', actorAddress: cur, targetAddress: targetAddr, timestamp: ts });
+          const { signature } = await signPersonalMessage(new TextEncoder().encode(msg));
+          const res = await fetch('/api/alias/revoke', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ actorAddress: cur, targetAddress: targetAddr, timestamp: ts, signature }),
+          });
+          const j = (await res.json()) as { ok?: boolean; vault?: AliasVaultApiRecord; error?: string };
+          if (!res.ok || !j.ok) throw new Error(j.error || `HTTP ${res.status}`);
+          showToast('Alias revoked');
+          _renderAliasVaultList(j.vault ?? null, cur);
+        } catch (err) {
+          showToast(`Revoke failed: ${err instanceof Error ? err.message : String(err)}`, false, true);
+          btn.disabled = false;
+          btn.textContent = 'Revoke';
+        }
+      });
+    });
+  };
+
+  const _loadAliasVaultIntoSettings = async () => {
+    const cur = getState().address;
+    if (!cur) return;
+    const vault = await fetchAliasVault(cur);
+    _renderAliasVaultList(vault, cur);
+  };
+
   document.getElementById('wk-dd-settings')?.addEventListener('click', () => {
     skiSettingsOpen = true;
     document.querySelector('.wk-dd-slider')?.classList.add('wk-dd-slider--settings');
+    void _loadAliasVaultIntoSettings();
   });
+  if (skiSettingsOpen) {
+    void _loadAliasVaultIntoSettings();
+  }
   document.getElementById('wk-settings-back')?.addEventListener('click', () => {
     skiSettingsOpen = false;
     document.querySelector('.wk-dd-slider')?.classList.remove('wk-dd-slider--settings');
+  });
+
+  // Link a second login alias (WaaP / PQ Passkey / Slush) to this vault
+  document.getElementById('wk-alias-link-btn')?.addEventListener('click', async (ev) => {
+    ev.stopPropagation();
+    const cur = getState().address;
+    if (!cur) return;
+    const addrInput = document.getElementById('wk-alias-new-addr') as HTMLInputElement | null;
+    const provSelect = document.getElementById('wk-alias-new-provider') as HTMLSelectElement | null;
+    const labelInput = document.getElementById('wk-alias-new-label') as HTMLInputElement | null;
+    const btn = ev.currentTarget as HTMLButtonElement;
+    const orig = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = 'Signing\u2026';
+    try {
+      const targetAddr = await _resolveInputSuiAddr(addrInput?.value || '');
+      const provider = provSelect?.value || 'passki';
+      const label = (labelInput?.value || '').trim();
+      const ts = Date.now();
+      const msg = buildClientAliasActionMsg({
+        action: 'link',
+        actorAddress: cur,
+        targetAddress: targetAddr,
+        timestamp: ts,
+        provider,
+      });
+      const { signature } = await signPersonalMessage(new TextEncoder().encode(msg));
+      const actorProvider = (getState().walletName || 'passki').toLowerCase().includes('passkey')
+        ? 'passkey-pq'
+        : (getState().walletName || '').toLowerCase().includes('waap') ? 'waap' : 'sui';
+      const res = await fetch('/api/alias/link', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          actorAddress: cur,
+          newAliasAddress: targetAddr,
+          provider,
+          label: label || provider,
+          actorProvider,
+          actorLabel: getState().walletName || 'Active',
+          ensName: app.suinsName ? `${app.suinsName.replace(/\.sui$/i, '')}.passki.eth` : null,
+          ikaAddresses: _readIkaAddrsForAlias(cur),
+          timestamp: ts,
+          signature,
+        }),
+      });
+      const j = (await res.json()) as { ok?: boolean; vault?: AliasVaultApiRecord; error?: string };
+      if (!res.ok || !j.ok) throw new Error(j.error || `HTTP ${res.status}`);
+      if (addrInput) addrInput.value = '';
+      if (labelInput) labelInput.value = '';
+      showToast(`Linked ${targetAddr.slice(0, 8)}\u2026${targetAddr.slice(-4)} to this Passki vault`);
+      _renderAliasVaultList(j.vault ?? null, cur);
+    } catch (err) {
+      showToast(`Link failed: ${err instanceof Error ? err.message : String(err)}`, false, true);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = orig;
+    }
+  });
+
+  // Scan owned DWalletCaps, SuiNS NFTs, SubnameCaps, Coins & SUI for Relinquish
+  const _runRelinquishScan = async (): Promise<RelinquishInventory | null> => {
+    const cur = getState().address;
+    if (!cur) return null;
+    const previewEl = document.getElementById('wk-relinquish-preview');
+    if (previewEl) {
+      previewEl.style.display = 'block';
+      previewEl.textContent = 'Scanning DWalletCaps, SuiNS NFTs & coins\u2026';
+    }
+    const inv = await scanRelinquishInventory(cur);
+    _cachedRelinquishInv = inv;
+    const suiFmt = (Number(inv.suiBalanceMist) / 1e9).toFixed(3);
+    if (previewEl) {
+      previewEl.style.display = 'block';
+      previewEl.innerHTML =
+        `<strong>${inv.dwalletCaps.length}</strong> IKA DWalletCap${inv.dwalletCaps.length === 1 ? '' : 's'} \u00b7 `
+        + `<strong>${inv.suinsNfts.length}</strong> SuiNS NFT${inv.suinsNfts.length === 1 ? '' : 's'} \u00b7 `
+        + `<strong>${inv.subnameCaps.length}</strong> SubnameCap${inv.subnameCaps.length === 1 ? '' : 's'}<br/>`
+        + `<strong>${inv.otherCoins.length}</strong> Token coin${inv.otherCoins.length === 1 ? '' : 's'} \u00b7 `
+        + `<strong>${suiFmt} SUI</strong>`;
+    }
+    return inv;
+  };
+
+  document.getElementById('wk-relinquish-scan')?.addEventListener('click', async (ev) => {
+    ev.stopPropagation();
+    const btn = ev.currentTarget as HTMLButtonElement;
+    const orig = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = '\u2026';
+    try {
+      await _runRelinquishScan();
+    } catch (err) {
+      showToast(`Scan failed: ${err instanceof Error ? err.message : String(err)}`, false, true);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = orig;
+    }
+  });
+
+  // Relinquish Control & Sweep All Assets to a fresh Sui key (WaaP or PQ Passkey)
+  document.getElementById('wk-relinquish-go')?.addEventListener('click', async (ev) => {
+    ev.stopPropagation();
+    const cur = getState().address;
+    if (!cur) return;
+    const addrInput = document.getElementById('wk-relinquish-addr') as HTMLInputElement | null;
+    const sweepSuiCb = document.getElementById('wk-relinquish-sweep-sui') as HTMLInputElement | null;
+    const btn = ev.currentTarget as HTMLButtonElement;
+    const orig = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = 'Preparing\u2026';
+    try {
+      const newOwner = await _resolveInputSuiAddr(addrInput?.value || '');
+      if (newOwner === normalizeSuiAddress(cur).toLowerCase()) {
+        throw new Error('New owner must be a different Sui address');
+      }
+      const inv = _cachedRelinquishInv && _cachedRelinquishInv.owner.toLowerCase() === normalizeSuiAddress(cur).toLowerCase()
+        ? _cachedRelinquishInv
+        : await _runRelinquishScan();
+      if (!inv) throw new Error('Could not load wallet inventory');
+      const sweepSui = sweepSuiCb ? sweepSuiCb.checked : true;
+      const suiFmt = (Number(inv.suiBalanceMist) / 1e9).toFixed(3);
+      const totalObjs = inv.dwalletCaps.length + inv.suinsNfts.length + inv.subnameCaps.length + inv.otherCoins.length;
+      const confirmed = confirm(
+        `RELINQUISH CONTROL & SWEEP ALL ASSETS?\n\n`
+        + `Destination: ${newOwner}\n\n`
+        + `This atomic Sui PTB will permanently transfer:\n`
+        + `\u2022 ${inv.dwalletCaps.length} IKA DWalletCap(s) (ETH/Base/SOL/BTC custody)\n`
+        + `\u2022 ${inv.suinsNfts.length} SuiNS NFT(s) & ${inv.subnameCaps.length} SubnameCap(s)\n`
+        + `\u2022 ${inv.otherCoins.length} non-SUI Coin object(s)\n`
+        + (sweepSui ? `\u2022 Remaining SUI (${suiFmt} SUI minus gas)\n\n` : `\u2022 SUI stays on current wallet\n\n`)
+        + `All prior Passki aliases will be revoked and ${newOwner.slice(0, 10)}\u2026${newOwner.slice(-6)} will become the sole owner.\n\n`
+        + `Proceed?`,
+      );
+      if (!confirmed) return;
+
+      btn.textContent = 'Building PTB\u2026';
+      const { txBytes } = await buildRelinquishSweepTx(cur, newOwner, inv, sweepSui);
+      btn.textContent = 'Sweeping\u2026';
+      const execRes = await signAndExecuteTransaction(txBytes);
+      const digest = execRes?.digest || '';
+
+      // Update Passki Alias Vault registry so old key loses alias privileges immediately
+      btn.textContent = 'Syncing Vault\u2026';
+      try {
+        const ts = Date.now();
+        const msg = buildClientAliasActionMsg({
+          action: 'relinquish',
+          actorAddress: cur,
+          targetAddress: newOwner,
+          timestamp: ts,
+          provider: 'passki',
+          sweepDigest: digest || undefined,
+        });
+        const { signature } = await signPersonalMessage(new TextEncoder().encode(msg));
+        const res = await fetch('/api/alias/relinquish', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            actorAddress: cur,
+            newOwnerAddress: newOwner,
+            newOwnerProvider: 'passki',
+            newOwnerLabel: 'Relinquished Owner',
+            ensName: app.suinsName ? `${app.suinsName.replace(/\.sui$/i, '')}.passki.eth` : null,
+            ikaAddresses: _readIkaAddrsForAlias(cur),
+            sweepDigest: digest || null,
+            timestamp: ts,
+            signature,
+          }),
+        });
+        const j = (await res.json()) as { ok?: boolean; vault?: AliasVaultApiRecord };
+        if (j.ok) _renderAliasVaultList(j.vault ?? null, cur);
+      } catch (syncErr) {
+        console.warn('[SKI-ALIAS] on-chain sweep succeeded, vault sync warning:', syncErr);
+      }
+
+      _cachedRelinquishInv = null;
+      showToast(`Relinquished ${totalObjs} asset(s)${sweepSui ? ' + SUI' : ''} to ${newOwner.slice(0, 8)}\u2026${newOwner.slice(-4)}!`);
+      setTimeout(() => { void refreshPortfolio(true); }, PORTFOLIO_REFRESH_MED_MS);
+    } catch (err) {
+      showToast(`Relinquish failed: ${err instanceof Error ? err.message : String(err)}`, false, true);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = orig;
+    }
   });
 
   // Admin — Whelm Ultron (only present when connected as an admin address)

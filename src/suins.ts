@@ -72,7 +72,19 @@ async function buildWithTx(tx: InstanceType<typeof Transaction>, client: unknown
       console.warn('[cf-history] buildWithTx attach skipped:', cfErr instanceof Error ? cfErr.message : cfErr);
     }
   }
-  const bytes = await tx.build({ client: client as never }) as Uint8Array & { tx?: unknown };
+  let bytes: Uint8Array & { tx?: unknown };
+  try {
+    // Prefer gRPC for tx.build(): Sui mainnet GraphQL resolveTransaction now emits
+    // TransactionExpiration variant 3 (ValidDuring) which older @mysten/sui BCS
+    // decoders reject when resolving via SuiGraphQLClient.
+    bytes = await tx.build({ client: grpcClient as never }) as Uint8Array & { tx?: unknown };
+  } catch (grpcErr) {
+    if (client && client !== grpcClient) {
+      bytes = await tx.build({ client: client as never }) as Uint8Array & { tx?: unknown };
+    } else {
+      throw grpcErr;
+    }
+  }
   bytes.tx = tx;
   return bytes;
 }
@@ -4777,6 +4789,6 @@ export async function buildTransferNftTx(
   );
 
   maybeAppendRoster(tx);
-  const bytes = await tx.build({ client: gqlClient as never });
+  const bytes = await tx.build({ client: grpcClient as never });
   return { bytes, tx };
 }

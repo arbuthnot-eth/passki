@@ -51,6 +51,12 @@ import {
   type OAuthPkceStateRecord,
   type SqlStorageLike as EnsSqlStorageLike,
 } from './ens-subnames.js';
+import {
+  PasskiAliasVaultStore,
+  type AliasVaultIkaAddresses,
+  type AliasVaultRecord,
+  type SqlStorageLike as AliasSqlStorageLike,
+} from './alias-vault.js';
 
 export interface PasskiHubEnv {
   EMAIL?: { send(message: unknown): Promise<{ messageId?: string } | void> };
@@ -78,6 +84,16 @@ export class PasskiX402Hub extends DurableObject<PasskiHubEnv> {
   private _replayStore: SqlStorageReplayStore | null = null;
   private _emailEngine: EmailPaywallEngine | null = null;
   private _ensSubnames: PasskiEnsSubnameStore | null = null;
+  private _aliasVaults: PasskiAliasVaultStore | null = null;
+
+  private aliasVaults(): PasskiAliasVaultStore {
+    if (!this._aliasVaults) {
+      this._aliasVaults = new PasskiAliasVaultStore(
+        this.ctx.storage.sql as unknown as AliasSqlStorageLike,
+      );
+    }
+    return this._aliasVaults;
+  }
 
   private ensSubnames(): PasskiEnsSubnameStore {
     if (!this._ensSubnames) {
@@ -317,6 +333,46 @@ export class PasskiX402Hub extends DurableObject<PasskiHubEnv> {
 
   async ensConsumePkceState(state: string): Promise<OAuthPkceStateRecord | null> {
     return this.ensSubnames().consumePkceState(state);
+  }
+
+  // ── Multi-Login Alias Vault & Relinquish RPC methods ────────────────
+
+  async aliasResolveByAddress(address: string): Promise<AliasVaultRecord | null> {
+    return this.aliasVaults().resolveByAddress(address);
+  }
+
+  async aliasLink(params: {
+    actorAddress: string;
+    newAliasAddress: string;
+    provider?: string;
+    label?: string;
+    actorProvider?: string;
+    actorLabel?: string;
+    ensName?: string | null;
+    onChainVaultId?: string | null;
+    ikaAddresses?: Partial<AliasVaultIkaAddresses>;
+  }): Promise<AliasVaultRecord> {
+    return this.aliasVaults().linkAlias(params);
+  }
+
+  async aliasRevoke(params: {
+    actorAddress: string;
+    targetAddress: string;
+  }): Promise<AliasVaultRecord> {
+    return this.aliasVaults().revokeAlias(params);
+  }
+
+  async aliasRelinquish(params: {
+    actorAddress: string;
+    newOwnerAddress: string;
+    newOwnerProvider?: string;
+    newOwnerLabel?: string;
+    ensName?: string | null;
+    onChainVaultId?: string | null;
+    ikaAddresses?: Partial<AliasVaultIkaAddresses>;
+    sweepDigest?: string | null;
+  }): Promise<AliasVaultRecord> {
+    return this.aliasVaults().relinquishVault(params);
   }
 }
 
