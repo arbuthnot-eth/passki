@@ -1,7 +1,7 @@
 {
   "name": "passki",
   "version": "0.1.29",
-  "description": "passki \u2014 Sui-native sign-in, once, everywhere.",
+  "description": "passki — Sui-native sign-in, once, everywhere.",
   "type": "module",
   "main": "public/dist/ski.js",
   "module": "public/dist/ski.js",
@@ -72,6 +72,7 @@
     "@mysten/walrus": "^1.1.2",
     "@noble/curves": "^2.2.0",
     "@noble/hashes": "^2.2.0",
+    "@noble/post-quantum": "0.8.0",
     "@scure/base": "^2.0.0",
     "@wallet-standard/app": "^1.1.0",
     "aftermath-ts-sdk": "^2.0.0",

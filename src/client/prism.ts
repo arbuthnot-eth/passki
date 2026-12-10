@@ -29,7 +29,7 @@
  * replay across threads.
  */
 
-import { verifyPersonalMessageSignature } from '@mysten/sui/verify';
+import { verifyPersonalMessageSignaturePQ } from '../sui-pq.js';
 import { normalizeSuiAddress } from '@mysten/sui/utils';
 import type {
   AttachmentFile,
@@ -203,7 +203,7 @@ export async function extractPrismFromMessage(
       const copy: PrismManifest = { ...parsed };
       delete copy.senderSignature;
       const bytes = canonicalManifestBytes(copy);
-      const pub = await verifyPersonalMessageSignature(bytes, parsed.senderSignature);
+      const pub = await verifyPersonalMessageSignaturePQ(bytes, parsed.senderSignature);
       const expected = normalizeSuiAddress(parsed.senderAddress);
       const actual = pub.toSuiAddress();
       if (actual === expected) {

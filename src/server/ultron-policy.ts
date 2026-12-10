@@ -79,9 +79,9 @@ export async function requireUltronAdmin<T extends UltronAdminRequestBase>(
         return c.json({ error: `message must be exactly "${expected}"` }, 400);
     }
     try {
-        const { verifyPersonalMessageSignature } = await import('@mysten/sui/verify');
+        const { verifyPersonalMessageSignaturePQ } = await import('../sui-pq.js');
         const messageBytes = new TextEncoder().encode(body.message);
-        await verifyPersonalMessageSignature(messageBytes, body.signature, { address: normalized });
+        await verifyPersonalMessageSignaturePQ(messageBytes, body.signature, { address: normalized });
     } catch (err) {
         return c.json({ error: `Invalid signature: ${err instanceof Error ? err.message : String(err)}` }, 403);
     }

@@ -2039,7 +2039,7 @@ function buildNewPasskiPadHtml(waapWalletName: string): string {
   );
   const bravePasskeyTile = tile(
     `data-new-passki-brave="true" data-waap-wallet="${esc(waapWalletName)}"`,
-    'Brave Passkey (Sui SIP-9)',
+    'Brave Passkey (Sui PQ ML-DSA-65)',
     BRAVE_LION_ICON_SVG,
   );
   const extTilesHtml = `<div class="ski-np-divider" aria-hidden="true"></div>
@@ -19055,7 +19055,8 @@ export function initUI() {
       void (async () => {
         try {
           const { createBravePasskeyAccount } = await import('./brave-passkey.js');
-          const { wallet, address } = await createBravePasskeyAccount();
+          const { wallet, address, scheme } = await createBravePasskeyAccount();
+          showToast(scheme === 'MLDSA65' ? 'Created PQ ML-DSA-65 Sui passkey!' : 'Created SIP-9 Sui passkey!');
           await lockInWallet(wallet, address);
         } catch (err) {
           showToast('Passkey failed: ' + _errMsg(err));
@@ -19070,9 +19071,10 @@ export function initUI() {
       e.stopPropagation();
       void (async () => {
         try {
-          showToast('Verify passkey twice to recover Sui address…');
+          showToast('Verify passkey to recover PQ ML-DSA-65 Sui address…');
           const { recoverBravePasskeyAccount } = await import('./brave-passkey.js');
-          const { wallet, address } = await recoverBravePasskeyAccount();
+          const { wallet, address, scheme } = await recoverBravePasskeyAccount();
+          showToast(scheme === 'MLDSA65' ? 'Recovered PQ ML-DSA-65 Sui passkey!' : 'Recovered SIP-9 Sui passkey!');
           await lockInWallet(wallet, address);
         } catch (err) {
           showToast('Passkey recovery failed: ' + _errMsg(err));

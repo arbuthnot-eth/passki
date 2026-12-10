@@ -3735,10 +3735,10 @@ export class TreasuryAgents extends Agent<Env, TreasuryAgentsState> {
   }): Promise<{ digest?: string; error?: string }> {
     if (!this.env.SHADE_KEEPER_PRIVATE_KEY) return { error: 'No ultron key' };
     try {
-      // Verify the user's signPersonalMessage signature server-side
-      const { verifyPersonalMessageSignature } = await import('@mysten/sui/verify');
+      // Verify the user's signPersonalMessage signature server-side (classical + Protocol 145 ML-DSA-65 PQ)
+      const { verifyPersonalMessageSignaturePQ } = await import('../../sui-pq.js');
       const authMsgBytes = Uint8Array.from(atob(params.authMsg), c => c.charCodeAt(0));
-      await verifyPersonalMessageSignature(authMsgBytes, params.authSig, { address: params.senderAddress });
+      await verifyPersonalMessageSignaturePQ(authMsgBytes, params.authSig, { address: params.senderAddress });
 
       const keypair = ultronKeypair(this.env);
       const ultronAddr = normalizeSuiAddress(keypair.getPublicKey().toSuiAddress());

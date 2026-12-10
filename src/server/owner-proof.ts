@@ -6,7 +6,7 @@
 // must name the address, carry an `Expires At` in the future, and be signed
 // by that address.
 
-import { verifyPersonalMessageSignature } from '@mysten/sui/verify';
+import { verifyPersonalMessageSignaturePQ } from '../sui-pq.js';
 import { SuiGraphQLClient } from '@mysten/sui/graphql';
 import { normalizeSuiAddress, fromBase64 } from '@mysten/sui/utils';
 
@@ -40,7 +40,7 @@ export async function verifyOwnerProof(proof: unknown, owner: string, now = Date
     const expiresAt = m ? Date.parse(m[1].trim()) : NaN;
     if (!Number.isFinite(expiresAt) || expiresAt <= now) return null;
 
-    await verifyPersonalMessageSignature(new TextEncoder().encode(p.message), p.signature, { address: addr, client: client() });
+    await verifyPersonalMessageSignaturePQ(new TextEncoder().encode(p.message), p.signature, { address: addr, client: client() });
     return expiresAt;
   } catch {
     return null;
