@@ -4078,15 +4078,16 @@ function _renderProfileEl(el: HTMLElement) {
   // state so we can suppress the .sui.ski link until it's set.
   let iconHtml = '';
   let waapProviderReady = true;
-  if (ws.walletIcon) {
+  const isWaap = /waap/i.test(ws.walletName || '');
+  const iconSrc = isWaap ? '/assets/waap-icon.svg' : ws.walletIcon;
+  if (iconSrc) {
     const social = socialIconSvg(ws.walletName);
-    const isWaap = /waap/i.test(ws.walletName || '');
     const badgeSvg = isWaap ? _waapProviderBadgeSvg(ws.address) : '';
     if (isWaap && !badgeSvg) waapProviderReady = false;
     const badge = isWaap
       ? `<span class="ski-waap-x ski-waap-x--picker" data-provider-picker title="Change login method">${badgeSvg || '?'}</span>`
       : social ? `<span class="ski-waap-x">𝕏</span>` : '';
-    iconHtml = `<span class="wk-widget-icon-wrap"><span class="wk-widget-method-icon${social || isWaap ? ' wk-widget-method-icon--social' : ''}"><img src="${esc(ws.walletIcon)}" alt="${esc(ws.walletName)}"></span>${badge}</span>`;
+    iconHtml = `<span class="wk-widget-icon-wrap"><span class="wk-widget-method-icon${social || isWaap ? ' wk-widget-method-icon--social' : ''}"><img src="${esc(iconSrc)}" alt="${esc(ws.walletName)}" decoding="sync"></span>${badge}</span>`;
   }
 
   // IKA status populated from on-chain query, not localStorage
