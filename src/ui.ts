@@ -7765,6 +7765,7 @@ function renderSkiMenu() {
           <svg viewBox="0 0 100 100" width="16" height="16" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" style="flex-shrink:0"><rect x="6" y="6" width="88" height="88" rx="10" fill="#4da2ff" stroke="#ffffff" stroke-width="6"/></svg>
           <span class="wk-popout-name-text" title="${esc(bare)}.sui \u00b7 resolves in any ENS wallet">${esc(bare)}<span class="wk-popout-name-tld">.passki.eth</span></span>
           <a href="https://${esc(bare)}.passki.xyz" target="_blank" rel="noopener" class="wk-popout-name-link" title="View passki profile">\u2197</a>
+          <button type="button" class="wk-popout-name-x" id="wk-dd-disconnect" title="Deactivate (sign out)" aria-label="Deactivate">\u2715</button>
         </div>`;
   })() : '';
 
@@ -7773,12 +7774,6 @@ function renderSkiMenu() {
       <div class="wk-dropdown wk-dropdown--large open">
         <div class="wk-dd-slider${skiSettingsOpen ? ' wk-dd-slider--settings' : ''}">
           <div class="wk-dd-panel wk-dd-panel--main">
-            <div class="wk-popout-actions">
-              <button class="wk-dd-item wk-dd-ski" id="wk-dd-switch">Lockin</button>
-              <button class="wk-dd-item wk-dd-settings" id="wk-dd-settings" title="Settings">\u2699</button>
-              <button class="wk-dd-item wk-dd-treasury-btn" id="wk-dd-treasury-btn" title="Treasury">\ud83c\udfdb\ufe0f</button>
-              <button class="wk-dd-item disconnect" id="wk-dd-disconnect">Deactivate</button>
-            </div>
             ${nameBadgeHtml}
             <div id="wk-bal-collapse" class="wk-badge-collapse${addrSectionOpen ? '' : ' wk-badge-collapse--hidden'}">
               <div class="wk-badge-collapse-inner">
@@ -7814,6 +7809,15 @@ function renderSkiMenu() {
               </div>
             </div>
             ${nsRowHtml}
+            <div class="wk-dd-corner">
+              <div class="wk-dd-corner-tray" id="wk-dd-corner-tray" hidden>
+                <button class="wk-dd-item wk-dd-ski" id="wk-dd-switch" type="button">Lockin</button>
+                <button class="wk-dd-item wk-dd-settings" id="wk-dd-settings" type="button" title="Settings">Settings</button>
+                <button class="wk-dd-item wk-dd-treasury-btn" id="wk-dd-treasury-btn" type="button" title="Treasury">\ud83c\udfdb\ufe0f</button>
+                ${app.suinsName ? '' : '<button class="wk-dd-item disconnect" id="wk-dd-disconnect" type="button">Deactivate</button>'}
+              </div>
+              <button class="wk-dd-corner-btn" id="wk-dd-corner-btn" type="button" title="More" aria-expanded="false" aria-controls="wk-dd-corner-tray">\u2699</button>
+            </div>
             <!-- Thunder bar hidden pending v4 migration (#63) -->
             <!-- passki.eth is bound on mainnet to OffchainResolver 0x02cb45e7…e0c5 (one-time, owner-only).
                  Re-bind from the console if ever needed: deployAndBindPasskiEthOneShot() -->
@@ -7901,7 +7905,17 @@ function renderSkiMenu() {
     const msgInput = document.getElementById('wk-thunder-msg') as HTMLInputElement | null;
     if (msgInput) { msgInput.value = ''; msgInput.focus(); }
   });
-  document.getElementById('wk-dd-disconnect')?.addEventListener('click', menuDisconnect);
+  document.getElementById('wk-dd-disconnect')?.addEventListener('click', (e) => { e.stopPropagation(); menuDisconnect(); });
+  document.getElementById('wk-dd-corner-btn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const tray = document.getElementById('wk-dd-corner-tray');
+    const btn = e.currentTarget as HTMLElement;
+    if (!tray) return;
+    const open = tray.hasAttribute('hidden');
+    tray.toggleAttribute('hidden', !open);
+    btn.setAttribute('aria-expanded', String(open));
+    btn.classList.toggle('wk-dd-corner-btn--open', open);
+  });
   document.getElementById('wk-bal-toggle')?.addEventListener('change', menuToggleBalance);
   _renderNetworkSelect();
   document.getElementById('wk-network-select')?.addEventListener('click', (e) => {
@@ -9566,7 +9580,7 @@ function renderSkiMenu() {
 
   // Toggle addresses when clicking name badge
   document.querySelector('.wk-popout-name-badge')?.addEventListener('click', (e) => {
-    if ((e.target as HTMLElement).closest('.wk-popout-name-link')) return;
+    if ((e.target as HTMLElement).closest('.wk-popout-name-link, .wk-popout-name-x')) return;
     e.preventDefault();
     _toggleAddresses();
   });
