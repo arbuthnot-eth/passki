@@ -118,13 +118,19 @@ async function sendWaapIframeControl(method: string, params: unknown[] = []): Pr
 }
 
 /**
- * Fully sign out of WaaP's `waap.xyz` iframe session (`SILK_METHOD.logout`)
- * in addition to clearing the Sui Wallet Standard account list (`sui_disconnect`).
- * Without `logout`, calling `connect()` immediately returns the previous WaaP account.
+ * Sign out of WaaP's `waap.xyz` iframe session (`SILK_METHOD.logout`) ONLY when
+ * an active WaaP session actually exists, and wait briefly for WaaP's server-side
+ * device-session rotation to settle so an immediate `sui_connect` (especially
+ * Email/Phone OTP) never collides with HTTP 409 `DEVICE_SESSION_CONFLICT`.
  */
-export async function logoutWaaPSession(): Promise<void> {
+export async function logoutWaaPSession(force = false): Promise<void> {
+  const hasLiveAccounts = Boolean(waapWallet?.accounts && waapWallet.accounts.length > 0);
+  if (!force && !hasLiveAccounts) return;
   try { await waapWallet?.disconnect(); } catch {}
-  await sendWaapIframeControl(SILK_METHOD.logout, []);
+  const sent = await sendWaapIframeControl(SILK_METHOD.logout, []);
+  if (sent) {
+    await new Promise<void>((resolve) => setTimeout(resolve, 350));
+  }
 }
 
 /**

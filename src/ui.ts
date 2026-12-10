@@ -1345,14 +1345,13 @@ function showKeyDetail(w: Wallet, detailEl: HTMLElement, connectedAddr: string) 
     ? `<div class="ski-detail-header ski-detail-header--keyed" data-detail-wallet="${esc(w.name)}" hidden></div>`
     : newPasskiEmptyHtml;
 
-  // Render the shared split row (legend color icons on the left, QR on the
-  // right) just above the legend rows. Lives outside the key-details pane.
+  // Render the shared split row (QR / diamond on the LEFT, .sui name + symbol + LOCKIN on the RIGHT)
+  // just above the legend rows so the QR aligns over the shape column and name/symbol align over the row names.
   const qrSplitSlot = document.getElementById('ski-qr-split-slot');
   if (qrSplitSlot) {
-    // Left: name (one line), wallet logo or verified provider badge, LOCKIN underneath. Right: QR.
     const badgesHtml = `<div class="ski-qr-split-badges">${splitBadgesInnerHtml}</div>`;
     qrSplitSlot.innerHTML = activeQrHtml
-      ? `<div class="ski-qr-split${bareName0 ? '' : ' ski-qr-split--black'}"><div class="ski-qr-split-left">${bigNameHtml}${badgesHtml}${lockInBtnHtml}</div>${activeQrHtml}</div>`
+      ? `<div class="ski-qr-split${bareName0 ? '' : ' ski-qr-split--black'}">${activeQrHtml}<div class="ski-qr-split-left">${bigNameHtml}${badgesHtml}${lockInBtnHtml}</div></div>`
       : '';
     const nameEl = qrSplitSlot.querySelector<HTMLElement>('.ski-detail-name-big');
     if (nameEl) {
@@ -19568,20 +19567,23 @@ export function initUI() {
       void (async () => {
         _waapReturnTarget = { createWaap: true };
         closeModal();
-        try { await disconnect(); } catch {}
-        const { logoutWaaPSession, configureWaaPLoginMethod } = await import('./waap.js');
-        await logoutWaaPSession();
-        try {
-          for (let i = localStorage.length - 1; i >= 0; i--) {
-            const k = localStorage.key(i);
-            if (k && !k.startsWith('ski:')) localStorage.removeItem(k);
-          }
-        } catch {}
+        const prevWs = getState();
+        const wasWaapConnected = Boolean(prevWs.status === 'connected' && /waap/i.test(prevWs.walletName));
+        if (prevWs.status === 'connected') {
+          try { await disconnect(); } catch {}
+        }
+        const { logoutWaaPSession, configureWaaPLoginMethod, purgeWaaPState, registerWaaP } = await import('./waap.js');
+        // Only issue SILK_METHOD.logout if WaaP actually had a live session; firing
+        // an unnecessary logout right before Email/Phone OTP causes 409 DEVICE_SESSION_CONFLICT.
+        await logoutWaaPSession(wasWaapConnected);
         // Lock WaaP to ONLY the chosen method so the user cannot pick a different one
         // and we only record the provider tag when that lock succeeded.
         const { locked, tag } = await configureWaaPLoginMethod(method);
+        const attemptConnect = async (targetWallet: Wallet) => {
+          await connect(targetWallet, { skipSilent: true });
+        };
         try {
-          await connect(wallet, { skipSilent: true });
+          await attemptConnect(wallet);
           _waapReturnTarget = null;
           const nextState = getState();
           if (nextState.status === 'connected' && nextState.address && /waap/i.test(nextState.walletName)) {
@@ -19599,8 +19601,33 @@ export function initUI() {
             render();
           }
         } catch (err) {
+          const msg = _errMsg(err);
+          if (/DEVICE_SESSION_CONFLICT|INVALID_DEVICE_SESSION|\b409\b/i.test(msg)) {
+            // Auto-recover from stale WaaP device session conflict with a clean iframe re-init.
+            showToast('Refreshing WaaP session…');
+            try {
+              await purgeWaaPState();
+              await registerWaaP();
+              const freshWaap = getSuiWallets().find((w) => /waap/i.test(w.name));
+              if (freshWaap) {
+                const retryCfg = await configureWaaPLoginMethod(method);
+                await attemptConnect(freshWaap);
+                _waapReturnTarget = null;
+                const retryState = getState();
+                if (retryState.status === 'connected' && retryState.address && retryCfg.locked && retryCfg.tag) {
+                  storeWaapProvider(retryState.address, retryCfg.tag);
+                }
+                render();
+                return;
+              }
+            } catch (retryErr) {
+              restoreModalAfterWaapDismiss();
+              if (!isWaapCancelError(retryErr)) showToast('Failed to connect: ' + _errMsg(retryErr));
+              return;
+            }
+          }
           restoreModalAfterWaapDismiss();
-          if (!isWaapCancelError(err)) showToast('Failed to connect: ' + _errMsg(err));
+          if (!isWaapCancelError(err)) showToast('Failed to connect: ' + msg);
         } finally {
           // Restore the full WaaP picker for future generic LOCKIN flows.
           void configureWaaPLoginMethod('all');
