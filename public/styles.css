@@ -10382,13 +10382,18 @@ a.mvr-addr:hover { color: #60a5fa; }
   width: 34px;
   height: 34px;
   border-radius: 9px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  background: rgba(255, 255, 255, 0.03);
-  opacity: 0.55;
-  transition: opacity 0.12s, background 0.12s, box-shadow 0.12s;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  opacity: 1;
+  transition: border-color 0.12s, background 0.12s, box-shadow 0.12s, transform 0.12s;
 }
-.wk-dd-chain-tabs .wk-dd-network-opt:hover { opacity: 0.9; }
-.wk-dd-chain-tabs .wk-dd-network-opt--active { opacity: 1; }
+.wk-dd-chain-tabs .wk-dd-network-opt:hover {
+  border-color: rgba(255, 255, 255, 0.34);
+  background: rgba(255, 255, 255, 0.12);
+}
+.wk-dd-chain-tabs .wk-dd-network-opt--active {
+  border-color: transparent;
+}
 .wk-dd-chain-main {
   flex: 1;
   min-width: 0;
