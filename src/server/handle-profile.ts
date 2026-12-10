@@ -136,42 +136,44 @@ async function fetchActiveRosterForAddress(suiAddr: string, primaryLabel: string
     const found: Array<{ bare: string; exp: number }> = [];
     const now = Date.now();
     try {
-      const res = await fetch(GQL_URL, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          query: `query($owner: SuiAddress!, $type: String!) {
-            address(address: $owner) {
-              objects(first: 50, filter: { type: $type }) {
-                nodes {
-                  asMoveObject {
+      let cursor: string | null = null;
+      let pages = 0;
+      do {
+        const res = await fetch(GQL_URL, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            query: `query($owner: SuiAddress!, $after: String) {
+              address(address: $owner) {
+                objects(first: 50, after: $after, filter: { type: "${SUINS_REG_TYPE}" }) {
+                  pageInfo { hasNextPage endCursor }
+                  nodes {
                     contents { json }
                   }
                 }
               }
-            }
-          }`,
-          variables: { owner: norm, type: SUINS_REG_TYPE },
-        }),
-      });
-      if (res.ok) {
+            }`,
+            variables: { owner: norm, after: cursor },
+          }),
+        });
+        if (!res.ok) break;
         const j = (await res.json()) as {
           data?: {
             address?: {
               objects?: {
+                pageInfo?: { hasNextPage?: boolean; endCursor?: string | null };
                 nodes?: Array<{
-                  asMoveObject?: {
-                    contents?: {
-                      json?: { domain_name?: string; expiration_timestamp_ms?: string | number };
-                    };
+                  contents?: {
+                    json?: { domain_name?: string; expiration_timestamp_ms?: string | number };
                   };
                 }>;
               };
             };
           };
         };
-        for (const node of j.data?.address?.objects?.nodes ?? []) {
-          const json = node.asMoveObject?.contents?.json;
+        const objConn = j.data?.address?.objects;
+        for (const node of objConn?.nodes ?? []) {
+          const json = node.contents?.json;
           const domainName = typeof json?.domain_name === 'string' ? json.domain_name : '';
           const exp = Number(json?.expiration_timestamp_ms ?? 0);
           if (!domainName || (exp > 0 && exp < now)) continue;
@@ -180,7 +182,9 @@ async function fetchActiveRosterForAddress(suiAddr: string, primaryLabel: string
             found.push({ bare, exp });
           }
         }
-      }
+        cursor = objConn?.pageInfo?.hasNextPage ? (objConn.pageInfo.endCursor ?? null) : null;
+        pages += 1;
+      } while (cursor && pages < 3);
     } catch {}
     // Sort: shortest/rarest first, then alphabetical
     const dedup = new Map<string, number>();
