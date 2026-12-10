@@ -18493,9 +18493,14 @@ function bindEvents() {
   };
 
   const _resetIdle = () => {
-    if (_idleTimer) clearTimeout(_idleTimer);
+    if (_idleTimer) { clearTimeout(_idleTimer); _idleTimer = null; }
     if (_idleOverlay) return;
-    _idleTimer = setTimeout(_showIdleOverlay, IDLE_MS);
+    // Never auto-open the idle overlay when not logged in.
+    if (!getState().address) return;
+    _idleTimer = setTimeout(() => {
+      if (!getState().address) return;
+      _showIdleOverlay();
+    }, IDLE_MS);
   };
 
   // Listen for manual trigger (Lockin button)
@@ -18504,7 +18509,10 @@ function bindEvents() {
     _showIdleOverlay();
   });
 
-  // On disconnect, kill the idle timer so overlay doesn't reappear
+  // Start idle timer once connected; kill it on disconnect so overlay never reappears logged out.
+  window.addEventListener('ski:wallet-connected', () => {
+    _resetIdle();
+  });
   window.addEventListener('ski:wallet-disconnected', () => {
     if (_idleTimer) { clearTimeout(_idleTimer); _idleTimer = null; }
     import('./client/thunder.js').then(({ resetThunderClient }) => resetThunderClient()).catch(() => {});
@@ -18513,16 +18521,14 @@ function bindEvents() {
   ['mousemove', 'keydown', 'click', 'touchstart', 'scroll'].forEach(evt => {
     document.addEventListener(evt, _resetIdle, { passive: true });
   });
-  // Restore overlay immediately if it was open before refresh — don't wait for wallet reconnect
+  // Restore overlay only when actually logged in (never from a stale cached address while logged out).
   if (localStorage.getItem('ski:idle-open') === '1') {
-    // Check both live state and cached address (preloadStoredWallet may not have run yet)
-    const _hasAddr = getState().address || localStorage.getItem('ski:last-address');
-    if (_hasAddr) {
+    if (getState().address) {
       _showIdleOverlay();
     } else {
       const _restoreOnConnect = () => {
         window.removeEventListener('ski:wallet-connected', _restoreOnConnect);
-        if (!_idleOverlay) _showIdleOverlay();
+        if (!_idleOverlay && getState().address) _showIdleOverlay();
       };
       window.addEventListener('ski:wallet-connected', _restoreOnConnect);
     }
