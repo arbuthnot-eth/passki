@@ -454,15 +454,26 @@ export function renderHandleFlexCardSvg(
 </svg>`;
 }
 
+export function sanitizeTvSessionId(raw: string | null | undefined): string | null {
+  const s = (raw || '').trim();
+  return /^[a-zA-Z0-9_-]{6,64}$/.test(s) ? s : null;
+}
+
 /** Render the interactive public Handle Flex Profile or Instant Payment Request HTML page. */
 export function renderHandleProfileHtml(
   data: HandleProfileData,
   payment?: RequestedPaymentAmount | null,
+  opts?: { tvSessionId?: string | null },
 ): string {
   const safeLabel = escapeHtml(data.label);
   const safeEns = escapeHtml(data.ensName);
   const safeSuins = escapeHtml(data.suinsName);
+  const tvSessionId = sanitizeTvSessionId(opts?.tvSessionId);
   const pageUrl = payment ? `${data.url}/${payment.slug}` : data.url;
+  const tvUrl = payment ? `/tv/${encodeURIComponent(data.label)}/${encodeURIComponent(payment.slug)}` : `/tv/${encodeURIComponent(data.label)}`;
+  const badgeMd = payment
+    ? `[![Pay ${payment.display} to ${data.ensName}](https://passki.xyz/u/${encodeURIComponent(data.label)}/${encodeURIComponent(payment.slug)}/badge.svg)](${pageUrl})`
+    : `[![Pay ${data.ensName}](https://passki.xyz/u/${encodeURIComponent(data.label)}/badge.svg)](${pageUrl})`;
   const safeUrl = escapeHtml(pageUrl);
   const safeCardUrl = payment
     ? `https://passki.xyz/u/${encodeURIComponent(data.label)}/${encodeURIComponent(payment.slug)}/card.svg`
@@ -1023,6 +1034,61 @@ export function renderHandleProfileHtml(
       cursor: pointer;
     }
     .req-inline-form button:hover { background: rgba(34, 197, 94, 0.36); color: #fff; }
+    .tv-sync-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 16px;
+      padding: 12px 16px;
+      border-radius: 14px;
+      background: linear-gradient(135deg, rgba(59, 130, 246, 0.22), rgba(14, 165, 233, 0.1));
+      border: 1px solid rgba(96, 165, 250, 0.52);
+    }
+    .tv-sync-left { display: flex; align-items: center; gap: 10px; font-size: 0.84rem; color: #e0f2fe; }
+    .tv-dot { width: 9px; height: 9px; border-radius: 50%; background: #38bdf8; box-shadow: 0 0 10px #38bdf8; }
+    .express-pay-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      margin-top: 16px;
+      padding: 14px 16px;
+      border-radius: 14px;
+      background: rgba(15, 23, 42, 0.72);
+      border: 1px solid rgba(148, 163, 184, 0.2);
+    }
+    .express-pay-label {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.72rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: #94a3b8;
+      margin-right: auto;
+    }
+    .btn.apple-pay {
+      background: #000;
+      color: #fff;
+      border-color: rgba(255, 255, 255, 0.35);
+      font-weight: 700;
+    }
+    .btn.apple-pay:hover { background: #111827; border-color: #fff; }
+    .btn.google-pay {
+      background: #fff;
+      color: #111827;
+      border-color: #e2e8f0;
+      font-weight: 700;
+    }
+    .btn.google-pay:hover { background: #f8fafc; }
+    .btn.tv-confirm {
+      background: linear-gradient(135deg, #16a34a, #22c55e);
+      color: #03150a;
+      border-color: rgba(134, 239, 172, 0.65);
+      font-weight: 800;
+    }
+    .express-status { width: 100%; font-size: 0.76rem; color: #93c5fd; min-height: 1em; }
     footer {
       text-align: center;
       font-size: 0.76rem;
@@ -1051,6 +1117,13 @@ export function renderHandleProfileHtml(
 
   <main class="wrap">
     <section class="hero">
+      ${tvSessionId ? `<div class="tv-sync-banner" id="tv-sync-banner">
+        <div class="tv-sync-left">
+          <span class="tv-dot"></span>
+          <span><strong>Connected to TV Screen</strong> &mdash; pay with Apple Pay, Google Pay, or any chain below</span>
+        </div>
+        <button type="button" class="btn tv-confirm" id="tv-mark-paid-btn">&#10003; Confirm Paid on TV</button>
+      </div>` : ''}
       ${payment ? `<div class="pay-req-banner">
         <div>
           <div class="pay-req-amt">Pay ${escapeHtml(payment.display)} USD</div>
@@ -1073,10 +1146,18 @@ export function renderHandleProfileHtml(
       <div class="hero-actions">
         <button type="button" class="btn flex" id="copy-profile-url" data-copy="${safeUrl}">${payment ? 'Copy Pay Link' : 'Copy Handle Link'}</button>
         <a class="btn" href="${escapeHtml(xShareUrl)}" target="_blank" rel="noopener">Flex on &#120143;</a>
+        ${data.registered ? `<a class="btn" href="${escapeHtml(tvUrl)}">TV Screen</a>` : ''}
+        ${data.registered ? `<button type="button" class="btn" data-copy="${escapeHtml(badgeMd)}">README Badge</button>` : ''}
         ${data.registered ? `<a class="btn" href="https://app.ens.domains/${encodeURIComponent(data.ensName)}" target="_blank" rel="noopener">ENSv2 &#8599;</a>` : ''}
         ${firstChain ? `<button type="button" class="btn primary copy-btn" data-copy="${escapeHtml(firstChain.address)}">Copy ${escapeHtml(firstChain.label)}</button>` : ''}
         ${data.registered && !payment ? `<form class="req-inline-form" id="req-link-form"><span>$</span><input id="req-amt-input" type="text" inputmode="decimal" placeholder="25" aria-label="Request amount in USD" /><button type="submit">Pay Link &rarr;</button></form>` : ''}
       </div>
+      ${data.registered && data.ethAddress ? `<div class="express-pay-bar">
+        <span class="express-pay-label">Instant Fiat &rarr; Base USDC${payment ? ` (${escapeHtml(payment.display)})` : ''}</span>
+        <button type="button" class="btn apple-pay" data-express-pay="apple_pay">&#63743; Apple Pay</button>
+        <button type="button" class="btn google-pay" data-express-pay="google_pay">G Pay</button>
+        <div class="express-status" id="express-pay-status"></div>
+      </div>` : ''}
     </section>
 
     ${mainBody}
@@ -1097,12 +1178,72 @@ export function renderHandleProfileHtml(
     </section>
 
     <footer>
-      <a href="/">passki.xyz</a> &middot; <a href="/manifesto">Manifesto</a> &middot; ENSv2 OffchainResolver <code>0x02cb&hellip;e0c5</code> &middot; <a href="/brave-pay">Brave Hub</a>
+      <a href="/">passki.xyz</a> &middot; <a href="/manifesto">Manifesto</a> &middot; <a href="/llms.txt">AI Agents (llms.txt)</a> &middot; ENSv2 OffchainResolver <code>0x02cb&hellip;e0c5</code> &middot; <a href="/brave-pay">Brave Hub</a>
     </footer>
   </main>
 
   <script>
     (function () {
+      var tvSid = ${JSON.stringify(tvSessionId)};
+      var handleLabel = ${JSON.stringify(data.label)};
+      var paymentSlug = ${JSON.stringify(payment?.slug ?? null)};
+      function pingTv(status, method) {
+        if (!tvSid) return Promise.resolve();
+        return fetch('/api/tv/' + encodeURIComponent(tvSid) + '/event', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ handle: handleLabel, amountUsd: paymentSlug, status: status, method: method || null })
+        }).catch(function () {});
+      }
+      if (tvSid) {
+        pingTv('scanning', 'Phone Connected');
+        var tvBtn = document.getElementById('tv-mark-paid-btn');
+        if (tvBtn) {
+          tvBtn.addEventListener('click', function () {
+            tvBtn.disabled = true;
+            tvBtn.textContent = 'Flashing TV\u2026';
+            pingTv('paid', 'Multichain Confirmed').then(function () {
+              tvBtn.textContent = 'TV Confirmed! \u2713';
+            });
+          });
+        }
+      }
+
+      var expStatus = document.getElementById('express-pay-status');
+      document.querySelectorAll('[data-express-pay]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var method = btn.getAttribute('data-express-pay') || 'apple_pay';
+          var nice = method === 'google_pay' ? 'Google Pay' : 'Apple Pay';
+          if (expStatus) expStatus.textContent = 'Opening ' + nice + ' \u2192 Base USDC checkout for ' + handleLabel + '.passki.eth\u2026';
+          pingTv('checkout', nice);
+          fetch('/api/onramp/guest-order', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              handle: handleLabel,
+              paymentMethod: method,
+              amountUsd: paymentSlug || '25',
+              tvSessionId: tvSid
+            })
+          })
+            .then(function (r) { return r.json(); })
+            .then(function (j) {
+              var target = j && (j.checkoutUrl || j.paymentLinkUrl || j.fallbackUrl);
+              if (target) {
+                if (expStatus) expStatus.textContent = j.mode === 'headless'
+                  ? nice + ' guest checkout ready!'
+                  : 'Redirecting to ' + nice + ' (Base USDC \u2192 ' + handleLabel + '.passki.eth)\u2026';
+                window.open(target, '_blank', 'noopener');
+              } else if (expStatus) {
+                expStatus.textContent = (j && j.error) || 'Could not initialize express checkout.';
+              }
+            })
+            .catch(function () {
+              if (expStatus) expStatus.textContent = 'Network error starting express checkout.';
+            });
+        });
+      });
+
       document.querySelectorAll('.chain-tab').forEach(function (tab) {
         tab.addEventListener('click', function () {
           var idx = tab.getAttribute('data-chain-idx');
@@ -1408,4 +1549,571 @@ export function renderManifestoHtml(): string {
   </article>
 </body>
 </html>`;
+}
+
+/**
+ * Render a shields-style crisp SVG badge for GitHub READMEs, docs, and blogs:
+ *   `/u/:handle/badge.svg` or `/u/:handle/:amount/badge.svg`
+ */
+export function renderHandleBadgeSvg(
+  data: HandleProfileData,
+  payment?: RequestedPaymentAmount | null,
+): string {
+  const leftText = 'passki.eth';
+  const chainCount = data.chains.filter((c) => c.id !== 'email').length;
+  const rightText = payment
+    ? `Pay ${payment.display} -> ${data.ensName}`
+    : data.registered
+      ? `${data.ensName}${chainCount > 1 ? ` · ${chainCount} chains` : ''}`
+      : `Claim ${data.ensName} Free`;
+  const leftW = 96;
+  const rightW = Math.max(120, Math.round(rightText.length * 7.2 + 24));
+  const totalW = leftW + rightW;
+  const rightBg = payment ? '#16a34a' : data.registered ? '#2563eb' : '#15803d';
+
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="${totalW}" height="28" viewBox="0 0 ${totalW} 28" role="img" aria-label="${escapeHtml(leftText)}: ${escapeHtml(rightText)}">
+  <title>${escapeHtml(leftText)}: ${escapeHtml(rightText)}</title>
+  <defs>
+    <linearGradient id="bgShade" x2="0" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.18"/>
+    </linearGradient>
+    <clipPath id="roundClip"><rect width="${totalW}" height="28" rx="6" fill="#fff"/></clipPath>
+  </defs>
+  <g clip-path="url(#roundClip)">
+    <rect width="${leftW}" height="28" fill="#0f172a"/>
+    <rect x="${leftW}" width="${rightW}" height="28" fill="${rightBg}"/>
+    <rect width="${totalW}" height="28" fill="url(#bgShade)"/>
+  </g>
+  <rect x="9" y="8" width="12" height="12" rx="3" fill="#4da2ff" stroke="#ffffff" stroke-width="1.4"/>
+  <g fill="#ffffff" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="700">
+    <text x="27" y="18">${escapeHtml(leftText)}</text>
+    <text x="${leftW + Math.round(rightW / 2)}" y="18" text-anchor="middle">${escapeHtml(rightText)}</text>
+  </g>
+</svg>`;
+}
+
+/**
+ * Render the 16:9 Living-Room TV / Kiosk / Transparent OBS Stream Payment Screen
+ * (`/tv/:handle`, `/tv/:handle/:amount`, `?obs=1`).
+ */
+export async function renderTvPayScreenHtml(
+  data: HandleProfileData,
+  opts: {
+    payment?: RequestedPaymentAmount | null;
+    sessionId: string;
+    obs?: boolean;
+  },
+): Promise<string> {
+  const payment = opts.payment ?? null;
+  const sessionId = sanitizeTvSessionId(opts.sessionId) || 'tv-live';
+  const obs = Boolean(opts.obs);
+  const scanUrl = payment
+    ? `https://passki.xyz/u/${encodeURIComponent(data.label)}/${encodeURIComponent(payment.slug)}?tv=${encodeURIComponent(sessionId)}`
+    : `https://passki.xyz/u/${encodeURIComponent(data.label)}?tv=${encodeURIComponent(sessionId)}`;
+
+  // High-contrast dark modules on pure white background for effortless 12ft TV camera scans
+  const qrSvg = await QRCode.toString(scanUrl, {
+    type: 'svg',
+    margin: 2,
+    errorCorrectionLevel: 'M',
+    color: { dark: '#030610', light: '#ffffff' },
+  }).catch(() => '');
+
+  const safeLabel = escapeHtml(data.label);
+  const safeEns = escapeHtml(data.ensName);
+  const amountText = payment ? payment.display : 'Any Amount';
+  const amountParam = payment ? payment.slug : '';
+  const chainPills = data.chains
+    .filter((c) => c.id !== 'email')
+    .map((c) => `<span class="tv-rail" style="border-color:${c.color}66;color:${c.color}">${escapeHtml(c.id === 'eth' ? 'ETH · Base' : c.label)}</span>`)
+    .join('');
+
+  if (obs) {
+    return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>OBS Overlay — ${safeEns}</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: transparent !important;
+      overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
+      color: #f8fafc;
+    }
+    .obs-dock {
+      position: fixed;
+      left: 24px;
+      bottom: 24px;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding: 12px 16px 12px 12px;
+      border-radius: 20px;
+      background: rgba(6, 10, 22, 0.88);
+      border: 1.5px solid rgba(77, 162, 255, 0.45);
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
+      backdrop-filter: blur(14px);
+    }
+    .obs-qr {
+      width: 112px;
+      height: 112px;
+      background: #fff;
+      border-radius: 12px;
+      padding: 5px;
+      flex-shrink: 0;
+    }
+    .obs-qr svg { width: 100%; height: 100%; display: block; }
+    .obs-title { font-size: 1.15rem; font-weight: 800; letter-spacing: -0.02em; }
+    .obs-title .tld { color: #60a5fa; font-weight: 600; }
+    .obs-sub { font-size: 0.78rem; color: #cbd5e1; margin-top: 3px; }
+    .obs-amt {
+      display: inline-block;
+      margin-top: 6px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: rgba(34, 197, 94, 0.2);
+      border: 1px solid rgba(74, 222, 128, 0.55);
+      color: #86efac;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.76rem;
+      font-weight: 800;
+    }
+    .obs-status {
+      margin-top: 6px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.7rem;
+      color: #93c5fd;
+    }
+    .obs-toast {
+      position: fixed;
+      top: 28px;
+      left: 50%;
+      transform: translateX(-50%) translateY(-140%);
+      padding: 18px 28px;
+      border-radius: 18px;
+      background: linear-gradient(135deg, rgba(22, 163, 74, 0.96), rgba(16, 185, 129, 0.94));
+      color: #03150a;
+      font-size: 1.35rem;
+      font-weight: 900;
+      letter-spacing: -0.02em;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
+      transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .obs-toast.show { transform: translateX(-50%) translateY(0); }
+  </style>
+</head>
+<body>
+  <div class="obs-toast" id="obs-toast">&#10003; PAID ${escapeHtml(amountText)} &rarr; ${safeEns}</div>
+  <div class="obs-dock">
+    <div class="obs-qr">${qrSvg}</div>
+    <div>
+      <div class="obs-title">${safeLabel}<span class="tld">.passki.eth</span></div>
+      <div class="obs-sub">Scan on TV &middot; Apple Pay &middot; Google Pay &middot; Crypto</div>
+      <div class="obs-amt">${payment ? `Tip ${escapeHtml(payment.display)}` : '0% Platform Cut'}</div>
+      <div class="obs-status" id="obs-status">Ready for scan</div>
+    </div>
+  </div>
+  <script>
+    (function () {
+      var sid = ${JSON.stringify(sessionId)};
+      var statusEl = document.getElementById('obs-status');
+      var toastEl = document.getElementById('obs-toast');
+      var done = false;
+      function poll() {
+        if (done) return;
+        fetch('/api/tv/' + encodeURIComponent(sid) + '/status', { cache: 'no-store' })
+          .then(function (r) { return r.json(); })
+          .then(function (j) {
+            if (!j || !j.session) return;
+            var st = j.session.status;
+            if (st === 'scanning') statusEl.textContent = 'Phone connected\u2026';
+            if (st === 'checkout') statusEl.textContent = (j.session.method || 'Express Pay') + ' open\u2026';
+            if (st === 'paid') {
+              done = true;
+              statusEl.textContent = 'PAID \u2713';
+              toastEl.textContent = '\u2713 PAID ' + (j.session.amountUsd ? '$' + j.session.amountUsd : '') + ' \u2192 ${safeEns}' + (j.session.method ? ' (' + j.session.method + ')' : '');
+              toastEl.classList.add('show');
+              setTimeout(function () { window.location.reload(); }, 7000);
+            }
+          })
+          .catch(function () {});
+      }
+      setInterval(poll, 1400);
+    })();
+  </script>
+</body>
+</html>`;
+  }
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>TV Pay Screen — ${safeEns}${payment ? ` (${escapeHtml(payment.display)})` : ''}</title>
+  <link rel="icon" href="https://passki.xyz/assets/ski-192.png" type="image/png">
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      min-height: 100vh;
+      background:
+        radial-gradient(960px 620px at 20% 15%, rgba(77, 162, 255, 0.2), transparent 62%),
+        radial-gradient(840px 560px at 85% 85%, rgba(34, 197, 94, 0.14), transparent 58%),
+        #030610;
+      color: #f8fafc;
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      overflow-x: hidden;
+    }
+    .tv-main {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 36px 40px 24px;
+    }
+    .tv-card {
+      width: 100%;
+      max-width: 1120px;
+      display: grid;
+      grid-template-columns: minmax(280px, 380px) 1fr;
+      gap: 48px;
+      align-items: center;
+      padding: 40px 44px;
+      border-radius: 32px;
+      background: rgba(11, 17, 34, 0.86);
+      border: 1.5px solid rgba(148, 163, 184, 0.22);
+      box-shadow: 0 32px 90px rgba(0, 0, 0, 0.65);
+    }
+    @media (max-width: 820px) {
+      .tv-card { grid-template-columns: 1fr; gap: 28px; padding: 26px; text-align: center; }
+      .tv-qr-wrap { margin: 0 auto; }
+      .tv-rails, .tv-fiat-row { justify-content: center; }
+    }
+    .tv-qr-wrap {
+      width: 100%;
+      max-width: 360px;
+      aspect-ratio: 1;
+      background: #ffffff;
+      border-radius: 26px;
+      padding: 16px;
+      box-shadow: 0 0 60px rgba(77, 162, 255, 0.24);
+    }
+    .tv-qr-wrap svg { width: 100%; height: 100%; display: block; }
+    .tv-kicker {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      padding: 7px 14px;
+      border-radius: 999px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.85rem;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      background: rgba(59, 130, 246, 0.14);
+      border: 1px solid rgba(96, 165, 250, 0.45);
+      color: #93c5fd;
+      margin-bottom: 18px;
+      transition: all 0.25s;
+    }
+    .tv-kicker.connected {
+      background: rgba(14, 165, 233, 0.22);
+      border-color: rgba(56, 189, 248, 0.72);
+      color: #e0f2fe;
+    }
+    .tv-kicker.checkout {
+      background: rgba(139, 92, 246, 0.22);
+      border-color: rgba(167, 139, 250, 0.72);
+      color: #ede9fe;
+    }
+    .tv-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: #60a5fa;
+      box-shadow: 0 0 12px #60a5fa;
+      animation: pulse 1.8s infinite;
+    }
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(0.82); }
+    }
+    .tv-amount {
+      font-size: clamp(2.8rem, 6vw, 4.8rem);
+      font-weight: 900;
+      line-height: 1;
+      letter-spacing: -0.04em;
+      color: #4ade80;
+      margin: 0 0 12px;
+    }
+    .tv-handle {
+      font-size: clamp(1.9rem, 3.8vw, 3.1rem);
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      margin: 0 0 14px;
+      word-break: break-word;
+    }
+    .tv-handle .tld { color: #60a5fa; font-weight: 600; }
+    .tv-instruct {
+      font-size: 1.15rem;
+      color: #cbd5e1;
+      margin: 0 0 22px;
+      line-height: 1.5;
+    }
+    .tv-fiat-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .tv-fiat-pill {
+      padding: 8px 15px;
+      border-radius: 12px;
+      font-size: 0.92rem;
+      font-weight: 800;
+      border: 1px solid rgba(255, 255, 255, 0.25);
+    }
+    .tv-fiat-pill.apple { background: #000; color: #fff; }
+    .tv-fiat-pill.google { background: #fff; color: #0f172a; }
+    .tv-fiat-pill.passkey { background: rgba(77, 162, 255, 0.16); color: #dbeafe; border-color: rgba(77, 162, 255, 0.48); }
+    .tv-rails { display: flex; flex-wrap: wrap; gap: 8px; }
+    .tv-rail {
+      padding: 5px 11px;
+      border-radius: 999px;
+      border: 1px solid;
+      background: rgba(15, 23, 42, 0.72);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.78rem;
+      font-weight: 700;
+    }
+    .tv-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 14px 32px 20px;
+      border-top: 1px solid rgba(148, 163, 184, 0.12);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.8rem;
+      color: #94a3b8;
+    }
+    .tv-bar-group { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .tv-chip {
+      padding: 6px 12px;
+      border-radius: 9px;
+      border: 1px solid rgba(148, 163, 184, 0.24);
+      background: rgba(15, 23, 42, 0.72);
+      color: #e2e8f0;
+      text-decoration: none;
+      font-family: inherit;
+      font-size: 0.78rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .tv-chip:hover, .tv-chip.active { border-color: #60a5fa; color: #fff; background: rgba(59, 130, 246, 0.22); }
+    .paid-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 50;
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 32px;
+      background: radial-gradient(circle at center, rgba(22, 163, 74, 0.96), rgba(5, 46, 22, 0.98));
+      color: #ffffff;
+    }
+    .paid-overlay.show { display: flex; animation: fadeIn 0.25s ease-out; }
+    @keyframes fadeIn { from { opacity: 0; transform: scale(0.97); } to { opacity: 1; transform: scale(1); } }
+    .paid-check {
+      width: 112px;
+      height: 112px;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.16);
+      border: 4px solid #ffffff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 3.8rem;
+      font-weight: 900;
+      margin-bottom: 24px;
+    }
+    .paid-title { font-size: clamp(2.4rem, 6vw, 4.4rem); font-weight: 900; margin: 0 0 10px; letter-spacing: -0.03em; }
+    .paid-sub { font-size: 1.3rem; opacity: 0.92; margin: 0 0 22px; }
+    .paid-reset { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.9rem; opacity: 0.8; }
+  </style>
+</head>
+<body>
+  <div class="paid-overlay" id="paid-overlay">
+    <div class="paid-check">&#10003;</div>
+    <h1 class="paid-title" id="paid-title">PAID ${escapeHtml(amountText)}</h1>
+    <p class="paid-sub" id="paid-sub">Settled to ${safeEns}</p>
+    <div class="paid-reset">Generating fresh TV QR in 8 seconds&hellip;</div>
+  </div>
+
+  <main class="tv-main">
+    <section class="tv-card">
+      <div class="tv-qr-wrap" aria-label="Scan with phone camera to pay ${safeEns}">
+        ${qrSvg}
+      </div>
+      <div>
+        <div class="tv-kicker" id="tv-status-pill">
+          <span class="tv-dot"></span>
+          <span id="tv-status-text">Point phone camera at TV to pay</span>
+        </div>
+        <div class="tv-amount">${escapeHtml(amountText)}</div>
+        <h1 class="tv-handle">${safeLabel}<span class="tld">.passki.eth</span></h1>
+        <p class="tv-instruct">Aim your iPhone or Android camera at the screen &mdash; complete with <strong>Face ID / Touch ID</strong> in seconds.</p>
+        <div class="tv-fiat-row">
+          <span class="tv-fiat-pill apple">&#63743; Apple Pay</span>
+          <span class="tv-fiat-pill google">G Pay</span>
+          <span class="tv-fiat-pill passkey">Passkey &middot; Zero Seed Phrase</span>
+        </div>
+        <div class="tv-rails">${chainPills}</div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="tv-bar">
+    <div class="tv-bar-group">
+      <span>Preset:</span>
+      <a class="tv-chip${!payment ? ' active' : ''}" href="/tv/${encodeURIComponent(data.label)}">Any</a>
+      <a class="tv-chip${amountParam === '5' ? ' active' : ''}" href="/tv/${encodeURIComponent(data.label)}/5">$5</a>
+      <a class="tv-chip${amountParam === '10' ? ' active' : ''}" href="/tv/${encodeURIComponent(data.label)}/10">$10</a>
+      <a class="tv-chip${amountParam === '25' ? ' active' : ''}" href="/tv/${encodeURIComponent(data.label)}/25">$25</a>
+      <a class="tv-chip${amountParam === '100' ? ' active' : ''}" href="/tv/${encodeURIComponent(data.label)}/100">$100</a>
+    </div>
+    <div class="tv-bar-group">
+      <button type="button" class="tv-chip" id="sound-toggle">Sound: On</button>
+      <a class="tv-chip" href="/tv/${encodeURIComponent(data.label)}${payment ? '/' + encodeURIComponent(payment.slug) : ''}?obs=1">OBS Overlay</a>
+      <a class="tv-chip" href="/u/${encodeURIComponent(data.label)}${payment ? '/' + encodeURIComponent(payment.slug) : ''}">Phone View &#8599;</a>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      var sid = ${JSON.stringify(sessionId)};
+      var statusPill = document.getElementById('tv-status-pill');
+      var statusText = document.getElementById('tv-status-text');
+      var overlay = document.getElementById('paid-overlay');
+      var paidTitle = document.getElementById('paid-title');
+      var paidSub = document.getElementById('paid-sub');
+      var soundBtn = document.getElementById('sound-toggle');
+      var soundOn = true;
+      var completed = false;
+
+      if (soundBtn) {
+        soundBtn.addEventListener('click', function () {
+          soundOn = !soundOn;
+          soundBtn.textContent = soundOn ? 'Sound: On' : 'Sound: Off';
+        });
+      }
+
+      function playChime() {
+        if (!soundOn) return;
+        try {
+          var Ctx = window.AudioContext || window.webkitAudioContext;
+          if (!Ctx) return;
+          var ctx = new Ctx();
+          var now = ctx.currentTime;
+          [587.33, 880].forEach(function (freq, i) {
+            var osc = ctx.createOscillator();
+            var gain = ctx.createGain();
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(freq, now + i * 0.14);
+            gain.gain.setValueAtTime(0.001, now + i * 0.14);
+            gain.gain.exponentialRampToValueAtTime(0.18, now + i * 0.14 + 0.03);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.14 + 0.45);
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.start(now + i * 0.14);
+            osc.stop(now + i * 0.14 + 0.46);
+          });
+        } catch (e) {}
+      }
+
+      function poll() {
+        if (completed) return;
+        fetch('/api/tv/' + encodeURIComponent(sid) + '/status', { cache: 'no-store' })
+          .then(function (r) { return r.json(); })
+          .then(function (j) {
+            if (!j || !j.session) return;
+            var st = j.session.status;
+            if (st === 'scanning') {
+              statusPill.className = 'tv-kicker connected';
+              statusText.textContent = 'Phone connected \u2014 finish payment on phone';
+            } else if (st === 'checkout') {
+              statusPill.className = 'tv-kicker checkout';
+              statusText.textContent = (j.session.method || 'Express Pay') + ' open on phone\u2026';
+            } else if (st === 'paid') {
+              completed = true;
+              paidTitle.textContent = 'PAID ' + (j.session.amountUsd ? '$' + j.session.amountUsd : ${JSON.stringify(amountText)});
+              paidSub.textContent = 'Settled to ${safeEns}' + (j.session.method ? ' via ' + j.session.method : '');
+              overlay.classList.add('show');
+              playChime();
+              setTimeout(function () { window.location.reload(); }, 8000);
+            }
+          })
+          .catch(function () {});
+      }
+
+      setInterval(poll, 1200);
+    })();
+  </script>
+</body>
+</html>`;
+}
+
+/** Machine-readable Web4 AI Agent discovery specification at `/llms.txt`. */
+export function renderLlmsTxt(): string {
+  return `# Passki (passki.xyz) — Post-Quantum Universal Usernames for Web3 & Web4
+
+> One passkey, one free \`.passki.eth\` handle, payable across ETH, Base, Arbitrum, Optimism, Solana, Bitcoin, Sui, and TRON — with NIST FIPS 204 ML-DSA-65 post-quantum passkey signing, key-decoupled PasskiAlias custody, and x402 HTTP payment rails.
+
+## Live ENSv2 Mainnet Resolution
+- Root domain: \`passki.eth\`
+- Ethereum Mainnet OffchainResolver (ERC-3668 CCIP-Read): \`0x02cb45e7b49a97ec314ac45d66d8819c98a7e0c5\`
+- Gateway: \`https://passki.xyz/ens-resolver/{sender}/{data}.json\`
+- Supported coin types: ETH (60), Base / Optimism / Arbitrum / Polygon / EVM L2s (ENSIP-11 / ENSIP-19), BTC SegWit (0), SOL (501), SUI (784), TRON (195)
+
+## Agent & Developer API Endpoints
+- Resolve any handle (JSON): \`GET https://passki.xyz/api/agent/resolve/{handle}\`
+- Check availability & profile: \`GET https://passki.xyz/api/ens/profile/{handle}\`
+- Public handle profile: \`https://passki.xyz/u/{handle}\`
+- Instant USD payment link: \`https://passki.xyz/u/{handle}/{amountUsd}\` (example: \`https://passki.xyz/u/brando/25\`)
+- Living-room TV / Kiosk QR screen: \`https://passki.xyz/tv/{handle}/{amountUsd}\`
+- Transparent OBS stream overlay: \`https://passki.xyz/tv/{handle}/{amountUsd}?obs=1\`
+- Dynamic 1200x630 OpenGraph SVG card: \`https://passki.xyz/u/{handle}/card.svg\` or \`/u/{handle}/{amountUsd}/card.svg\`
+- GitHub README SVG badge: \`https://passki.xyz/u/{handle}/badge.svg\` or \`/u/{handle}/{amountUsd}/badge.svg\`
+- Express Apple Pay / Google Pay -> Base USDC guest onramp: \`POST https://passki.xyz/api/onramp/guest-order\`
+- Passki MCP Server endpoint: \`POST https://passki.xyz/mcp\`
+- Paid x402 inbox: \`{handle}@passki.xyz\`
+- Manifesto & Roadmap: \`https://passki.xyz/manifesto\`
+
+## 1-Line Web Embed
+Drop on any HTML page or app:
+\`\`\`html
+<script src="https://passki.xyz/embed.js"></script>
+<button data-passki="brando.passki.eth" data-usd="25">Pay $25</button>
+\`\`\`
+
+## 1-Line GitHub README Badge
+\`\`\`markdown
+[![Pay brando.passki.eth](https://passki.xyz/u/brando/badge.svg)](https://passki.xyz/u/brando)
+\`\`\`
+`;
 }

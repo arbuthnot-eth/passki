@@ -84,6 +84,8 @@ interface Env {
   CF_IP_SALT?: string; // SHA-256 salt for ipHash in CF edge context
   X_CLIENT_ID?: string; // X OAuth 2.0 PKCE client ID for free <handle>.passki.eth claims
   X_CLIENT_SECRET?: string; // Optional X OAuth 2.0 confidential client secret
+  CDP_ACCESS_TOKEN?: string; // Optional Coinbase CDP v2 Onramp Bearer token for headless Apple Pay / Google Pay
+  CDP_PROJECT_ID?: string; // Optional Coinbase CDP project ID for prefilled Onramp checkout URLs
 }
 
 const app = new Hono<{ Bindings: Env }>();
@@ -824,7 +826,7 @@ function escapeProfileHtml(str: string): string {
     .replace(/'/g, '&#39;');
 }
 
-// ── Passki Manifesto (`/manifesto`) ──
+// ── Passki Manifesto (`/manifesto`) & Web4 AI Agent Spec (`/llms.txt`) ──
 app.get('/manifesto', async () => {
   const { renderManifestoHtml } = await import('./handle-profile.js');
   return new Response(renderManifestoHtml(), {
@@ -836,7 +838,286 @@ app.get('/manifesto', async () => {
   });
 });
 
+app.get('/llms.txt', async () => {
+  const { renderLlmsTxt } = await import('./handle-profile.js');
+  return new Response(renderLlmsTxt(), {
+    status: 200,
+    headers: {
+      'content-type': 'text/plain; charset=utf-8',
+      'cache-control': 'public, max-age=300, s-maxage=900',
+      'access-control-allow-origin': '*',
+    },
+  });
+});
+
+app.get('/.well-known/llms.txt', async () => {
+  const { renderLlmsTxt } = await import('./handle-profile.js');
+  return new Response(renderLlmsTxt(), {
+    status: 200,
+    headers: {
+      'content-type': 'text/plain; charset=utf-8',
+      'cache-control': 'public, max-age=300, s-maxage=900',
+      'access-control-allow-origin': '*',
+    },
+  });
+});
+
+// ── Web4 AI Agent Multichain Handle Resolution JSON (`/api/agent/resolve/:handle`) ──
+app.get('/api/agent/resolve/:handle', async (c) => {
+  const { resolveHandleProfile } = await import('./handle-profile.js');
+  const data = await resolveHandleProfile(c.req.param('handle'), c.env);
+  if (!data) {
+    return c.json({ ok: false, error: 'Invalid handle' }, 400, { 'access-control-allow-origin': '*' });
+  }
+  return c.json({
+    ok: true,
+    handle: data.label,
+    ensName: data.ensName,
+    suinsName: data.suinsName,
+    registered: data.registered,
+    xHandle: data.xHandle,
+    paidInbox: data.paidInbox,
+    chains: {
+      sui: data.suiAddress,
+      eth: data.ethAddress,
+      base: data.ethAddress,
+      optimism: data.ethAddress,
+      arbitrum: data.ethAddress,
+      sol: data.solAddress,
+      btc: data.btcAddress,
+      tron: data.tronAddress,
+    },
+    roster: data.roster,
+    urls: {
+      profile: data.url,
+      payLinkTemplate: `${data.url}/{amountUsd}`,
+      tvScreen: `https://passki.xyz/tv/${encodeURIComponent(data.label)}`,
+      obsOverlay: `https://passki.xyz/tv/${encodeURIComponent(data.label)}?obs=1`,
+      cardSvg: `${data.url}/card.svg`,
+      badgeSvg: `${data.url}/badge.svg`,
+    },
+    resolver: {
+      standard: 'ERC-3668 / ENSIP-10 / ENSIP-11 / ENSIP-19',
+      network: 'ethereum-mainnet',
+      contract: '0x02cb45e7b49a97ec314ac45d66d8819c98a7e0c5',
+      gateway: 'https://passki.xyz/ens-resolver/{sender}/{data}.json',
+    },
+  }, 200, {
+    'access-control-allow-origin': '*',
+    'cache-control': 'public, max-age=60, s-maxage=180',
+  });
+});
+
+// ── Express Apple Pay / Google Pay -> Base USDC Onramp (`POST /api/onramp/guest-order`) ──
+app.post('/api/onramp/guest-order', async (c) => {
+  const { resolveHandleProfile, parsePaymentAmountUsd } = await import('./handle-profile.js');
+  const body = await c.req.json().catch(() => ({})) as {
+    handle?: string;
+    paymentMethod?: string;
+    amountUsd?: string | number;
+    email?: string;
+    phoneNumber?: string;
+    tvSessionId?: string | null;
+  };
+  const data = await resolveHandleProfile(String(body.handle || ''), c.env);
+  if (!data || !data.ethAddress) {
+    return c.json({ ok: false, error: 'Handle has no EVM/Base address registered yet' }, 404);
+  }
+  const parsedAmt = parsePaymentAmountUsd(String(body.amountUsd ?? '25')) ?? { slug: '25', display: '$25', numeric: 25 };
+  const methodRaw = String(body.paymentMethod || 'apple_pay').toLowerCase();
+  const cdpMethod = methodRaw === 'google_pay' ? 'GUEST_CHECKOUT_GOOGLE_PAY' : 'GUEST_CHECKOUT_APPLE_PAY';
+  const partnerOrderRef = `passki-${data.label}-${Date.now()}`;
+
+  // Build prefilled Coinbase Pay Base USDC redirect URL (works immediately with zero secrets)
+  const fallbackParams = new URLSearchParams({
+    addresses: JSON.stringify({ [data.ethAddress]: ['base'] }),
+    assets: JSON.stringify(['USDC']),
+    defaultAsset: 'USDC',
+    defaultNetwork: 'base',
+    presetFiatAmount: parsedAmt.slug,
+    fiatCurrency: 'USD',
+    defaultPaymentMethod: methodRaw === 'google_pay' ? 'CARD' : 'APPLE_PAY',
+  });
+  if (c.env.CDP_PROJECT_ID) {
+    fallbackParams.set('appId', c.env.CDP_PROJECT_ID);
+  }
+  const fallbackUrl = `https://pay.coinbase.com/buy/select-asset?${fallbackParams.toString()}`;
+
+  // When CDP v2 Access Token + user email/phone are available, initiate native Headless Guest Checkout
+  if (c.env.CDP_ACCESS_TOKEN && body.email && body.phoneNumber) {
+    try {
+      const cdpRes = await fetch('https://api.cdp.coinbase.com/platform/v2/onramp/orders', {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${c.env.CDP_ACCESS_TOKEN}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          destinationAddress: data.ethAddress,
+          destinationNetwork: 'base',
+          partnerUserRef: `passki:${data.label}`,
+          partnerOrderRef,
+          paymentCurrency: 'USD',
+          paymentMethod: cdpMethod,
+          purchaseCurrency: 'USDC',
+          paymentAmount: parsedAmt.numeric.toFixed(2),
+          email: body.email,
+          phoneNumber: body.phoneNumber,
+          agreementAcceptedAt: new Date().toISOString(),
+          isQuote: false,
+        }),
+      });
+      const cdpJson = await cdpRes.json().catch(() => null) as Record<string, unknown> | null;
+      if (cdpRes.ok && cdpJson) {
+        const paymentLink = (cdpJson.paymentLink as { url?: string } | undefined)?.url || null;
+        return c.json({
+          ok: true,
+          mode: 'headless',
+          handle: data.ensName,
+          destinationAddress: data.ethAddress,
+          destinationNetwork: 'base',
+          asset: 'USDC',
+          amountUsd: parsedAmt.slug,
+          paymentMethod: cdpMethod,
+          paymentLinkUrl: paymentLink,
+          fallbackUrl,
+          order: cdpJson,
+        });
+      }
+    } catch {}
+  }
+
+  return c.json({
+    ok: true,
+    mode: 'redirect',
+    handle: data.ensName,
+    destinationAddress: data.ethAddress,
+    destinationNetwork: 'base',
+    asset: 'USDC',
+    amountUsd: parsedAmt.slug,
+    paymentMethod: cdpMethod,
+    checkoutUrl: fallbackUrl,
+    fallbackUrl,
+  });
+});
+
+// ── Live Screen / TV / OBS Payment Handoff (`/tv/:handle`, `/api/tv/:sessionId/*`) ──
+app.get('/api/tv/:sessionId/status', async (c) => {
+  const { sanitizeTvSessionId } = await import('./handle-profile.js');
+  const sid = sanitizeTvSessionId(c.req.param('sessionId'));
+  if (!sid) return c.json({ ok: false, error: 'Invalid sessionId' }, 400);
+  if (!c.env.PASSKI_X402_HUB) return c.json({ ok: true, session: null }, 200, { 'cache-control': 'no-store' });
+  const stub = c.env.PASSKI_X402_HUB.get(c.env.PASSKI_X402_HUB.idFromName('tv-sessions'));
+  const session = await stub.tvGetSession(sid);
+  return c.json({ ok: true, session }, 200, { 'cache-control': 'no-store' });
+});
+
+app.post('/api/tv/:sessionId/event', async (c) => {
+  const { sanitizeTvSessionId, normalizeHandleLabel } = await import('./handle-profile.js');
+  const sid = sanitizeTvSessionId(c.req.param('sessionId'));
+  if (!sid) return c.json({ ok: false, error: 'Invalid sessionId' }, 400);
+  if (!c.env.PASSKI_X402_HUB) return c.json({ ok: false, error: 'Hub unavailable' }, 503);
+  const body = await c.req.json().catch(() => ({})) as {
+    handle?: string;
+    amountUsd?: string | null;
+    status?: string;
+    method?: string | null;
+    txHash?: string | null;
+    payerNote?: string | null;
+  };
+  const allowed = new Set(['waiting', 'scanning', 'checkout', 'paid']);
+  const status = allowed.has(String(body.status || '')) ? (body.status as 'waiting' | 'scanning' | 'checkout' | 'paid') : 'scanning';
+  const stub = c.env.PASSKI_X402_HUB.get(c.env.PASSKI_X402_HUB.idFromName('tv-sessions'));
+  const session = await stub.tvUpdateSession({
+    sessionId: sid,
+    handle: normalizeHandleLabel(String(body.handle || '')) || undefined,
+    amountUsd: body.amountUsd ?? undefined,
+    status,
+    method: body.method ?? undefined,
+    txHash: body.txHash ?? undefined,
+    payerNote: body.payerNote ?? undefined,
+  });
+  return c.json({ ok: true, session }, 200, { 'cache-control': 'no-store' });
+});
+
+app.get('/tv/:handle/:amount', async (c) => {
+  const { resolveHandleProfile, renderTvPayScreenHtml, parsePaymentAmountUsd } = await import('./handle-profile.js');
+  const payment = parsePaymentAmountUsd(c.req.param('amount'));
+  if (!payment) return c.redirect(`/tv/${encodeURIComponent(c.req.param('handle'))}`, 302);
+  const data = await resolveHandleProfile(c.req.param('handle'), c.env);
+  if (!data) return c.redirect('/', 302);
+  const sessionId = `tv-${crypto.randomUUID().replace(/-/g, '').slice(0, 14)}`;
+  if (c.env.PASSKI_X402_HUB) {
+    const stub = c.env.PASSKI_X402_HUB.get(c.env.PASSKI_X402_HUB.idFromName('tv-sessions'));
+    await stub.tvCreateSession({ sessionId, handle: data.label, amountUsd: payment.slug }).catch(() => {});
+  }
+  const html = await renderTvPayScreenHtml(data, {
+    payment,
+    sessionId,
+    obs: c.req.query('obs') === '1',
+  });
+  return new Response(html, {
+    status: 200,
+    headers: {
+      'content-type': 'text/html; charset=utf-8',
+      'cache-control': 'no-store',
+    },
+  });
+});
+
+app.get('/tv/:handle', async (c) => {
+  const { resolveHandleProfile, renderTvPayScreenHtml } = await import('./handle-profile.js');
+  const data = await resolveHandleProfile(c.req.param('handle'), c.env);
+  if (!data) return c.redirect('/', 302);
+  const sessionId = `tv-${crypto.randomUUID().replace(/-/g, '').slice(0, 14)}`;
+  if (c.env.PASSKI_X402_HUB) {
+    const stub = c.env.PASSKI_X402_HUB.get(c.env.PASSKI_X402_HUB.idFromName('tv-sessions'));
+    await stub.tvCreateSession({ sessionId, handle: data.label, amountUsd: null }).catch(() => {});
+  }
+  const html = await renderTvPayScreenHtml(data, {
+    payment: null,
+    sessionId,
+    obs: c.req.query('obs') === '1',
+  });
+  return new Response(html, {
+    status: 200,
+    headers: {
+      'content-type': 'text/html; charset=utf-8',
+      'cache-control': 'no-store',
+    },
+  });
+});
+
 // ── Public Handle Flex Profiles (`/u/:handle`, `/u/:handle/:amount`, `/@:handle`, `<handle>.passki.xyz`) ──
+// Dynamic shields-style GitHub README SVG badges (`/u/:handle/badge.svg`, `/u/:handle/:amount/badge.svg`)
+app.get('/u/:handle/:amount/badge.svg', async (c) => {
+  const { resolveHandleProfile, renderHandleBadgeSvg, parsePaymentAmountUsd } = await import('./handle-profile.js');
+  const payment = parsePaymentAmountUsd(c.req.param('amount'));
+  if (!payment) return c.text('Invalid amount', 400);
+  const data = await resolveHandleProfile(c.req.param('handle'), c.env);
+  if (!data) return c.text('Invalid handle', 400);
+  return new Response(renderHandleBadgeSvg(data, payment), {
+    status: 200,
+    headers: {
+      'content-type': 'image/svg+xml; charset=utf-8',
+      'cache-control': 'public, max-age=120, s-maxage=600',
+    },
+  });
+});
+
+app.get('/u/:handle/badge.svg', async (c) => {
+  const { resolveHandleProfile, renderHandleBadgeSvg } = await import('./handle-profile.js');
+  const data = await resolveHandleProfile(c.req.param('handle'), c.env);
+  if (!data) return c.text('Invalid handle', 400);
+  return new Response(renderHandleBadgeSvg(data), {
+    status: 200,
+    headers: {
+      'content-type': 'image/svg+xml; charset=utf-8',
+      'cache-control': 'public, max-age=120, s-maxage=600',
+    },
+  });
+});
+
 // Dynamic 1200×630 SVG Payment Request Card (`/u/:handle/:amount/card.svg`)
 app.get('/u/:handle/:amount/card.svg', async (c) => {
   const { resolveHandleProfile, renderHandleFlexCardSvg, parsePaymentAmountUsd } = await import('./handle-profile.js');
@@ -875,11 +1156,12 @@ app.get('/u/:handle/:amount', async (c) => {
   if (!payment) return c.redirect(`/u/${encodeURIComponent(c.req.param('handle'))}`, 302);
   const data = await resolveHandleProfile(c.req.param('handle'), c.env);
   if (!data) return c.redirect('/', 302);
-  return new Response(renderHandleProfileHtml(data, payment), {
+  const tvSessionId = c.req.query('tv') || null;
+  return new Response(renderHandleProfileHtml(data, payment, { tvSessionId }), {
     status: 200,
     headers: {
       'content-type': 'text/html; charset=utf-8',
-      'cache-control': 'public, max-age=60, s-maxage=180',
+      'cache-control': tvSessionId ? 'no-store' : 'public, max-age=60, s-maxage=180',
     },
   });
 });
@@ -888,11 +1170,12 @@ app.get('/u/:handle', async (c) => {
   const { resolveHandleProfile, renderHandleProfileHtml } = await import('./handle-profile.js');
   const data = await resolveHandleProfile(c.req.param('handle'), c.env);
   if (!data) return c.redirect('/', 302);
-  return new Response(renderHandleProfileHtml(data), {
+  const tvSessionId = c.req.query('tv') || null;
+  return new Response(renderHandleProfileHtml(data, null, { tvSessionId }), {
     status: 200,
     headers: {
       'content-type': 'text/html; charset=utf-8',
-      'cache-control': 'public, max-age=60, s-maxage=180',
+      'cache-control': tvSessionId ? 'no-store' : 'public, max-age=60, s-maxage=180',
     },
   });
 });

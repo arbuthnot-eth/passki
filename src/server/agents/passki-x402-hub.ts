@@ -374,6 +374,177 @@ export class PasskiX402Hub extends DurableObject<PasskiHubEnv> {
   }): Promise<AliasVaultRecord> {
     return this.aliasVaults().relinquishVault(params);
   }
+
+  // ── Live TV / OBS Payment Session Handoff ───────────────────────────
+
+  private _tvSchemaReady = false;
+
+  private ensureTvSchema(): void {
+    if (this._tvSchemaReady) return;
+    this.ctx.storage.sql.exec(`
+      CREATE TABLE IF NOT EXISTS tv_sessions (
+        session_id TEXT PRIMARY KEY,
+        handle TEXT NOT NULL,
+        amount_usd TEXT,
+        status TEXT NOT NULL,
+        method TEXT,
+        tx_hash TEXT,
+        payer_note TEXT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      )
+    `);
+    this._tvSchemaReady = true;
+  }
+
+  async tvCreateSession(params: {
+    sessionId: string;
+    handle: string;
+    amountUsd?: string | null;
+  }): Promise<{
+    sessionId: string;
+    handle: string;
+    amountUsd: string | null;
+    status: string;
+    method: string | null;
+    txHash: string | null;
+    payerNote: string | null;
+    createdAt: number;
+    updatedAt: number;
+  }> {
+    this.ensureTvSchema();
+    const now = Date.now();
+    const cutoff = now - 24 * 60 * 60 * 1000;
+    try {
+      this.ctx.storage.sql.exec('DELETE FROM tv_sessions WHERE updated_at < ?', cutoff);
+    } catch {}
+    const amount = params.amountUsd ? String(params.amountUsd).slice(0, 24) : null;
+    this.ctx.storage.sql.exec(
+      `INSERT INTO tv_sessions (session_id, handle, amount_usd, status, method, tx_hash, payer_note, created_at, updated_at)
+       VALUES (?, ?, ?, 'waiting', NULL, NULL, NULL, ?, ?)
+       ON CONFLICT(session_id) DO UPDATE SET
+         handle = excluded.handle,
+         amount_usd = excluded.amount_usd,
+         status = 'waiting',
+         method = NULL,
+         tx_hash = NULL,
+         payer_note = NULL,
+         updated_at = excluded.updated_at`,
+      params.sessionId,
+      params.handle,
+      amount,
+      now,
+      now,
+    );
+    return {
+      sessionId: params.sessionId,
+      handle: params.handle,
+      amountUsd: amount,
+      status: 'waiting',
+      method: null,
+      txHash: null,
+      payerNote: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+  }
+
+  async tvGetSession(sessionId: string): Promise<{
+    sessionId: string;
+    handle: string;
+    amountUsd: string | null;
+    status: string;
+    method: string | null;
+    txHash: string | null;
+    payerNote: string | null;
+    createdAt: number;
+    updatedAt: number;
+  } | null> {
+    this.ensureTvSchema();
+    const rows = this.ctx.storage.sql
+      .exec(
+        'SELECT session_id, handle, amount_usd, status, method, tx_hash, payer_note, created_at, updated_at FROM tv_sessions WHERE session_id = ? LIMIT 1',
+        sessionId,
+      )
+      .toArray() as Array<Record<string, unknown>>;
+    const r = rows[0];
+    if (!r) return null;
+    return {
+      sessionId: String(r.session_id),
+      handle: String(r.handle),
+      amountUsd: r.amount_usd != null ? String(r.amount_usd) : null,
+      status: String(r.status),
+      method: r.method != null ? String(r.method) : null,
+      txHash: r.tx_hash != null ? String(r.tx_hash) : null,
+      payerNote: r.payer_note != null ? String(r.payer_note) : null,
+      createdAt: Number(r.created_at),
+      updatedAt: Number(r.updated_at),
+    };
+  }
+
+  async tvUpdateSession(params: {
+    sessionId: string;
+    handle?: string;
+    amountUsd?: string | null;
+    status: 'waiting' | 'scanning' | 'checkout' | 'paid';
+    method?: string | null;
+    txHash?: string | null;
+    payerNote?: string | null;
+  }): Promise<{
+    sessionId: string;
+    handle: string;
+    amountUsd: string | null;
+    status: string;
+    method: string | null;
+    txHash: string | null;
+    payerNote: string | null;
+    createdAt: number;
+    updatedAt: number;
+  }> {
+    this.ensureTvSchema();
+    const existing = await this.tvGetSession(params.sessionId);
+    const now = Date.now();
+    const handle = existing?.handle || params.handle || 'passki';
+    const amountUsd = params.amountUsd !== undefined ? (params.amountUsd ? String(params.amountUsd).slice(0, 24) : null) : (existing?.amountUsd ?? null);
+    const method = params.method !== undefined ? (params.method ? String(params.method).slice(0, 48) : null) : (existing?.method ?? null);
+    const txHash = params.txHash !== undefined ? (params.txHash ? String(params.txHash).slice(0, 128) : null) : (existing?.txHash ?? null);
+    const payerNote = params.payerNote !== undefined ? (params.payerNote ? String(params.payerNote).slice(0, 120) : null) : (existing?.payerNote ?? null);
+    const createdAt = existing?.createdAt ?? now;
+    // Don't let an earlier 'scanning' event overwrite an already 'paid' session
+    const nextStatus = existing?.status === 'paid' && params.status !== 'waiting' ? 'paid' : params.status;
+    this.ctx.storage.sql.exec(
+      `INSERT INTO tv_sessions (session_id, handle, amount_usd, status, method, tx_hash, payer_note, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(session_id) DO UPDATE SET
+         handle = excluded.handle,
+         amount_usd = excluded.amount_usd,
+         status = excluded.status,
+         method = excluded.method,
+         tx_hash = excluded.tx_hash,
+         payer_note = excluded.payer_note,
+         updated_at = excluded.updated_at`,
+      params.sessionId,
+      handle,
+      amountUsd,
+      nextStatus,
+      method,
+      txHash,
+      payerNote,
+      createdAt,
+      now,
+    );
+    return {
+      sessionId: params.sessionId,
+      handle,
+      amountUsd,
+      status: nextStatus,
+      method,
+      txHash,
+      payerNote,
+      createdAt,
+      updatedAt: now,
+    };
+  }
 }
 
 /**

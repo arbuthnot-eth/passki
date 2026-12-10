@@ -3,9 +3,12 @@ import {
   ethToTronAddress,
   normalizeHandleLabel,
   parsePaymentAmountUsd,
+  renderHandleBadgeSvg,
   renderHandleFlexCardSvg,
   renderHandleProfileHtml,
+  renderLlmsTxt,
   renderManifestoHtml,
+  renderTvPayScreenHtml,
   type HandleProfileData,
 } from './handle-profile.js';
 
@@ -125,5 +128,41 @@ describe('Passki Viral Handle Profile (/u/:handle)', () => {
     expect(html).toContain('Post-Quantum Universal Usernames');
     expect(html).toContain('PasskiAlias');
     expect(html).toContain('/u/brando');
+  });
+
+  test('renders GitHub README SVG badges for profile and payment link', () => {
+    const profileBadge = renderHandleBadgeSvg(SAMPLE_BRANDO);
+    expect(profileBadge).toContain('passki.eth');
+    expect(profileBadge).toContain('brando.passki.eth');
+    expect(profileBadge).toContain('2 chains');
+
+    const p25 = parsePaymentAmountUsd('25');
+    const payBadge = renderHandleBadgeSvg(SAMPLE_BRANDO, p25);
+    expect(payBadge).toContain('Pay $25');
+    expect(payBadge).toContain('brando.passki.eth');
+  });
+
+  test('renders scan-to-pay screen (/tv/:handle), OBS overlay, TV-connected profile, and /llms.txt', async () => {
+    const p25 = parsePaymentAmountUsd('25');
+    const tvHtml = await renderTvPayScreenHtml(SAMPLE_BRANDO, { payment: p25, sessionId: 'tv-demo1234', obs: false });
+    expect(tvHtml).toContain('brando<span class="tld">.passki.eth</span>');
+    expect(tvHtml).toContain('$25');
+    expect(tvHtml).toContain('/api/tv/');
+    expect(tvHtml).toContain('Apple Pay');
+
+    const obsHtml = await renderTvPayScreenHtml(SAMPLE_BRANDO, { payment: p25, sessionId: 'tv-demo1234', obs: true });
+    expect(obsHtml).toContain('background: transparent !important');
+    expect(obsHtml).toContain('obs-toast');
+
+    const phoneHtml = renderHandleProfileHtml(SAMPLE_BRANDO, p25, { tvSessionId: 'tv-demo1234' });
+    expect(phoneHtml).toContain('Connected to TV Screen');
+    expect(phoneHtml).toContain('data-express-pay="apple_pay"');
+    expect(phoneHtml).toContain('data-express-pay="google_pay"');
+    expect(phoneHtml).toContain('/llms.txt');
+
+    const llms = renderLlmsTxt();
+    expect(llms).toContain('0x02cb45e7b49a97ec314ac45d66d8819c98a7e0c5');
+    expect(llms).toContain('/api/agent/resolve/{handle}');
+    expect(llms).toContain('data-passki');
   });
 });

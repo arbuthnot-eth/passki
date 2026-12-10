@@ -1,14 +1,43 @@
 # passki
 
-**Tokenless, transferable multi-chain wallets & identity — once, everywhere.**
+**Post-Quantum Universal Usernames for Web3 & Web4 — once, everywhere.**
 
-No static access tokens. No API keys. No seed-phrase lock-in. Passki pairs **Post-Quantum Sui Passkeys (ML-DSA-65)** with **aliasable IKA dWallets**, **`$0`-gas `.passki.eth` ENS identity**, and **keyless x402 payments**.
+One Face ID / Passkey. One free `$0`-gas `<name>.passki.eth` handle resolving globally via **Ethereum Mainnet ENSv2 CCIP-Read** (`0x02cb45e7b49a97ec314ac45d66d8819c98a7e0c5`) across **Ethereum, Base, Arbitrum, Optimism, Solana, Bitcoin, Sui, and TRON** — with **NIST FIPS 204 ML-DSA-65 post-quantum passkeys**, **key-decoupled `PasskiAlias` + IKA custody**, **instant multichain pay links**, and **AI-agent x402 rails**.
 
+[![Pay brando.passki.eth](https://passki.xyz/u/brando/badge.svg)](https://passki.xyz/u/brando)
 [![npm](https://img.shields.io/npm/v/passki)](https://www.npmjs.com/package/passki)
 [![Live](https://img.shields.io/badge/live-passki.xyz-22c55e)](https://passki.xyz)
+[![Manifesto](https://img.shields.io/badge/read-Manifesto-3b82f6)](https://passki.xyz/manifesto)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/arbuthnot-eth/passki/blob/master/LICENSE)
 
-<a href="https://passki.xyz"><img src="https://passki.xyz/assets/sui-ski-qr.svg" width="160" alt="passki.xyz QR code"></a>
+- **Live Demo Profile:** [`passki.xyz/u/brando`](https://passki.xyz/u/brando) · **Instant Pay Link:** [`passki.xyz/u/brando/25`](https://passki.xyz/u/brando/25)
+- **The Passki Manifesto:** [`MANIFESTO.md`](./MANIFESTO.md) · [`passki.xyz/manifesto`](https://passki.xyz/manifesto)
+- **AI Agent Spec (Web4):** [`passki.xyz/llms.txt`](https://passki.xyz/llms.txt) · **MCP Endpoint:** `POST https://passki.xyz/mcp`
+
+---
+
+## Drop-In Distribution Primitives (1 Line Each)
+
+### 1. Any Website — Declarative Pay Button (`embed.js`)
+```html
+<script src="https://passki.xyz/embed.js" defer></script>
+<button data-passki="brando.passki.eth" data-usd="25">Pay $25</button>
+```
+
+### 2. Any GitHub README or Blog — Dynamic Multichain Badge
+```markdown
+[![Pay brando.passki.eth](https://passki.xyz/u/brando/badge.svg)](https://passki.xyz/u/brando)
+```
+
+### 3. Any Big Screen or OBS Stream Overlay (0% Platform Cut)
+- Full-screen scan-to-pay display: `https://passki.xyz/tv/<handle>/<amount>`
+- Transparent OBS Browser Source: `https://passki.xyz/tv/<handle>/<amount>?obs=1`
+
+### 4. Any AI Agent (Web4) — Multichain Resolution & x402
+```bash
+curl https://passki.xyz/api/agent/resolve/brando
+curl https://passki.xyz/llms.txt
+```
 
 ---
 
@@ -59,16 +88,23 @@ import 'passki';
 
 ---
 
-## Live API Endpoints (`https://passki.xyz`)
+## Live API & Distribution Endpoints (`https://passki.xyz`)
 
 | Endpoint | Description |
 |---|---|
+| `GET /u/:handle` / `GET /u/:handle/:amount` | Public multichain flex profile & instant USD payment link with Apple Pay / Google Pay → Base USDC express checkout |
+| `GET /u/:handle/badge.svg` | Dynamic shields-style GitHub README SVG badge (also `/u/:handle/:amount/badge.svg`) |
+| `GET /u/:handle/card.svg` | Dynamic 1200×630 OpenGraph / X share card (also `/u/:handle/:amount/card.svg`) |
+| `GET /tv/:handle/:amount` | Full-screen scan-to-pay screen (append `?obs=1` for transparent OBS stream overlay) |
+| `GET /api/agent/resolve/:handle` | Web4 AI-agent multichain JSON resolver (ETH/Base/L2s, SOL, BTC, SUI, TRON, x402 inbox) |
+| `GET /llms.txt` | Machine-readable AI agent discovery spec (MCP + x402 + ENSv2) |
+| `POST /api/onramp/guest-order` | Express Apple Pay / Google Pay → Base USDC guest onramp (Coinbase CDP v2 Headless + prefilled fallback) |
 | `GET /api/ens/status` | CCIP-Read gateway status, accepted parents (`passki.eth`, `waap.eth`), and signer readiness |
 | `GET /api/ens/profile/:label` | Lookup claimed `<label>.passki.eth` multi-chain ENS records (`SUI`, `ETH`, `Base`, `SOL`, `BTC`, text records) |
 | `GET /api/ens/by-address/:suiAddress` | List `.passki.eth` subnames owned by a Sui address |
 | `GET /api/ens/balance?address=0x…&name=…` | Live cross-chain USD & stables sum across SUI, ETH, Base, SOL, and BTC |
 | `POST /api/ens/claim` / `POST /api/ens/records` | `$0`-gas Passki/WaaP/PQ-signed subname claim and bulk multi-chain record updates |
-| `GET /ens-resolver/:sender/:data.json` | EIP-3668 / ENSIP-10 signed CCIP-Read gateway |
+| `GET /ens-resolver/:sender/:data.json` | EIP-3668 / ENSIP-10 signed CCIP-Read gateway (bound to Mainnet `0x02cb45e7b49a97ec314ac45d66d8819c98a7e0c5`) |
 
 ---
 
