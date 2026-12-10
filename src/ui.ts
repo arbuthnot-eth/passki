@@ -12268,16 +12268,26 @@ function bindEvents() {
         const btcInp = sheet.querySelector('#ski-eth-rec-btc') as HTMLInputElement | null;
         const xInp = sheet.querySelector('#ski-eth-rec-x') as HTMLInputElement | null;
         const statusEl = sheet.querySelector('#ski-eth-status') as HTMLElement | null;
+        const wsAddr = getState().address || '';
+        let cachedIka: { eth?: string; sol?: string; btc?: string } = {};
+        if (wsAddr) {
+          try {
+            const raw = localStorage.getItem(`ski:ika-addrs:${wsAddr}`);
+            if (raw) cachedIka = JSON.parse(raw) as { eth?: string; sol?: string; btc?: string };
+          } catch {}
+        }
         const cleanPrefill = prefillLabel.trim().toLowerCase().replace(/\.sui$|\.passki\.eth$/i, '').replace(/_/g, '-');
         if (labelInp) labelInp.value = _claimedPasskiEth?.label || cleanPrefill || (_idleNsInput?.value || '').trim();
-        if (ethInp) ethInp.value = _claimedPasskiEth?.chains?.eth || app.ethAddress || '';
-        if (solInp) solInp.value = _claimedPasskiEth?.chains?.sol || app.solAddress || '';
-        if (btcInp) btcInp.value = _claimedPasskiEth?.chains?.btc || app.btcAddress || '';
+        if (ethInp) ethInp.value = _claimedPasskiEth?.chains?.eth || app.ethAddress || cachedIka.eth || '';
+        if (solInp) solInp.value = _claimedPasskiEth?.chains?.sol || app.solAddress || cachedIka.sol || '';
+        if (btcInp) btcInp.value = _claimedPasskiEth?.chains?.btc || app.btcAddress || cachedIka.btc || '';
         if (xInp) xInp.value = _claimedPasskiEth?.xHandle || _claimedPasskiEth?.texts?.['com.twitter'] || '';
         if (statusEl) {
-          statusEl.textContent = _claimedPasskiEth
-            ? `Active: ${_claimedPasskiEth.fullName} — edit any chain address & Save (free, $0 L1 gas).`
-            : 'Claim a free .passki.eth subname via X or Passki signature ($0 gas).';
+          if (_claimedPasskiEth) {
+            statusEl.innerHTML = `\u2713 Active: <strong>${esc(_claimedPasskiEth.fullName)}</strong> ($0 ETH) \u00b7 <a href="/api/ens/profile/${encodeURIComponent(_claimedPasskiEth.label)}" target="_blank" rel="noopener" style="color:#86efac;text-decoration:underline;">View live ENS JSON \u2197</a>`;
+          } else {
+            statusEl.textContent = 'Set official ENS records for SUI, ETH/Base, SOL & BTC with 1 Passki signature — $0 ETH required.';
+          }
         }
         sheet.removeAttribute('hidden');
         sheet.setAttribute('aria-hidden', 'false');
@@ -12399,7 +12409,8 @@ function bindEvents() {
           const totalUsd = app.usd ?? 0;
           const primaryTotal = (_thunderCounts[primaryName.toLowerCase()] ?? 0);
           const hasExpiry = !!nsOwnedDomains.find(d => d.name.replace(/\.sui$/, '').toLowerCase() === primaryName.toLowerCase())?.expirationMs;
-          const cacheKey = `own:${primaryName}:${Math.round(totalUsd)}:${primaryTotal}:${hasExpiry ? 1 : 0}`;
+          const hasPasskiEth = Boolean(_claimedPasskiEth);
+          const cacheKey = `own:${primaryName}:${Math.round(totalUsd)}:${primaryTotal}:${hasExpiry ? 1 : 0}:${hasPasskiEth ? _claimedPasskiEth!.fullName : ''}`;
           if (cacheKey === _cardCacheKey) return; // no change
           // Don't lock cache if data is still loading (balance=0, no expiry)
           _cardCacheKey = (totalUsd > 0 || hasExpiry) ? cacheKey : '';
@@ -12413,7 +12424,11 @@ function bindEvents() {
           const _balLabel = _bal >= 1 ? Math.round(_bal).toLocaleString() : _bal.toFixed(2);
           const balHtml = `<span class="ski-idle-card-bal"><span class="ski-idle-card-bal-icon">$</span><span class="ski-idle-card-bal-whole">${_balLabel}</span></span> `;
           const iusdBadge = _suiamiVerifyHtml ? ' <img src="/assets/iusd-256.png" class="ski-idle-card-iusd" width="16" height="16" alt="iUSD">' : '';
-          const ensBadge = `<button class="ski-idle-card-ens-badge" data-copy-onsui="${esc(primaryName)}.onsui.eth" type="button" title="Copy ${esc(primaryName)}.onsui.eth (ENS mirror)">.onsui.eth</button>`;
+          const ensBadgeLabel = hasPasskiEth ? '\u2713 .passki.eth' : '.passki.eth';
+          const ensBadgeTitle = hasPasskiEth
+            ? `Manage ${_claimedPasskiEth!.fullName} multi-chain ENS records ($0 ETH)`
+            : `Set ${primaryName}.passki.eth ENS records for SUI/ETH/SOL/BTC ($0 ETH)`;
+          const ensBadge = `<button class="ski-idle-card-ens-badge" data-open-passki-eth="${esc(primaryName)}" type="button" title="${esc(ensBadgeTitle)}">${ensBadgeLabel}</button>`;
           const _atBtn = `<button class="ski-idle-card-at" id="ski-idle-thunder-at" type="button" title=""><svg width="22" height="22" viewBox="0 0 20 20"><rect x="2" y="2" width="16" height="16" rx="3" fill="#4da2ff" stroke="white" stroke-width="1.8"/></svg></button>`;
           const _recallBtn = `<button class="ski-idle-card-recall" id="ski-idle-recall-vaults" type="button" title="Recall all unclaimed vaults">\u21A9</button>`;
           card.innerHTML = `${_atBtn}<span class="ski-idle-card-name" title="Populate input">${esc(primaryName)}</span>${ensBadge}${balHtml}${iusdBadge}${badgeHtml ? ` <span class="ski-idle-card-badges">${badgeHtml}</span>` : ''}${_recallBtn}`;
@@ -12547,6 +12562,13 @@ function bindEvents() {
         if (ensCta) {
           const preview = ensCta.dataset.ensPreview || '';
           _openPasskiEthSheet(preview);
+          return;
+        }
+        // Open free .passki.eth claim & multi-chain ENS records sheet ($0 ETH)
+        const openPasskiEthBtn = (e.target as HTMLElement).closest<HTMLElement>('[data-open-passki-eth]');
+        if (openPasskiEthBtn) {
+          const prefill = openPasskiEthBtn.dataset.openPasskiEth || '';
+          _openPasskiEthSheet(prefill);
           return;
         }
         // Copy <name>.onsui.eth ENS mirror badge
@@ -18625,7 +18647,10 @@ function bindEvents() {
             const btcVal = (ethSheet.querySelector('#ski-eth-rec-btc') as HTMLInputElement | null)?.value.trim() || '';
             const xVal = ((ethSheet.querySelector('#ski-eth-rec-x') as HTMLInputElement | null)?.value.trim() || '').replace(/^@+/, '');
             const chains: Record<string, string> = { sui: ownerSui.toLowerCase() };
-            if (ethVal) chains.eth = ethVal.toLowerCase();
+            if (ethVal) {
+              chains.eth = ethVal.toLowerCase();
+              chains.base = ethVal.toLowerCase();
+            }
             if (solVal) chains.sol = solVal;
             if (btcVal) chains.btc = btcVal;
             const texts: Record<string, string> = {};
@@ -18709,7 +18734,9 @@ function bindEvents() {
                 throw new Error(data.error || `HTTP ${res.status}`);
               }
               _claimedPasskiEth = data.record;
-              if (statusEl) statusEl.textContent = `\u2713 ${data.record.fullName} live (SUI/ETH/SOL/BTC records saved, $0 gas)!`;
+              if (statusEl) {
+                statusEl.innerHTML = `\u2713 <strong>${esc(data.record.fullName)}</strong> saved ($0 ETH)! <a href="/api/ens/profile/${encodeURIComponent(data.record.label)}" target="_blank" rel="noopener" style="color:#86efac;text-decoration:underline;">View live ENS JSON \u2197</a>`;
+              }
               showToast(`\u2713 ${data.record.fullName} ${action === 'claim' ? 'claimed' : 'updated'}!`);
               _cardCacheKey = '';
               _updateIdleCard('');
