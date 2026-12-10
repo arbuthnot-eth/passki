@@ -111,11 +111,25 @@ body {
   font-family: Inter, system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif;
   color: var(--text);
   background:
-    radial-gradient(80% 60% at 50% -10%, rgba(59, 130, 246, 0.18), transparent 65%),
-    radial-gradient(55% 45% at 10% 100%, rgba(14, 165, 233, 0.08), transparent 70%),
-    var(--bg);
+    radial-gradient(60% 50% at 85% -5%, rgba(77, 162, 255, 0.20), transparent 70%),
+    radial-gradient(45% 40% at 5% 105%, rgba(99, 102, 241, 0.14), transparent 70%),
+    radial-gradient(35% 30% at 55% 60%, rgba(14, 165, 233, 0.05), transparent 75%),
+    linear-gradient(180deg, #060a14 0%, var(--bg) 55%, #04060b 100%);
+  background-attachment: fixed;
   min-height: 100dvh;
   padding: 60px 24px 24px;
+}
+/* Faint dot grid that fades out toward the edges */
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image: radial-gradient(rgba(148, 180, 255, 0.11) 1px, transparent 1.2px);
+  background-size: 26px 26px;
+  -webkit-mask-image: radial-gradient(70% 60% at 60% 35%, #000 0%, transparent 85%);
+  mask-image: radial-gradient(70% 60% at 60% 35%, #000 0%, transparent 85%);
 }
 
 .page {
@@ -10416,3 +10430,12 @@ a.mvr-addr:hover { color: #60a5fa; }
 .wk-send-simple-row .wk-coin-arrow { display: none; }
 .wk-send-simple-row .wk-send-row { flex: 1; min-width: 0; margin: 0; }
 .wk-send-simple-row .wk-send-all { flex-shrink: 0; }
+
+.wk-ns-pin-btn--open { color: #cfe5ff; background: rgba(77, 162, 255, 0.22); }
+/* ▾ is now the only way to reveal the target row — always visible */
+.wk-ns-pin-btn { display: flex; background: rgba(255, 255, 255, 0.08); color: rgba(220, 230, 255, 0.75); }
+.wk-dd-ns-section--owned .wk-ns-pin-btn,
+.wk-dd-ns-section--self-target .wk-ns-pin-btn { background: rgba(168, 85, 247, 0.35); color: rgba(192, 132, 252, 0.9); }
+.wk-ns-pin-btn.wk-ns-pin-btn--open { color: #cfe5ff; background: rgba(77, 162, 255, 0.28); }
+.wk-ns-input-wrap .wk-ns-clear-btn { right: 24px; }
+.wk-ns-input-wrap .wk-ns-label-input { padding-right: 44px; }

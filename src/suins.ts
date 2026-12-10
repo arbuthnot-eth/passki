@@ -4761,6 +4761,43 @@ export async function buildSendTx(
 }
 
 /**
+ * Send several coins to one recipient in a single transaction — used by the
+ * menu's single-balance send (USDC first, then SUI) so liquid funds aren't
+ * split into per-coin pots. SUI parts come from the gas coin.
+ */
+export async function buildSendMultiTx(
+  senderAddress: string,
+  recipientAddress: string,
+  parts: Array<{ coinType: string; amount: bigint }>,
+): Promise<Uint8Array & { tx?: InstanceType<typeof Transaction> }> {
+  const sender = normalizeSuiAddress(senderAddress);
+  const recipient = normalizeSuiAddress(recipientAddress);
+  if (sender === recipient) throw new Error('Recipient matches sender');
+  const live = parts.filter(p => p.amount > 0n);
+  if (!live.length) throw new Error('Nothing to send');
+  const transport = gqlClient;
+  const tx = new Transaction();
+  tx.setSender(sender);
+  const out: ReturnType<typeof tx.splitCoins>[number][] = [];
+  for (const part of live) {
+    if (part.coinType === SUI_TYPE) {
+      const [coin] = tx.splitCoins(tx.gas, [tx.pure.u64(part.amount)]);
+      out.push(coin);
+      continue;
+    }
+    const coins = await listCoinsOfType(transport, sender, part.coinType);
+    const total = coins.reduce((s, c) => s + c.balance, 0n);
+    if (!coins.length || total < part.amount) throw new Error('Insufficient token balance');
+    const primary = tx.objectRef(coins[0]);
+    if (coins.length > 1) tx.mergeCoins(primary, coins.slice(1).map(c => tx.objectRef(c)));
+    const [coin] = tx.splitCoins(primary, [tx.pure.u64(part.amount)]);
+    out.push(coin);
+  }
+  tx.transferObjects(out, tx.pure.address(recipient));
+  return buildWithTx(tx, transport);
+}
+
+/**
  * Build a transaction that transfers a SuinsRegistration NFT to a recipient.
  * Looks up the NFT object ID from owned domains, then does transferObjects.
  */

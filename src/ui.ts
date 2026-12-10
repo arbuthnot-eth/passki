@@ -352,8 +352,10 @@ function esc(s: string): string {
 }
 
 function truncAddr(addr: string): string {
-  if (!addr || addr.length <= 14) return addr;
-  return addr.slice(0, 6) + '\u2026' + addr.slice(-4);
+  if (!addr || addr.length <= 16) return addr;
+  // First 6 + last 6 meaningful chars (after the 0x prefix when present)
+  const head = addr.startsWith('0x') ? 8 : 6;
+  return addr.slice(0, head) + '\u2026' + addr.slice(-6);
 }
 
 function fmtSui(n: number): string {
@@ -3213,6 +3215,47 @@ let selectedCoinSymbol: string | null = (() => {
 let _userManuallySelectedCoin = false;
 let pendingSendAmount = '';
 
+// ─── Single-balance send ─────────────────────────────────────────────
+// Liquid funds = USDC + SUI (minus a small gas reserve), shown and spent as
+// one dollar balance. A send takes USDC first, then SUI, in one transaction.
+const _SEND_SUI_TYPE = '0x0000000000000000000000000000000000000000000000000000000000000002::sui::SUI';
+const _SEND_SUI_GAS_RESERVE = 0.05; // SUI kept back for gas
+function _liquidSources(): { usdcType: string | null; usdc: number; sui: number; suiPrice: number } {
+  const usdcCoin = walletCoins.find(c => c.isStable && /::usdc::USDC$/.test(c.coinType) && c.balance > 0);
+  const suiPrice = suiPriceCache?.price ?? 0;
+  return {
+    usdcType: usdcCoin?.coinType ?? null,
+    usdc: usdcCoin?.balance ?? 0,
+    sui: Math.max(0, app.sui - _SEND_SUI_GAS_RESERVE),
+    suiPrice,
+  };
+}
+/** Total spendable dollars across USDC + SUI. */
+function _liquidUsd(): number {
+  const l = _liquidSources();
+  return l.usdc + l.sui * l.suiPrice;
+}
+/** Split a dollar amount into USDC-then-SUI parts (base units). Null if short. */
+function _planLiquidSend(usd: number): Array<{ coinType: string; amount: bigint; symbol: string }> | null {
+  const l = _liquidSources();
+  if (usd <= 0) return null;
+  const parts: Array<{ coinType: string; amount: bigint; symbol: string }> = [];
+  let remaining = usd;
+  if (l.usdcType && l.usdc > 0) {
+    const fromUsdc = Math.min(remaining, l.usdc);
+    parts.push({ coinType: l.usdcType, amount: BigInt(Math.floor(fromUsdc * 1e6)), symbol: 'USDC' });
+    remaining -= fromUsdc;
+  }
+  if (remaining > 0.000001) {
+    if (l.suiPrice <= 0) return null;
+    const suiNeeded = remaining / l.suiPrice;
+    if (suiNeeded > l.sui * 1.0001) return null;
+    const suiAmt = Math.min(suiNeeded, l.sui);
+    parts.push({ coinType: _SEND_SUI_TYPE, amount: BigInt(Math.ceil(suiAmt * 1e9)), symbol: 'SUI' });
+  }
+  return parts.filter(p => p.amount > 0n);
+}
+
 // ─── Swap output ────────────────────────────────────────────────────
 const SWAP_OUT_OPTIONS = [
   { key: 'usd',  label: 'USD',  coinType: '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC', decimals: 6 },
@@ -5103,22 +5146,9 @@ function _persistShadeCancelled() {
   try { localStorage.setItem('ski:shade-cancelled', JSON.stringify([..._shadeCancelledIds])); } catch {}
 }
 let nsRosterOpen = false; // always start collapsed
-let nsRouteOpen = (() => {
-  try {
-    const stored = sessionStorage.getItem('ski:route-open');
-    if (stored !== null) return stored === '1';
-    // Default: open for black diamond (no SuiNS), closed for blue square (has SuiNS)
-    const addr = JSON.parse(localStorage.getItem('ski:session') ?? '{}')?.address;
-    const cachedName = addr ? localStorage.getItem(`ski:suins:${addr}`) : null;
-    return !cachedName;
-  } catch { return false; }
-})();
-function _persistRouteOpen() {
-  const addr = (() => { try { return JSON.parse(localStorage.getItem('ski:session') ?? '{}')?.address; } catch { return null; } })();
-  const hasName = addr ? !!localStorage.getItem(`ski:suins:${addr}`) : !!app.suinsName;
-  if (hasName) { try { sessionStorage.removeItem('ski:route-open'); } catch {} return; }
-  _persistRouteOpen();
-}
+// Target address row: hidden until the ▾ arrow beside the name is toggled.
+let nsRouteOpen = false;
+function _persistRouteOpen() { /* not persisted — always starts hidden */ }
 // Suiami-verify cache is keyed by wallet address so switching Phantom
 // accounts doesn't carry a verified chip from a prior wallet into the
 // new session (the "arbuthnot.sui shows up for unrelated wallets" bug).
@@ -5462,11 +5492,7 @@ async function fetchAndShowNsPrice(label: string, opts?: { force?: boolean }) {
         (nsTargetAddress && ws.address && nsTargetAddress.toLowerCase() === ws.address.toLowerCase());
       if (isOwned) {
         const routeEl = document.getElementById('wk-ns-route');
-        if (routeEl && routeEl.classList.contains('wk-ns-route-wrap--hidden')) {
-          nsRouteOpen = true;
-          _persistRouteOpen();
-          routeEl.classList.remove('wk-ns-route-wrap--hidden');
-        }
+        void routeEl; // stays as the ▾ arrow left it
       }
     }
     _syncNftCardToInput();
@@ -5585,10 +5611,7 @@ function _nsRouteHtml(): string {
   // bar shows, and they deserve to see it in full. Collapse to
   // the short form only when a specific name is being resolved
   // (so other names' targets stay compact).
-  const _isIdleView = !nsLabel || nsLabel.length < 3 || nsAvail === null;
-  const shortAddr = _isIdleView
-    ? displayAddr
-    : `${displayAddr.slice(0, 6)}\u2026${displayAddr.slice(-6)}`;
+  const shortAddr = truncAddr(displayAddr);
 
   // Check if current name is listed in a kiosk (Tradeport)
   const isKioskName = nsOwnedDomains.some(d => d.inKiosk && d.name.replace(/\.sui$/, '').toLowerCase() === bareLabel);
@@ -7719,7 +7742,7 @@ function renderSkiMenu() {
   const _registerDisabled = _subnameMode ? false : _nsListing() ? false : _nsInitVariant === 'black-diamond';
   const _inputHtml = _subnameMode
     ? `<input id="wk-ns-label-input" class="wk-ns-label-input" type="text" value="${esc(nsLabel)}" maxlength="63" spellcheck="false" autocomplete="off" placeholder="${_inputPlaceholder}">`
-    : `<div class="wk-ns-input-wrap"><input id="wk-ns-label-input" class="wk-ns-label-input" type="text" value="${esc(nsLabel)}" maxlength="63" spellcheck="false" autocomplete="off" placeholder="${_inputPlaceholder}"><button id="wk-ns-clear-btn" class="wk-ns-clear-btn" type="button" title="Clear" style="${nsLabel ? '' : 'display:none'}">\u2715</button><button id="wk-ns-pin-btn" class="wk-ns-pin-btn" type="button" title="Show target address">\u25be</button></div>`;
+    : `<div class="wk-ns-input-wrap"><input id="wk-ns-label-input" class="wk-ns-label-input" type="text" value="${esc(nsLabel)}" maxlength="63" spellcheck="false" autocomplete="off" placeholder="${_inputPlaceholder}"><button id="wk-ns-clear-btn" class="wk-ns-clear-btn" type="button" title="Clear" style="${nsLabel ? '' : 'display:none'}">\u2715</button><button id="wk-ns-pin-btn" class="wk-ns-pin-btn${nsRouteOpen ? ' wk-ns-pin-btn--open' : ''}" type="button" title="${nsRouteOpen ? 'Hide' : 'Show'} target address">${nsRouteOpen ? '\u25b4' : '\u25be'}</button></div>`;
   const _nsRouteInitHtml = _suiamiVerifyHtml || _nsRouteHtml();
   const nsRowHtml = `
       <div id="wk-dd-ns-section" class="wk-dd-ns-section${_nsInitSectionClass}${_subnameMode ? ' wk-dd-ns-section--subname' : ''}${nsSectionOpen ? '' : ' wk-dd-ns-section--collapsed'}">
@@ -7780,7 +7803,6 @@ function renderSkiMenu() {
             ${balToggleHtml}
             <div id="wk-coins-collapse" class="wk-qr-collapse-wrap wk-send-simple${coinChipsOpen ? '' : ' wk-qr-collapse--hidden'}">
               <div class="wk-send-simple-row">
-                ${coinBreakdownHtml}
                 <div class="wk-send-row">
                   <span class="wk-send-dollar">$</span>
                   <div class="wk-send-amount-wrap">
@@ -7989,8 +8011,9 @@ function renderSkiMenu() {
     // Let the UI repaint before the wallet popup blocks
     await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
     // Check for eligible non-stable, non-SUI tokens
+    // SUI counts too (the builder keeps 0.5 SUI for gas and converts the rest)
     const eligible = walletCoins.filter(c => !c.isStable && c.symbol !== 'SUI' && c.balance > 0);
-    if (!eligible.length) { showToast('No tokens to consolidate'); return; }
+    if (!eligible.length && app.sui <= 0.55) { showToast('Nothing to convert to USDC'); return; }
 
     btn.disabled = true;
     try {
@@ -8935,7 +8958,7 @@ function renderSkiMenu() {
       const outChip = outOpt ? _coinChipsCache.find(c => c.colorCls === `wk-coin-item--${outOpt.key}`) : null;
       const outVal = outChip?.val ?? (swapOutputKey === 'sui' ? (app.sui * (suiPriceCache?.price ?? 0)) : 0);
       return selVal + outVal;
-    })() : selVal;
+    })() : _liquidUsd();
     const isOver = val > 0 && maxVal > 0 && val > maxVal * 1.01;
     amountInput.classList.toggle('wk-send-amount--over', isOver);
     document.querySelector('.wk-send-dollar')?.classList.toggle('wk-send-dollar--over', isOver);
@@ -9344,78 +9367,28 @@ function renderSkiMenu() {
     const amountStr = amountInput.value.trim();
     if (!amountStr || Number(amountStr) <= 0) { showToast('Enter an amount'); return; }
 
-    // Amount is in USD — determine input token and convert
-    const symbol = selectedCoinSymbol ?? 'SUI';
-    const USDC_CT = '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC';
-    const SUI_CT = '0x0000000000000000000000000000000000000000000000000000000000000002::sui::SUI';
-    const coin = symbol === 'USD' || symbol === 'USDC'
-      ? (walletCoins.find(c => c.isStable && c.balance > 0) || (app.stableUsd > 0 ? { symbol: 'USDC', coinType: USDC_CT, balance: app.stableUsd, isStable: true } : null))
-      : walletCoins.find(c => c.symbol === symbol)
-        || (symbol === 'SUI' ? { symbol: 'SUI', coinType: SUI_CT, balance: app.sui, isStable: false } : null)
-        || (symbol === 'XAUM' ? { symbol: 'XAUM', coinType: '0x9d297676e7a4b771ab023291377b2adfaa4938fb9080b8d12430e4b108b836a9::xaum::XAUM', balance: 0, isStable: false } : null);
-    if (!coin) { showToast(`No ${symbol} in wallet`); return; }
-    const coinType = (coin as { coinType: string }).coinType;
-    // Simple send: the recipient gets exactly the coin you picked (no swap)
-    const outOpt = { coinType };
-    const isSwap = false;
-
-    // Get recipient from NS target address
+    // One dollar balance: pay from USDC first, then SUI, in one transaction
+    const usdAmount = Number(amountStr);
     const recipientAddr = nsTargetAddress ?? nsNftOwner ?? ws2.address;
     if (!recipientAddr) { showToast('Set a recipient address first'); return; }
-    const selfSend = normalizeSuiAddress(recipientAddr) === normalizeSuiAddress(ws2.address);
-
-    // Convert USD target to token amount
-    const usdAmount = Number(amountStr);
-    const isStable = (coin as { isStable: boolean }).isStable;
-    const decimals = coinType.includes('::usdc::') ? 6 : coinType.includes('::ns::') ? 6 : 9;
-    const coinBal = (coin as { balance: number }).balance;
-
-    // For non-SUI tokens: if the USD amount matches ~100% of the chip value, use the full balance
-    // This avoids rounding errors that cause "insufficient balance"
-    const chipVal = _coinChipsCache.find(c => c.key === symbol.toLowerCase())?.val ?? 0;
-    const isFullBalance = symbol !== 'SUI' && chipVal > 0 && usdAmount >= chipVal * 0.99;
-
-    let amountMist: bigint;
-    if (isFullBalance && coinBal > 0) {
-      // Use the actual token balance — no USD conversion rounding
-      amountMist = BigInt(Math.floor(coinBal * Math.pow(10, decimals)));
-    } else {
-      let tokenAmount = _usdToTokenAmount(usdAmount);
-      if (!isStable && symbol === 'SUI' && (suiPriceCache?.price ?? 0) <= 0) { showToast('SUI price unavailable'); return; }
-      if (!isStable && symbol !== 'SUI' && !(getTokenPrice(symbol)! > 0)) { showToast(`${symbol} price unavailable`); return; }
-      if (tokenAmount <= 0) { showToast('Cannot convert amount'); return; }
-
-      // If swapping, use the cached quote ratio to adjust input so output ≥ target
-      if (isSwap && _swapQuotes[swapOutputKey]) {
-        const q = _swapQuotes[swapOutputKey];
-        const qOutUsdStr = _quoteToUsd(swapOutputKey, q.returnAmount).replace(/[^0-9.]/g, '');
-        const qOutUsd = Number(qOutUsdStr);
-        if (qOutUsd > 0) {
-          tokenAmount = tokenAmount * (usdAmount / qOutUsd);
-        }
-      }
-      // Cap at actual balance to prevent insufficient balance errors
-      const maxMist = coinBal > 0 ? BigInt(Math.floor(coinBal * Math.pow(10, decimals))) : BigInt(0);
-      amountMist = BigInt(Math.ceil(tokenAmount * Math.pow(10, decimals)));
-      if (maxMist > 0n && amountMist > maxMist) amountMist = maxMist;
+    if (normalizeSuiAddress(recipientAddr) === normalizeSuiAddress(ws2.address)) {
+      showToast('That\u2019s your own address \u2014 type a name to send to');
+      return;
+    }
+    const plan = _planLiquidSend(usdAmount);
+    if (!plan || !plan.length) {
+      showToast(`Not enough \u2014 $${_liquidUsd().toFixed(2)} available to send`);
+      return;
     }
 
     sendBtn.disabled = true;
     sendBtn.textContent = '\u2026';
     try {
-      if (selfSend && isSwap) {
-        // Self-swap: convert between tokens in your own wallet
-        const swap = await buildSwapTx(ws2.address, coinType, outOpt.coinType, amountMist);
-        await signAndExecuteTransaction(swap.txBytes);
-        showToast(`Swapped ${swap.fromSymbol} \u2192 $${amountStr} ${swap.toSymbol} \u2713`);
-      } else if (selfSend) {
-        showToast('That\u2019s your own address \u2014 type a name to send to');
-        return;
-      } else {
-        // Send selected token directly to recipient — no swap
-        const txBytes = await buildSendTx(ws2.address, recipientAddr, coinType, amountMist);
+      {
+        const { buildSendMultiTx } = await import('./suins.js');
+        const txBytes = await buildSendMultiTx(ws2.address, recipientAddr, plan);
         await signAndExecuteTransaction(txBytes);
-        const short = recipientAddr.slice(0, 6) + '\u2026' + recipientAddr.slice(-4);
+        const short = recipientAddr.slice(0, 8) + '\u2026' + recipientAddr.slice(-6);
         showToast(`Sent $${amountStr} to ${short} \u2713`);
       }
       amountInput.value = '';
@@ -9464,17 +9437,11 @@ function renderSkiMenu() {
 
   // ALL button — fill with selected chip's actual balance, floored to nearest cent
   document.getElementById('wk-send-all')?.addEventListener('click', () => {
-    const selKey = selectedCoinSymbol?.toLowerCase() ?? '';
-    const chip = _coinChipsCache.find(c => c.key === selKey) ?? _coinChipsCache[0];
-    if (!chip) return;
     const amountInput = document.getElementById('wk-send-amount') as HTMLInputElement | null;
     if (!amountInput) return;
-    // Use actual token balance for stablecoins, chip.val (USD estimate) for others
-    const sym = selectedCoinSymbol ?? '';
-    const wc = walletCoins.find(c => c.symbol === sym || c.symbol.toLowerCase() === selKey)
-      ?? (chip.colorCls === 'wk-coin-item--usd' ? walletCoins.find(c => c.isStable) : null);
-    const isStable = wc?.isStable || chip.colorCls === 'wk-coin-item--usd';
-    const rawVal = isStable ? (wc?.balance ?? app.stableUsd) : chip.val;
+    // All = every liquid dollar (USDC + SUI less the gas reserve)
+    const rawVal = _liquidUsd();
+    if (rawVal <= 0) return;
     // Floor to nearest cent
     const floored = Math.floor(rawVal * 100) / 100;
     pendingSendAmount = floored.toFixed(2);
@@ -10282,11 +10249,10 @@ function renderSkiMenu() {
     const ws2 = getState();
     if (!ws2.address) return;
     const label = nsLabel.trim();
-    if (!label) return;
     const pinBtn = document.getElementById('wk-ns-pin-btn');
 
-    // If route is already open (address showing) → second click does subname flow
-    if (nsRouteOpen && pinBtn?.textContent === '\u25b8') {
+    // Double-click on an owned name → subname flow (single click just toggles)
+    if (label && (e as MouseEvent).detail >= 2) {
       if (pinBtn) pinBtn.style.opacity = '0.4';
       try {
         const domain = label.endsWith('.sui') ? label : `${label}.sui`;
@@ -10310,13 +10276,15 @@ function renderSkiMenu() {
       return;
     }
 
-    // First click → show the proper target address route row, flip arrow to right
-    nsRouteOpen = true;
-    _persistRouteOpen();
-    if (pinBtn) pinBtn.textContent = '\u25b8';
-    _patchNsRoute();
-    const route = document.getElementById('wk-ns-route');
-    if (route) route.classList.remove('wk-ns-route-wrap--hidden');
+    // Single click → show / hide the target address row
+    nsRouteOpen = !nsRouteOpen;
+    if (pinBtn) {
+      pinBtn.textContent = nsRouteOpen ? '\u25b4' : '\u25be';
+      pinBtn.title = nsRouteOpen ? 'Hide target address (double-click an owned name for subnames)' : 'Show target address';
+      pinBtn.classList.toggle('wk-ns-pin-btn--open', nsRouteOpen);
+    }
+    if (nsRouteOpen) _patchNsRoute();
+    document.getElementById('wk-ns-route')?.classList.toggle('wk-ns-route-wrap--hidden', !nsRouteOpen);
   });
 
   document.getElementById('wk-ns-status')?.addEventListener('click', async (e) => {
@@ -10326,13 +10294,7 @@ function renderSkiMenu() {
     const label = nsLabel.trim();
 
     // Green circle (available) → toggle target address row
-    if (nsAvail === 'available' && label) {
-      nsRouteOpen = !nsRouteOpen;
-      _persistRouteOpen();
-      const route = document.getElementById('wk-ns-route');
-      if (route) route.classList.toggle('wk-ns-route-wrap--hidden', !nsRouteOpen);
-      return;
-    }
+    if (nsAvail === 'available' && label) return; // target row is the ▾ arrow's job
 
     // Red hexagon (shade active) → cancel ALL on-chain shade orders for this wallet
     if (nsShadeOrder) {
@@ -10402,13 +10364,7 @@ function renderSkiMenu() {
 
     // For non-owned, non-self-target names: toggle target address row
     const isSelfTarget = !!nsTargetAddress && nsTargetAddress.toLowerCase() === ws2.address.toLowerCase();
-    if (!isSelfTarget && nsAvail !== 'owned') {
-      nsRouteOpen = !nsRouteOpen;
-      _persistRouteOpen();
-      const route = document.getElementById('wk-ns-route');
-      if (route) route.classList.toggle('wk-ns-route-wrap--hidden', !nsRouteOpen);
-      return;
-    }
+    if (!isSelfTarget && nsAvail !== 'owned') return; // target row is the ▾ arrow's job
     if (!label) return;
     const domain = label.endsWith('.sui') ? label : `${label}.sui`;
     const icon = document.getElementById('wk-ns-status');
