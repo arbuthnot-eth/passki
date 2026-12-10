@@ -1055,15 +1055,15 @@ async function getQrSvg(url: string, color?: string, light = '#ffffff'): Promise
 
 /** Generate a QR SVG for a Sui address with a center logo. Uses 'H' error correction to tolerate the overlay.
  *  mode='sui' → blue QR + Sui drop; mode='usd' → green QR + $ sign; mode='bw' → white QR + diamond */
-async function _getAddrQrSvg(addr: string, mode: 'sui' | 'usd' | 'bw' | 'btc' | 'sol' | 'eth' | 'tron' = 'sui'): Promise<string> {
+async function _getAddrQrSvg(addr: string, mode: 'sui' | 'usd' | 'bw' | 'btc' | 'sol' | 'eth' | 'tron' = 'sui', bg = '#ffffff'): Promise<string> {
   const dark = mode === 'btc' ? '#f7931a' : mode === 'sol' ? '#9945FF' : mode === 'usd' ? '#4ade80' : mode === 'bw' ? '#ffffff' : mode === 'eth' ? '#627eea' : mode === 'tron' ? '#FF0013' : '#60a5fa';
   // Solana QR uses purple modules (#9945FF) with the gradient logo in center
-  const key = `ski:qr:addr:${mode}:${addr}`;
+  const key = bg === '#ffffff' ? `ski:qr:addr:${mode}:${addr}` : `ski:qr:addr:${mode}:${bg}:${addr}`;
   try { const cached = localStorage.getItem(key); if (cached) return cached; } catch {}
   const mod = await import('qrcode');
   const QRCode = (mod as unknown as { default: typeof mod }).default ?? mod;
   let svg: string = await (QRCode as { toString: (url: string, opts: object) => Promise<string> })
-    .toString(addr, { type: 'svg', margin: 1, color: { dark, light: '#ffffff' }, errorCorrectionLevel: 'H' });
+    .toString(addr, { type: 'svg', margin: 1, color: { dark, light: bg }, errorCorrectionLevel: 'H' });
   const vbMatch = svg.match(/viewBox="0 0 (\d+) (\d+)"/);
   if (vbMatch) {
     const vw = Number(vbMatch[1]), vh = Number(vbMatch[2]);
@@ -9615,7 +9615,8 @@ function renderSkiMenu() {
     const qAddr = chainQr?.dataset.qrAddr || '';
     const qMode = (chainQr?.dataset.qrMode || 'sui') as 'sui' | 'btc' | 'sol' | 'eth';
     if (chainQr && qAddr) {
-      _getAddrQrSvg(qAddr, qMode).then(svg => {
+      // Dark field, chain-colored modules (matches the menu's dark theme)
+      _getAddrQrSvg(qAddr, qMode, '#070b18').then(svg => {
         if (document.getElementById('wk-dd-chain-qr') === chainQr) chainQr.innerHTML = svg;
       }).catch(() => {});
       chainQr.addEventListener('click', (e) => {

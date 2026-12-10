@@ -10386,8 +10386,8 @@ a.mvr-addr:hover { color: #60a5fa; }
   aspect-ratio: 1 / 1;
   border-radius: 10px;
   overflow: hidden;
-  background: #ffffff;
-  box-shadow: 0 0 0 1px rgba(77, 162, 255, 0.35), 0 4px 14px rgba(0, 0, 0, 0.45);
+  background: #070b18;
+  box-shadow: 0 0 0 1px rgba(77, 162, 255, 0.28), 0 4px 14px rgba(0, 0, 0, 0.45);
   cursor: pointer;
   position: relative;
   transition: transform 0.12s;
