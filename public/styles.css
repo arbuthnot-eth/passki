@@ -9670,30 +9670,39 @@ a.mvr-addr:hover { color: #60a5fa; }
   width: 100%;
   flex: 0 0 auto;
 }
-.ski-detail-lockin-btn--new-passki {
+.ski-np-title-badge {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  gap: 6px;
+  justify-content: flex-start;
+  gap: 7px;
   width: 100%;
   height: 36px;
-  padding: 0 8px;
-  font-size: 12.5px;
+  padding: 0 6px;
+  color: #dcfce7;
+  font-size: 13px;
   font-weight: 700;
   letter-spacing: 0.02em;
-  text-transform: none;
+  user-select: none;
+  cursor: default;
   box-sizing: border-box;
 }
-.ski-detail-lockin-btn--new-passki .ski-detail-name-shape {
+.ski-np-title-badge .ski-detail-name-shape {
   margin: 0;
   display: inline-flex;
   align-items: center;
   flex-shrink: 0;
 }
-.ski-detail-lockin-btn--new-passki .ski-detail-name-shape svg {
+.ski-np-title-badge .ski-detail-name-shape svg {
   width: 16px;
   height: 16px;
   display: block;
+}
+.ski-np-tile--detected {
+  border-color: rgba(251, 84, 43, 0.85);
+  box-shadow: 0 0 0 1px rgba(251, 84, 43, 0.35), 0 0 10px rgba(251, 84, 43, 0.32);
+}
+.ski-detail-header--create-waap {
+  cursor: default;
 }
 .ski-np-import-btn {
   display: inline-flex;

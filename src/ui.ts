@@ -1329,13 +1329,13 @@ function showKeyDetail(w: Wallet, detailEl: HTMLElement, connectedAddr: string) 
   // card hides. Without one (green circle / fresh blank state), show the full
   // New Passki 3×(2×2) lockin launchpad instead of an empty QR placeholder.
   const newPasskiEmptyHtml = `
-    <div class="ski-detail-header ski-detail-header--keyed ski-detail-header--green ski-detail-header--split ski-detail-header--create-waap" data-detail-wallet="${esc(w.name || 'WaaP')}" data-detail-create-waap="true" role="button" tabindex="0" aria-label="Create a new passki">
+    <div class="ski-detail-header ski-detail-header--keyed ski-detail-header--green ski-detail-header--split ski-detail-header--create-waap" data-detail-wallet="${esc(w.name || 'WaaP')}" data-detail-create-waap="true" aria-label="Create a new passki">
       <div class="ski-detail-qr-col ski-detail-qr-col--pad">${buildNewPasskiPadHtml(w.name || 'WaaP')}</div>
       <div class="ski-np-footer-row">
-        <button type="button" class="ski-detail-lockin-btn ski-detail-lockin-btn--new-passki" aria-label="New Passki">
-          <span class="ski-detail-name-shape" aria-hidden="true">${_shapeOnlySvg('green-circle', 16)}</span>
+        <div class="ski-np-title-badge" aria-hidden="true">
+          <span class="ski-detail-name-shape">${_shapeOnlySvg('green-circle', 16)}</span>
           <span>New Passki</span>
-        </button>
+        </div>
         <button type="button" class="ski-np-import-btn" data-new-passki-import="true" data-waap-wallet="${esc(w.name || 'WaaP')}" title="Import private key or seed phrase locally">
           ${SOCIAL_ICON_IMPORT}<span>Import Key</span>
         </button>
@@ -2169,10 +2169,36 @@ function markLegendSelection(): void {
   row.setAttribute('aria-selected', 'true');
 }
 
+const WALLET_ICON_SLUSH = `<svg width="38" height="38" viewBox="0 0 38 38" xmlns="http://www.w3.org/2000/svg"><rect width="38" height="38" rx="8" fill="#0f172a"/><path d="M24.2 13.4c-1.1-1.3-2.9-2-5.1-2-3.4 0-5.8 1.8-5.8 4.4 0 2.5 1.8 3.7 5.2 4.4l1.5.3c2.2.5 3.1 1.1 3.1 2.2 0 1.4-1.5 2.4-3.7 2.4-2.1 0-3.7-.9-4.5-2.3l-2.3 1.4c1.2 2.1 3.6 3.4 6.7 3.4 3.9 0 6.6-2 6.6-5 0-2.5-1.6-4-5.2-4.7l-1.5-.3c-2.2-.4-3.1-1-3.1-2 0-1.1 1.1-1.9 3-1.9 1.5 0 2.7.5 3.4 1.4l1.7-1.7z" fill="#38bdf8"/></svg>`;
+const WALLET_ICON_PHANTOM = `<svg width="38" height="38" viewBox="0 0 38 38" xmlns="http://www.w3.org/2000/svg"><rect width="38" height="38" rx="8" fill="#ab9ff2"/><path d="M19.4 9.5c-5.9 0-10.7 4.7-10.7 10.6 0 4.9 3.2 8.4 7.3 8.4 2.7 0 4.8-1.4 5.9-3.1.2 1.4 1.3 2.3 2.7 2.3 2.4 0 4.8-2.6 4.8-6.9 0-6.2-4.4-11.3-10-11.3zm-3.2 10.7c-.9 0-1.6-.9-1.6-2s.7-2 1.6-2 1.6.9 1.6 2-.7 2-1.6 2zm5.6 0c-.9 0-1.6-.9-1.6-2s.7-2 1.6-2 1.6.9 1.6 2-.7 2-1.6 2z" fill="#ffffff"/></svg>`;
+const WALLET_ICON_BACKPACK = `<svg width="38" height="38" viewBox="0 0 38 38" xmlns="http://www.w3.org/2000/svg"><rect width="38" height="38" rx="8" fill="#18181b"/><path d="M15.2 11.5a3.8 3.8 0 017.6 0h1.4c2.8 0 5 2.2 5 5v9.8a2.7 2.7 0 01-2.7 2.7H11.5a2.7 2.7 0 01-2.7-2.7v-9.8c0-2.8 2.2-5 5-5h1.4zm1.8 0h4a2 2 0 00-4 0zm2 4.7a2.6 2.6 0 100 5.2 2.6 2.6 0 000-5.2zm-6.4 8.3v1.8h12.8v-1.8H12.6z" fill="#ef4444"/></svg>`;
+const WALLET_ICON_SUIET = `<svg width="38" height="38" viewBox="0 0 38 38" xmlns="http://www.w3.org/2000/svg"><rect width="38" height="38" rx="8" fill="#0ea5e9"/><path d="M19 8.5c-2.6 4.1-7.5 9.1-7.5 13.7a7.5 7.5 0 0015 0c0-4.6-4.9-9.6-7.5-13.7zm-2.4 13.6a1.4 1.4 0 110-2.8 1.4 1.4 0 010 2.8zm4.8 0a1.4 1.4 0 110-2.8 1.4 1.4 0 010 2.8z" fill="#ffffff"/></svg>`;
+
+function detectWalletBrowserEnv() {
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+  const isMobile = /Android|iPhone|iPad|iPod/i.test(ua);
+  const navBrave = typeof navigator !== 'undefined'
+    ? Boolean((navigator as { brave?: { isBrave?: unknown } }).brave?.isBrave)
+    : false;
+  const isBrave = navBrave || /\bBrave\b/i.test(ua);
+  const extWallets = getSuiWallets().filter(
+    (w) =>
+      !/waap/i.test(w.name) &&
+      w.name !== BRAVE_PASSKEY_WALLET_NAME &&
+      w.name !== IMPORTED_LOCAL_WALLET_NAME,
+  );
+  const isWalletExplorer = isMobile && extWallets.length > 0;
+  const isRegularMobile = isMobile && !isWalletExplorer;
+  const isBraveMobile = isRegularMobile && isBrave;
+  return { isMobile, isBrave, isWalletExplorer, isRegularMobile, isBraveMobile, extWallets };
+}
+
 /** Build the 3 large 2×2 square subsections (Socials, Manual, Wallets) for New Passki. */
 function buildNewPasskiPadHtml(waapWalletName: string): string {
   const tile = (attrs: string, label: string, iconHtml: string) =>
     `<button type="button" class="ski-np-tile" ${attrs} title="${esc(label)}" aria-label="${esc(label)}">${iconHtml}</button>`;
+
+  const env = detectWalletBrowserEnv();
 
   // 1. Socials (2×2 square): X, Google, Discord, GitHub
   const socialTiles = [
@@ -2183,29 +2209,46 @@ function buildNewPasskiPadHtml(waapWalletName: string): string {
   ];
 
   // 2. Manual (2×2 square): Email, Phone Number, Passkey/Samsung Pass, Brave PQ/Pay
+  const braveTileCls = env.isBrave ? ' ski-np-tile--detected' : '';
   const manualTiles = [
     tile(`data-new-passki-waap="email" data-waap-wallet="${esc(waapWalletName)}"`, 'Continue with Email', SOCIAL_ICON_EMAIL),
     tile(`data-new-passki-waap="phone" data-waap-wallet="${esc(waapWalletName)}"`, 'Continue with Phone Number', SOCIAL_ICON_PHONE),
     tile(`data-new-passki-brave="true" data-waap-wallet="${esc(waapWalletName)}"`, 'Passkey / Samsung Pass (PQ ML-DSA-65)', SOCIAL_ICON_PASSKEY),
-    tile(`data-new-passki-brave="true" data-waap-wallet="${esc(waapWalletName)}"`, 'Brave Passkey & Brave Pay', BRAVE_LION_ICON_SVG),
+    `<button type="button" class="ski-np-tile${braveTileCls}" data-new-passki-brave="true" data-waap-wallet="${esc(waapWalletName)}" title="${env.isBraveMobile ? 'Brave Mobile detected — use Brave Passkey (PQ ML-DSA-65)' : 'Brave Passkey & Brave Pay'}" aria-label="Brave Passkey & Brave Pay">${BRAVE_LION_ICON_SVG}</button>`,
   ];
 
-  // 3. Wallets (2×2 square): detected external wallets (Slush, Backpack, Phantom, etc.) + WalletConnect
-  const extWallets = getSuiWallets().filter(
-    (w) =>
-      !/waap/i.test(w.name) &&
-      w.name !== BRAVE_PASSKEY_WALLET_NAME &&
-      w.name !== IMPORTED_LOCAL_WALLET_NAME,
-  );
-  const walletTiles = [
-    ...extWallets.slice(0, 3).map((ew) => {
+  // 3. Wallets (2×2 square):
+  //   - Desktop with extensions OR mobile wallet explorer → actual detected Sui wallets (1-tap connect)
+  //   - Brave Mobile / regular mobile browser (NOT a wallet explorer) → native mobile deep-link wallets (no broken WaaP WalletConnect)
+  //   - Desktop with zero Sui extensions → direct Slush / Phantom / Backpack / Suiet links
+  const pageUrl = typeof window !== 'undefined' ? window.location.href : 'https://passki.xyz/';
+  const originUrl = typeof window !== 'undefined' ? window.location.origin : 'https://passki.xyz';
+  const phantomUrl = env.isMobile
+    ? `https://phantom.app/ul/browse/${encodeURIComponent(pageUrl)}?ref=${encodeURIComponent(originUrl)}`
+    : 'https://phantom.app/';
+  const slushUrl = 'https://my.slush.app/';
+  const backpackUrl = 'https://backpack.app/';
+  const suietUrl = 'https://suiet.app/';
+
+  let walletsHeading = 'Wallets';
+  let walletTiles: string[];
+  if (env.extWallets.length > 0) {
+    walletsHeading = env.isWalletExplorer ? 'In-App' : 'Wallets';
+    walletTiles = env.extWallets.slice(0, 4).map((ew) => {
       const ico = ew.icon
         ? `<img src="${esc(ew.icon)}" alt="${esc(ew.name)}" class="ski-np-ext-img">`
         : `<span class="ski-np-ext-fallback">${esc(ew.name.slice(0, 2).toUpperCase())}</span>`;
       return tile(`data-new-passki-ext="${esc(ew.name)}"`, `Connect ${ew.name}`, ico);
-    }),
-    tile(`data-new-passki-wc="true" data-waap-wallet="${esc(waapWalletName)}"`, 'WalletConnect', SOCIAL_ICON_WALLETCONNECT),
-  ];
+    });
+  } else {
+    walletsHeading = env.isRegularMobile ? 'Open In' : 'Wallets';
+    walletTiles = [
+      tile(`data-new-passki-open-url="${esc(slushUrl)}" data-open-mobile="${env.isMobile ? '1' : '0'}"`, env.isMobile ? 'Open in Slush Wallet' : 'Slush Wallet', WALLET_ICON_SLUSH),
+      tile(`data-new-passki-open-url="${esc(phantomUrl)}" data-open-mobile="${env.isMobile ? '1' : '0'}"`, env.isMobile ? 'Open passki.xyz in Phantom Mobile' : 'Phantom Wallet', WALLET_ICON_PHANTOM),
+      tile(`data-new-passki-open-url="${esc(backpackUrl)}" data-open-mobile="${env.isMobile ? '1' : '0'}"`, env.isMobile ? 'Open in Backpack Wallet' : 'Backpack Wallet', WALLET_ICON_BACKPACK),
+      tile(`data-new-passki-open-url="${esc(suietUrl)}" data-open-mobile="${env.isMobile ? '1' : '0'}"`, 'Suiet Wallet', WALLET_ICON_SUIET),
+    ];
+  }
 
   return `<div class="ski-new-passki-pad ski-new-passki-pad--squares" data-waap-wallet="${esc(waapWalletName)}">
     <div class="ski-np-square-card">
@@ -2213,11 +2256,11 @@ function buildNewPasskiPadHtml(waapWalletName: string): string {
       <div class="ski-np-grid ski-np-grid--2x2" role="group" aria-label="Social logins">${socialTiles.join('')}</div>
     </div>
     <div class="ski-np-square-card">
-      <div class="ski-np-sec-label">Manual</div>
+      <div class="ski-np-sec-label">${env.isBraveMobile ? 'Brave' : 'Manual'}</div>
       <div class="ski-np-grid ski-np-grid--2x2" role="group" aria-label="Email, phone, passkey, and Brave">${manualTiles.join('')}</div>
     </div>
     <div class="ski-np-square-card">
-      <div class="ski-np-sec-label">Wallets</div>
+      <div class="ski-np-sec-label">${walletsHeading}</div>
       <div class="ski-np-grid ski-np-grid--2x2" role="group" aria-label="External wallets">${walletTiles.join('')}</div>
     </div>
   </div>`;
@@ -2250,19 +2293,19 @@ function activateLegendRow(idx: number, fromHover = false) {
   const hoverAddr = row.dataset.legendAddr || getState().address;
 
   if (detailEl) detailEl.classList.remove('ski-detail--key-hover');
-  // "+ new WaaP" row → 3 large 2×2 squares (Socials, Manual, Wallets) + bottom bar (● New Passki + Key/Seed)
+  // "+ new WaaP" row → 3 large 2×2 squares (Socials, Manual, Wallets) + bottom bar (● New Passki title + Import Key)
   if (row.dataset.legendCreateWaap && detailEl) {
     const wallet = walletName ? getSuiWallets().find((w) => w.name === walletName) : null;
     const wName = walletName || wallet?.name || 'WaaP';
     const padHtml = buildNewPasskiPadHtml(wName);
     detailEl.innerHTML = `
-      <div class="ski-detail-header ski-detail-header--keyed ski-detail-header--green ski-detail-header--split ski-detail-header--create-waap" data-detail-wallet="${esc(walletName || '')}" data-detail-create-waap="true" role="button" tabindex="0" aria-label="Create a new passki">
+      <div class="ski-detail-header ski-detail-header--keyed ski-detail-header--green ski-detail-header--split ski-detail-header--create-waap" data-detail-wallet="${esc(walletName || '')}" data-detail-create-waap="true" aria-label="Create a new passki">
         <div class="ski-detail-qr-col ski-detail-qr-col--pad">${padHtml}</div>
         <div class="ski-np-footer-row">
-          <button type="button" class="ski-detail-lockin-btn ski-detail-lockin-btn--new-passki" aria-label="New Passki">
-            <span class="ski-detail-name-shape" aria-hidden="true">${_shapeOnlySvg('green-circle', 16)}</span>
+          <div class="ski-np-title-badge" aria-hidden="true">
+            <span class="ski-detail-name-shape">${_shapeOnlySvg('green-circle', 16)}</span>
             <span>New Passki</span>
-          </button>
+          </div>
           <button type="button" class="ski-np-import-btn" data-new-passki-import="true" data-waap-wallet="${esc(wName)}" title="Import private key or seed phrase locally">
             ${SOCIAL_ICON_IMPORT}<span>Import Key</span>
           </button>
@@ -19652,27 +19695,17 @@ export function initUI() {
       return;
     }
 
-    const npWcTile = (e.target as HTMLElement).closest<HTMLElement>('[data-new-passki-wc]');
-    if (npWcTile) {
+    const npOpenUrlTile = (e.target as HTMLElement).closest<HTMLElement>('[data-new-passki-open-url]');
+    if (npOpenUrlTile) {
       e.preventDefault();
       e.stopPropagation();
-      const wcWallet = getSuiWallets().find((w) => /walletconnect|reown/i.test(w.name));
-      if (wcWallet) { void lockInWallet(wcWallet, ''); return; }
-      const padHost = npWcTile.closest<HTMLElement>('.ski-detail-qr-col--pad');
-      const wName = npWcTile.dataset.waapWallet || 'WaaP';
-      if (padHost) {
-        padHost.innerHTML = `<div class="ski-new-passki-pad ski-np-subpanel">
-          <div class="ski-np-subhead">
-            <button type="button" class="ski-np-back" data-new-passki-back="true" data-waap-wallet="${esc(wName)}" aria-label="Back">&larr;</button>
-            <span>WalletConnect</span>
-          </div>
-          <div class="ski-np-row ski-np-row--3">
-            <a class="ski-np-action" href="https://slush.app/" target="_blank" rel="noopener">Slush &#8599;</a>
-            <a class="ski-np-action" href="https://phantom.app/" target="_blank" rel="noopener">Phantom &#8599;</a>
-            <a class="ski-np-action" href="https://backpack.app/" target="_blank" rel="noopener">Backpack &#8599;</a>
-          </div>
-          <button type="button" class="ski-np-action ski-np-action--primary" data-new-passki-waap="walletconnect" data-waap-wallet="${esc(wName)}">Continue with WaaP</button>
-        </div>`;
+      const url = npOpenUrlTile.dataset.newPasskiOpenUrl || '';
+      if (url) {
+        if (npOpenUrlTile.dataset.openMobile === '1') {
+          window.location.href = url;
+        } else {
+          window.open(url, '_blank', 'noopener');
+        }
       }
       return;
     }
@@ -19771,30 +19804,10 @@ export function initUI() {
         // New Passki: always a fresh WaaP sign-in. Don't reuse the current
         // WaaP session or the saved provider; WaaP shows its own picker so
         // the user decides how to log in.
+        // New Passki card is a non-clickable launchpad container — users pick an
+        // explicit tile (Socials, Manual/Passkey/Brave, Wallets, or Import Key)
+        // instead of triggering a generic WaaP popup on empty-space taps.
         if (clickedDetailHeader.dataset.detailCreateWaap) {
-          void (async () => {
-            _waapReturnTarget = { createWaap: true };
-            closeModal();
-            try { await disconnect(); } catch {}
-            // Sign out of WaaP's iframe session (SILK_METHOD.logout) and restore full picker
-            // so generic LOCKIN lets the user choose any provider without reusing the old session.
-            const { logoutWaaPSession, configureWaaPLoginMethod } = await import('./waap.js');
-            await logoutWaaPSession();
-            await configureWaaPLoginMethod('all');
-            try {
-              for (let i = localStorage.length - 1; i >= 0; i--) {
-                const k = localStorage.key(i);
-                if (k && !k.startsWith('ski:')) localStorage.removeItem(k);
-              }
-            } catch {}
-            try {
-              await connect(wallet, { skipSilent: true });
-              _waapReturnTarget = null;
-            } catch (err) {
-              restoreModalAfterWaapDismiss();
-              if (!isWaapCancelError(err)) showToast('Failed to connect: ' + _errMsg(err));
-            }
-          })();
           return;
         }
         if (/waap/i.test(wallet.name)) void tryWaapProofConnect(wallet, activeDetailAddr || undefined);
