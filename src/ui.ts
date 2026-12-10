@@ -12,7 +12,14 @@
 // @ts-ignore — bun resolves JSON imports at build time
 import { version as SKI_VERSION } from '../package.json';
 import { BRAVE_CREATORS_TIP_PATH } from './brave-creators-tip.js';
-import { BRAVE_LION_ICON_SVG, BRAVE_PASSKEY_WALLET_NAME, IMPORTED_LOCAL_WALLET_NAME, nextStormPasskeyName } from './brave-passkey.js';
+import {
+  BRAVE_LION_ICON_SVG,
+  BRAVE_PASSKEY_WALLET_NAME,
+  IMPORTED_LOCAL_WALLET_NAME,
+  canExtractImportedLocalSecret,
+  isBravePasskeyPQ,
+  nextStormPasskeyName,
+} from './brave-passkey.js';
 
 import {
   subscribe,
@@ -1265,7 +1272,18 @@ function showKeyDetail(w: Wallet, detailEl: HTMLElement, connectedAddr: string) 
   const providerBadgeHtml = /waap/i.test(w.name) && addr0
     ? `<div class="ski-detail-provider-badge" aria-hidden="true">${waapProviderIcon(addr0)}</div>`
     : '';
-  const lockInBtnHtml = `<button type="button" class="ski-detail-lockin-btn" data-detail-lockin="true" data-lockin-addr="${esc(addr0)}" aria-label="Lock In">LOCKIN</button>`;
+  const canExtractKey = Boolean(
+    addr0 && (
+      (w.name === BRAVE_PASSKEY_WALLET_NAME && isBravePasskeyPQ(addr0)) ||
+      (w.name === IMPORTED_LOCAL_WALLET_NAME && canExtractImportedLocalSecret(addr0))
+    ),
+  );
+  const extractBtnHtml = canExtractKey
+    ? `<button type="button" class="ski-detail-extract-btn" data-detail-extract-key="true" data-extract-wallet="${esc(w.name)}" data-extract-addr="${esc(addr0)}" title="Extract private key or 24-word seed" aria-label="Extract private key or seed">${SOCIAL_ICON_EXTRACT}</button>`
+    : '';
+  const lockInBtnHtml = canExtractKey
+    ? `<div class="ski-detail-lockin-row"><button type="button" class="ski-detail-lockin-btn" data-detail-lockin="true" data-lockin-addr="${esc(addr0)}" aria-label="Lock In">LOCKIN</button>${extractBtnHtml}</div>`
+    : `<button type="button" class="ski-detail-lockin-btn" data-detail-lockin="true" data-lockin-addr="${esc(addr0)}" aria-label="Lock In">LOCKIN</button>`;
 
   const otherKeysHtml = displayAddrs.slice(1).map((addr: string, i: number) => keyCardHtml(addr, i + 1)).join('');
 
@@ -1334,6 +1352,76 @@ function showKeyDetail(w: Wallet, detailEl: HTMLElement, connectedAddr: string) 
       e.preventDefault();
       e.stopPropagation(); // don't fall through to the header's connect-only click
       void lockInWallet(w, btn.dataset.lockinAddr || '');
+    };
+  });
+
+  // Extract Key / Seed on existing extractable Passkis (PQ ML-DSA-65 Passkey or Imported Local Key).
+  document.querySelectorAll<HTMLButtonElement>('#ski-qr-split-slot [data-detail-extract-key]').forEach((btn) => {
+    btn.onclick = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const splitCard = btn.closest<HTMLElement>('.ski-qr-split');
+      const targetAddr = btn.dataset.extractAddr || addr0;
+      if (!splitCard || !targetAddr) return;
+      const isLocal = w.name === IMPORTED_LOCAL_WALLET_NAME;
+      splitCard.innerHTML = `<div class="ski-detail-extract-panel">
+        <div class="ski-np-subhead">
+          <button type="button" class="ski-np-back" data-detail-extract-back="true" aria-label="Back">&larr;</button>
+          <span class="ski-np-subtitle">Extract · ${esc(bareName0 || `${targetAddr.slice(0, 6)}…${targetAddr.slice(-4)}`)}</span>
+          <span class="ski-np-subbadge">${isLocal ? 'Local' : 'PQ ML-DSA-65'}</span>
+        </div>
+        <div class="ski-detail-extract-body" id="ski-detail-extract-body">
+          <div class="ski-np-extract-out">${isLocal ? 'Loading key from memory…' : 'Confirm biometric passkey to unlock suiprivkey1… & 24-word seed (30s auto-wipe)…'}</div>
+        </div>
+        <div class="ski-detail-extract-foot">
+          <button type="button" class="ski-np-action" data-detail-extract-retry="true">${isLocal ? 'Reveal Key' : 'Verify Passkey'}</button>
+        </div>
+      </div>`;
+
+      const restoreCard = () => { showKeyDetail(w, detailEl, connectedAddr); };
+      splitCard.querySelector<HTMLButtonElement>('[data-detail-extract-back]')?.addEventListener('click', (be) => {
+        be.preventDefault();
+        be.stopPropagation();
+        restoreCard();
+      });
+
+      const runExtract = async () => {
+        const bodyEl = splitCard.querySelector<HTMLElement>('#ski-detail-extract-body');
+        if (!bodyEl) return;
+        bodyEl.innerHTML = `<div class="ski-np-extract-out">${isLocal ? 'Reading local key…' : 'Waiting for passkey verification…'}</div>`;
+        try {
+          const mod = await import('./brave-passkey.js');
+          const res = isLocal
+            ? mod.extractImportedLocalSecret(targetAddr)
+            : await mod.extractBravePasskeySecret(targetAddr);
+          if (!bodyEl.isConnected) return;
+          const seedBtn = res.mnemonic24
+            ? `<button type="button" class="ski-np-action" data-copy-secret="${esc(res.mnemonic24)}">Copy 24-Word Seed</button>`
+            : '';
+          bodyEl.innerHTML = `<div class="ski-np-row${seedBtn ? ' ski-np-row--2' : ''}">
+              <button type="button" class="ski-np-action ski-np-action--primary" data-copy-secret="${esc(res.suiprivkey)}">Copy suiprivkey1…</button>
+              ${seedBtn}
+            </div>
+            <div class="ski-np-extract-out">Unlocked locally (${esc(res.scheme)}). Auto-clears in 30s.</div>`;
+          showToast('Key unlocked locally (auto-clears in 30s)');
+          setTimeout(() => {
+            if (bodyEl.isConnected) {
+              bodyEl.innerHTML = `<div class="ski-np-extract-out">Cleared after 30s for safety.</div>`;
+            }
+          }, 30_000);
+        } catch (err) {
+          if (bodyEl.isConnected) {
+            bodyEl.innerHTML = `<div class="ski-np-extract-out">${esc(_errMsg(err))}</div>`;
+          }
+        }
+      };
+
+      splitCard.querySelector<HTMLButtonElement>('[data-detail-extract-retry]')?.addEventListener('click', (re) => {
+        re.preventDefault();
+        re.stopPropagation();
+        void runExtract();
+      });
+      void runExtract();
     };
   });
 
@@ -2157,13 +2245,9 @@ function activateLegendRow(idx: number, fromHover = false) {
             <span class="ski-detail-name-shape" aria-hidden="true">${_shapeOnlySvg('green-circle', 16)}</span>
             <span>New Passki</span>
           </button>
-          <div class="ski-np-key-box" role="group" aria-label="Key or seed">
-            <div class="ski-np-sec-label">Key / Seed</div>
-            <div class="ski-np-key-row">
-              <button type="button" class="ski-np-key-pill" data-new-passki-import="true" data-waap-wallet="${esc(wName)}" title="Import private key or seed phrase locally">${SOCIAL_ICON_IMPORT}<span>Import</span></button>
-              <button type="button" class="ski-np-key-pill ski-np-key-pill--extract" data-new-passki-extract="true" data-waap-wallet="${esc(wName)}" title="Extract private key or 24-word backup phrase">${SOCIAL_ICON_EXTRACT}<span>Extract</span></button>
-            </div>
-          </div>
+          <button type="button" class="ski-np-import-btn" data-new-passki-import="true" data-waap-wallet="${esc(wName)}" title="Import private key or seed phrase locally">
+            ${SOCIAL_ICON_IMPORT}<span>Import Key</span>
+          </button>
         </div>
       </div>`;
     const qrSlot = document.getElementById('ski-qr-split-slot');
@@ -19262,56 +19346,6 @@ export function initUI() {
           await lockInWallet(wallet, address);
         } catch (err) {
           showToast('Import failed: ' + _errMsg(err));
-        }
-      })();
-      return;
-    }
-
-    const npExtractTile = (e.target as HTMLElement).closest<HTMLElement>('[data-new-passki-extract]');
-    if (npExtractTile) {
-      e.preventDefault();
-      e.stopPropagation();
-      const padHost = npExtractTile.closest<HTMLElement>('.ski-detail-header--create-waap')?.querySelector<HTMLElement>('.ski-detail-qr-col--pad')
-        ?? npExtractTile.closest<HTMLElement>('.ski-detail-qr-col--pad');
-      const wName = npExtractTile.dataset.waapWallet || 'WaaP';
-      if (padHost) {
-        padHost.innerHTML = `<div class="ski-new-passki-pad ski-np-subpanel">
-          <div class="ski-np-subhead">
-            <button type="button" class="ski-np-back" data-new-passki-back="true" data-waap-wallet="${esc(wName)}" aria-label="Back">&larr;</button>
-            <span>Extract Key / Seed</span>
-          </div>
-          <div class="ski-np-row">
-            <button type="button" class="ski-np-action ski-np-action--primary" data-new-passki-extract-pq="true">Unlock Passkey PQ Key</button>
-            <a class="ski-np-action" href="https://waap.xyz" target="_blank" rel="noopener">WaaP &#8599;</a>
-          </div>
-          <div class="ski-np-extract-out" id="ski-np-extract-out">Biometrically verify passkey to copy suiprivkey1… or 24-word seed locally (30s auto-wipe).</div>
-        </div>`;
-      }
-      return;
-    }
-
-    const npExtractPq = (e.target as HTMLElement).closest<HTMLElement>('[data-new-passki-extract-pq]');
-    if (npExtractPq) {
-      e.preventDefault();
-      e.stopPropagation();
-      const outEl = document.getElementById('ski-np-extract-out');
-      if (outEl) outEl.textContent = 'Confirm biometric passkey…';
-      void (async () => {
-        try {
-          const { extractBravePasskeySecret } = await import('./brave-passkey.js');
-          const res = await extractBravePasskeySecret(getState().address || undefined);
-          if (outEl) {
-            outEl.innerHTML = `<div class="ski-np-row">
-              <button type="button" class="ski-np-action ski-np-action--primary" data-copy-secret="${esc(res.suiprivkey)}">Copy Key</button>
-              <button type="button" class="ski-np-action" data-copy-secret="${esc(res.mnemonic24)}">24 Words</button>
-            </div>`;
-            setTimeout(() => {
-              if (outEl.isConnected) outEl.textContent = 'Cleared after 30s for safety.';
-            }, 30_000);
-          }
-          showToast('PQ key unlocked locally (auto-clears in 30s)');
-        } catch (err) {
-          if (outEl) outEl.textContent = _errMsg(err);
         }
       })();
       return;

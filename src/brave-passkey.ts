@@ -628,10 +628,19 @@ export async function extractBravePasskeySecret(targetAddress?: string): Promise
     : creds.find((c) => c.scheme === 'MLDSA65');
   const credId = matched?.credentialIdB64 ? fromBase64(matched.credentialIdB64) : undefined;
 
-  const asserted = await assertPqKeypairFromPasskey(credId);
+  let asserted: Awaited<ReturnType<typeof assertPqKeypairFromPasskey>>;
+  try {
+    asserted = await assertPqKeypairFromPasskey(credId);
+  } catch (err) {
+    const name = err instanceof Error ? err.name : '';
+    if (name === 'NotAllowedError' || name === 'AbortError') {
+      throw new Error('Passkey verification cancelled or timed out.');
+    }
+    throw err;
+  }
   if (!asserted) {
     throw new Error(
-      'This passkey did not return a WebAuthn PRF secret — only PRF-backed PQ ML-DSA-65 passkeys support direct key extraction.',
+      'This authenticator did not return a PRF secret — key export requires a PRF-capable passkey.',
     );
   }
   const { keypair } = asserted;
@@ -671,6 +680,42 @@ function wipeLocalSigner() {
   for (const fn of localChangeListeners) {
     try { fn({ accounts: [] }); } catch {}
   }
+}
+
+/** True when an in-memory imported local key is loaded for the given address. */
+export function canExtractImportedLocalSecret(targetAddress?: string | null): boolean {
+  if (!localSigner || localAccounts.length === 0) return false;
+  if (!targetAddress) return true;
+  return localAccounts[0].address.toLowerCase() === targetAddress.toLowerCase();
+}
+
+/** Extract the currently loaded in-memory imported local key (never leaves the browser). */
+export function extractImportedLocalSecret(targetAddress?: string | null): {
+  address: string;
+  suiprivkey: string;
+  mnemonic24?: string;
+  scheme: string;
+} {
+  if (!localSigner || localAccounts.length === 0) {
+    throw new Error('Imported key session expired — re-import to extract.');
+  }
+  const addr = localAccounts[0].address;
+  if (targetAddress && addr.toLowerCase() !== targetAddress.toLowerCase()) {
+    throw new Error('This imported key is not loaded in memory.');
+  }
+  if (localSigner.kind === 'mldsa65') {
+    return {
+      address: addr,
+      suiprivkey: encodeMlDsa65PrivateKey(localSigner.kp.seed),
+      mnemonic24: mlDsa65SeedToMnemonic(localSigner.kp.seed),
+      scheme: 'MLDSA65',
+    };
+  }
+  return {
+    address: addr,
+    suiprivkey: localSigner.kp.getSecretKey(),
+    scheme: localSigner.kp.getKeyScheme(),
+  };
 }
 
 /**
