@@ -935,6 +935,7 @@ body {
 .wk-dd-network-opt--btc.wk-dd-network-opt--active { background: rgba(247, 147, 26, 0.2); box-shadow: 0 0 0 1px rgba(247, 147, 26, 0.5); }
 .wk-dd-network-opt--sol.wk-dd-network-opt--active { background: rgba(153, 69, 255, 0.2); box-shadow: 0 0 0 1px rgba(220, 31, 255, 0.5); }
 .wk-dd-network-opt--eth.wk-dd-network-opt--active { background: rgba(98, 126, 234, 0.2); box-shadow: 0 0 0 1px rgba(98, 126, 234, 0.55); }
+.wk-dd-network-opt--usd.wk-dd-network-opt--active { background: rgba(34, 197, 94, 0.18); box-shadow: 0 0 0 1px rgba(74, 222, 128, 0.5); }
 .wk-dd-network-opt svg, .wk-dd-network-opt img { display: block; }
 .wk-dd-address-network-icon {
   width: 28px;

@@ -3535,9 +3535,14 @@ function _renderNetworkSelect() {
   // Vertical chain tabs beside the QR — Sui on top, other chains below.
   el.setAttribute('role', 'tablist');
   el.setAttribute('aria-orientation', 'vertical');
+  // The Sui tab follows the balance view: green $ in USD mode, Sui drop in SUI mode
+  const usdIcon = `<span class="wk-dd-address-network-icon"><svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="17" fill="#22c55e" stroke="white" stroke-width="3"/><text x="20" y="20" text-anchor="middle" dominant-baseline="central" font-family="Inter,system-ui,sans-serif" font-size="22" font-weight="700" fill="white">$</text></svg></span>`;
   el.innerHTML = _NETWORK_OPTIONS.map(o => {
     const on = o.key === networkView;
-    return `<button class="wk-dd-network-opt wk-dd-network-opt--${o.key}${on ? ' wk-dd-network-opt--active' : ''}" data-network="${o.key}" type="button" role="tab" aria-selected="${on}" title="${o.label}">${o.icon}</button>`;
+    const isUsd = o.key === 'sui' && balView === 'usd';
+    const icon = isUsd ? usdIcon : o.icon;
+    const label = isUsd ? 'Sui (USD)' : o.label;
+    return `<button class="wk-dd-network-opt wk-dd-network-opt--${isUsd ? 'usd' : o.key}${on ? ' wk-dd-network-opt--active' : ''}" data-network="${o.key}" type="button" role="tab" aria-selected="${on}" title="${label}">${icon}</button>`;
   }).join('');
 }
 
@@ -7358,6 +7363,15 @@ function menuToggleBalance(e: Event) {
   balView = (e.target as HTMLInputElement).checked ? 'usd' : 'sui';
   try { localStorage.setItem('ski:bal-pref', balView); } catch {}
   syncBalanceDisplays();
+  // Sui chain tab + QR follow the balance view ($ vs SUI)
+  _renderNetworkSelect();
+  const chainQr = document.getElementById('wk-dd-chain-qr') as HTMLElement | null;
+  if (chainQr && networkView === 'sui' && chainQr.dataset.qrAddr) {
+    chainQr.dataset.qrMode = balView;
+    _getAddrQrSvg(chainQr.dataset.qrAddr, balView, '#070b18').then(svg => {
+      if (document.getElementById('wk-dd-chain-qr') === chainQr && chainQr.dataset.qrMode === balView) chainQr.innerHTML = svg;
+    }).catch(() => {});
+  }
 }
 
 // ─── Render: SKI Menu ────────────────────────────────────────────────
@@ -7454,7 +7468,7 @@ function renderSkiMenu() {
     || (networkView === 'sol' && !app.solAddress)
     || (networkView === 'eth' && !app.ethAddress);
   // Chain QR shown under the address (collapses with it)
-  const _chainQrMode: 'sui' | 'btc' | 'sol' | 'eth' = networkView === 'btc' ? (app.btcAddress ? 'btc' : 'eth') : networkView;
+  const _chainQrMode: 'sui' | 'usd' | 'btc' | 'sol' | 'eth' = networkView === 'btc' ? (app.btcAddress ? 'btc' : 'eth') : networkView === 'sui' ? balView : networkView;
   const chainQrHtml = needsDWallet || !displayAddr ? '' : `<div class="wk-dd-chain-qr" id="wk-dd-chain-qr" data-qr-addr="${esc(displayAddr)}" data-qr-mode="${_chainQrMode}" title="${esc(displayAddr)} \u2014 tap to copy"></div>`;
 
   const addrShort = truncAddr(displayAddr);
@@ -9613,7 +9627,7 @@ function renderSkiMenu() {
   {
     const chainQr = document.getElementById('wk-dd-chain-qr') as HTMLElement | null;
     const qAddr = chainQr?.dataset.qrAddr || '';
-    const qMode = (chainQr?.dataset.qrMode || 'sui') as 'sui' | 'btc' | 'sol' | 'eth';
+    const qMode = (chainQr?.dataset.qrMode || 'sui') as 'sui' | 'usd' | 'btc' | 'sol' | 'eth';
     if (chainQr && qAddr) {
       // Dark field, chain-colored modules (matches the menu's dark theme)
       _getAddrQrSvg(qAddr, qMode, '#070b18').then(svg => {
