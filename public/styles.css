@@ -10350,12 +10350,40 @@ a.mvr-addr:hover { color: #60a5fa; }
 .wk-ns-roster-ctl--rev { min-width: 1.1em; text-align: center; }
 
 
-/* Chain QR — under the hex address, follows the network selector,
-   collapses with the address section */
+/* Chain panel — vertical chain tabs on the left, QR filling to the right
+   edge, public address below the QR. Collapses with the address section. */
+.wk-dd-chain-panel {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+.wk-dd-chain-tabs {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 2px;
+}
+.wk-dd-chain-tabs .wk-dd-network-opt {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.03);
+  opacity: 0.55;
+  transition: opacity 0.12s, background 0.12s, box-shadow 0.12s;
+}
+.wk-dd-chain-tabs .wk-dd-network-opt:hover { opacity: 0.9; }
+.wk-dd-chain-tabs .wk-dd-network-opt--active { opacity: 1; }
+.wk-dd-chain-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
 .wk-dd-chain-qr {
-  width: 168px;
-  height: 168px;
-  margin: 8px auto 4px;
+  width: 100%;
+  aspect-ratio: 1 / 1;
   border-radius: 10px;
   overflow: hidden;
   background: #ffffff;
@@ -10364,12 +10392,13 @@ a.mvr-addr:hover { color: #60a5fa; }
   position: relative;
   transition: transform 0.12s;
 }
-.wk-dd-chain-qr:active { transform: scale(0.98); }
+.wk-dd-chain-qr:active { transform: scale(0.99); }
 .wk-dd-chain-qr svg { display: block; width: 100%; height: 100%; }
 .wk-dd-chain-qr--copied::after {
   content: 'Copied \2713';
   position: absolute; inset: 0;
   display: flex; align-items: center; justify-content: center;
   background: rgba(4, 10, 24, 0.82);
-  color: #e6f0ff; font-weight: 700; font-size: 0.85rem;
+  color: #e6f0ff; font-weight: 700; font-size: 0.9rem;
 }
+.wk-dd-chain-main .wk-dd-address-row .wk-dd-address-banner { flex: 1; min-width: 0; }

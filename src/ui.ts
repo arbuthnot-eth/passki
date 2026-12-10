@@ -3532,17 +3532,13 @@ const _NETWORK_OPTIONS: Array<{ key: NetworkKey; label: string; icon: string }> 
 function _renderNetworkSelect() {
   const el = document.getElementById('wk-network-select');
   if (!el) return;
-  const selected = _NETWORK_OPTIONS.find(o => o.key === networkView)!;
-  let optionsHtml = '';
-  if (_networkSelectOpen) {
-    optionsHtml = '<div class="wk-dd-network-options">';
-    for (const o of _NETWORK_OPTIONS) {
-      const activeCls = o.key === networkView ? ' wk-dd-network-opt--active' : '';
-      optionsHtml += `<button class="wk-dd-network-opt wk-dd-network-opt--${o.key}${activeCls}" data-network="${o.key}" type="button" title="${o.label}">${o.icon}</button>`;
-    }
-    optionsHtml += '</div>';
-  }
-  el.innerHTML = `<button class="wk-dd-network-trigger wk-dd-network-trigger--${networkView}" type="button" id="wk-network-trigger" title="${selected.label}">${selected.icon}</button>${optionsHtml}`;
+  // Vertical chain tabs beside the QR — Sui on top, other chains below.
+  el.setAttribute('role', 'tablist');
+  el.setAttribute('aria-orientation', 'vertical');
+  el.innerHTML = _NETWORK_OPTIONS.map(o => {
+    const on = o.key === networkView;
+    return `<button class="wk-dd-network-opt wk-dd-network-opt--${o.key}${on ? ' wk-dd-network-opt--active' : ''}" data-network="${o.key}" type="button" role="tab" aria-selected="${on}" title="${o.label}">${o.icon}</button>`;
+  }).join('');
 }
 
 // Token price cache — maps symbol → { price, fetchedAt }
@@ -7748,8 +7744,11 @@ function renderSkiMenu() {
             ${nameBadgeHtml}
             <div id="wk-bal-collapse" class="wk-badge-collapse${addrSectionOpen ? '' : ' wk-badge-collapse--hidden'}">
               <div class="wk-badge-collapse-inner">
+                <div class="wk-dd-chain-panel">
+                <div id="wk-network-select" class="wk-dd-network-select wk-dd-chain-tabs"></div>
+                <div class="wk-dd-chain-main">
+                ${chainQrHtml}
                 <div class="wk-dd-address-row">
-                  <div id="wk-network-select" class="wk-dd-network-select"></div>
                   ${needsDWallet
                     ? `<button class="wk-dd-address-banner wk-dd-address-banner--${networkView === 'sol' ? 'sol' : 'btc'} wk-dd-dwallet-setup" id="wk-dd-dwallet-setup" type="button" title="${networkView === 'sol' ? 'Create a dWallet to get a Solana address' : 'Create a dWallet to get BTC + ETH addresses'}">
                         <span class="wk-dd-address-text">Create \u2192</span>
@@ -7759,7 +7758,8 @@ function renderSkiMenu() {
                       </button>
                       <a href="${esc(scanUrl)}" target="_blank" rel="noopener" class="wk-dd-explorer-btn" title="${esc(explorerTitle)}">\u2197</a>`}
                 </div>
-                ${chainQrHtml}
+                </div>
+                </div>
               </div>
             </div>
             ${balToggleHtml}
