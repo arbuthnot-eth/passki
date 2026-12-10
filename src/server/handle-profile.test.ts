@@ -164,6 +164,7 @@ describe('Passki Viral Handle Profile (/u/:handle)', () => {
     expect(phoneHtml).toContain('Sui USDC');
     expect(phoneHtml).toContain('data-express-pay="apple_pay"');
     expect(phoneHtml).toContain('data-express-pay="google_pay"');
+    expect(phoneHtml).toContain('data-express-pay="peer_zktls"');
     expect(phoneHtml).toContain('/llms.txt');
 
     const llms = renderLlmsTxt();

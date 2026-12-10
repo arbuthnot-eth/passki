@@ -1205,9 +1205,10 @@ export function renderHandleProfileHtml(
         ${data.registered && !payment ? `<form class="req-inline-form" id="req-link-form"><span>$</span><input id="req-amt-input" type="text" inputmode="decimal" placeholder="25" aria-label="Request amount in USD" /><button type="submit">Pay Link &rarr;</button></form>` : ''}
       </div>
       ${data.registered && (data.suiAddress || data.ethAddress) ? `<div class="express-pay-bar">
-        <span class="express-pay-label">Instant Fiat &rarr; Sui USDC &middot; $0 Gas Transfers${payment ? ` (${escapeHtml(payment.display)})` : ''}</span>
+        <span class="express-pay-label">Instant Fiat &rarr; Sui USDC ($0 Gas)${payment ? ` · ${escapeHtml(payment.display)}` : ''}</span>
         <button type="button" class="btn apple-pay" data-express-pay="apple_pay">&#63743; Apple Pay</button>
         <button type="button" class="btn google-pay" data-express-pay="google_pay">G Pay</button>
+        ${data.ethAddress ? '<button type="button" class="btn" data-express-pay="peer_zktls" style="border-color:rgba(250,204,21,0.45);color:#fef08a">Cash App &middot; Venmo (zkTLS)</button>' : ''}
         <div class="express-status" id="express-pay-status"></div>
       </div>` : ''}
     </section>
@@ -1265,8 +1266,8 @@ export function renderHandleProfileHtml(
       document.querySelectorAll('[data-express-pay]').forEach(function (btn) {
         btn.addEventListener('click', function () {
           var method = btn.getAttribute('data-express-pay') || 'apple_pay';
-          var nice = method === 'google_pay' ? 'Google Pay' : 'Apple Pay';
-          if (expStatus) expStatus.textContent = 'Opening ' + nice + ' \u2192 Sui USDC ($0 gas transfers) for ' + handleLabel + '.passki.eth\u2026';
+          var nice = method === 'google_pay' ? 'Google Pay' : method === 'peer_zktls' ? 'Peer zkTLS (Cash App · Venmo)' : 'Apple Pay';
+          if (expStatus) expStatus.textContent = 'Opening ' + nice + ' checkout for ' + handleLabel + '.passki.eth\u2026';
           pingTv('checkout', nice);
           fetch('/api/onramp/guest-order', {
             method: 'POST',
@@ -2840,6 +2841,7 @@ export function renderBraveDemoHtml(): string {
           <tr><td><strong>Financial Privacy</strong></td><td>Default EIP-5564 + Sui Stealth Receive + Seal 2-of-3 encrypted messaging matching Brave Shields&rsquo; privacy promise.</td></tr>
           <tr><td><strong>*.brave.eth Handles</strong></td><td>Free $0-gas multichain usernames via Mainnet ENSv2 <code>OffchainResolver</code> (<code>0x02cb&hellip;e0c5</code>), paired with <code>brave-core</code> multichain ENS PRs.</td></tr>
           <tr><td><strong>Brave Creators &amp; Leo AI</strong></td><td>Zero-cut creator tips in $0-gas Sui USDC + x402 Brave Search &amp; Leo agent micro-payments with Passkey human-in-the-loop spend caps.</td></tr>
+          <tr><td><strong>Zero-KYC Fiat &harr; Crypto</strong></td><td>Native browser <strong>zkTLS (Peer / ZKP2P)</strong> eliminates separate Chrome extensions — 100M Brave users swap Cash App, Venmo, Zelle &amp; Wise &harr; Stealth USDC straight inside Brave.</td></tr>
         </tbody>
       </table>
     </section>

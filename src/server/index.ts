@@ -86,6 +86,7 @@ interface Env {
   X_CLIENT_SECRET?: string; // Optional X OAuth 2.0 confidential client secret
   CDP_ACCESS_TOKEN?: string; // Optional Coinbase CDP v2 Onramp Bearer token for headless Apple Pay / Google Pay
   CDP_PROJECT_ID?: string; // Optional Coinbase CDP project ID for prefilled Onramp checkout URLs
+  PEER_API_KEY?: string; // Optional Peer (peer.xyz / ZKP2P) Pay API key for zero-KYC Cash App/Venmo/Zelle zkTLS orders
 }
 
 const app = new Hono<{ Bindings: Env }>();
@@ -1151,12 +1152,70 @@ app.post('/api/onramp/guest-order', async (c) => {
   if (!data || (!data.suiAddress && !data.ethAddress)) {
     return c.json({ ok: false, error: 'Handle has no Sui or EVM address registered yet' }, 404);
   }
+  const methodRaw = String(body.paymentMethod || 'apple_pay').toLowerCase();
+
+  // Zero-KYC Peer (ZKP2P) zkTLS Cash App / Venmo / Zelle / Wise -> Base USDC rail
+  if (methodRaw === 'peer_zktls') {
+    if (!data.ethAddress) {
+      return c.json({ ok: false, error: 'Handle needs an EVM/Base address for Peer zkTLS USDC settlement' }, 404);
+    }
+    const parsedPeerAmt = parsePaymentAmountUsd(String(body.amountUsd ?? '25')) ?? { slug: '25', display: '$25', numeric: 25 };
+    const peerFallback = `https://peer.xyz/?recipientAddress=${encodeURIComponent(data.ethAddress)}&inputAmount=${encodeURIComponent(parsedPeerAmt.slug)}&toToken=8453:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913`;
+    if (c.env.PEER_API_KEY) {
+      try {
+        const peerRes = await fetch('https://api.pay.peer.xyz/api/v1/orders', {
+          method: 'POST',
+          headers: {
+            authorization: `Bearer ${c.env.PEER_API_KEY}`,
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify({
+            requestedUsdcAmount: parsedPeerAmt.numeric.toFixed(2),
+            destinationChainId: 8453,
+            destinationToken: 'USDC',
+            destinationAddress: data.ethAddress,
+          }),
+        });
+        const peerJson = await peerRes.json().catch(() => null) as Record<string, unknown> | null;
+        if (peerRes.ok && peerJson) {
+          const checkoutUrl = String(peerJson.checkoutUrl || peerJson.url || peerFallback);
+          return c.json({
+            ok: true,
+            mode: 'peer_api',
+            handle: data.ensName,
+            destinationAddress: data.ethAddress,
+            destinationNetwork: 'base',
+            asset: 'USDC',
+            zeroKycZkTls: true,
+            amountUsd: parsedPeerAmt.slug,
+            paymentMethod: 'PEER_ZKTLS',
+            checkoutUrl,
+            fallbackUrl: peerFallback,
+            order: peerJson,
+          });
+        }
+      } catch {}
+    }
+    return c.json({
+      ok: true,
+      mode: 'redirect',
+      handle: data.ensName,
+      destinationAddress: data.ethAddress,
+      destinationNetwork: 'base',
+      asset: 'USDC',
+      zeroKycZkTls: true,
+      amountUsd: parsedPeerAmt.slug,
+      paymentMethod: 'PEER_ZKTLS',
+      checkoutUrl: peerFallback,
+      fallbackUrl: peerFallback,
+    });
+  }
+
   const reqNet = String(body.network || 'sui').toLowerCase();
   const useBase = (reqNet === 'base' && Boolean(data.ethAddress)) || !data.suiAddress;
   const destinationNetwork = useBase ? 'base' : 'sui';
   const destinationAddress = (useBase ? data.ethAddress : data.suiAddress)!;
   const parsedAmt = parsePaymentAmountUsd(String(body.amountUsd ?? '25')) ?? { slug: '25', display: '$25', numeric: 25 };
-  const methodRaw = String(body.paymentMethod || 'apple_pay').toLowerCase();
   const cdpMethod = methodRaw === 'google_pay' ? 'GUEST_CHECKOUT_GOOGLE_PAY' : 'GUEST_CHECKOUT_APPLE_PAY';
   const partnerOrderRef = `passki-${data.label}-${Date.now()}`;
 

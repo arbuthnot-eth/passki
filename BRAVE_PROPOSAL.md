@@ -27,7 +27,7 @@ Brave already has **80M–100M+ privacy-first users**, yet legacy browser wallet
 | **Privacy by Default** | Public static addresses | **Stealth Receive (`EIP-5564` + Sui stealth)** + **Seal 2-of-3 threshold encryption** on Walrus. Share one handle; every incoming payment lands on an unlinkable stealth address. Zero server-held keys. |
 | **Post-Quantum Security** | Classical ECDSA/Ed25519 only | **NIST FIPS 204 ML-DSA-65** (Sui Protocol 145 `0x07`) seeded deterministically from WebAuthn PRF. |
 | **Universal Usernames** | Manual `0x…` paste | **Free `$0`-gas `<name>.brave.eth` / `<name>.passki.eth`** via live Mainnet ENSv2 CCIP-Read `OffchainResolver` (`0x02cb…e0c5`) resolving ETH, Base, L2s, BTC, SOL, SUI, TRON. |
-| **Payments, Creators & AI** | Gas-heavy manual tx | **`$0`-gas sponsored Sui USDC transfers (~400ms)**, x402 Brave Search & Brave Pay checkout (`#62625`), and Web4 AI agent spend-capped wallets (`@passki/mcp`). |
+| **Payments, Creators & AI** | Gas-heavy manual tx | **`$0`-gas sponsored Sui USDC transfers (~400ms)**, **zero-KYC zkTLS Cash App / Venmo / Zelle ↔ USDC (Peer/ZKP2P)** built natively into Brave (no separate extension needed), x402 Brave Search & Brave Pay (`#62625`), and Web4 Leo/MCP agent wallets. |
 
 ---
 
