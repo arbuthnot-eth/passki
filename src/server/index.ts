@@ -908,32 +908,39 @@ app.get('/api/agent/resolve/:handle', async (c) => {
   });
 });
 
-// ── Express Apple Pay / Google Pay -> Base USDC Onramp (`POST /api/onramp/guest-order`) ──
+// ── Express Apple Pay / Google Pay -> Sui USDC Onramp (`POST /api/onramp/guest-order`) ──
+// Sui is the default settlement rail (native gas-sponsored $0 transfers + instant day-1
+// availability for every Passki handle); callers may pass `network: "base"` to override.
 app.post('/api/onramp/guest-order', async (c) => {
   const { resolveHandleProfile, parsePaymentAmountUsd } = await import('./handle-profile.js');
   const body = await c.req.json().catch(() => ({})) as {
     handle?: string;
     paymentMethod?: string;
     amountUsd?: string | number;
+    network?: string;
     email?: string;
     phoneNumber?: string;
     tvSessionId?: string | null;
   };
   const data = await resolveHandleProfile(String(body.handle || ''), c.env);
-  if (!data || !data.ethAddress) {
-    return c.json({ ok: false, error: 'Handle has no EVM/Base address registered yet' }, 404);
+  if (!data || (!data.suiAddress && !data.ethAddress)) {
+    return c.json({ ok: false, error: 'Handle has no Sui or EVM address registered yet' }, 404);
   }
+  const reqNet = String(body.network || 'sui').toLowerCase();
+  const useBase = (reqNet === 'base' && Boolean(data.ethAddress)) || !data.suiAddress;
+  const destinationNetwork = useBase ? 'base' : 'sui';
+  const destinationAddress = (useBase ? data.ethAddress : data.suiAddress)!;
   const parsedAmt = parsePaymentAmountUsd(String(body.amountUsd ?? '25')) ?? { slug: '25', display: '$25', numeric: 25 };
   const methodRaw = String(body.paymentMethod || 'apple_pay').toLowerCase();
   const cdpMethod = methodRaw === 'google_pay' ? 'GUEST_CHECKOUT_GOOGLE_PAY' : 'GUEST_CHECKOUT_APPLE_PAY';
   const partnerOrderRef = `passki-${data.label}-${Date.now()}`;
 
-  // Build prefilled Coinbase Pay Base USDC redirect URL (works immediately with zero secrets)
+  // Build prefilled Coinbase Pay Sui USDC (or Base override) redirect URL (works immediately with zero secrets)
   const fallbackParams = new URLSearchParams({
-    addresses: JSON.stringify({ [data.ethAddress]: ['base'] }),
+    addresses: JSON.stringify({ [destinationAddress]: [destinationNetwork] }),
     assets: JSON.stringify(['USDC']),
     defaultAsset: 'USDC',
-    defaultNetwork: 'base',
+    defaultNetwork: destinationNetwork,
     presetFiatAmount: parsedAmt.slug,
     fiatCurrency: 'USD',
     defaultPaymentMethod: methodRaw === 'google_pay' ? 'CARD' : 'APPLE_PAY',
@@ -953,8 +960,8 @@ app.post('/api/onramp/guest-order', async (c) => {
           'content-type': 'application/json',
         },
         body: JSON.stringify({
-          destinationAddress: data.ethAddress,
-          destinationNetwork: 'base',
+          destinationAddress,
+          destinationNetwork,
           partnerUserRef: `passki:${data.label}`,
           partnerOrderRef,
           paymentCurrency: 'USD',
@@ -974,9 +981,10 @@ app.post('/api/onramp/guest-order', async (c) => {
           ok: true,
           mode: 'headless',
           handle: data.ensName,
-          destinationAddress: data.ethAddress,
-          destinationNetwork: 'base',
+          destinationAddress,
+          destinationNetwork,
           asset: 'USDC',
+          gasSponsoredTransfers: destinationNetwork === 'sui',
           amountUsd: parsedAmt.slug,
           paymentMethod: cdpMethod,
           paymentLinkUrl: paymentLink,
@@ -991,9 +999,10 @@ app.post('/api/onramp/guest-order', async (c) => {
     ok: true,
     mode: 'redirect',
     handle: data.ensName,
-    destinationAddress: data.ethAddress,
-    destinationNetwork: 'base',
+    destinationAddress,
+    destinationNetwork,
     asset: 'USDC',
+    gasSponsoredTransfers: destinationNetwork === 'sui',
     amountUsd: parsedAmt.slug,
     paymentMethod: cdpMethod,
     checkoutUrl: fallbackUrl,

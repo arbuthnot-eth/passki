@@ -92,13 +92,13 @@ import 'passki';
 
 | Endpoint | Description |
 |---|---|
-| `GET /u/:handle` / `GET /u/:handle/:amount` | Public multichain flex profile & instant USD payment link with Apple Pay / Google Pay → Base USDC express checkout |
+| `GET /u/:handle` / `GET /u/:handle/:amount` | Public multichain flex profile & instant USD payment link with Apple Pay / Google Pay → Sui USDC ($0 gas-sponsored transfers) |
 | `GET /u/:handle/badge.svg` | Dynamic shields-style GitHub README SVG badge (also `/u/:handle/:amount/badge.svg`) |
 | `GET /u/:handle/card.svg` | Dynamic 1200×630 OpenGraph / X share card (also `/u/:handle/:amount/card.svg`) |
 | `GET /tv/:handle/:amount` | Full-screen scan-to-pay screen (append `?obs=1` for transparent OBS stream overlay) |
 | `GET /api/agent/resolve/:handle` | Web4 AI-agent multichain JSON resolver (ETH/Base/L2s, SOL, BTC, SUI, TRON, x402 inbox) |
 | `GET /llms.txt` | Machine-readable AI agent discovery spec (MCP + x402 + ENSv2) |
-| `POST /api/onramp/guest-order` | Express Apple Pay / Google Pay → Base USDC guest onramp (Coinbase CDP v2 Headless + prefilled fallback) |
+| `POST /api/onramp/guest-order` | Express Apple Pay / Google Pay → Sui USDC guest onramp (default `sui` for $0 gas-sponsored transfers; `base` optional) |
 | `GET /api/ens/status` | CCIP-Read gateway status, accepted parents (`passki.eth`, `waap.eth`), and signer readiness |
 | `GET /api/ens/profile/:label` | Lookup claimed `<label>.passki.eth` multi-chain ENS records (`SUI`, `ETH`, `Base`, `SOL`, `BTC`, text records) |
 | `GET /api/ens/by-address/:suiAddress` | List `.passki.eth` subnames owned by a Sui address |

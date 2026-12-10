@@ -156,12 +156,14 @@ describe('Passki Viral Handle Profile (/u/:handle)', () => {
 
     const phoneHtml = renderHandleProfileHtml(SAMPLE_BRANDO, p25, { tvSessionId: 'tv-demo1234' });
     expect(phoneHtml).toContain('Connected to TV Screen');
+    expect(phoneHtml).toContain('Sui USDC');
     expect(phoneHtml).toContain('data-express-pay="apple_pay"');
     expect(phoneHtml).toContain('data-express-pay="google_pay"');
     expect(phoneHtml).toContain('/llms.txt');
 
     const llms = renderLlmsTxt();
     expect(llms).toContain('0x02cb45e7b49a97ec314ac45d66d8819c98a7e0c5');
+    expect(llms).toContain('Sui USDC');
     expect(llms).toContain('/api/agent/resolve/{handle}');
     expect(llms).toContain('data-passki');
   });

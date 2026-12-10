@@ -1152,8 +1152,8 @@ export function renderHandleProfileHtml(
         ${firstChain ? `<button type="button" class="btn primary copy-btn" data-copy="${escapeHtml(firstChain.address)}">Copy ${escapeHtml(firstChain.label)}</button>` : ''}
         ${data.registered && !payment ? `<form class="req-inline-form" id="req-link-form"><span>$</span><input id="req-amt-input" type="text" inputmode="decimal" placeholder="25" aria-label="Request amount in USD" /><button type="submit">Pay Link &rarr;</button></form>` : ''}
       </div>
-      ${data.registered && data.ethAddress ? `<div class="express-pay-bar">
-        <span class="express-pay-label">Instant Fiat &rarr; Base USDC${payment ? ` (${escapeHtml(payment.display)})` : ''}</span>
+      ${data.registered && (data.suiAddress || data.ethAddress) ? `<div class="express-pay-bar">
+        <span class="express-pay-label">Instant Fiat &rarr; Sui USDC &middot; $0 Gas Transfers${payment ? ` (${escapeHtml(payment.display)})` : ''}</span>
         <button type="button" class="btn apple-pay" data-express-pay="apple_pay">&#63743; Apple Pay</button>
         <button type="button" class="btn google-pay" data-express-pay="google_pay">G Pay</button>
         <div class="express-status" id="express-pay-status"></div>
@@ -1214,13 +1214,14 @@ export function renderHandleProfileHtml(
         btn.addEventListener('click', function () {
           var method = btn.getAttribute('data-express-pay') || 'apple_pay';
           var nice = method === 'google_pay' ? 'Google Pay' : 'Apple Pay';
-          if (expStatus) expStatus.textContent = 'Opening ' + nice + ' \u2192 Base USDC checkout for ' + handleLabel + '.passki.eth\u2026';
+          if (expStatus) expStatus.textContent = 'Opening ' + nice + ' \u2192 Sui USDC ($0 gas transfers) for ' + handleLabel + '.passki.eth\u2026';
           pingTv('checkout', nice);
           fetch('/api/onramp/guest-order', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify({
               handle: handleLabel,
+              network: 'sui',
               paymentMethod: method,
               amountUsd: paymentSlug || '25',
               tvSessionId: tvSid
@@ -1230,9 +1231,10 @@ export function renderHandleProfileHtml(
             .then(function (j) {
               var target = j && (j.checkoutUrl || j.paymentLinkUrl || j.fallbackUrl);
               if (target) {
+                var netName = (j && j.destinationNetwork === 'base') ? 'Base USDC' : 'Sui USDC';
                 if (expStatus) expStatus.textContent = j.mode === 'headless'
                   ? nice + ' guest checkout ready!'
-                  : 'Redirecting to ' + nice + ' (Base USDC \u2192 ' + handleLabel + '.passki.eth)\u2026';
+                  : 'Redirecting to ' + nice + ' (' + netName + ' \u2192 ' + handleLabel + '.passki.eth)\u2026';
                 window.open(target, '_blank', 'noopener');
               } else if (expStatus) {
                 expStatus.textContent = (j && j.error) || 'Could not initialize express checkout.';
@@ -2099,7 +2101,7 @@ export function renderLlmsTxt(): string {
 - Transparent OBS stream overlay: \`https://passki.xyz/tv/{handle}/{amountUsd}?obs=1\`
 - Dynamic 1200x630 OpenGraph SVG card: \`https://passki.xyz/u/{handle}/card.svg\` or \`/u/{handle}/{amountUsd}/card.svg\`
 - GitHub README SVG badge: \`https://passki.xyz/u/{handle}/badge.svg\` or \`/u/{handle}/{amountUsd}/badge.svg\`
-- Express Apple Pay / Google Pay -> Base USDC guest onramp: \`POST https://passki.xyz/api/onramp/guest-order\`
+- Express Apple Pay / Google Pay -> Sui USDC guest onramp ($0 gas-sponsored Sui transfers; Base optional): \`POST https://passki.xyz/api/onramp/guest-order\`
 - Passki MCP Server endpoint: \`POST https://passki.xyz/mcp\`
 - Paid x402 inbox: \`{handle}@passki.xyz\`
 - Manifesto & Roadmap: \`https://passki.xyz/manifesto\`
