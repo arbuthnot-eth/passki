@@ -5848,31 +5848,30 @@ function _nsOwnedListHtml(): string {
   if (yearlyUsd > 0) {
     statsHtml = `<div class="wk-ns-owned-stats" id="wk-roster-stats"${_statsVisible ? '' : ' hidden'}><span class="wk-ns-owned-renewal">$${monthlyUsd.toFixed(2)}/mo</span><span class="wk-ns-owned-savings">-$${monthlySavings.toFixed(2)}/mo</span></div>`;
   }
-  // Full unclipped Black Diamond + SKI mark
+  // Color shape (blue square if named, black diamond if unnamed) + Roster label
+  const rosterShape: SkiDotVariant = (primaryChipHtml || app.suinsName) ? 'blue-square' : 'black-diamond';
   const header = `<div class="wk-ns-owned-header">
-    <span class="wk-ns-owned-title">${_shapeOnlySvg('black-diamond', 14)}<span class="wk-ns-owned-wordmark">SKI</span><span class="wk-ns-owned-label">Roster</span></span>
+    <span class="wk-ns-owned-title">${_shapeOnlySvg(rosterShape, 14)}<span class="wk-ns-owned-label">Roster</span></span>
     ${statsHtml}<button class="wk-ns-owned-tally" id="wk-roster-tally" type="button" title="Toggle cost stats" onclick="event.stopPropagation();var s=document.getElementById('wk-roster-stats');if(s){var v=s.hasAttribute('hidden');if(v)s.removeAttribute('hidden');else s.setAttribute('hidden','');try{localStorage.setItem('ski:roster-stats',v?'1':'0')}catch(e){}}">${activeCount}${expiredCount > 0 ? `+${expiredCount}` : ''}</button>
   </div>`;
 
-  // Sort & Filter toolbar (A-Z / Z-A, Exp ↑ / Exp ↓, All / Active / Expired)
+  // Sort & Filter toolbar placed inline next to the primary name chip
   const isAz = _rosterSort === 'az' || _rosterSort === 'za';
   const isExp = _rosterSort === 'exp-asc' || _rosterSort === 'exp-desc';
   const controlsHtml = `<div class="wk-ns-roster-controls" role="toolbar" aria-label="Sort and filter roster">
     <button type="button" class="wk-ns-roster-ctl${isAz ? ' wk-ns-roster-ctl--active' : ''}" data-roster-sort="alpha" title="Sort alphabetically (click again to reverse)">${_rosterSort === 'za' ? 'Z\u2013A' : 'A\u2013Z'}</button>
-    <button type="button" class="wk-ns-roster-ctl${isExp ? ' wk-ns-roster-ctl--active' : ''}" data-roster-sort="exp" title="Sort by expiration (click again to reverse)">${_rosterSort === 'exp-desc' ? 'Exp \u2193' : 'Exp \u2191'}</button>
+    <button type="button" class="wk-ns-roster-ctl${isExp ? ' wk-ns-roster-ctl--active' : ''}" data-roster-sort="exp" title="Sort by expiration (click again to reverse)">${_rosterSort === 'exp-desc' ? 'Exp\u2193' : 'Exp\u2191'}</button>
     <span class="wk-ns-roster-sep" aria-hidden="true"></span>
-    <button type="button" class="wk-ns-roster-ctl${_rosterFilter === 'all' ? ' wk-ns-roster-ctl--active' : ''}" data-roster-filter="all">All</button>
-    <button type="button" class="wk-ns-roster-ctl${_rosterFilter === 'active' ? ' wk-ns-roster-ctl--active' : ''}" data-roster-filter="active">Active</button>
-    <button type="button" class="wk-ns-roster-ctl${_rosterFilter === 'expired' ? ' wk-ns-roster-ctl--active' : ''}${expiredCount > 0 ? ' wk-ns-roster-ctl--exp' : ''}" data-roster-filter="expired" title="Show expired names (burn NFT or remove to clear)">Exp${expiredCount > 0 ? ` (${expiredCount})` : ''}</button>
+    <button type="button" class="wk-ns-roster-ctl${_rosterFilter === 'all' ? ' wk-ns-roster-ctl--active' : ''}" data-roster-filter="all" title="Show all names">All</button>
+    <button type="button" class="wk-ns-roster-ctl${_rosterFilter === 'active' ? ' wk-ns-roster-ctl--active' : ''}" data-roster-filter="active" title="Show active names">Act</button>
+    <button type="button" class="wk-ns-roster-ctl${_rosterFilter === 'expired' ? ' wk-ns-roster-ctl--active' : ''}${expiredCount > 0 ? ' wk-ns-roster-ctl--exp' : ''}" data-roster-filter="expired" title="Show expired names (burn NFT or remove to clear)">Exp${expiredCount > 0 ? ` ${expiredCount}` : ''}</button>
   </div>`;
 
-  const primaryRowHtml = primaryChipHtml
-    ? `<div class="wk-ns-owned-primary-row">${primaryChipHtml}</div>`
-    : '';
+  const primaryRowHtml = `<div class="wk-ns-owned-primary-row">${primaryChipHtml}${controlsHtml}</div>`;
   const emptyGridHtml = chips.length === 0 && !primaryChipHtml
     ? `<div class="wk-ns-roster-empty">${_rosterFilter === 'expired' ? 'No expired names' : 'No matching names'}</div>`
     : '';
-  return `<div class="wk-ns-owned-inner">${header}${controlsHtml}${primaryRowHtml}<div class="wk-ns-owned-grid">${chips.join('')}${emptyGridHtml}</div></div>`;
+  return `<div class="wk-ns-owned-inner">${header}${primaryRowHtml}<div class="wk-ns-owned-grid">${chips.join('')}${emptyGridHtml}</div></div>`;
 }
 
 /** Clear the NS input and reset price/status when opening the roster. */

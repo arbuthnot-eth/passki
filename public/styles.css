@@ -2320,25 +2320,25 @@ body {
   letter-spacing: 0.06em;
 }
 .wk-ns-roster-controls {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   flex-wrap: wrap;
-  margin-bottom: 6px;
+  margin-left: auto;
 }
 .wk-ns-roster-ctl {
   all: unset;
-  font-size: 0.56rem;
+  font-size: 0.54rem;
   font-weight: 700;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, Liberation Mono, monospace;
   color: rgba(255, 255, 255, 0.65);
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: 5px;
-  padding: 2px 6px;
+  padding: 2px 5px;
   cursor: pointer;
   transition: all 0.15s;
-  line-height: 1.35;
+  line-height: 1.3;
 }
 .wk-ns-roster-ctl:hover {
   color: #ffffff;
@@ -2451,8 +2451,9 @@ body {
 .wk-ns-owned-primary-row {
   display: flex;
   flex-flow: row wrap;
-  gap: 4px;
-  margin-bottom: 4px;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 6px;
 }
 .wk-ns-owned-chip--primary {
   border-color: rgba(251, 191, 36, 0.85);
