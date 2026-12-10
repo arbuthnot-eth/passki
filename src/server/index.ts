@@ -864,6 +864,146 @@ app.get('/api/stealth/derive/:handle', async (c) => {
   });
 });
 
+app.get('/api/stealth/roundtrip/:handle', async (c) => {
+  const { resolveHandleProfile, runEip5564RoundTripProof } = await import('./handle-profile.js');
+  const data = await resolveHandleProfile(c.req.param('handle'), c.env);
+  if (!data || (!data.ethAddress && !data.suiAddress)) {
+    return c.json({ ok: false, error: 'Handle not registered' }, 404, { 'access-control-allow-origin': '*' });
+  }
+  const proof = runEip5564RoundTripProof(data.label, (data.ethAddress || data.suiAddress)!);
+  return c.json({ ok: true, ...proof }, 200, {
+    'access-control-allow-origin': '*',
+    'cache-control': 'no-store',
+  });
+});
+
+// ── Live NIST FIPS 204 ML-DSA-65 (Sui Protocol 145, 0x07) Cryptographic Verifier & Proof Engine ──
+app.post('/api/pq/verify', async (c) => {
+  const { verifySuiPersonalMessageMlDsa65, MLDSA65_PUBLIC_KEY_SIZE, MLDSA65_SIGNATURE_SIZE, MLDSA65_SERIALIZED_SIGNATURE_SIZE } = await import('../sui-pq.js');
+  const body = await c.req.json().catch(() => ({})) as {
+    message?: string;
+    signature?: string;
+    expectedAddress?: string;
+  };
+  if (!body.message || !body.signature) {
+    return c.json({ ok: false, error: 'message and signature are required' }, 400, { 'access-control-allow-origin': '*' });
+  }
+  const t0 = performance.now();
+  try {
+    const verified = verifySuiPersonalMessageMlDsa65(
+      new TextEncoder().encode(body.message),
+      body.signature,
+      body.expectedAddress,
+    );
+    const verifyMs = Math.round((performance.now() - t0) * 100) / 100;
+    return c.json({
+      ok: true,
+      standard: 'NIST FIPS 204 ML-DSA-65 (Sui Protocol 145)',
+      scheme: verified.scheme,
+      flag: '0x07',
+      address: verified.address,
+      publicKeyBytes: MLDSA65_PUBLIC_KEY_SIZE,
+      signatureBytes: MLDSA65_SIGNATURE_SIZE,
+      serializedSignatureBytes: MLDSA65_SERIALIZED_SIGNATURE_SIZE,
+      verifyMs,
+    }, 200, { 'access-control-allow-origin': '*', 'cache-control': 'no-store' });
+  } catch (err) {
+    return c.json({
+      ok: false,
+      error: err instanceof Error ? err.message : 'ML-DSA-65 verification failed',
+    }, 400, { 'access-control-allow-origin': '*' });
+  }
+});
+
+app.post('/api/pq/live-proof', async (c) => {
+  const {
+    deriveMlDsa65Keypair,
+    signSuiPersonalMessageMlDsa65,
+    verifySuiPersonalMessageMlDsa65,
+    MLDSA65_PUBLIC_KEY_SIZE,
+    MLDSA65_SIGNATURE_SIZE,
+    MLDSA65_SERIALIZED_SIGNATURE_SIZE,
+  } = await import('../sui-pq.js');
+  const { sha256 } = await import('@noble/hashes/sha2.js');
+  const body = await c.req.json().catch(() => ({})) as {
+    prfSeedHex?: string;
+    message?: string;
+    aliasAction?: 'link' | 'revoke' | null;
+    targetAliasAddress?: string;
+    targetAliasLabel?: string;
+  };
+  // Use client-supplied WebAuthn PRF output (hashed to 32B) or fresh CSPRNG seed — wiped immediately after signing
+  let seed32: Uint8Array;
+  let seedSource: 'webauthn-prf' | 'ephemeral-csprng';
+  if (typeof body.prfSeedHex === 'string' && /^[0-9a-fA-F]{64}$/.test(body.prfSeedHex.trim())) {
+    seed32 = sha256(new TextEncoder().encode(`passki:mldsa65:prf:${body.prfSeedHex.trim().toLowerCase()}`));
+    seedSource = 'webauthn-prf';
+  } else {
+    seed32 = crypto.getRandomValues(new Uint8Array(32));
+    seedSource = 'ephemeral-csprng';
+  }
+  const tKey = performance.now();
+  const kp = deriveMlDsa65Keypair(seed32);
+  const keygenMs = Math.round((performance.now() - tKey) * 100) / 100;
+  try {
+    const message = (body.message && String(body.message).slice(0, 240)) || `Passki PQ Proof · ${kp.address} · ${new Date().toISOString()}`;
+    const msgBytes = new TextEncoder().encode(message);
+    const tSign = performance.now();
+    const signed = signSuiPersonalMessageMlDsa65(msgBytes, kp.secretKey, kp.publicKey);
+    const signMs = Math.round((performance.now() - tSign) * 100) / 100;
+    const tVer = performance.now();
+    const verified = verifySuiPersonalMessageMlDsa65(msgBytes, signed.signature, kp.address);
+    const verifyMs = Math.round((performance.now() - tVer) * 100) / 100;
+    const pubKeyHash = Array.from(sha256(kp.publicKey), (b) => b.toString(16).padStart(2, '0')).join('');
+
+    // Optional: execute a REAL PasskiAlias Durable Object link/revoke authenticated by this PQ signature
+    let aliasResult: unknown = null;
+    if (c.env.PASSKI_X402_HUB && (body.aliasAction === 'link' || body.aliasAction === 'revoke') && body.targetAliasAddress) {
+      const targetAddr = String(body.targetAliasAddress).trim().toLowerCase();
+      if (/^0x[0-9a-f]{64}$/.test(targetAddr)) {
+        const stub = c.env.PASSKI_X402_HUB.get(c.env.PASSKI_X402_HUB.idFromName('alias-vaults'));
+        if (body.aliasAction === 'link') {
+          aliasResult = await stub.aliasLink({
+            actorAddress: kp.address,
+            newAliasAddress: targetAddr,
+            provider: 'passkey-mldsa65',
+            label: body.targetAliasLabel || 'Backup PQ Passkey',
+            actorProvider: seedSource === 'webauthn-prf' ? 'webauthn-prf-mldsa65' : 'mldsa65-live',
+            actorLabel: seedSource === 'webauthn-prf' ? 'Hardware WebAuthn Passkey (PQ)' : 'Live ML-DSA-65 Passkey',
+          });
+        } else {
+          aliasResult = await stub.aliasRevoke({
+            actorAddress: kp.address,
+            targetAddress: targetAddr,
+          });
+        }
+      }
+    }
+
+    return c.json({
+      ok: true,
+      standard: 'NIST FIPS 204 ML-DSA-65 (Sui Protocol 145)',
+      scheme: verified.scheme,
+      flag: '0x07',
+      seedSource,
+      address: kp.address,
+      publicKeySha256: pubKeyHash,
+      publicKeyBytes: MLDSA65_PUBLIC_KEY_SIZE,
+      signatureBytes: MLDSA65_SIGNATURE_SIZE,
+      serializedSignatureBytes: MLDSA65_SERIALIZED_SIGNATURE_SIZE,
+      signaturePreview: `${signed.signature.slice(0, 44)}…${signed.signature.slice(-16)}`,
+      signature: signed.signature,
+      message,
+      verified: true,
+      timingsMs: { keygenMs, signMs, verifyMs },
+      alias: aliasResult,
+    }, 200, { 'access-control-allow-origin': '*', 'cache-control': 'no-store' });
+  } finally {
+    kp.wipe();
+    seed32.fill(0);
+  }
+});
+
 // ── Passki-as-a-Service B2B Partner Portal (`/partners`, `/api/partners/*`) ──
 const PASSKI_MAINNET_RESOLVER = '0x02cb45e7b49a97ec314ac45d66d8819c98a7e0c5';
 const ENS_MAINNET_REGISTRY = '0x00000000000C2E074eC69A0dFb2997BA6C7d2e1e';

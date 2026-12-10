@@ -13,6 +13,7 @@ import {
   renderPartnersPortalHtml,
   renderPrivacyHtml,
   renderTvPayScreenHtml,
+  runEip5564RoundTripProof,
   type HandleProfileData,
 } from './handle-profile.js';
 import { handleJsonRpc, TOOLS as MCP_TOOLS } from '../../packages/passki-mcp/index.mjs';
@@ -244,7 +245,7 @@ describe('Passki Viral Handle Profile (/u/:handle)', () => {
     expect(html).toContain('NIST FIPS 204 ML-DSA-65 Passkeys');
   });
 
-  test('derives unique unlinkable EIP-5564 one-time stealth addresses and renders /brave live demo', () => {
+  test('proves EIP-5564 Sender->Receiver key recovery round-trip and renders live zero-mock /brave workbench', () => {
     const a = deriveEip5564StealthForHandle('brando', SAMPLE_BRANDO.ethAddress!);
     const b = deriveEip5564StealthForHandle('brando', SAMPLE_BRANDO.ethAddress!);
     expect(a.scheme).toBe('eip-5564-secp256k1');
@@ -254,10 +255,18 @@ describe('Passki Viral Handle Profile (/u/:handle)', () => {
     expect(a.ephemeralPubKey).toMatch(/^0x0[23][0-9a-f]{64}$/);
     expect(a.viewTag).toMatch(/^0x[0-9a-f]{2}$/);
 
+    const proof = runEip5564RoundTripProof('brando', SAMPLE_BRANDO.ethAddress!);
+    expect(proof.cryptographicallyMatched).toBe(true);
+    expect(proof.receiverViewTagMatched).toBe(true);
+    expect(proof.receiverRecoveredAddress).toBe(proof.stealthAddress);
+    expect(proof.metaAddress).toMatch(/^st:eth:0x[0-9a-f]{132}$/);
+
     const braveHtml = renderBraveDemoHtml();
     expect(braveHtml).toContain('Brave Wallet vNext');
     expect(braveHtml).toContain('Shielded Stealth Mode (EIP-5564)');
-    expect(braveHtml).toContain('Passkey + Social Co-Recovery');
+    expect(braveHtml).toContain('/api/pq/live-proof');
+    expect(braveHtml).toContain('/api/pq/verify');
+    expect(braveHtml).toContain('/api/stealth/roundtrip/');
     expect(braveHtml).toContain('brave-core #41748');
     expect(braveHtml).not.toContain('brave.eth');
     expect(braveHtml).not.toContain('alias.eth');

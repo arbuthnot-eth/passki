@@ -21,6 +21,7 @@ import type { Context } from 'hono';
 import { secp256k1 } from '@noble/curves/secp256k1.js';
 import { ed25519 } from '@noble/curves/ed25519.js';
 import { keccak_256 } from '@noble/hashes/sha3.js';
+import { sha256 } from '@noble/hashes/sha2.js';
 import { senderDeriveSuiStealth } from './agents/weavile-stealth-derive.js';
 import { lookupSuinsName, isSuinsHolder, type SuinsName } from './suins-lookup.js';
 
@@ -1078,8 +1079,17 @@ export async function handleEnsCcipRead(c: Context): Promise<Response> {
         if (key === 'sui') value = record.sui_address;
         else if (key === 'name') value = record.name || `${bareLabel}.${activeParent}`;
         else if (key === 'email') value = `${bareLabel}@passki.xyz`;
-        else if (key === 'url') value = `https://${bareLabel}.passki.xyz`;
-        else {
+        else if (key === 'url') value = `https://passki.xyz/u/${bareLabel}`;
+        else if (key === 'passki.pq') value = 'ml-dsa-65:0x07';
+        else if (key === 'passki.capabilities') value = 'ml-dsa-65,eip-5564,seal-2of3,x402-v2,passki-alias,sui-sponsored-usdc';
+        else if (key === 'eip5564.stealth' || key === 'stealth') {
+          const seedAddr = (chainKey('eth') || record.sui_address || '').toLowerCase();
+          if (seedAddr) {
+            const sp = secp256k1.getPublicKey(sha256(new TextEncoder().encode(`passki:eip5564:spend:${bareLabel}:${seedAddr}`)), true);
+            const vp = secp256k1.getPublicKey(sha256(new TextEncoder().encode(`passki:eip5564:view:${bareLabel}:${seedAddr}`)), true);
+            value = `st:eth:0x${Array.from(sp, (b) => b.toString(16).padStart(2, '0')).join('')}${Array.from(vp, (b) => b.toString(16).padStart(2, '0')).join('')}`;
+          }
+        } else {
           const v = chainKey(key);
           if (v) value = v;
         }
