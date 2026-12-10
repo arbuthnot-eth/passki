@@ -7949,9 +7949,8 @@ function renderSkiMenu() {
             </div>
             ${nsRowHtml}
             <!-- Thunder bar hidden pending v4 migration (#63) -->
-            <div class="wk-dd-whelm-row">
-              <button class="wk-dd-whelm-deploy" id="wk-dd-whelm-deploy" type="button" title="Deploy OffchainResolver (passki.xyz) + bind passki.eth in one prompt (~$0.10–$0.30 in ETH gas, requires passki.eth owner 0x9e82…3314)">Deploy &amp; Bind passki.eth</button>
-            </div>
+            <!-- passki.eth is bound on mainnet to OffchainResolver 0x02cb45e7…e0c5 (one-time, owner-only).
+                 Re-bind from the console if ever needed: deployAndBindPasskiEthOneShot() -->
           </div>
           <div class="wk-dd-panel wk-dd-panel--settings">
             ${settingsHtml}
