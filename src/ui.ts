@@ -2063,12 +2063,12 @@ function markLegendSelection(): void {
   row.setAttribute('aria-selected', 'true');
 }
 
-/** Build the 4-subsection New Passki launchpad: Socials, Manual, Wallets, and Key / Seed. */
+/** Build the 3 large 2×2 square subsections (Socials, Manual, Wallets) for New Passki. */
 function buildNewPasskiPadHtml(waapWalletName: string): string {
   const tile = (attrs: string, label: string, iconHtml: string) =>
     `<button type="button" class="ski-np-tile" ${attrs} title="${esc(label)}" aria-label="${esc(label)}">${iconHtml}</button>`;
 
-  // 1. Socials: X, Google, Discord, GitHub
+  // 1. Socials (2×2 square): X, Google, Discord, GitHub
   const socialTiles = [
     tile(`data-new-passki-waap="twitter" data-waap-wallet="${esc(waapWalletName)}"`, 'Continue with X', SOCIAL_ICON_X),
     tile(`data-new-passki-waap="google" data-waap-wallet="${esc(waapWalletName)}"`, 'Continue with Google', SOCIAL_ICON_GOOGLE),
@@ -2076,7 +2076,7 @@ function buildNewPasskiPadHtml(waapWalletName: string): string {
     tile(`data-new-passki-waap="github" data-waap-wallet="${esc(waapWalletName)}"`, 'Continue with GitHub', SOCIAL_ICON_GITHUB),
   ];
 
-  // 2. Manual: Email, Phone Number, Passkey / Samsung Pass, Brave PQ / Pay
+  // 2. Manual (2×2 square): Email, Phone Number, Passkey/Samsung Pass, Brave PQ/Pay
   const manualTiles = [
     tile(`data-new-passki-waap="email" data-waap-wallet="${esc(waapWalletName)}"`, 'Continue with Email', SOCIAL_ICON_EMAIL),
     tile(`data-new-passki-waap="phone" data-waap-wallet="${esc(waapWalletName)}"`, 'Continue with Phone Number', SOCIAL_ICON_PHONE),
@@ -2084,7 +2084,7 @@ function buildNewPasskiPadHtml(waapWalletName: string): string {
     tile(`data-new-passki-brave="true" data-waap-wallet="${esc(waapWalletName)}"`, 'Brave Passkey & Brave Pay', BRAVE_LION_ICON_SVG),
   ];
 
-  // 3. External Wallets: detected browser wallets (Slush, Phantom, Backpack, etc.) + WalletConnect
+  // 3. Wallets (2×2 square): detected external wallets (Slush, Backpack, Phantom, etc.) + WalletConnect
   const extWallets = getSuiWallets().filter(
     (w) =>
       !/waap/i.test(w.name) &&
@@ -2092,7 +2092,7 @@ function buildNewPasskiPadHtml(waapWalletName: string): string {
       w.name !== IMPORTED_LOCAL_WALLET_NAME,
   );
   const walletTiles = [
-    ...extWallets.map((ew) => {
+    ...extWallets.slice(0, 3).map((ew) => {
       const ico = ew.icon
         ? `<img src="${esc(ew.icon)}" alt="${esc(ew.name)}" class="ski-np-ext-img">`
         : `<span class="ski-np-ext-fallback">${esc(ew.name.slice(0, 2).toUpperCase())}</span>`;
@@ -2101,28 +2101,18 @@ function buildNewPasskiPadHtml(waapWalletName: string): string {
     tile(`data-new-passki-wc="true" data-waap-wallet="${esc(waapWalletName)}"`, 'WalletConnect', SOCIAL_ICON_WALLETCONNECT),
   ];
 
-  // 4. Key / Seed: Import or Extract Private Key / Seed Phrase (100% local, zero server keys)
-  const keySeedTiles = [
-    `<button type="button" class="ski-np-key-pill" data-new-passki-import="true" data-waap-wallet="${esc(waapWalletName)}" title="Import private key or seed phrase locally">${SOCIAL_ICON_IMPORT}<span>Import</span></button>`,
-    `<button type="button" class="ski-np-key-pill ski-np-key-pill--extract" data-new-passki-extract="true" data-waap-wallet="${esc(waapWalletName)}" title="Extract private key or 24-word backup phrase">${SOCIAL_ICON_EXTRACT}<span>Extract</span></button>`,
-  ];
-
-  return `<div class="ski-new-passki-pad" data-waap-wallet="${esc(waapWalletName)}">
-    <div class="ski-np-section">
+  return `<div class="ski-new-passki-pad ski-new-passki-pad--squares" data-waap-wallet="${esc(waapWalletName)}">
+    <div class="ski-np-square-card">
       <div class="ski-np-sec-label">Socials</div>
-      <div class="ski-np-grid" role="group" aria-label="Social logins">${socialTiles.join('')}</div>
+      <div class="ski-np-grid ski-np-grid--2x2" role="group" aria-label="Social logins">${socialTiles.join('')}</div>
     </div>
-    <div class="ski-np-section">
+    <div class="ski-np-square-card">
       <div class="ski-np-sec-label">Manual</div>
-      <div class="ski-np-grid" role="group" aria-label="Email, phone, passkey, and Brave">${manualTiles.join('')}</div>
+      <div class="ski-np-grid ski-np-grid--2x2" role="group" aria-label="Email, phone, passkey, and Brave">${manualTiles.join('')}</div>
     </div>
-    <div class="ski-np-section">
+    <div class="ski-np-square-card">
       <div class="ski-np-sec-label">Wallets</div>
-      <div class="ski-np-grid" role="group" aria-label="External wallets">${walletTiles.join('')}</div>
-    </div>
-    <div class="ski-np-section">
-      <div class="ski-np-sec-label">Key / Seed</div>
-      <div class="ski-np-key-row" role="group" aria-label="Import or extract key or seed">${keySeedTiles.join('')}</div>
+      <div class="ski-np-grid ski-np-grid--2x2" role="group" aria-label="External wallets">${walletTiles.join('')}</div>
     </div>
   </div>`;
 }
@@ -2154,19 +2144,27 @@ function activateLegendRow(idx: number, fromHover = false) {
   const hoverAddr = row.dataset.legendAddr || getState().address;
 
   if (detailEl) detailEl.classList.remove('ski-detail--key-hover');
-  // "+ new WaaP" row → single green-circle "New Passki" CTA + 4-subsection launchpad
+  // "+ new WaaP" row → 3 large 2×2 squares (Socials, Manual, Wallets) + bottom bar (● New Passki + Key/Seed)
   if (row.dataset.legendCreateWaap && detailEl) {
     const wallet = walletName ? getSuiWallets().find((w) => w.name === walletName) : null;
-    const padHtml = buildNewPasskiPadHtml(walletName || wallet?.name || 'WaaP');
+    const wName = walletName || wallet?.name || 'WaaP';
+    const padHtml = buildNewPasskiPadHtml(wName);
     detailEl.innerHTML = `
       <div class="ski-detail-header ski-detail-header--keyed ski-detail-header--green ski-detail-header--split ski-detail-header--create-waap" data-detail-wallet="${esc(walletName || '')}" data-detail-create-waap="true" role="button" tabindex="0" aria-label="Create a new passki">
-        <div class="ski-qr-split-left ski-qr-split-left--create">
+        <div class="ski-detail-qr-col ski-detail-qr-col--pad">${padHtml}</div>
+        <div class="ski-np-footer-row">
           <button type="button" class="ski-detail-lockin-btn ski-detail-lockin-btn--new-passki" aria-label="New Passki">
-            <span class="ski-detail-name-shape" aria-hidden="true">${_shapeOnlySvg('green-circle', 18)}</span>
+            <span class="ski-detail-name-shape" aria-hidden="true">${_shapeOnlySvg('green-circle', 16)}</span>
             <span>New Passki</span>
           </button>
+          <div class="ski-np-key-box" role="group" aria-label="Key or seed">
+            <div class="ski-np-sec-label">Key / Seed</div>
+            <div class="ski-np-key-row">
+              <button type="button" class="ski-np-key-pill" data-new-passki-import="true" data-waap-wallet="${esc(wName)}" title="Import private key or seed phrase locally">${SOCIAL_ICON_IMPORT}<span>Import</span></button>
+              <button type="button" class="ski-np-key-pill ski-np-key-pill--extract" data-new-passki-extract="true" data-waap-wallet="${esc(wName)}" title="Extract private key or 24-word backup phrase">${SOCIAL_ICON_EXTRACT}<span>Extract</span></button>
+            </div>
+          </div>
         </div>
-        <div class="ski-detail-qr-col ski-detail-qr-col--pad">${padHtml}</div>
       </div>`;
     const qrSlot = document.getElementById('ski-qr-split-slot');
     if (qrSlot) qrSlot.innerHTML = '';
@@ -19115,11 +19113,12 @@ export function initUI() {
         padHost.innerHTML = `<div class="ski-new-passki-pad ski-np-subpanel">
           <div class="ski-np-subhead">
             <button type="button" class="ski-np-back" data-new-passki-back="true" data-waap-wallet="${esc(wName)}" aria-label="Back">&larr;</button>
-            <span>Brave PQ</span>
+            <span>Passkey · Brave</span>
+            <span class="ski-np-subbadge">PQ ML-DSA-65</span>
           </div>
           <input type="text" class="ski-np-name-input" id="ski-np-brave-label" value="${esc(suggested)}" placeholder="Passkey name…" maxlength="48" spellcheck="false" autocomplete="off" aria-label="Passkey name">
-          <button type="button" class="ski-np-action ski-np-action--primary" data-new-passki-brave-create="true">New Passkey</button>
-          <div class="ski-np-row">
+          <div class="ski-np-row ski-np-row--brave">
+            <button type="button" class="ski-np-action ski-np-action--primary" data-new-passki-brave-create="true">New Passkey</button>
             <button type="button" class="ski-np-action" data-new-passki-brave-recover="true">Existing</button>
             <a class="ski-np-action" href="/brave-pay" rel="noopener">Pay &#8599;</a>
           </div>
@@ -19197,9 +19196,11 @@ export function initUI() {
             <button type="button" class="ski-np-back" data-new-passki-back="true" data-waap-wallet="${esc(wName)}" aria-label="Back">&larr;</button>
             <span>WalletConnect</span>
           </div>
-          <a class="ski-np-action" href="https://slush.app/" target="_blank" rel="noopener">Slush Mobile &#8599;</a>
-          <a class="ski-np-action" href="https://phantom.app/" target="_blank" rel="noopener">Phantom &#8599;</a>
-          <a class="ski-np-action" href="https://backpack.app/" target="_blank" rel="noopener">Backpack &#8599;</a>
+          <div class="ski-np-row ski-np-row--3">
+            <a class="ski-np-action" href="https://slush.app/" target="_blank" rel="noopener">Slush &#8599;</a>
+            <a class="ski-np-action" href="https://phantom.app/" target="_blank" rel="noopener">Phantom &#8599;</a>
+            <a class="ski-np-action" href="https://backpack.app/" target="_blank" rel="noopener">Backpack &#8599;</a>
+          </div>
           <button type="button" class="ski-np-action ski-np-action--primary" data-new-passki-waap="walletconnect" data-waap-wallet="${esc(wName)}">Continue with WaaP</button>
         </div>`;
       }
@@ -19216,18 +19217,21 @@ export function initUI() {
     if (npImportTile) {
       e.preventDefault();
       e.stopPropagation();
-      const padHost = npImportTile.closest<HTMLElement>('.ski-detail-qr-col--pad');
+      const padHost = npImportTile.closest<HTMLElement>('.ski-detail-header--create-waap')?.querySelector<HTMLElement>('.ski-detail-qr-col--pad')
+        ?? npImportTile.closest<HTMLElement>('.ski-detail-qr-col--pad');
       const wName = npImportTile.dataset.waapWallet || 'WaaP';
       if (padHost) {
         padHost.innerHTML = `<div class="ski-new-passki-pad ski-np-subpanel">
           <div class="ski-np-subhead">
             <button type="button" class="ski-np-back" data-new-passki-back="true" data-waap-wallet="${esc(wName)}" aria-label="Back">&larr;</button>
-            <span>Import Key</span>
+            <span>Import Key / Seed</span>
+            <label class="ski-np-pq-toggle" style="margin-left:auto;"><input type="checkbox" id="ski-np-import-pq" checked><span>PQ ML-DSA-65</span></label>
           </div>
-          <input type="password" class="ski-np-name-input" id="ski-np-import-secret" placeholder="suiprivkey1… or seed" spellcheck="false" autocomplete="off" aria-label="Private key or seed phrase">
-          <label class="ski-np-pq-toggle"><input type="checkbox" id="ski-np-import-pq" checked><span>PQ ML-DSA-65</span></label>
-          <button type="button" class="ski-np-action ski-np-action--primary" data-new-passki-import-go="true">Load Locally</button>
-          <button type="button" class="ski-np-action" data-new-passki-waap="import" data-waap-wallet="${esc(wName)}">Recover via WaaP</button>
+          <input type="password" class="ski-np-name-input" id="ski-np-import-secret" placeholder="Paste suiprivkey1… or 12/24-word seed phrase" spellcheck="false" autocomplete="off" aria-label="Private key or seed phrase">
+          <div class="ski-np-row">
+            <button type="button" class="ski-np-action ski-np-action--primary" data-new-passki-import-go="true">Load Locally (Memory Only)</button>
+            <button type="button" class="ski-np-action" data-new-passki-waap="import" data-waap-wallet="${esc(wName)}">WaaP</button>
+          </div>
         </div>`;
         const inp = padHost.querySelector<HTMLInputElement>('#ski-np-import-secret');
         inp?.addEventListener('keydown', (ke) => {
@@ -19267,17 +19271,20 @@ export function initUI() {
     if (npExtractTile) {
       e.preventDefault();
       e.stopPropagation();
-      const padHost = npExtractTile.closest<HTMLElement>('.ski-detail-qr-col--pad');
+      const padHost = npExtractTile.closest<HTMLElement>('.ski-detail-header--create-waap')?.querySelector<HTMLElement>('.ski-detail-qr-col--pad')
+        ?? npExtractTile.closest<HTMLElement>('.ski-detail-qr-col--pad');
       const wName = npExtractTile.dataset.waapWallet || 'WaaP';
       if (padHost) {
         padHost.innerHTML = `<div class="ski-new-passki-pad ski-np-subpanel">
           <div class="ski-np-subhead">
             <button type="button" class="ski-np-back" data-new-passki-back="true" data-waap-wallet="${esc(wName)}" aria-label="Back">&larr;</button>
-            <span>Extract Key</span>
+            <span>Extract Key / Seed</span>
           </div>
-          <button type="button" class="ski-np-action ski-np-action--primary" data-new-passki-extract-pq="true">Passkey PQ Key</button>
-          <a class="ski-np-action" href="https://waap.xyz" target="_blank" rel="noopener">WaaP Export &#8599;</a>
-          <div class="ski-np-extract-out" id="ski-np-extract-out">Verify passkey to copy suiprivkey1… or 24-word seed locally.</div>
+          <div class="ski-np-row">
+            <button type="button" class="ski-np-action ski-np-action--primary" data-new-passki-extract-pq="true">Unlock Passkey PQ Key</button>
+            <a class="ski-np-action" href="https://waap.xyz" target="_blank" rel="noopener">WaaP &#8599;</a>
+          </div>
+          <div class="ski-np-extract-out" id="ski-np-extract-out">Biometrically verify passkey to copy suiprivkey1… or 24-word seed locally (30s auto-wipe).</div>
         </div>`;
       }
       return;

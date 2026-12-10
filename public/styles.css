@@ -9251,18 +9251,28 @@ a.mvr-addr:hover { color: #60a5fa; }
 .ski-detail-header[hidden] { display: none; }
 #ski-modal-detail:has(> .ski-detail-header[hidden]) { display: none; }
 
-/* QR row: equal 50/50 split and fixed height across Blue Square, Black Diamond,
-   and Green New Passki so switching selected rows never shifts columns or the legend. */
+/* QR row: equal height across Blue Square, Black Diamond, and Green New Passki
+   so switching selected rows never shifts the modal or legend vertically/horizontally. */
 .ski-qr-split,
-#ski-modal-detail .ski-detail-header--split,
-#ski-modal-detail .ski-detail-header--create-waap.ski-detail-header--split {
+#ski-modal-detail .ski-detail-header--split {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   align-items: stretch;
   gap: 12px;
   padding: 10px 12px;
   margin: 0 0 8px;
-  height: 192px;
+  height: 184px;
+  box-sizing: border-box;
+  border-radius: 8px;
+}
+#ski-modal-detail .ski-detail-header--create-waap.ski-detail-header--split {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 10px;
+  margin: 0 0 8px;
+  height: 184px;
   box-sizing: border-box;
   border-radius: 8px;
 }
@@ -9403,20 +9413,108 @@ a.mvr-addr:hover { color: #60a5fa; }
 .ski-detail-header--split .ski-qr-split-badges .ski-detail-icon-wrap svg { width: 100%; height: 100%; display: block; }
 .ski-detail-header--split .ski-detail-name-shape svg { width: 18px; height: 18px; }
 
-/* Single unified green-circle New Passki button on the left column */
-.ski-qr-split-left--create {
+/* New Passki: 3 large 2×2 square cards (Socials, Manual, Wallets) + bottom bar (● New Passki + Key/Seed) */
+.ski-detail-qr-col--pad {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  min-width: 0;
   justify-content: center;
+}
+.ski-new-passki-pad {
+  width: 100%;
+  height: 100%;
+  background: rgba(5, 28, 18, 0.56);
+  border: 1px solid rgba(134, 239, 172, 0.28);
+  border-radius: 10px;
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 4px;
+  box-sizing: border-box;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.ski-new-passki-pad::-webkit-scrollbar { display: none; }
+.ski-new-passki-pad--squares {
+  background: transparent;
+  border: none;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+  align-items: stretch;
+  overflow: visible;
+}
+.ski-np-square-card {
+  background: rgba(5, 28, 18, 0.62);
+  border: 1px solid rgba(134, 239, 172, 0.28);
+  border-radius: 10px;
+  padding: 5px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+  box-sizing: border-box;
+  min-width: 0;
+}
+.ski-np-sec-label {
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgba(187, 247, 208, 0.72);
+  text-align: center;
+  line-height: 1;
+}
+.ski-np-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+}
+.ski-np-grid--2x2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+.ski-np-tile {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1;
+  max-width: 44px;
+  margin: 0 auto;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 9px;
+  background: rgba(15, 23, 42, 0.75);
+  cursor: pointer;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
+}
+.ski-np-footer-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  gap: 7px;
+  align-items: end;
+  width: 100%;
+  flex: 0 0 auto;
 }
 .ski-detail-lockin-btn--new-passki {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 7px;
-  padding: 10px 10px;
-  font-size: 13px;
+  gap: 6px;
+  width: 100%;
+  height: 36px;
+  padding: 0 8px;
+  font-size: 12.5px;
   font-weight: 700;
   letter-spacing: 0.02em;
   text-transform: none;
+  box-sizing: border-box;
 }
 .ski-detail-lockin-btn--new-passki .ski-detail-name-shape {
   margin: 0;
@@ -9425,68 +9523,33 @@ a.mvr-addr:hover { color: #60a5fa; }
   flex-shrink: 0;
 }
 .ski-detail-lockin-btn--new-passki .ski-detail-name-shape svg {
-  width: 17px;
-  height: 17px;
+  width: 16px;
+  height: 16px;
   display: block;
 }
-
-/* New Passki 4-subsection launchpad — sized identically to the QR column */
-.ski-detail-qr-col--pad {
-  justify-content: center;
-  min-width: 0;
-  height: 100%;
-}
-.ski-new-passki-pad {
-  width: 100%;
-  height: 100%;
-  background: rgba(5, 28, 18, 0.56);
-  border: 1px solid rgba(134, 239, 172, 0.28);
-  border-radius: 10px;
-  padding: 5px 6px;
+.ski-np-key-box {
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
   gap: 3px;
-  box-sizing: border-box;
-  overflow-y: auto;
-  scrollbar-width: none;
-}
-.ski-new-passki-pad::-webkit-scrollbar { display: none; }
-.ski-np-section {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.ski-np-sec-label {
-  font-size: 7.5px;
-  font-weight: 700;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
-  color: rgba(187, 247, 208, 0.65);
-  line-height: 1;
-}
-.ski-np-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 4px;
+  min-width: 0;
 }
 .ski-np-key-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 4px;
+  gap: 5px;
 }
 .ski-np-key-pill {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 3px;
-  height: 24px;
-  padding: 0 4px;
+  gap: 4px;
+  height: 25px;
+  padding: 0 5px;
   border-radius: 7px;
-  border: 1px solid rgba(134, 239, 172, 0.3);
+  border: 1px solid rgba(134, 239, 172, 0.34);
   background: rgba(15, 23, 42, 0.78);
   color: #dcfce7;
-  font-size: 9.5px;
+  font-size: 10px;
   font-weight: 700;
   cursor: pointer;
   overflow: hidden;
@@ -9504,28 +9567,12 @@ a.mvr-addr:hover { color: #60a5fa; }
   background: rgba(20, 83, 45, 0.55);
 }
 .ski-np-key-pill--extract {
-  border-color: rgba(251, 191, 36, 0.35);
+  border-color: rgba(251, 191, 36, 0.38);
   color: #fde68a;
 }
 .ski-np-key-pill--extract:hover {
   border-color: rgba(251, 191, 36, 0.9);
   background: rgba(69, 26, 3, 0.65);
-}
-.ski-np-tile {
-  position: relative;
-  width: 100%;
-  aspect-ratio: 1;
-  max-width: 26px;
-  padding: 0;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 7px;
-  background: rgba(15, 23, 42, 0.72);
-  cursor: pointer;
-  overflow: hidden;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: transform 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
 }
 .ski-np-pq-toggle {
   display: inline-flex;
@@ -9542,9 +9589,9 @@ a.mvr-addr:hover { color: #60a5fa; }
   accent-color: #22c55e;
 }
 .ski-np-extract-out {
-  font-size: 9.5px;
+  font-size: 10px;
   line-height: 1.3;
-  color: rgba(226, 232, 240, 0.78);
+  color: rgba(226, 232, 240, 0.8);
 }
 .ski-np-tile:hover,
 .ski-np-tile:focus-visible {
@@ -9582,6 +9629,18 @@ a.mvr-addr:hover { color: #60a5fa; }
   letter-spacing: 0.04em;
   color: #bbf7d0;
   text-transform: uppercase;
+}
+.ski-np-subbadge {
+  margin-left: auto;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #86efac;
+  background: rgba(34, 197, 94, 0.16);
+  border: 1px solid rgba(134, 239, 172, 0.35);
+  border-radius: 5px;
+  padding: 2px 5px;
+  text-transform: none;
 }
 .ski-np-back {
   width: 22px;
@@ -9651,8 +9710,14 @@ a.mvr-addr:hover { color: #60a5fa; }
 .ski-np-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: 4px;
+  gap: 5px;
   width: 100%;
+}
+.ski-np-row--3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.ski-np-row--brave {
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr) auto;
 }
 
 /* Settings gear drawer (houses Splash toggle + wallet details) */
