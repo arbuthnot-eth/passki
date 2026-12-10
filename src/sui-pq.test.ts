@@ -4,8 +4,11 @@ import {
   MLDSA65_PUBLIC_KEY_SIZE,
   MLDSA65_SERIALIZED_SIGNATURE_SIZE,
   MLDSA65_SIGNATURE_SIZE,
+  decodeSuiPrivateKeyPQ,
   deriveMlDsa65Keypair,
+  encodeMlDsa65PrivateKey,
   isMlDsa65SerializedSignature,
+  mlDsa65SeedToMnemonic,
   parseMlDsa65SerializedSignature,
   signSuiPersonalMessageMlDsa65,
   signSuiTransactionMlDsa65,
@@ -73,5 +76,17 @@ describe('Sui Protocol 145 Post-Quantum ML-DSA-65 (0x07)', () => {
     expect(verified.address).toBe(kp.address);
     expect(() => verifySuiTransactionMlDsa65(new Uint8Array([9, 9, 9]), signed.signature, kp.address)).toThrow();
     kp.wipe();
+  });
+
+  test('round-trips suiprivkey1... Bech32 (0x07) and 24-word BIP-39 backup phrase', () => {
+    const encoded = encodeMlDsa65PrivateKey(seed);
+    expect(encoded.startsWith('suiprivkey1')).toBe(true);
+    const decoded = decodeSuiPrivateKeyPQ(encoded);
+    expect(decoded.scheme).toBe('MLDSA65');
+    expect(decoded.flag).toBe(0x07);
+    expect(Buffer.from(decoded.secretKey).toString('hex')).toBe(Buffer.from(seed).toString('hex'));
+
+    const phrase = mlDsa65SeedToMnemonic(seed);
+    expect(phrase.split(' ').length).toBe(24);
   });
 });

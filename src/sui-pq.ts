@@ -17,6 +17,9 @@ import { messageWithIntent, type IntentScope } from '@mysten/sui/cryptography';
 import { normalizeSuiAddress } from '@mysten/sui/utils';
 import { blake2b } from '@noble/hashes/blake2.js';
 import { ml_dsa65 } from '@noble/post-quantum/ml-dsa.js';
+import { bech32 } from '@scure/base';
+import { entropyToMnemonic } from '@scure/bip39';
+import { wordlist as englishWordlist } from '@scure/bip39/wordlists/english.js';
 
 export const MLDSA65_FLAG = 0x07;
 export const MLDSA65_SEED_SIZE = 32;
@@ -24,6 +27,54 @@ export const MLDSA65_PUBLIC_KEY_SIZE = 1952;
 export const MLDSA65_SIGNATURE_SIZE = 3309;
 export const MLDSA65_SERIALIZED_SIGNATURE_SIZE =
   1 + MLDSA65_SIGNATURE_SIZE + MLDSA65_PUBLIC_KEY_SIZE; // 5262 bytes
+export const SUI_PRIVATE_KEY_PREFIX = 'suiprivkey';
+
+/** Encode a 32-byte FIPS 204 ML-DSA-65 seed as a standard Sui Bech32 `suiprivkey1...` string (flag 0x07). */
+export function encodeMlDsa65PrivateKey(seed32: Uint8Array): string {
+  if (seed32.length !== MLDSA65_SEED_SIZE) {
+    throw new Error(`Expected ${MLDSA65_SEED_SIZE}-byte ML-DSA-65 seed, got ${seed32.length}`);
+  }
+  const flagged = new Uint8Array(1 + MLDSA65_SEED_SIZE);
+  flagged[0] = MLDSA65_FLAG;
+  flagged.set(seed32, 1);
+  try {
+    return bech32.encode(SUI_PRIVATE_KEY_PREFIX, bech32.toWords(flagged));
+  } finally {
+    flagged.fill(0);
+  }
+}
+
+/** Encode a 32-byte ML-DSA-65 seed into a 24-word English BIP-39 backup phrase. */
+export function mlDsa65SeedToMnemonic(seed32: Uint8Array): string {
+  if (seed32.length !== MLDSA65_SEED_SIZE) {
+    throw new Error(`Expected ${MLDSA65_SEED_SIZE}-byte seed for 24-word mnemonic`);
+  }
+  return entropyToMnemonic(seed32, englishWordlist);
+}
+
+/** Decode a Sui `suiprivkey1...` Bech32 key (Ed25519 0x00, Secp256k1 0x01, Secp256r1 0x02, or PQ ML-DSA-65 0x07). */
+export function decodeSuiPrivateKeyPQ(bech32Key: string): {
+  scheme: 'ED25519' | 'Secp256k1' | 'Secp256r1' | 'MLDSA65';
+  flag: number;
+  secretKey: Uint8Array;
+} {
+  const trimmed = bech32Key.trim();
+  const { prefix, words } = bech32.decode(trimmed as `${string}1${string}`);
+  if (prefix !== SUI_PRIVATE_KEY_PREFIX) {
+    throw new Error(`Invalid Sui private key prefix "${prefix}" (expected "${SUI_PRIVATE_KEY_PREFIX}")`);
+  }
+  const bytes = new Uint8Array(bech32.fromWords(words));
+  if (bytes.length !== 33) {
+    throw new Error(`Invalid decoded Sui private key length: expected 33, got ${bytes.length}`);
+  }
+  const flag = bytes[0];
+  const secretKey = bytes.slice(1);
+  if (flag === 0x00) return { scheme: 'ED25519', flag, secretKey };
+  if (flag === 0x01) return { scheme: 'Secp256k1', flag, secretKey };
+  if (flag === 0x02) return { scheme: 'Secp256r1', flag, secretKey };
+  if (flag === MLDSA65_FLAG) return { scheme: 'MLDSA65', flag, secretKey };
+  throw new Error(`Unsupported Sui key scheme flag: 0x${flag.toString(16)}`);
+}
 
 export interface MlDsa65KeypairMaterial {
   seed: Uint8Array;

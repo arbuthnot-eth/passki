@@ -24,10 +24,18 @@ import {
   type BrowserPasswordProviderOptions,
 } from '@mysten/sui/keypairs/passkey';
 import { fromBase64, toBase64 } from '@mysten/bcs';
+import { Ed25519Keypair } from '@mysten/sui/keypairs/ed25519';
+import { Secp256k1Keypair } from '@mysten/sui/keypairs/secp256k1';
+import { Secp256r1Keypair } from '@mysten/sui/keypairs/secp256r1';
 import { SuiGrpcClient } from '@mysten/sui/grpc';
+import { mnemonicToEntropy, validateMnemonic } from '@scure/bip39';
+import { wordlist as englishWordlist } from '@scure/bip39/wordlists/english.js';
 import { grpcUrl, raceExecuteTransaction } from './rpc.js';
 import {
+  decodeSuiPrivateKeyPQ,
   deriveMlDsa65Keypair,
+  encodeMlDsa65PrivateKey,
+  mlDsa65SeedToMnemonic,
   signSuiPersonalMessageMlDsa65,
   signSuiTransactionMlDsa65,
   type MlDsa65KeypairMaterial,
@@ -599,4 +607,266 @@ export function registerBravePasskeyWallet(): Wallet | null {
     registerWallet(wallet as unknown as Parameters<typeof registerWallet>[0]);
   } catch {}
   return wallet;
+}
+
+/**
+ * Biometrically extract a Brave PQ Passkey's standard Sui `suiprivkey1...` (0x07)
+ * and 24-word BIP-39 backup phrase strictly in the browser (never touches a server).
+ */
+export async function extractBravePasskeySecret(targetAddress?: string): Promise<{
+  address: string;
+  suiprivkey: string;
+  mnemonic24: string;
+  scheme: 'MLDSA65';
+}> {
+  if (typeof window === 'undefined' || !window.PublicKeyCredential || !navigator.credentials) {
+    throw new Error('WebAuthn passkeys are not supported in this browser');
+  }
+  const creds = loadStoredBravePasskeys();
+  const matched = targetAddress
+    ? creds.find((c) => c.address.toLowerCase() === targetAddress.toLowerCase())
+    : creds.find((c) => c.scheme === 'MLDSA65');
+  const credId = matched?.credentialIdB64 ? fromBase64(matched.credentialIdB64) : undefined;
+
+  const asserted = await assertPqKeypairFromPasskey(credId);
+  if (!asserted) {
+    throw new Error(
+      'This passkey did not return a WebAuthn PRF secret — only PRF-backed PQ ML-DSA-65 passkeys support direct key extraction.',
+    );
+  }
+  const { keypair } = asserted;
+  try {
+    const suiprivkey = encodeMlDsa65PrivateKey(keypair.seed);
+    const mnemonic24 = mlDsa65SeedToMnemonic(keypair.seed);
+    return {
+      address: keypair.address,
+      suiprivkey,
+      mnemonic24,
+      scheme: 'MLDSA65',
+    };
+  } finally {
+    keypair.wipe();
+  }
+}
+
+export const IMPORTED_LOCAL_WALLET_NAME = 'Passki Key';
+
+const LOCAL_KEY_ICON_SVG = `<svg width="38" height="38" viewBox="0 0 38 38" xmlns="http://www.w3.org/2000/svg" aria-label="Imported Key"><rect width="38" height="38" rx="8" fill="#14532d"/><svg x="7" y="7" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#86efac" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"/><path d="M10.85 12.15L19 4"/><path d="M18 5l2 2"/><path d="M15 8l2 2"/></svg></svg>`;
+const LOCAL_KEY_ICON_URI =
+  `data:image/svg+xml;charset=utf-8,${encodeURIComponent(LOCAL_KEY_ICON_SVG)}` as `data:image/svg+xml;charset=utf-8,${string}`;
+
+type EphemeralSigner =
+  | { kind: 'mldsa65'; kp: MlDsa65KeypairMaterial }
+  | { kind: 'classical'; kp: Ed25519Keypair | Secp256k1Keypair | Secp256r1Keypair };
+
+let localWallet: Wallet | null = null;
+let localSigner: EphemeralSigner | null = null;
+let localAccounts: WalletAccount[] = [];
+const localChangeListeners = new Set<ChangeListener>();
+
+function wipeLocalSigner() {
+  if (localSigner?.kind === 'mldsa65') localSigner.kp.wipe();
+  localSigner = null;
+  localAccounts = [];
+  for (const fn of localChangeListeners) {
+    try { fn({ accounts: [] }); } catch {}
+  }
+}
+
+/**
+ * Import a Sui private key (`suiprivkey1...` classical or PQ `0x07`, 64-hex seed)
+ * or 12/24-word BIP-39 recovery phrase strictly in browser memory (never persisted
+ * to localStorage and never sent to any server).
+ */
+export async function importEphemeralSuiKey(
+  rawInput: string,
+  preferPQ = false,
+): Promise<{ wallet: Wallet; address: string; scheme: string }> {
+  const cleaned = rawInput.trim().replace(/\s+/g, ' ');
+  if (!cleaned) throw new Error('Enter a suiprivkey1… key or 12/24-word recovery phrase');
+
+  let signer: EphemeralSigner;
+  let schemeLabel: string;
+  let address: string;
+  let pubBytes: Uint8Array;
+
+  if (cleaned.startsWith('suiprivkey1')) {
+    const decoded = decodeSuiPrivateKeyPQ(cleaned);
+    schemeLabel = decoded.scheme;
+    if (decoded.scheme === 'MLDSA65') {
+      const kp = deriveMlDsa65Keypair(decoded.secretKey);
+      decoded.secretKey.fill(0);
+      signer = { kind: 'mldsa65', kp };
+      address = kp.address;
+      pubBytes = kp.publicKey;
+    } else if (decoded.scheme === 'ED25519') {
+      const kp = Ed25519Keypair.fromSecretKey(decoded.secretKey);
+      decoded.secretKey.fill(0);
+      signer = { kind: 'classical', kp };
+      address = kp.toSuiAddress();
+      pubBytes = kp.getPublicKey().toRawBytes();
+    } else if (decoded.scheme === 'Secp256k1') {
+      const kp = Secp256k1Keypair.fromSecretKey(decoded.secretKey);
+      decoded.secretKey.fill(0);
+      signer = { kind: 'classical', kp };
+      address = kp.toSuiAddress();
+      pubBytes = kp.getPublicKey().toRawBytes();
+    } else {
+      const kp = Secp256r1Keypair.fromSecretKey(decoded.secretKey);
+      decoded.secretKey.fill(0);
+      signer = { kind: 'classical', kp };
+      address = kp.toSuiAddress();
+      pubBytes = kp.getPublicKey().toRawBytes();
+    }
+  } else if (/^(?:0x)?[0-9a-fA-F]{64}$/.test(cleaned)) {
+    const hex = cleaned.replace(/^0x/i, '');
+    const seed = new Uint8Array(32);
+    for (let i = 0; i < 32; i++) seed[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+    if (preferPQ) {
+      const kp = deriveMlDsa65Keypair(seed);
+      seed.fill(0);
+      signer = { kind: 'mldsa65', kp };
+      schemeLabel = 'MLDSA65';
+      address = kp.address;
+      pubBytes = kp.publicKey;
+    } else {
+      const kp = Ed25519Keypair.fromSecretKey(seed);
+      seed.fill(0);
+      signer = { kind: 'classical', kp };
+      schemeLabel = 'ED25519';
+      address = kp.toSuiAddress();
+      pubBytes = kp.getPublicKey().toRawBytes();
+    }
+  } else if (cleaned.includes(' ')) {
+    const lower = cleaned.toLowerCase();
+    if (!validateMnemonic(lower, englishWordlist)) {
+      throw new Error('Invalid BIP-39 recovery phrase (check word spelling & count)');
+    }
+    const words = lower.split(' ');
+    if (preferPQ && words.length === 24) {
+      const entropy = mnemonicToEntropy(lower, englishWordlist);
+      const kp = deriveMlDsa65Keypair(entropy);
+      entropy.fill(0);
+      signer = { kind: 'mldsa65', kp };
+      schemeLabel = 'MLDSA65';
+      address = kp.address;
+      pubBytes = kp.publicKey;
+    } else if (preferPQ) {
+      const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(lower)));
+      const kp = deriveMlDsa65Keypair(hash);
+      hash.fill(0);
+      signer = { kind: 'mldsa65', kp };
+      schemeLabel = 'MLDSA65';
+      address = kp.address;
+      pubBytes = kp.publicKey;
+    } else {
+      const kp = Ed25519Keypair.deriveKeypair(lower);
+      signer = { kind: 'classical', kp };
+      schemeLabel = 'ED25519';
+      address = kp.toSuiAddress();
+      pubBytes = kp.getPublicKey().toRawBytes();
+    }
+  } else {
+    throw new Error('Unrecognized key format (use suiprivkey1…, 64-char hex, or 12/24-word phrase)');
+  }
+
+  wipeLocalSigner();
+  localSigner = signer;
+  localAccounts = [
+    {
+      address,
+      publicKey: pubBytes,
+      chains: ['sui:mainnet'],
+      features: [
+        'sui:signPersonalMessage',
+        'sui:signTransaction',
+        'sui:signAndExecuteTransaction',
+      ],
+      label: `Imported (${schemeLabel})`,
+    },
+  ];
+
+  if (!localWallet) {
+    localWallet = {
+      version: '1.0.0',
+      name: IMPORTED_LOCAL_WALLET_NAME,
+      icon: LOCAL_KEY_ICON_URI,
+      chains: ['sui:mainnet'],
+      get accounts() {
+        return localAccounts;
+      },
+      features: {
+        'standard:connect': {
+          version: '1.0.0',
+          async connect() {
+            return { accounts: localAccounts };
+          },
+        },
+        'standard:disconnect': {
+          version: '1.0.0',
+          async disconnect() {
+            wipeLocalSigner();
+          },
+        },
+        'standard:events': {
+          version: '1.0.0',
+          on(event: string, listener: ChangeListener) {
+            if (event !== 'change') return () => {};
+            localChangeListeners.add(listener);
+            return () => { localChangeListeners.delete(listener); };
+          },
+        },
+        'sui:signPersonalMessage': {
+          version: '1.1.0',
+          async signPersonalMessage(input: { message: Uint8Array }) {
+            if (!localSigner) throw new Error('Imported key session expired — re-import to sign');
+            if (localSigner.kind === 'mldsa65') {
+              return signSuiPersonalMessageMlDsa65(
+                input.message,
+                localSigner.kp.secretKey,
+                localSigner.kp.publicKey,
+              );
+            }
+            return await localSigner.kp.signPersonalMessage(input.message);
+          },
+        },
+        'sui:signTransaction': {
+          version: '2.0.0',
+          async signTransaction(input: { transaction: unknown }) {
+            if (!localSigner) throw new Error('Imported key session expired — re-import to sign');
+            const bytes = await resolveTransactionBytes(input.transaction);
+            if (localSigner.kind === 'mldsa65') {
+              return signSuiTransactionMlDsa65(
+                bytes,
+                localSigner.kp.secretKey,
+                localSigner.kp.publicKey,
+              );
+            }
+            return await localSigner.kp.signTransaction(bytes);
+          },
+        },
+        'sui:signAndExecuteTransaction': {
+          version: '2.0.0',
+          async signAndExecuteTransaction(input: { transaction: unknown }) {
+            if (!localSigner) throw new Error('Imported key session expired — re-import to sign');
+            const bytes = await resolveTransactionBytes(input.transaction);
+            const signed =
+              localSigner.kind === 'mldsa65'
+                ? signSuiTransactionMlDsa65(bytes, localSigner.kp.secretKey, localSigner.kp.publicKey)
+                : await localSigner.kp.signTransaction(bytes);
+            return await raceExecuteTransaction(signed.bytes, signed.signature);
+          },
+        },
+      },
+    };
+    try {
+      registerWallet(localWallet as unknown as Parameters<typeof registerWallet>[0]);
+    } catch {}
+  } else {
+    for (const fn of localChangeListeners) {
+      try { fn({ accounts: localAccounts }); } catch {}
+    }
+  }
+
+  return { wallet: localWallet, address, scheme: schemeLabel };
 }

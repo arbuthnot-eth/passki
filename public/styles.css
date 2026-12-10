@@ -9262,7 +9262,7 @@ a.mvr-addr:hover { color: #60a5fa; }
   gap: 12px;
   padding: 10px 12px;
   margin: 0 0 8px;
-  height: 164px;
+  height: 192px;
   box-sizing: border-box;
   border-radius: 8px;
 }
@@ -9386,7 +9386,7 @@ a.mvr-addr:hover { color: #60a5fa; }
 .ski-qr-split .ski-detail-qr,
 .ski-detail-header--split .ski-detail-qr {
   width: 100%;
-  max-width: 116px;
+  max-width: 126px;
   aspect-ratio: 1;
   margin: 0 auto;
 }
@@ -9403,7 +9403,34 @@ a.mvr-addr:hover { color: #60a5fa; }
 .ski-detail-header--split .ski-qr-split-badges .ski-detail-icon-wrap svg { width: 100%; height: 100%; display: block; }
 .ski-detail-header--split .ski-detail-name-shape svg { width: 18px; height: 18px; }
 
-/* New Passki frictionless 1-tap launchpad — sized identically to the QR column */
+/* Single unified green-circle New Passki button on the left column */
+.ski-qr-split-left--create {
+  justify-content: center;
+}
+.ski-detail-lockin-btn--new-passki {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 10px 10px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: none;
+}
+.ski-detail-lockin-btn--new-passki .ski-detail-name-shape {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+.ski-detail-lockin-btn--new-passki .ski-detail-name-shape svg {
+  width: 17px;
+  height: 17px;
+  display: block;
+}
+
+/* New Passki 4-subsection launchpad — sized identically to the QR column */
 .ski-detail-qr-col--pad {
   justify-content: center;
   min-width: 0;
@@ -9415,39 +9442,83 @@ a.mvr-addr:hover { color: #60a5fa; }
   background: rgba(5, 28, 18, 0.56);
   border: 1px solid rgba(134, 239, 172, 0.28);
   border-radius: 10px;
-  padding: 5px;
+  padding: 5px 6px;
   display: flex;
   flex-direction: column;
-  justify-content: center;
-  gap: 4px;
+  justify-content: space-between;
+  gap: 3px;
   box-sizing: border-box;
   overflow-y: auto;
   scrollbar-width: none;
 }
 .ski-new-passki-pad::-webkit-scrollbar { display: none; }
+.ski-np-section {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ski-np-sec-label {
+  font-size: 7.5px;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: rgba(187, 247, 208, 0.65);
+  line-height: 1;
+}
 .ski-np-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 4px;
 }
-.ski-np-divider {
-  height: 1px;
-  background: rgba(134, 239, 172, 0.22);
-  margin: 1px 0;
-}
-.ski-np-ext-row {
+.ski-np-key-row {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 4px;
+}
+.ski-np-key-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  height: 24px;
+  padding: 0 4px;
+  border-radius: 7px;
+  border: 1px solid rgba(134, 239, 172, 0.3);
+  background: rgba(15, 23, 42, 0.78);
+  color: #dcfce7;
+  font-size: 9.5px;
+  font-weight: 700;
+  cursor: pointer;
+  overflow: hidden;
+  transition: transform 0.12s ease, border-color 0.12s ease, background 0.12s ease;
+}
+.ski-np-key-pill svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  border-radius: 3px;
+}
+.ski-np-key-pill:hover {
+  transform: translateY(-1px);
+  border-color: rgba(187, 247, 208, 0.9);
+  background: rgba(20, 83, 45, 0.55);
+}
+.ski-np-key-pill--extract {
+  border-color: rgba(251, 191, 36, 0.35);
+  color: #fde68a;
+}
+.ski-np-key-pill--extract:hover {
+  border-color: rgba(251, 191, 36, 0.9);
+  background: rgba(69, 26, 3, 0.65);
 }
 .ski-np-tile {
   position: relative;
   width: 100%;
   aspect-ratio: 1;
-  max-width: 32px;
+  max-width: 26px;
   padding: 0;
   border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 8px;
+  border-radius: 7px;
   background: rgba(15, 23, 42, 0.72);
   cursor: pointer;
   overflow: hidden;
@@ -9455,6 +9526,25 @@ a.mvr-addr:hover { color: #60a5fa; }
   align-items: center;
   justify-content: center;
   transition: transform 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
+}
+.ski-np-pq-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+  font-weight: 600;
+  color: #bbf7d0;
+  cursor: pointer;
+  user-select: none;
+}
+.ski-np-pq-toggle input {
+  margin: 0;
+  accent-color: #22c55e;
+}
+.ski-np-extract-out {
+  font-size: 9.5px;
+  line-height: 1.3;
+  color: rgba(226, 232, 240, 0.78);
 }
 .ski-np-tile:hover,
 .ski-np-tile:focus-visible {
