@@ -2293,70 +2293,96 @@ function detectWalletBrowserEnv() {
   return { isMobile, isBrave, isWalletExplorer, isRegularMobile, isBraveMobile, extWallets };
 }
 
-/** Build the 3 large 2×2 square subsections (Socials, Manual, Wallets) for New Passki. */
-function buildNewPasskiPadHtml(waapWalletName: string): string {
-  const tile = (attrs: string, label: string, iconHtml: string) =>
-    `<button type="button" class="ski-np-tile" ${attrs} title="${esc(label)}" aria-label="${esc(label)}">${iconHtml}</button>`;
+type NewPasskiCategory = 'social' | 'manual' | 'wallet';
+
+/** Build the calm 3-option stacked New Passki screen (Social / Manual / Wallet), expanding cleanly on click. */
+function buildNewPasskiPadHtml(waapWalletName: string, activeCategory?: NewPasskiCategory): string {
+  const tile = (attrs: string, label: string, shortLabel: string, iconHtml: string, extraCls = '') =>
+    `<button type="button" class="ski-np-tile ski-np-tile--labeled${extraCls}" ${attrs} title="${esc(label)}" aria-label="${esc(label)}"><span class="ski-np-tile-ico">${iconHtml}</span><span class="ski-np-tile-lbl">${esc(shortLabel)}</span></button>`;
 
   const env = detectWalletBrowserEnv();
 
-  // 1. Socials (2×2 square): X, Google, Discord, GitHub
-  const socialTiles = [
-    tile(`data-new-passki-waap="twitter" data-waap-wallet="${esc(waapWalletName)}"`, 'Continue with X', SOCIAL_ICON_X),
-    tile(`data-new-passki-waap="google" data-waap-wallet="${esc(waapWalletName)}"`, 'Continue with Google', SOCIAL_ICON_GOOGLE),
-    tile(`data-new-passki-waap="discord" data-waap-wallet="${esc(waapWalletName)}"`, 'Continue with Discord', SOCIAL_ICON_DISCORD),
-    tile(`data-new-passki-waap="github" data-waap-wallet="${esc(waapWalletName)}"`, 'Continue with GitHub', SOCIAL_ICON_GITHUB),
-  ];
-
-  // 2. Manual (2×2 square): Email, Phone Number, Passkey/Samsung Pass, Brave PQ/Pay
-  const braveTileCls = env.isBrave ? ' ski-np-tile--detected' : '';
-  const manualTiles = [
-    tile(`data-new-passki-waap="email" data-waap-wallet="${esc(waapWalletName)}"`, 'Continue with Email', SOCIAL_ICON_EMAIL),
-    tile(`data-new-passki-waap="phone" data-waap-wallet="${esc(waapWalletName)}"`, 'Continue with Phone Number', SOCIAL_ICON_PHONE),
-    tile(`data-new-passki-brave="true" data-waap-wallet="${esc(waapWalletName)}"`, 'Passkey / Samsung Pass (PQ ML-DSA-65)', SOCIAL_ICON_PASSKEY),
-    `<button type="button" class="ski-np-tile${braveTileCls}" data-new-passki-brave="true" data-waap-wallet="${esc(waapWalletName)}" title="${env.isBraveMobile ? 'Brave Mobile detected — use Brave Passkey (PQ ML-DSA-65)' : 'Brave Passkey & Brave Pay'}" aria-label="Brave Passkey & Brave Pay">${BRAVE_LION_ICON_SVG}</button>`,
-  ];
-
-  // 3. Wallets:
-  //   - Desktop with extensions OR mobile wallet explorer → actual detected Sui wallets (1-tap connect)
-  //   - Brave Mobile / regular mobile browser (NOT a wallet explorer) → native mobile deep-link wallets (no broken WaaP WalletConnect)
-  //   - Desktop with zero Sui extensions → direct Slush / Backpack / Suiet links (Phantom dropped Sui on Sept 24, 2026)
-  const slushUrl = 'https://my.slush.app/';
-  const backpackUrl = 'https://backpack.app/';
-  const suietUrl = 'https://suiet.app/';
-
-  let walletsHeading = 'Wallets';
-  let walletTiles: string[];
-  if (env.extWallets.length > 0) {
-    walletsHeading = env.isWalletExplorer ? 'In-App' : 'Wallets';
-    walletTiles = env.extWallets.slice(0, 4).map((ew) => {
-      const ico = ew.icon
-        ? `<img src="${esc(ew.icon)}" alt="${esc(ew.name)}" class="ski-np-ext-img">`
-        : `<span class="ski-np-ext-fallback">${esc(ew.name.slice(0, 2).toUpperCase())}</span>`;
-      return tile(`data-new-passki-ext="${esc(ew.name)}"`, `Connect ${ew.name}`, ico);
-    });
-  } else {
-    walletsHeading = env.isRegularMobile ? 'Open In' : 'Wallets';
-    walletTiles = [
-      tile(`data-new-passki-open-url="${esc(slushUrl)}" data-open-mobile="${env.isMobile ? '1' : '0'}"`, env.isMobile ? 'Open in Slush Wallet' : 'Slush Wallet', WALLET_ICON_SLUSH),
-      tile(`data-new-passki-open-url="${esc(backpackUrl)}" data-open-mobile="${env.isMobile ? '1' : '0'}"`, env.isMobile ? 'Open in Backpack Wallet' : 'Backpack Wallet', WALLET_ICON_BACKPACK),
-      tile(`data-new-passki-open-url="${esc(suietUrl)}" data-open-mobile="${env.isMobile ? '1' : '0'}"`, 'Suiet Wallet', WALLET_ICON_SUIET),
-    ];
+  // Default collapsed view: 3 calm stacked category options (Social, Manual, Wallet)
+  if (!activeCategory) {
+    const walletHint = env.extWallets.length > 0
+      ? env.extWallets.slice(0, 2).map((w) => w.name.replace(/\s+Wallet$/i, '')).join(' · ')
+      : 'Slush · Backpack · Suiet';
+    return `<div class="ski-new-passki-pad ski-new-passki-pad--stack" data-waap-wallet="${esc(waapWalletName)}">
+      <button type="button" class="ski-np-cat-row" data-new-passki-cat="social" data-waap-wallet="${esc(waapWalletName)}">
+        <span class="ski-np-cat-main">
+          <span class="ski-np-cat-title">Social</span>
+          <span class="ski-np-cat-sub">X · Google · Discord · GitHub</span>
+        </span>
+        <span class="ski-np-cat-chev" aria-hidden="true">\u203a</span>
+      </button>
+      <button type="button" class="ski-np-cat-row ski-np-cat-row--pq" data-new-passki-cat="manual" data-waap-wallet="${esc(waapWalletName)}">
+        <span class="ski-np-cat-main">
+          <span class="ski-np-cat-title">Manual <span class="ski-np-pq-pill">PQ</span></span>
+          <span class="ski-np-cat-sub">Passkey · Brave · Email · Phone</span>
+        </span>
+        <span class="ski-np-cat-chev" aria-hidden="true">\u203a</span>
+      </button>
+      <button type="button" class="ski-np-cat-row" data-new-passki-cat="wallet" data-waap-wallet="${esc(waapWalletName)}">
+        <span class="ski-np-cat-main">
+          <span class="ski-np-cat-title">${env.isWalletExplorer ? 'In-App Wallet' : 'Wallet'}</span>
+          <span class="ski-np-cat-sub">${esc(walletHint)}</span>
+        </span>
+        <span class="ski-np-cat-chev" aria-hidden="true">\u203a</span>
+      </button>
+    </div>`;
   }
 
-  return `<div class="ski-new-passki-pad ski-new-passki-pad--squares" data-waap-wallet="${esc(waapWalletName)}">
-    <div class="ski-np-square-card">
-      <div class="ski-np-sec-label">Socials</div>
-      <div class="ski-np-grid ski-np-grid--2x2" role="group" aria-label="Social logins">${socialTiles.join('')}</div>
+  let heading = 'Social';
+  let badgeHtml = '';
+  let tiles: string[] = [];
+
+  if (activeCategory === 'social') {
+    heading = 'Social';
+    tiles = [
+      tile(`data-new-passki-waap="twitter" data-waap-wallet="${esc(waapWalletName)}"`, 'Continue with X', 'X', SOCIAL_ICON_X),
+      tile(`data-new-passki-waap="google" data-waap-wallet="${esc(waapWalletName)}"`, 'Continue with Google', 'Google', SOCIAL_ICON_GOOGLE),
+      tile(`data-new-passki-waap="discord" data-waap-wallet="${esc(waapWalletName)}"`, 'Continue with Discord', 'Discord', SOCIAL_ICON_DISCORD),
+      tile(`data-new-passki-waap="github" data-waap-wallet="${esc(waapWalletName)}"`, 'Continue with GitHub', 'GitHub', SOCIAL_ICON_GITHUB),
+    ];
+  } else if (activeCategory === 'manual') {
+    heading = env.isBraveMobile ? 'Brave · Manual' : 'Manual';
+    badgeHtml = '<span class="ski-np-subbadge">PQ ML-DSA-65</span>';
+    const braveTileCls = env.isBrave ? ' ski-np-tile--detected' : '';
+    tiles = [
+      tile(`data-new-passki-brave="true" data-waap-wallet="${esc(waapWalletName)}"`, 'Passkey / Samsung Pass (PQ ML-DSA-65)', 'Passkey', SOCIAL_ICON_PASSKEY),
+      tile(`data-new-passki-brave="true" data-waap-wallet="${esc(waapWalletName)}"`, env.isBraveMobile ? 'Brave Mobile Passkey (PQ ML-DSA-65)' : 'Brave Passkey & Brave Pay', 'Brave', BRAVE_LION_ICON_SVG, braveTileCls),
+      tile(`data-new-passki-waap="email" data-waap-wallet="${esc(waapWalletName)}"`, 'Continue with Email', 'Email', SOCIAL_ICON_EMAIL),
+      tile(`data-new-passki-waap="phone" data-waap-wallet="${esc(waapWalletName)}"`, 'Continue with Phone Number', 'Phone', SOCIAL_ICON_PHONE),
+    ];
+  } else {
+    heading = env.isWalletExplorer ? 'In-App Wallet' : env.isRegularMobile ? 'Open In' : 'Wallet';
+    const slushUrl = 'https://my.slush.app/';
+    const backpackUrl = 'https://backpack.app/';
+    const suietUrl = 'https://suiet.app/';
+    if (env.extWallets.length > 0) {
+      tiles = env.extWallets.slice(0, 4).map((ew) => {
+        const ico = ew.icon
+          ? `<img src="${esc(ew.icon)}" alt="${esc(ew.name)}" class="ski-np-ext-img">`
+          : `<span class="ski-np-ext-fallback">${esc(ew.name.slice(0, 2).toUpperCase())}</span>`;
+        const shortName = ew.name.replace(/\s+Wallet$/i, '').slice(0, 10);
+        return tile(`data-new-passki-ext="${esc(ew.name)}"`, `Connect ${ew.name}`, shortName, ico);
+      });
+    } else {
+      tiles = [
+        tile(`data-new-passki-open-url="${esc(slushUrl)}" data-open-mobile="${env.isMobile ? '1' : '0'}"`, env.isMobile ? 'Open in Slush Wallet' : 'Slush Wallet', 'Slush', WALLET_ICON_SLUSH),
+        tile(`data-new-passki-open-url="${esc(backpackUrl)}" data-open-mobile="${env.isMobile ? '1' : '0'}"`, env.isMobile ? 'Open in Backpack Wallet' : 'Backpack Wallet', 'Backpack', WALLET_ICON_BACKPACK),
+        tile(`data-new-passki-open-url="${esc(suietUrl)}" data-open-mobile="${env.isMobile ? '1' : '0'}"`, 'Suiet Wallet', 'Suiet', WALLET_ICON_SUIET),
+      ];
+    }
+  }
+
+  return `<div class="ski-new-passki-pad ski-np-subpanel ski-np-cat-panel" data-waap-wallet="${esc(waapWalletName)}">
+    <div class="ski-np-subhead">
+      <button type="button" class="ski-np-back" data-new-passki-back="true" data-waap-wallet="${esc(waapWalletName)}" aria-label="Back">&larr;</button>
+      <span>${esc(heading)}</span>
+      ${badgeHtml}
     </div>
-    <div class="ski-np-square-card">
-      <div class="ski-np-sec-label">${env.isBraveMobile ? 'Brave' : 'Manual'}</div>
-      <div class="ski-np-grid ski-np-grid--2x2" role="group" aria-label="Email, phone, passkey, and Brave">${manualTiles.join('')}</div>
-    </div>
-    <div class="ski-np-square-card">
-      <div class="ski-np-sec-label">${walletsHeading}</div>
-      <div class="ski-np-grid ski-np-grid--2x2" role="group" aria-label="External wallets">${walletTiles.join('')}</div>
-    </div>
+    <div class="ski-np-cat-grid" role="group" aria-label="${esc(heading)} options">${tiles.join('')}</div>
   </div>`;
 }
 
@@ -20325,6 +20351,19 @@ export function initUI() {
     }
 
     // Frictionless New Passki launchpad tiles (WaaP socials/email/phone, external wallets, WalletConnect, Import)
+    const npCatBtn = (e.target as HTMLElement).closest<HTMLElement>('[data-new-passki-cat]');
+    if (npCatBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      const cat = npCatBtn.dataset.newPasskiCat as NewPasskiCategory | undefined;
+      const padHost = npCatBtn.closest<HTMLElement>('.ski-detail-qr-col--pad');
+      const wName = npCatBtn.dataset.waapWallet || 'WaaP';
+      if (padHost && (cat === 'social' || cat === 'manual' || cat === 'wallet')) {
+        padHost.innerHTML = buildNewPasskiPadHtml(wName, cat);
+      }
+      return;
+    }
+
     const npBackBtn = (e.target as HTMLElement).closest<HTMLElement>('[data-new-passki-back]');
     if (npBackBtn) {
       e.preventDefault();
