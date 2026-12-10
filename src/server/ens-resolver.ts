@@ -22,6 +22,7 @@ import { secp256k1 } from '@noble/curves/secp256k1.js';
 import { ed25519 } from '@noble/curves/ed25519.js';
 import { keccak_256 } from '@noble/hashes/sha3.js';
 import { senderDeriveSuiStealth } from './agents/weavile-stealth-derive.js';
+import { lookupSuinsName, isSuinsHolder, type SuinsName } from './suins-lookup.js';
 
 // Inlined meta-address parser — mirrors `parseMetaAddress` in
 // `src/client/weavile-meta.ts` but avoids the transitive `@noble/curves`
@@ -350,6 +351,15 @@ async function lookupPublicChains(suiAddress: string): Promise<Record<string, st
   const out: Record<string, string> = {};
   for (const { key, value } of raw.visible?.contents ?? []) out[key] = value;
   return out;
+}
+
+// Per-address SUIAMI record (keyed by the Sui address itself) — used to
+// fill other chains for the SuiNS fallback.
+async function lookupRosterByAddress(suiAddress: string): Promise<RosterRecord | null> {
+  const addrBytes = new Uint8Array(32);
+  const hex = suiAddress.replace(/^0x/, '').padStart(64, '0');
+  for (let i = 0; i < 32; i++) addrBytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  return decodeRecord(await queryDf('address', addrBytes));
 }
 
 // v6 Guest lookup. BCS for GuestKey { parent_hash: vector<u8>, label: vector<u8> } =
@@ -916,8 +926,47 @@ export async function handleEnsCcipRead(c: Context): Promise<Response> {
     console.warn('[ens-resolver] hub subname lookup failed:', err);
   }
 
+  // SuiNS wins: when `{label}.sui` is live, only records held by its owner or
+  // target count; a claim by anyone else is ignored. Names not on SuiNS keep
+  // the claim-based behaviour.
+  const suins: SuinsName | null = activeParent === 'passki.eth'
+    ? await lookupSuinsName(bareLabel).catch(() => null)
+    : null;
+  if (suins && hubSubname && !isSuinsHolder(suins, hubSubname.ownerSui) && !isSuinsHolder(suins, hubSubname.chains.sui)) {
+    hubSubname = null;
+  }
+
   const hasHubChains = Boolean(hubSubname && (hubSubname.chains.eth || hubSubname.chains.sol || hubSubname.chains.btc));
-  const rosterRecord = hasHubChains ? null : await lookupRoster(bareLabel, activeParent);
+  let rosterRecord = hasHubChains ? null : await lookupRoster(bareLabel, activeParent);
+  if (suins && rosterRecord && !isSuinsHolder(suins, rosterRecord.sui_address)) rosterRecord = null;
+
+  // SuiNS fallback: every live `{label}.sui` resolves as `{label}.passki.eth`.
+  // SUI = the name's target (or owner); other chains come from that
+  // address's own SUIAMI record or passki.xyz registration, if any.
+  if (suins && !hubSubname && !rosterRecord) {
+    const suiAddr = suins.target ?? suins.owner!;
+    const byAddr = await lookupRosterByAddress(suiAddr).catch(() => null);
+    let hubChains: Record<string, string> = {};
+    {
+      try {
+        const hubNs = (c.env as any).PASSKI_X402_HUB as
+          | { idFromName(name: string): unknown; get(id: unknown): { ensListByOwner(o: string): Promise<any[]> } }
+          | undefined;
+        if (hubNs) {
+          const owned = await hubNs.get(hubNs.idFromName('ens-registry')).ensListByOwner(suiAddr);
+          const withChains = (owned ?? []).find((r: any) => r?.chains && (r.chains.eth || r.chains.sol || r.chains.btc));
+          if (withChains) hubChains = Object.fromEntries(Object.entries(withChains.chains).filter(([, v]) => typeof v === 'string' && (v as string).length > 0)) as Record<string, string>;
+        }
+      } catch { /* chains stay SUI-only */ }
+    }
+    rosterRecord = {
+      name: `${bareLabel}.${activeParent}`,
+      sui_address: suiAddr,
+      // SUIAMI record wins per chain; passki.xyz registration fills the rest
+      chains: { ...hubChains, ...(byAddr?.chains ?? {}), sui: suiAddr },
+      dwallet_caps: byAddr?.dwallet_caps ?? [],
+    };
+  }
   const record: RosterRecord | null = rosterRecord
     ? {
         ...rosterRecord,

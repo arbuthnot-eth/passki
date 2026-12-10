@@ -25,6 +25,16 @@ import {
 } from './agents/ens-subnames.js';
 import type { PasskiX402Hub } from './agents/passki-x402-hub.js';
 import { aggregateMultiChainBalances } from './ens-balance.js';
+import { lookupSuinsName, isSuinsHolder } from './suins-lookup.js';
+
+/** SuiNS owner wins: a live `{label}.sui` can only be claimed under
+ *  passki.eth by its owner or target address. Returns an error or null. */
+async function suinsClaimConflict(parent: string, label: string, ownerSui: string): Promise<string | null> {
+  if (parent !== 'passki.eth') return null;
+  const suins = await lookupSuinsName(label).catch(() => null);
+  if (!suins || isSuinsHolder(suins, ownerSui)) return null;
+  return `${label}.sui is registered on SuiNS to another address, so ${label}.passki.eth belongs to its owner`;
+}
 
 export interface EnsSubnameRoutesEnv {
   PASSKI_X402_HUB?: DurableObjectNamespace<PasskiX402Hub>;
@@ -93,11 +103,14 @@ export function createEnsSubnameApp() {
       const parent = normalizeParent(c.req.query('parent'));
       const label = normalizeEnsSubnameLabel(c.req.param('label'));
       const record = await hub.ensLookupSubname(parent, label);
+      // Live SuiNS names resolve automatically, so they're never "available"
+      const suins = parent === 'passki.eth' ? await lookupSuinsName(label).catch(() => null) : null;
       return c.json({
         ok: true,
-        available: !record,
+        available: !record && !suins,
         fullName: `${label}.${parent}`,
         record,
+        suins: suins ? { name: `${label}.sui`, target: suins.target, owner: suins.owner } : null,
       });
     } catch (err) {
       return c.json({ error: err instanceof Error ? err.message : 'Invalid label' }, 400);
@@ -213,6 +226,8 @@ export function createEnsSubnameApp() {
       if (pk.toSuiAddress().toLowerCase() !== ownerSui) {
         return c.json({ error: 'Signature does not match owner address' }, 403);
       }
+      const conflict = await suinsClaimConflict(parent, label, ownerSui);
+      if (conflict) return c.json({ error: conflict }, 409);
       const record = await hub.ensClaimViaPasski({
         parent,
         label,
@@ -412,6 +427,12 @@ export function createXOAuthSubnameApp() {
         return c.redirect(`${pkce.returnTo}/?x_claim_error=invalid_x_profile`, 302);
       }
 
+      try {
+        const xLabel = normalizeEnsSubnameLabel(xHandle);
+        if (await suinsClaimConflict(pkce.parent, xLabel, (pkce.suiAddress || '').toLowerCase())) {
+          return c.redirect(`${pkce.returnTo}/?x_claim_error=suins_owner_wins`, 302);
+        }
+      } catch { /* label not normalizable — hub validates below */ }
       const record = await hub.ensClaimViaX({
         parent: pkce.parent,
         xUserId,
