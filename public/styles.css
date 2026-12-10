@@ -9500,6 +9500,29 @@ a.mvr-addr:hover { color: #60a5fa; }
   color: #f0fdf4;
 }
 
+/* Settings gear drawer (houses Splash toggle + wallet details) */
+.ski-settings-drawer {
+  padding: 8px 12px 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ski-settings-drawer[hidden] {
+  display: none;
+}
+.ski-settings-drawer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.ski-settings-drawer-label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: rgba(226, 232, 240, 0.78);
+}
+
 /* SKI menu balance row: it's the expand control for the QR / coins section */
 .wk-popout-balance {
   cursor: pointer;

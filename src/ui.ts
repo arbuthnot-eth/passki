@@ -1388,23 +1388,15 @@ function showKeyDetail(w: Wallet, detailEl: HTMLElement, connectedAddr: string) 
     });
   }
 
-  // Render gear sections into the dedicated slot above the settings strip
+  // Render wallet detail sections inside the settings gear drawer
   const gearSlot = document.getElementById('ski-gear-slot');
-  const gearRowStrip = document.getElementById('ski-gear-row-strip');
   if (gearSlot) {
     gearSlot.innerHTML = (networks.length || current.length || retiredSection)
-      ? `<div class="ski-gear-sections" id="ski-gear-sections" hidden>
+      ? `<div class="ski-gear-sections" id="ski-gear-sections">
           ${networks.length ? sectionHtml('Networks', networks.length, networksHtml) : ''}
           ${current.length ? sectionHtml('Features', current.length, currentHtml) : ''}
           ${retiredSection}
         </div>`
-      : '';
-  }
-  if (gearRowStrip) {
-    gearRowStrip.innerHTML = (networks.length || current.length || retiredSection)
-      ? `<button class="ski-gear-btn" id="ski-gear-btn" title="Wallet details" aria-expanded="false">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-        </button>`
       : '';
   }
 
@@ -1528,17 +1520,6 @@ function showKeyDetail(w: Wallet, detailEl: HTMLElement, connectedAddr: string) 
 
   // Share the same click handler on the other-keys slot (splash toggle + subname mint)
   if (otherKeysSlot) otherKeysSlot.onclick = detailEl.onclick;
-
-  // Bind gear toggle (button in settings strip, sections in gear slot)
-  document.getElementById('ski-gear-btn')?.addEventListener('click', () => {
-    const sections = document.getElementById('ski-gear-sections');
-    const btn = document.getElementById('ski-gear-btn');
-    if (!sections) return;
-    const open = !sections.hidden;
-    sections.hidden = open;
-    btn?.setAttribute('aria-expanded', String(!open));
-    btn?.classList.toggle('active', !open);
-  });
 
   // Copy button under the QR (split row, outside detailEl). The slot is
   // re-rendered via innerHTML each time, so listeners don't stack.
@@ -1838,8 +1819,9 @@ function buildSplashLegend(): string {
       const stored: string[] = (() => { try { return JSON.parse(localStorage.getItem(`ski:wallet-keys:${w.name}`) || '[]') as string[]; } catch { return []; } })();
       const addrs = [...new Set([...liveAddrs, ...stored])];
       if (addrs.length === 0) {
-        if (/waap/i.test(w.name)) continue;
-        entries.push({ walletName: w.name, icon: w.icon || '', address: null, suinsName: null, tier: 2 });
+        // Unused wallets (Backpack, Phantom, etc.) live inside the 1-tap New Passki launchpad —
+        // keep only the single green New Passki row in the legend.
+        continue;
       } else {
         for (const addr of addrs) {
           const suinsName = suinsCache[addr] || (() => { try { return localStorage.getItem(`ski:suins:${addr}`); } catch { return null; } })() || null;
@@ -1917,28 +1899,8 @@ function buildSplashLegend(): string {
   </div>`;
   }
 
-  // Splash active — green-circle rows appended at bottom of legend (unconnected wallets only)
-  const greenWallets = allWallets.filter(w => isGreen(w)).sort((a, b) => {
-    const aW = /waap/i.test(a.name) ? 0 : 1;
-    const bW = /waap/i.test(b.name) ? 0 : 1;
-    if (aW !== bW) return aW - bW;
-    return a.name.localeCompare(b.name);
-  });
-  // Always include WaaP in green section even if it has stored keys
-  const waapW = allWallets.find(w => /waap/i.test(w.name));
-  if (waapW && !greenWallets.includes(waapW)) greenWallets.unshift(waapW);
-  const walletRows = greenWallets.map((w) => {
-    const social = socialIconSvg(w.name);
-    const col2 = social
-      ? `<span class="ski-waap-x ski-legend-social-badge" aria-hidden="true">𝕏</span>`
-      : `<span class="ski-legend-name ski-legend-name--empty"></span>`;
-    const iconCell = social
-      ? `<span class="ski-legend-wallet-icon ski-legend-social-icon">${social}</span>`
-      : (w.icon ? `<img class="ski-legend-wallet-icon" src="${esc(w.icon)}" alt="${esc(w.name)}">` : `<span></span>`);
-    const html = `<div class="ski-legend-row" data-legend-idx="${rowIdx}" data-legend-wallet="${esc(w.name)}" tabindex="0" role="option" aria-selected="false"><span class="ski-legend-shape">${LEGEND_GREEN}</span>${iconCell}<span class="ski-legend-row-mid">${col2}<span class="ski-legend-name ski-legend-name--wallet">${esc(w.name)}</span></span></div>`;
-    rowIdx++;
-    return html;
-  }).join('');
+  // Splash active — single green New Passki row at bottom (detected external wallets live in its launchpad)
+  const walletRows = buildWaapCreateRow();
 
   // Splash is active — build full legend with sponsor header and covered addresses
   const name = suinsCache[auth!.address] || (() => { try { return localStorage.getItem(`ski:suins:${auth!.address}`); } catch { return null; } })();
@@ -2012,7 +1974,7 @@ function buildSplashLegend(): string {
     }
   }
 
-  const targetsHtml = annotated.length === 0 && greenWallets.length === 0
+  const targetsHtml = annotated.length === 0 && !walletRows
     ? `<span class="ski-legend-target ski-legend-target--open">all keys</span>`
     : wrapScroll(sponsoredHtml + walletRows);
 
@@ -2293,7 +2255,7 @@ async function lockInWallet(wallet: Wallet, address: string): Promise<void> {
   };
   window.addEventListener('ski:wallet-connected', onConnected);
   timer = setTimeout(() => window.removeEventListener('ski:wallet-connected', onConnected), 120_000);
-  if (/waap/i.test(wallet.name)) await tryWaapProofConnect(wallet);
+  if (/waap/i.test(wallet.name)) await tryWaapProofConnect(wallet, address || undefined);
   else await selectWallet(wallet);
 }
 
@@ -2423,13 +2385,25 @@ function renderModal(): void {
         </div>`;
 
   // layout2 = clean embed mode — no settings strip
+  // Splash slider lives tucked inside the settings gear drawer to keep the modal footer minimal.
+  const settingsDrawer = layout !== 'layout2' ? `<div class="ski-settings-drawer" id="ski-settings-drawer" hidden>
+      <div class="ski-settings-drawer-row">
+        <span class="ski-settings-drawer-label">Splash view</span>
+        <label class="ski-layout-toggle" title="${layout === 'splash' ? 'Switch to wallet list' : 'Switch to splash view'}">
+          <input type="checkbox" id="ski-layout-check"${layout === 'splash' ? ' checked' : ''}>
+          <span class="ski-layout-track"><span class="ski-layout-thumb"></span></span>
+          <span class="ski-layout-label">Splash</span>
+        </label>
+      </div>
+      <div id="ski-gear-slot"></div>
+    </div>` : `<div id="ski-gear-slot"></div>`;
+
   const settingsStrip = layout !== 'layout2' ? `<div class="ski-modal-settings-strip">
-      <div class="ski-gear-row" id="ski-gear-row-strip"></div>
-      <label class="ski-layout-toggle" title="${layout === 'splash' ? 'Switch to wallet list' : 'Switch to splash view'}">
-        <input type="checkbox" id="ski-layout-check"${layout === 'splash' ? ' checked' : ''}>
-        <span class="ski-layout-track"><span class="ski-layout-thumb"></span></span>
-        <span class="ski-layout-label">Splash</span>
-      </label>
+      <div class="ski-gear-row" id="ski-gear-row-strip">
+        <button class="ski-gear-btn" id="ski-gear-btn" type="button" title="Settings" aria-label="Settings" aria-expanded="false">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </button>
+      </div>
     </div>` : '';
 
   // Splash button for the brand column header (activate / deactivate)
@@ -2491,7 +2465,7 @@ function renderModal(): void {
           ${leftColHtml}
           <div id="ski-other-keys-slot"></div>
         </div>
-        <div id="ski-gear-slot"></div>
+        ${settingsDrawer}
         ${settingsStrip}
       </div>
     </div>
@@ -2560,6 +2534,17 @@ function renderModal(): void {
     const pickAddr = defaultWallet ? defaultAddr : fallbackWallet ? fallbackAddr : '';
     if (pick) showKeyDetail(pick, initialDetailEl, pickAddr);
   }
+
+  // Settings gear toggle — reveals Splash slider + wallet details drawer
+  document.getElementById('ski-gear-btn')?.addEventListener('click', () => {
+    const drawer = document.getElementById('ski-settings-drawer');
+    const btn = document.getElementById('ski-gear-btn');
+    if (!drawer) return;
+    const open = !drawer.hidden;
+    drawer.hidden = open;
+    btn?.setAttribute('aria-expanded', String(!open));
+    btn?.classList.toggle('active', !open);
+  });
 
   // Layout toggle — persists preference and re-renders
   document.getElementById('ski-layout-check')?.addEventListener('change', (e) => {
@@ -2701,17 +2686,33 @@ function deactivateCurrent(): void {
  *      localStorage keys and try a silent connect (WaaP finds its own session).
  *   3. If both fail → fall back to normal selectWallet() (OAuth modal opens).
  */
-async function tryWaapProofConnect(wallet: Wallet): Promise<void> {
-  type RawAccount = { address: string; chains: readonly string[]; label?: string };
+function getStoredWaapProviderMethod(address?: string): 'twitter' | 'google' | 'discord' | 'github' | 'email' | 'phone' | null {
+  if (!address) return null;
+  try {
+    const raw = localStorage.getItem(`ski:waap-provider:${address}`);
+    if (raw === 'x' || raw === 'twitter') return 'twitter';
+    if (raw === 'google' || raw === 'discord' || raw === 'github' || raw === 'email' || raw === 'phone') return raw;
+  } catch {}
+  return null;
+}
 
-  // Fast path: WaaP already has accounts in-memory — activate directly, zero network calls.
+async function tryWaapProofConnect(wallet: Wallet, targetAddress?: string): Promise<void> {
+  type RawAccount = { address: string; chains: readonly string[]; label?: string };
+  const targetNorm = targetAddress ? normalizeSuiAddress(targetAddress) : null;
+
+  // Fast path: WaaP already has the requested account in-memory — activate directly, zero network calls.
   const liveAccounts = wallet.accounts as unknown as RawAccount[];
-  if (liveAccounts.length > 0) {
+  const liveMatch = targetNorm
+    ? liveAccounts.find((a) => normalizeSuiAddress(a.address) === targetNorm)
+    : liveAccounts[0];
+  if (liveMatch) {
     closeModal();
     deactivateCurrent();
-    activateAccount(wallet, liveAccounts[0] as import('@wallet-standard/base').WalletAccount);
+    activateAccount(wallet, liveMatch as import('@wallet-standard/base').WalletAccount);
     return;
   }
+
+  let knownMethod = getStoredWaapProviderMethod(targetAddress);
 
   try {
     const [{ getDeviceId }, { getWaapProof, restoreWaapOAuth }] = await Promise.all([
@@ -2721,7 +2722,15 @@ async function tryWaapProofConnect(wallet: Wallet): Promise<void> {
     const { visitorId } = await getDeviceId();
     const proof = await getWaapProof(visitorId);
 
-    if (proof) {
+    if (proof && (!targetNorm || normalizeSuiAddress(proof.address) === targetNorm)) {
+      // Restore verified provider tag from device proof if localStorage was cleared.
+      if (!knownMethod && proof.provider) {
+        const p = proof.provider;
+        if (p === 'x' || p === 'google' || p === 'discord' || p === 'github' || p === 'email' || p === 'phone') {
+          storeWaapProvider(proof.address, p);
+          knownMethod = p === 'x' ? 'twitter' : p;
+        }
+      }
       // Path 1: WaaP already has the account (session is dormant/alive in-memory).
       const cached = liveAccounts.find(
         (a) => normalizeSuiAddress(a.address) === normalizeSuiAddress(proof.address),
@@ -2744,13 +2753,34 @@ async function tryWaapProofConnect(wallet: Wallet): Promise<void> {
         return;
       } catch (err) {
         showToast('Reconnecting: ' + _errMsg(err));
-        // Silent connect failed — fall through to OAuth modal
+        // Silent connect failed — fall through to locked/single-option login below
       }
     }
   } catch { /* fingerprint or import failure — fall through */ }
 
-  // No valid proof for this device — normal flow (WaaP OAuth modal will open).
-  selectWallet(wallet);
+  // Relogin / account-switch flow:
+  // If switching away from a different live WaaP account, sign out the iframe first so
+  // WaaP doesn't return the wrong session. If this account has a verified provider tag,
+  // lock WaaP to ONLY that 1 login option so relogging is 1-tap and accurate.
+  closeModal();
+  const { logoutWaaPSession, configureWaaPLoginMethod } = await import('./waap.js');
+  if (targetNorm && liveAccounts.length > 0) {
+    try { await disconnect(); } catch {}
+    await logoutWaaPSession();
+  }
+  const { locked, tag } = await configureWaaPLoginMethod(knownMethod ?? 'all');
+  try {
+    await connect(wallet, { skipSilent: true });
+    const nextState = getState();
+    if (locked && tag && nextState.status === 'connected' && nextState.address && /waap/i.test(nextState.walletName)) {
+      storeWaapProvider(nextState.address, tag);
+      render();
+    }
+  } catch (err) {
+    showToast('Failed to connect: ' + _errMsg(err));
+  } finally {
+    void configureWaaPLoginMethod('all');
+  }
 }
 
 /** Extract a human-readable error message from any thrown value. */
@@ -18961,8 +18991,18 @@ export function initUI() {
         try {
           await connect(wallet, { skipSilent: true });
           const nextState = getState();
-          if (locked && tag && nextState.status === 'connected' && nextState.address && /waap/i.test(nextState.walletName)) {
-            storeWaapProvider(nextState.address, tag);
+          if (nextState.status === 'connected' && nextState.address && /waap/i.test(nextState.walletName)) {
+            // Preserve the account in WaaP's known-key list so it displays accurately on the login screen.
+            try {
+              const key = `ski:wallet-keys:${wallet.name}`;
+              const prev: string[] = JSON.parse(localStorage.getItem(key) || '[]');
+              if (!prev.includes(nextState.address)) {
+                localStorage.setItem(key, JSON.stringify([...prev, nextState.address]));
+              }
+            } catch {}
+            if (locked && tag) {
+              storeWaapProvider(nextState.address, tag);
+            }
             render();
           }
         } catch (err) {
@@ -19069,7 +19109,7 @@ export function initUI() {
           })();
           return;
         }
-        if (/waap/i.test(wallet.name)) void tryWaapProofConnect(wallet);
+        if (/waap/i.test(wallet.name)) void tryWaapProofConnect(wallet, activeDetailAddr || undefined);
         else {
           // Connect only — lockin deferred to first Thunder send/decrypt
           void selectWallet(wallet);
@@ -19184,7 +19224,7 @@ export function initUI() {
         // Keyed row (has address) — connect directly
         const wallet = getSuiWallets().find((w) => w.name === row.dataset.legendWallet);
         if (wallet) {
-          if (/waap/i.test(wallet.name)) void tryWaapProofConnect(wallet);
+          if (/waap/i.test(wallet.name)) void tryWaapProofConnect(wallet, row.dataset.legendAddr);
           else selectWallet(wallet);
         }
       } else if (row?.dataset.legendWallet) {
