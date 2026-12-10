@@ -2312,28 +2312,90 @@ body {
   color: #ffffff;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, Liberation Mono, monospace;
 }
-.wk-ns-owned-grid {
+.wk-ns-owned-wordmark {
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: #ffffff;
+  font-family: 'Sora', ui-sans-serif, system-ui, sans-serif;
+  letter-spacing: 0.06em;
+}
+.wk-ns-roster-controls {
   display: flex;
-  flex-flow: column wrap;
+  align-items: center;
   gap: 4px;
-  max-height: 162px; /* ~6 rows */
-  overflow-x: auto;
-  overflow-y: hidden;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+.wk-ns-roster-ctl {
+  all: unset;
+  font-size: 0.56rem;
+  font-weight: 700;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, Liberation Mono, monospace;
+  color: rgba(255, 255, 255, 0.65);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 5px;
+  padding: 2px 6px;
+  cursor: pointer;
+  transition: all 0.15s;
+  line-height: 1.35;
+}
+.wk-ns-roster-ctl:hover {
+  color: #ffffff;
+  border-color: rgba(77, 162, 255, 0.55);
+  background: rgba(77, 162, 255, 0.1);
+}
+.wk-ns-roster-ctl--active {
+  color: #ffffff;
+  border-color: rgba(77, 162, 255, 0.85);
+  background: rgba(77, 162, 255, 0.18);
+}
+.wk-ns-roster-ctl--exp {
+  border-color: rgba(239, 68, 68, 0.45);
+  color: rgba(252, 165, 165, 0.92);
+}
+.wk-ns-roster-ctl--exp.wk-ns-roster-ctl--active {
+  border-color: rgba(239, 68, 68, 0.9);
+  background: rgba(239, 68, 68, 0.2);
+  color: #fecaca;
+}
+.wk-ns-roster-sep {
+  width: 1px;
+  height: 12px;
+  background: rgba(255, 255, 255, 0.14);
+  margin: 0 2px;
+}
+.wk-ns-roster-empty {
+  grid-column: 1 / -1;
+  text-align: center;
+  padding: 12px 6px;
+  font-size: 0.62rem;
+  color: rgba(255, 255, 255, 0.45);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, Liberation Mono, monospace;
+}
+.wk-ns-owned-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+  max-height: 216px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-right: 2px;
   scrollbar-width: thin;
-  scrollbar-color: #ffffff transparent;
+  scrollbar-color: rgba(255, 255, 255, 0.25) transparent;
 }
 .wk-ns-owned-grid::-webkit-scrollbar {
-  height: 6px;
+  width: 4px;
 }
 .wk-ns-owned-grid::-webkit-scrollbar-track {
   background: transparent;
 }
 .wk-ns-owned-grid::-webkit-scrollbar-thumb {
-  background: #ffffff;
+  background: rgba(255, 255, 255, 0.25);
   border-radius: 3px;
 }
 .wk-ns-owned-grid::-webkit-scrollbar-thumb:hover {
-  background: #ffffff;
+  background: rgba(255, 255, 255, 0.45);
 }
 #wk-roster-qr {
   height: 104px;
@@ -2355,21 +2417,29 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  /* Square off all 4 sides — full opacity 1px border so each chip
-   * reads as a clear rectangle. Rounded corners stay at 5px so it's
-   * not a literal box. */
-  border: 1px solid rgba(77, 162, 255, 0.7);
-  border-radius: 5px;
-  background: rgba(77, 162, 255, 0.06);
-  padding: 4px 7px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  border: 1px solid rgba(77, 162, 255, 0.72);
+  border-radius: 6px;
+  background: rgba(77, 162, 255, 0.08);
+  padding: 5px 7px;
   cursor: pointer;
   transition: all 0.15s;
-  font-size: 0.62rem;
+  font-size: 0.64rem;
   font-weight: 600;
-  color: rgba(255, 255, 255, 0.85);
+  color: rgba(255, 255, 255, 0.94);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, Liberation Mono, monospace;
   white-space: nowrap;
   flex-shrink: 0;
+}
+.wk-ns-owned-chip-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: left;
 }
 @media (hover: hover) {
   .wk-ns-owned-chip:hover {
@@ -2399,7 +2469,40 @@ body {
   }
 }
 .wk-ns-owned-chip--dim {
-  opacity: 0.25;
+  opacity: 0.48;
+}
+.wk-ns-owned-chip--expired {
+  border-color: rgba(239, 68, 68, 0.6);
+  background: rgba(239, 68, 68, 0.08);
+  color: rgba(254, 202, 202, 0.92);
+}
+.wk-ns-owned-expiry--expired {
+  color: #fca5a5;
+  background: rgba(239, 68, 68, 0.16);
+  border-color: rgba(239, 68, 68, 0.38);
+}
+.wk-ns-expired-burn,
+.wk-ns-expired-rm {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  font-size: 0.58rem;
+  padding: 1px 3px;
+  border-radius: 4px;
+  margin-left: 1px;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+.wk-ns-expired-burn:hover {
+  background: rgba(239, 68, 68, 0.3);
+}
+.wk-ns-expired-rm {
+  color: rgba(255, 255, 255, 0.45);
+}
+.wk-ns-expired-rm:hover {
+  color: #fca5a5;
+  background: rgba(239, 68, 68, 0.25);
 }
 /* Kiosk / Tradeport listed — orange #FF794B */
 .wk-ns-owned-chip--kiosk {

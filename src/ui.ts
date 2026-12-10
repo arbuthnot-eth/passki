@@ -53,7 +53,7 @@ import {
   getActiveSponsoredList,
   resolveNameToAddress,
 } from './sponsor.js';
-import { fetchOwnedDomains, buildSubnameTx, buildRegisterSplashNsTx, buildConsolidateToUsdcTx, buildSendTx, buildSelfSwapTx, buildSwapTx, buildTransferNftTx, fetchDomainPriceUsd, checkDomainStatus, buildSetDefaultNsTx, buildSetTargetAddressTx, buildSubnameTxBytes, lookupNftOwner, buildCreateShadeOrderTx, buildCreateStableShadeOrderTx, buildCreateStableShadeOrderAutoTx, buildExecuteShadeOrderTx, buildCancelShadeOrderTx, buildCancelRefundShadeOrderTx, buildCancelStableShadeOrderTx, buildCancelRefundStableShadeOrderTx, buildKioskPurchaseTx, buildTradeportPurchaseTx, buildSwapAndPurchaseTx, buildIusdBurnAndPurchaseTx, findShadeOrder, addShadeOrder, removeShadeOrder, removeShadeOrderByDomain, pruneShadeOrders, findCreatedShadeOrderId, findCreatedStableShadeOrderRef, extractShadeOrderIdFromEffects, getShadeOrders, fetchOnChainShadeOrders, resolveSuiNSName, fetchTradeportListing, type OwnedDomain, type DomainStatusResult, type ShadeOrderInfo, type TradeportListing } from './suins.js';
+import { fetchOwnedDomains, buildBurnExpiredDomainTx, buildSubnameTx, buildRegisterSplashNsTx, buildConsolidateToUsdcTx, buildSendTx, buildSelfSwapTx, buildSwapTx, buildTransferNftTx, fetchDomainPriceUsd, checkDomainStatus, buildSetDefaultNsTx, buildSetTargetAddressTx, buildSubnameTxBytes, lookupNftOwner, buildCreateShadeOrderTx, buildCreateStableShadeOrderTx, buildCreateStableShadeOrderAutoTx, buildExecuteShadeOrderTx, buildCancelShadeOrderTx, buildCancelRefundShadeOrderTx, buildCancelStableShadeOrderTx, buildCancelRefundStableShadeOrderTx, buildKioskPurchaseTx, buildTradeportPurchaseTx, buildSwapAndPurchaseTx, buildIusdBurnAndPurchaseTx, findShadeOrder, addShadeOrder, removeShadeOrder, removeShadeOrderByDomain, pruneShadeOrders, findCreatedShadeOrderId, findCreatedStableShadeOrderRef, extractShadeOrderIdFromEffects, getShadeOrders, fetchOnChainShadeOrders, resolveSuiNSName, fetchTradeportListing, type OwnedDomain, type DomainStatusResult, type ShadeOrderInfo, type TradeportListing } from './suins.js';
 import { connectShadeExecutor, scheduleShadeExecution, scheduleStableShadeExecution, cancelShadeExecution, resetFailedShadeOrders, reapCancelledShadeOrder, disconnectShadeExecutor, pokeIouSweeper, ownerProofHeaders, type ShadeExecutorState, type ShadeExecutorOrder } from './client/shade.js';
 import { buildSuiamiMessage, createSuiamiProof, type SuiamiProof } from './suiami.js';
 import { ethToTron } from './client/chains.js';
@@ -5505,138 +5505,271 @@ function _nsRouteHtml(): string {
   return `<div class="wk-ns-target-row ${colorClass} ${rowCls}"${isDim ? '' : ` data-copy-target="${esc(displayAddr)}"`} title="${rowTitle}">${leadingIcon}<span class="wk-ns-target-addr">${shortAddr}</span>${extra}${transferBtn}</div>`;
 }
 
+type RosterSortMode = 'exp-asc' | 'exp-desc' | 'az' | 'za';
+type RosterFilterMode = 'all' | 'active' | 'expired';
+
+let _rosterSort: RosterSortMode = (() => {
+  try {
+    const v = localStorage.getItem('ski:roster-sort');
+    if (v === 'exp-asc' || v === 'exp-desc' || v === 'az' || v === 'za') return v;
+  } catch {}
+  return 'exp-asc';
+})();
+
+let _rosterFilter: RosterFilterMode = (() => {
+  try {
+    const v = localStorage.getItem('ski:roster-filter');
+    if (v === 'all' || v === 'active' || v === 'expired') return v;
+  } catch {}
+  return 'all';
+})();
+
+interface HistoricalDomainEntry {
+  name: string;
+  objectId?: string;
+  expirationMs?: number;
+}
+
+function _rosterRemovedKey(addr: string): string {
+  return `ski:roster-removed:${addr.toLowerCase()}`;
+}
+function _rosterHistoryKey(addr: string): string {
+  return `ski:roster-history:${addr.toLowerCase()}`;
+}
+function _loadRosterRemoved(addr: string): Set<string> {
+  if (!addr) return new Set();
+  try {
+    const arr = JSON.parse(localStorage.getItem(_rosterRemovedKey(addr)) || '[]');
+    return new Set(Array.isArray(arr) ? arr.map((x: unknown) => String(x).toLowerCase()) : []);
+  } catch { return new Set(); }
+}
+function _markDomainRemovedFromHistory(addr: string, bareName: string): void {
+  if (!addr || !bareName) return;
+  const key = bareName.replace(/\.sui$/i, '').toLowerCase();
+  const removed = _loadRosterRemoved(addr);
+  removed.add(key);
+  try { localStorage.setItem(_rosterRemovedKey(addr), JSON.stringify([...removed])); } catch {}
+  try {
+    const hist: HistoricalDomainEntry[] = JSON.parse(localStorage.getItem(_rosterHistoryKey(addr)) || '[]');
+    const filtered = Array.isArray(hist)
+      ? hist.filter(h => h.name.replace(/\.sui$/i, '').toLowerCase() !== key)
+      : [];
+    localStorage.setItem(_rosterHistoryKey(addr), JSON.stringify(filtered));
+  } catch {}
+}
+function _syncRosterHistory(addr: string, liveDomains: OwnedDomain[]): OwnedDomain[] {
+  if (!addr) return liveDomains;
+  const now = Date.now();
+  const removed = _loadRosterRemoved(addr);
+  let hist: HistoricalDomainEntry[] = [];
+  try {
+    const parsed = JSON.parse(localStorage.getItem(_rosterHistoryKey(addr)) || '[]');
+    if (Array.isArray(parsed)) hist = parsed;
+  } catch {}
+  const byBare = new Map<string, HistoricalDomainEntry>();
+  for (const h of hist) {
+    const b = String(h.name || '').replace(/\.sui$/i, '').toLowerCase();
+    if (b && !removed.has(b)) byBare.set(b, h);
+  }
+  const liveBare = new Set<string>();
+  for (const d of liveDomains) {
+    const b = d.name.replace(/\.sui$/i, '').toLowerCase();
+    liveBare.add(b);
+    if (!removed.has(b) && d.kind === 'nft') {
+      byBare.set(b, { name: d.name, objectId: d.objectId, expirationMs: d.expirationMs });
+    }
+  }
+  try { localStorage.setItem(_rosterHistoryKey(addr), JSON.stringify([...byBare.values()])); } catch {}
+  const merged: OwnedDomain[] = liveDomains
+    .filter(d => {
+      const b = d.name.replace(/\.sui$/i, '').toLowerCase();
+      const isExp = Boolean(d.expired || (d.expirationMs && d.expirationMs < now));
+      return !(isExp && removed.has(b));
+    })
+    .map(d => ({
+      ...d,
+      expired: Boolean(d.expired || (d.expirationMs && d.expirationMs < now)),
+    }));
+  // Include historical names that expired & disappeared from wallet unless deliberately removed
+  for (const [b, h] of byBare.entries()) {
+    if (liveBare.has(b) || removed.has(b)) continue;
+    if (h.expirationMs && h.expirationMs < now) {
+      merged.push({
+        name: h.name.endsWith('.sui') ? h.name : `${h.name}.sui`,
+        objectId: '',
+        kind: 'nft',
+        allowLeaf: false,
+        allowNode: false,
+        expirationMs: h.expirationMs,
+        expired: true,
+      });
+    }
+  }
+  return merged;
+}
+
 function _nsOwnedListHtml(): string {
-  // Sort owned: total signal count desc (on-chain + local) → kiosk first → expiration ascending → no-expiry last
-  const sorted = [...nsOwnedDomains].sort((a, b) => {
-    const aB = a.name.replace(/\.sui$/, '').toLowerCase();
-    const bB = b.name.replace(/\.sui$/, '').toLowerCase();
-    const ta = (_thunderCounts[aB] ?? 0);
-    const tb = (_thunderCounts[bB] ?? 0);
-    if (ta !== tb) return tb - ta; // most signals first
-    if (a.inKiosk !== b.inKiosk) return a.inKiosk ? -1 : 1;
-    const ea = a.expirationMs ?? Infinity;
-    const eb = b.expirationMs ?? Infinity;
-    return ea - eb;
+  const now = Date.now();
+  const wsAddr = getState().address || '';
+  const allDomains = _syncRosterHistory(wsAddr, nsOwnedDomains);
+  const activeCount = allDomains.filter(d => !d.expired).length;
+  const expiredCount = allDomains.filter(d => d.expired).length;
+
+  // Apply expired/active filter
+  const filteredDomains = allDomains.filter(d => {
+    if (_rosterFilter === 'active') return !d.expired;
+    if (_rosterFilter === 'expired') return Boolean(d.expired);
+    return true;
   });
 
-  // Filter wishlist: exclude names already in owned list
-  const ownedNames = new Set(sorted.map(d => d.name.replace(/\.sui$/, '').toLowerCase()));
-  const wishItems = nsWishlist.filter(w => !ownedNames.has(w));
+  // Sort according to user's selected mode (A-Z, Z-A, Exp asc, Exp desc)
+  const sorted = [...filteredDomains].sort((a, b) => {
+    const aB = a.name.replace(/\.sui$/, '').toLowerCase();
+    const bB = b.name.replace(/\.sui$/, '').toLowerCase();
+    if (_rosterSort === 'az') return aB.localeCompare(bB);
+    if (_rosterSort === 'za') return bB.localeCompare(aB);
+    if (_rosterSort === 'exp-desc') {
+      const ea = a.expirationMs ?? -Infinity;
+      const eb = b.expirationMs ?? -Infinity;
+      if (ea !== eb) return eb - ea;
+      return aB.localeCompare(bB);
+    }
+    // Default 'exp-asc': soonest expiry first (expired & near-expiry at top, no-expiry last)
+    const ea = a.expirationMs ?? Infinity;
+    const eb = b.expirationMs ?? Infinity;
+    if (ea !== eb) return ea - eb;
+    return aB.localeCompare(bB);
+  });
 
-  const totalOwned = sorted.length;
-  const totalAll = totalOwned + wishItems.length + nsShadeOrders.length;
+  // Filter wishlist: exclude names already in owned/expired list
+  const ownedNames = new Set(allDomains.map(d => d.name.replace(/\.sui$/, '').toLowerCase()));
+  const wishItems = _rosterFilter === 'expired' ? [] : nsWishlist.filter(w => !ownedNames.has(w));
+
+  const totalAll = allDomains.length + nsWishlist.filter(w => !ownedNames.has(w)).length + nsShadeOrders.length;
   if (totalAll === 0) return '';
 
-  const now = Date.now();
-
-  // Filter query from current input — used to sort matches first + dim non-matches
+  // Filter query from current input — ONLY dim non-matches when at least one
+  // roster item actually matches the input (prevents unowned searches like
+  // "splash" or "superteam" from dimming the entire roster!).
   const filterQ = nsLabel.trim().toLowerCase();
   const hasFilter = filterQ.length > 0 && !nsSubnameParent;
+  const anyMatches = hasFilter && (
+    sorted.some(d => d.name.replace(/\.sui$/, '').toLowerCase().includes(filterQ)) ||
+    wishItems.some(w => w.includes(filterQ))
+  );
 
   // Build chip data with match info
-  // The user's primary .sui name (app.suinsName) is rendered ALONE in
-  // its own row above the grid — gold-styled, isolated, and never
-  // intermixed with the rest of the chips. Everything else (shades +
-  // owned + wishlist) shifts down to row 2+ in the grid below.
   const primaryBare = app.suinsName ? app.suinsName.replace(/\.sui$/, '').toLowerCase() : '';
   type ChipEntry = { html: string; matches: boolean };
   let primaryChipHtml = '';
   const chipEntries: ChipEntry[] = [];
   for (const d of sorted) {
     const bare = d.name.replace(/\.sui$/, '');
-    const isPrimary = primaryBare && bare.toLowerCase() === primaryBare;
-    const matches = !hasFilter || bare.toLowerCase().includes(filterQ);
-    // Pick shape: kiosk → blue-square, cap → black-diamond, nft → blue-square
-    const shape: SkiDotVariant = d.kind === 'cap' ? 'black-diamond' : 'blue-square';
+    const isExpired = Boolean(d.expired || (d.expirationMs && d.expirationMs < now));
+    const isPrimary = !isExpired && Boolean(primaryBare && bare.toLowerCase() === primaryBare);
+    const matches = !anyMatches || bare.toLowerCase().includes(filterQ);
+    const shape: SkiDotVariant = isExpired ? 'red-hexagon' : d.kind === 'cap' ? 'black-diamond' : 'blue-square';
     const shapeSvg = _shapeOnlySvg(shape, 12);
     let expiryHtml = '';
     if (d.expirationMs) {
-      const daysLeft = Math.max(0, Math.ceil((d.expirationMs - now) / 86_400_000));
-      let cls = 'wk-ns-owned-expiry';
-      if (daysLeft <= 30) cls += ' wk-ns-owned-expiry--urgent';
-      else if (daysLeft <= 90) cls += ' wk-ns-owned-expiry--warn';
-      expiryHtml = `<span class="${cls}">${daysLeft}d</span>`;
+      if (isExpired) {
+        const daysAgo = Math.max(1, Math.floor((now - d.expirationMs) / 86_400_000));
+        expiryHtml = `<span class="wk-ns-owned-expiry wk-ns-owned-expiry--expired">exp ${daysAgo}d</span>`;
+      } else {
+        const daysLeft = Math.max(0, Math.ceil((d.expirationMs - now) / 86_400_000));
+        let cls = 'wk-ns-owned-expiry';
+        if (daysLeft <= 30) cls += ' wk-ns-owned-expiry--urgent';
+        else if (daysLeft <= 90) cls += ' wk-ns-owned-expiry--warn';
+        expiryHtml = `<span class="${cls}">${daysLeft}d</span>`;
+      }
     }
     let badge = '';
     if (d.inKiosk) badge = '<span class="wk-ns-owned-kiosk">listed</span>';
     else if (d.kind === 'cap') badge = '<span class="wk-ns-owned-cap">cap</span>';
     let thunderHtml = '';
     const _tcOn = _thunderCounts[bare.toLowerCase()] ?? 0;
-    const _tcTotal = _tcOn;
-    if (_tcTotal > 0) {
-      const pulseCls = _tcOn > 0 ? ' wk-ns-thunder-badge--pulse' : '';
-      thunderHtml = `<span class="wk-ns-thunder-badge${pulseCls}" data-thunder-count="${_tcOn}" data-domain="${esc(bare)}" title="${_tcTotal} thunder${_tcTotal > 1 ? 's' : ''}${_tcOn > 0 ? ` (${_tcOn} pending)` : ''}">\u26c8\ufe0f${_tcTotal > 1 ? _tcTotal : ''}</span>`;
+    if (_tcOn > 0 && !isExpired) {
+      const pulseCls = ' wk-ns-thunder-badge--pulse';
+      thunderHtml = `<span class="wk-ns-thunder-badge${pulseCls}" data-thunder-count="${_tcOn}" data-domain="${esc(bare)}" title="${_tcOn} thunder${_tcOn > 1 ? 's' : ''}">\u26c8\ufe0f${_tcOn > 1 ? _tcOn : ''}</span>`;
+    }
+    let expiredActionHtml = '';
+    if (isExpired) {
+      if (d.objectId) {
+        const isSub = bare.includes('.');
+        expiredActionHtml = `<span class="wk-ns-expired-burn" data-burn-expired="${esc(d.objectId)}" data-burn-domain="${esc(bare)}" data-burn-sub="${isSub ? '1' : '0'}" title="Burn expired SuiNS NFT on-chain (reclaims SUI rebate) &amp; remove from roster">\u{1F525}</span>`;
+      } else {
+        expiredActionHtml = `<span class="wk-ns-expired-rm" data-rm-expired="${esc(bare)}" title="Remove expired name from roster history">\u2715</span>`;
+      }
     }
     const kioskCls = d.inKiosk ? ' wk-ns-owned-chip--kiosk' : '';
     const primaryCls = isPrimary ? ' wk-ns-owned-chip--primary' : '';
-    const dimCls = hasFilter && !matches && _tcTotal <= 0 ? ' wk-ns-owned-chip--dim' : '';
-    const html = `<button class="wk-ns-owned-chip${kioskCls}${primaryCls}${dimCls}" data-domain="${esc(bare)}" type="button" title="${esc(d.name)}">${shapeSvg}${esc(bare)}${badge}${expiryHtml}${thunderHtml}</button>`;
-    if (isPrimary) {
+    const expiredCls = isExpired ? ' wk-ns-owned-chip--expired' : '';
+    const dimCls = anyMatches && !matches && _tcOn <= 0 ? ' wk-ns-owned-chip--dim' : '';
+    const titleStr = isExpired
+      ? `${d.name} (expired — ${d.objectId ? 'click flame to burn NFT & reclaim SUI rebate' : 'expired history entry'})`
+      : d.name;
+    const html = `<button class="wk-ns-owned-chip${kioskCls}${primaryCls}${expiredCls}${dimCls}" data-domain="${esc(bare)}"${isExpired ? ' data-expired="1"' : ''} type="button" title="${esc(titleStr)}">${shapeSvg}<span class="wk-ns-owned-chip-name">${esc(bare)}</span>${badge}${expiryHtml}${thunderHtml}${expiredActionHtml}</button>`;
+    if (isPrimary && _rosterFilter !== 'expired') {
       primaryChipHtml = html;
     } else {
       chipEntries.push({ html, matches });
     }
   }
 
-  // Shade order chips (red-hexagon) — sorted by executeAfterMs ascending
-  // Always shown first and never dimmed by filter
+  // Shade order chips (red-hexagon) — shown when not strictly filtering expired-only
   const shadeChips: string[] = [];
-  const sortedShades = [...nsShadeOrders].sort((a, b) => (a.executeAfterMs || Infinity) - (b.executeAfterMs || Infinity));
-  for (const shade of sortedShades) {
-    const bare = shade.domain || '???';
-    const shadeSvg = _shapeOnlySvg('red-hexagon', 12);
-    // Countdown to executeAfterMs — live HH:MM:SS
-    let countdownHtml = '';
-    if (shade.executeAfterMs > 0) {
-      const msLeft = shade.executeAfterMs - now;
-      if (msLeft > 0) {
-        const h = Math.floor(msLeft / 3_600_000);
-        const m = Math.floor((msLeft % 3_600_000) / 60_000);
-        const s = Math.floor((msLeft % 60_000) / 1000);
-        const txt = `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-        countdownHtml = `<span class="wk-ns-owned-expiry wk-ns-owned-expiry--urgent wk-shade-chip-cd" data-shade-cd="${shade.executeAfterMs}">${txt}</span>`;
-      } else {
-        countdownHtml = `<span class="wk-ns-owned-expiry wk-ns-owned-expiry--urgent">ready</span>`;
+  if (_rosterFilter !== 'expired') {
+    const sortedShades = [...nsShadeOrders].sort((a, b) => (a.executeAfterMs || Infinity) - (b.executeAfterMs || Infinity));
+    for (const shade of sortedShades) {
+      const bare = shade.domain || '???';
+      const shadeSvg = _shapeOnlySvg('red-hexagon', 12);
+      let countdownHtml = '';
+      if (shade.executeAfterMs > 0) {
+        const msLeft = shade.executeAfterMs - now;
+        if (msLeft > 0) {
+          const h = Math.floor(msLeft / 3_600_000);
+          const m = Math.floor((msLeft % 3_600_000) / 60_000);
+          const s = Math.floor((msLeft % 60_000) / 1000);
+          const txt = `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+          countdownHtml = `<span class="wk-ns-owned-expiry wk-ns-owned-expiry--urgent wk-shade-chip-cd" data-shade-cd="${shade.executeAfterMs}">${txt}</span>`;
+        } else {
+          countdownHtml = `<span class="wk-ns-owned-expiry wk-ns-owned-expiry--urgent">ready</span>`;
+        }
       }
+      const depositSui = Number(shade.depositMist) / 1e9;
+      const doMatch = _shadeDoState?.orders.find(o => o.objectId === shade.objectId);
+      const isFailed = doMatch?.status === 'failed';
+      const failedBadge = isFailed ? '<span class="wk-ns-owned-expiry" style="color:#f44">failed</span>' : '';
+      const title = bare === '???' ? `Orphaned shade order — ${depositSui.toFixed(2)} SUI escrowed` : `${bare}.sui shade — ${depositSui.toFixed(2)} SUI escrowed${isFailed ? ' (FAILED — click to retry)' : ''}`;
+      const dataAttrs = `data-domain="${esc(bare === '???' ? '' : bare)}" data-shade-id="${esc(shade.objectId)}" data-shade="1"`;
+      shadeChips.push(`<button class="wk-ns-owned-chip wk-ns-owned-chip--shade" ${dataAttrs} type="button" title="${esc(title)}">${shadeSvg}<span class="wk-ns-owned-chip-name">${esc(bare)}</span>${countdownHtml || failedBadge}</button>`);
     }
-    const depositSui = Number(shade.depositMist) / 1e9;
-    // Check DO state for failure
-    const doMatch = _shadeDoState?.orders.find(o => o.objectId === shade.objectId);
-    const isFailed = doMatch?.status === 'failed';
-    const failedBadge = isFailed ? '<span class="wk-ns-owned-expiry" style="color:#f44">failed</span>' : '';
-    const title = bare === '???' ? `Orphaned shade order — ${depositSui.toFixed(2)} SUI escrowed` : `${bare}.sui shade — ${depositSui.toFixed(2)} SUI escrowed${isFailed ? ' (FAILED — click to retry)' : ''}`;
-    const dataAttrs = `data-domain="${esc(bare === '???' ? '' : bare)}" data-shade-id="${esc(shade.objectId)}" data-shade="1"`;
-    shadeChips.push(`<button class="wk-ns-owned-chip wk-ns-owned-chip--shade" ${dataAttrs} type="button" title="${esc(title)}">${shadeSvg}${esc(bare)}${countdownHtml || failedBadge}</button>`);
   }
 
   // Wishlist chips (black-diamond)
   for (const w of wishItems) {
-    const matches = !hasFilter || w.includes(filterQ);
+    const matches = !anyMatches || w.includes(filterQ);
     const wishSvg = _shapeOnlySvg('black-diamond', 12);
-    const dimCls = hasFilter && !matches ? ' wk-ns-owned-chip--dim' : '';
+    const dimCls = anyMatches && !matches ? ' wk-ns-owned-chip--dim' : '';
     chipEntries.push({
-      html: `<button class="wk-ns-owned-chip wk-ns-owned-chip--wish${dimCls}" data-domain="${esc(w)}" data-wish="1" type="button" title="${esc(w)}.sui">${wishSvg}${esc(w)}<span class="wk-ns-wish-rm" data-wish-rm="${esc(w)}" title="Remove">\u2715</span></button>`,
+      html: `<button class="wk-ns-owned-chip wk-ns-owned-chip--wish${dimCls}" data-domain="${esc(w)}" data-wish="1" type="button" title="${esc(w)}.sui">${wishSvg}<span class="wk-ns-owned-chip-name">${esc(w)}</span><span class="wk-ns-wish-rm" data-wish-rm="${esc(w)}" title="Remove">\u2715</span></button>`,
       matches,
     });
   }
 
-  // Stable sort: matches first, then non-matches (preserves order within each group)
-  if (hasFilter) chipEntries.sort((a, b) => (a.matches === b.matches ? 0 : a.matches ? -1 : 1));
-
-  // Shade chips always appear first, never filtered
+  if (anyMatches) chipEntries.sort((a, b) => (a.matches === b.matches ? 0 : a.matches ? -1 : 1));
   const chips = [...shadeChips, ...chipEntries.map(e => e.html)];
 
-  // Estimate yearly renewal cost (SuiNS base pricing: 3ch=$500, 4ch=$100, 5+ch=$10)
+  // Estimate yearly renewal cost for ACTIVE non-cap domains only
   let yearlyUsd = 0;
-  for (const d of sorted) {
-    if (d.kind === 'cap') continue; // subname caps have no renewal
+  for (const d of allDomains) {
+    if (d.kind === 'cap' || d.expired) continue;
     const bare = d.name.replace(/\.sui$/, '');
     const len = bare.length;
     yearlyUsd += len === 3 ? 500 : len === 4 ? 100 : 10;
   }
   const savingsUsd = Math.round(yearlyUsd * 0.25);
 
-  // Header: "SKI Keystore" headline left, stats stacked right
   const monthlyUsd = (yearlyUsd / 12);
   const monthlySavings = (savingsUsd / 12);
   const _statsVisible = (() => { try { return localStorage.getItem('ski:roster-stats') !== '0'; } catch { return true; } })();
@@ -5644,42 +5777,31 @@ function _nsOwnedListHtml(): string {
   if (yearlyUsd > 0) {
     statsHtml = `<div class="wk-ns-owned-stats" id="wk-roster-stats"${_statsVisible ? '' : ' hidden'}><span class="wk-ns-owned-renewal">$${monthlyUsd.toFixed(2)}/mo</span><span class="wk-ns-owned-savings">-$${monthlySavings.toFixed(2)}/mo</span></div>`;
   }
+  // Full unclipped Black Diamond + SKI mark
   const header = `<div class="wk-ns-owned-header">
-    <span class="wk-ns-owned-title"><svg class="wk-ns-owned-logo" viewBox="170 430 990 400" xmlns="http://www.w3.org/2000/svg">${SKI_SVG_TEXT.replace(/<svg[^>]*>/, '').replace(/<\/svg>/, '').replace(/<!--[\s\S]*?-->/g, '').replace(/<circle[^/]*\/>|<rect[^/]*\/>/g, '')}</svg><span class="wk-ns-owned-label">Roster</span></span>
-    ${statsHtml}<button class="wk-ns-owned-tally" id="wk-roster-tally" type="button" title="Toggle cost stats" onclick="event.stopPropagation();var s=document.getElementById('wk-roster-stats');if(s){var v=s.hasAttribute('hidden');if(v)s.removeAttribute('hidden');else s.setAttribute('hidden','');try{localStorage.setItem('ski:roster-stats',v?'1':'0')}catch(e){}}">${totalOwned}</button>
+    <span class="wk-ns-owned-title">${_shapeOnlySvg('black-diamond', 14)}<span class="wk-ns-owned-wordmark">SKI</span><span class="wk-ns-owned-label">Roster</span></span>
+    ${statsHtml}<button class="wk-ns-owned-tally" id="wk-roster-tally" type="button" title="Toggle cost stats" onclick="event.stopPropagation();var s=document.getElementById('wk-roster-stats');if(s){var v=s.hasAttribute('hidden');if(v)s.removeAttribute('hidden');else s.setAttribute('hidden','');try{localStorage.setItem('ski:roster-stats',v?'1':'0')}catch(e){}}">${activeCount}${expiredCount > 0 ? `+${expiredCount}` : ''}</button>
   </div>`;
 
-  // QR code — render inline from cache when possible, async-load on miss
-  // Shade-aware: red QR when shade order exists or domain is in grace with no shade
-  const qrAddr = nsTargetAddress ?? nsNftOwner ?? getState().address ?? '';
-  const isShaded = !!nsShadeOrder;
-  const isGraceNoShade = nsAvail === 'grace' && !nsShadeOrder;
-  const qrColor = (isShaded || isGraceNoShade) ? '#ef4444' : undefined;
-  const isAvailableWithLabel = nsAvail === 'available' && !!nsLabel.trim();
-  const qrAction = isShaded ? 'cancel' : isGraceNoShade ? 'shade' : isAvailableWithLabel ? 'shade-test' : '';
-  let qrDiv = '';
-  if (qrAddr) {
-    const cacheKey = `${qrColor ?? 'blue'}:${qrAddr}`;
-    const cached = _rosterQrCache.get(cacheKey);
-    const actionAttr = qrAction ? ` data-qr-action="${qrAction}"` : '';
-    const colorAttr = qrColor ? ` data-qr-color="${esc(qrColor)}"` : '';
-    qrDiv = cached
-      ? `<div id="wk-roster-qr"${actionAttr}${colorAttr}>${cached}</div>`
-      : `<div id="wk-roster-qr" data-qr-addr="${esc(qrAddr)}"${actionAttr}${colorAttr}></div>`;
-  }
+  // Sort & Filter toolbar (A-Z / Z-A, Exp ↑ / Exp ↓, All / Active / Expired)
+  const isAz = _rosterSort === 'az' || _rosterSort === 'za';
+  const isExp = _rosterSort === 'exp-asc' || _rosterSort === 'exp-desc';
+  const controlsHtml = `<div class="wk-ns-roster-controls" role="toolbar" aria-label="Sort and filter roster">
+    <button type="button" class="wk-ns-roster-ctl${isAz ? ' wk-ns-roster-ctl--active' : ''}" data-roster-sort="alpha" title="Sort alphabetically (click again to reverse)">${_rosterSort === 'za' ? 'Z\u2013A' : 'A\u2013Z'}</button>
+    <button type="button" class="wk-ns-roster-ctl${isExp ? ' wk-ns-roster-ctl--active' : ''}" data-roster-sort="exp" title="Sort by expiration (click again to reverse)">${_rosterSort === 'exp-desc' ? 'Exp \u2193' : 'Exp \u2191'}</button>
+    <span class="wk-ns-roster-sep" aria-hidden="true"></span>
+    <button type="button" class="wk-ns-roster-ctl${_rosterFilter === 'all' ? ' wk-ns-roster-ctl--active' : ''}" data-roster-filter="all">All</button>
+    <button type="button" class="wk-ns-roster-ctl${_rosterFilter === 'active' ? ' wk-ns-roster-ctl--active' : ''}" data-roster-filter="active">Active</button>
+    <button type="button" class="wk-ns-roster-ctl${_rosterFilter === 'expired' ? ' wk-ns-roster-ctl--active' : ''}${expiredCount > 0 ? ' wk-ns-roster-ctl--exp' : ''}" data-roster-filter="expired" title="Show expired names (burn NFT or remove to clear)">Exp${expiredCount > 0 ? ` (${expiredCount})` : ''}</button>
+  </div>`;
 
-  // Primary row sits between the header and the grid. When there's a
-  // primary it's the only thing in this row, gold-styled. When there's
-  // no primary the row simply doesn't render and the grid follows the
-  // header directly. The grid contains everything else (shades + non-
-  // primary owned + wishlist), so the visual stack is:
-  //   [Header: title | stats | tally]
-  //   [Primary chip, alone, gold]
-  //   [Grid: shades first, then everything else, column-wrap]
   const primaryRowHtml = primaryChipHtml
     ? `<div class="wk-ns-owned-primary-row">${primaryChipHtml}</div>`
     : '';
-  return `<div class="wk-ns-owned-inner">${header}${primaryRowHtml}<div class="wk-ns-owned-grid">${chips.join('')}</div></div>`;
+  const emptyGridHtml = chips.length === 0 && !primaryChipHtml
+    ? `<div class="wk-ns-roster-empty">${_rosterFilter === 'expired' ? 'No expired names' : 'No matching names'}</div>`
+    : '';
+  return `<div class="wk-ns-owned-inner">${header}${controlsHtml}${primaryRowHtml}<div class="wk-ns-owned-grid">${chips.join('')}${emptyGridHtml}</div></div>`;
 }
 
 /** Clear the NS input and reset price/status when opening the roster. */
@@ -10654,6 +10776,77 @@ function renderSkiMenu() {
       if (action === 'cancel') { await _shadeCancel(ws2.address, label); return; }
       if (action === 'shade') { await _shadeCreate(ws2.address, label); return; }
       if (action === 'shade-test') { await _shadeCreate(ws2.address, label, null, Date.now() + 30_000); return; }
+    }
+
+    // Roster sort controls (A-Z / Z-A, Exp ↑ / Exp ↓)
+    const sortBtn = t.closest('[data-roster-sort]') as HTMLElement | null;
+    if (sortBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      const kind = sortBtn.dataset.rosterSort;
+      if (kind === 'alpha') {
+        _rosterSort = _rosterSort === 'az' ? 'za' : 'az';
+      } else if (kind === 'exp') {
+        _rosterSort = _rosterSort === 'exp-asc' ? 'exp-desc' : 'exp-asc';
+      }
+      try { localStorage.setItem('ski:roster-sort', _rosterSort); } catch {}
+      _patchNsOwnedList();
+      return;
+    }
+
+    // Roster filter controls (All / Active / Expired)
+    const filterBtn = t.closest('[data-roster-filter]') as HTMLElement | null;
+    if (filterBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      const mode = filterBtn.dataset.rosterFilter;
+      if (mode === 'all' || mode === 'active' || mode === 'expired') {
+        _rosterFilter = mode;
+        try { localStorage.setItem('ski:roster-filter', _rosterFilter); } catch {}
+        _patchNsOwnedList();
+      }
+      return;
+    }
+
+    // Burn expired SuiNS registration NFT on-chain & remove from roster history
+    const burnBtn = t.closest('[data-burn-expired]') as HTMLElement | null;
+    if (burnBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      const nftId = burnBtn.dataset.burnExpired || '';
+      const bare = burnBtn.dataset.burnDomain || '';
+      const isSub = burnBtn.dataset.burnSub === '1';
+      const ws2 = getState();
+      if (!ws2.address || !nftId) return;
+      if (!confirm(`Burn expired ${bare}.sui registration NFT on-chain (reclaims SUI storage rebate) and remove from your roster?`)) return;
+      try {
+        showToast(`Burning expired ${bare}.sui NFT\u2026`);
+        const txBytes = await buildBurnExpiredDomainTx(ws2.address, nftId, isSub);
+        await signAndExecuteTransaction(txBytes);
+        nsOwnedDomains = nsOwnedDomains.filter(d => d.objectId !== nftId);
+        _cacheOwnedDomains(ws2.address, nsOwnedDomains);
+        _markDomainRemovedFromHistory(ws2.address, bare);
+        _patchNsOwnedList();
+        showToast(`Burned ${bare}.sui NFT & reclaimed SUI rebate`);
+      } catch (err) {
+        showToast('Burn failed: ' + _errMsg(err));
+      }
+      return;
+    }
+
+    // Remove historical expired domain (no on-chain NFT remaining)
+    const rmExpBtn = t.closest('[data-rm-expired]') as HTMLElement | null;
+    if (rmExpBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      const bare = rmExpBtn.dataset.rmExpired || '';
+      const ws2 = getState();
+      if (ws2.address && bare) {
+        _markDomainRemovedFromHistory(ws2.address, bare);
+        _patchNsOwnedList();
+        showToast(`Removed ${bare}.sui from expired history`);
+      }
+      return;
     }
 
     // Wishlist remove button
@@ -19941,7 +20134,7 @@ export function initUI() {
           <div class="ski-np-subhead">
             <button type="button" class="ski-np-back" data-new-passki-back="true" data-waap-wallet="${esc(wName)}" aria-label="Back">&larr;</button>
             <span>Import Key / Seed</span>
-            <label class="ski-np-pq-toggle" style="margin-left:auto;"><input type="checkbox" id="ski-np-import-pq" checked><span>PQ ML-DSA-65</span></label>
+            <label class="ski-np-pq-toggle" style="margin-left:auto;"><input type="checkbox" id="ski-np-import-pq"><span>PQ ML-DSA-65</span></label>
           </div>
           <input type="password" class="ski-np-name-input" id="ski-np-import-secret" placeholder="Paste suiprivkey1… or 12/24-word seed phrase" spellcheck="false" autocomplete="off" aria-label="Private key or seed phrase">
           <div class="ski-np-row">
