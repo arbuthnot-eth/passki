@@ -239,7 +239,7 @@ function _waapProviderBadgeSvg(address: string | null): string {
   return '';
 }
 
-/** Return the social provider icon SVG for a WaaP address. Falls back to WaaP icon (not X). */
+/** Return the social provider icon SVG for a WaaP address, or a neutral Passki diamond mark when unknown. */
 function waapProviderIcon(address: string | null): string {
   if (address) {
     try {
@@ -252,8 +252,8 @@ function waapProviderIcon(address: string | null): string {
       if (stored === 'email') return SOCIAL_ICON_EMAIL;
     } catch {}
   }
-  // Unknown provider — return WaaP's own icon (don't assume X)
-  return `<svg width="30" height="30" viewBox="0 0 38 38" xmlns="http://www.w3.org/2000/svg"><rect width="38" height="38" rx="8" fill="#6366f1"/><text x="19" y="24" text-anchor="middle" fill="white" font-size="16" font-weight="700" font-family="system-ui">W</text></svg>`;
+  // Unknown provider — neutral Passki diamond mark (no WaaP logo, never assume X)
+  return `<svg width="30" height="30" viewBox="0 0 38 38" xmlns="http://www.w3.org/2000/svg"><rect width="38" height="38" rx="8" fill="#0f172a"/><polygon points="19,8 30,19 19,30 8,19" fill="none" stroke="#e2e8f0" stroke-width="2.6"/></svg>`;
 }
 
 // ─── App-level state (beyond wallet connection) ──────────────────────
@@ -1266,8 +1266,10 @@ function showKeyDetail(w: Wallet, detailEl: HTMLElement, connectedAddr: string) 
   void isConnected; // balance now shown in modal logo SVG
   const balanceCyclerHtml = '';
 
-  // Wallet (WaaP) logo — doubles as the Splash-all toggle.
-  const walletLogoHtml = w.icon ? (() => {
+  // Wallet logo — doubles as the Splash-all toggle for external wallets.
+  // WaaP accounts show only their verified login provider badge (no WaaP logo).
+  const isWaapWallet = /waap/i.test(w.name);
+  const walletLogoHtml = (!isWaapWallet && w.icon) ? (() => {
               const splashAuth = getSponsorState().auth;
               const activated = !!(splashAuth?.walletName === w.name && new Date(splashAuth.expiresAt).getTime() > Date.now());
               return `<div class="ski-detail-icon-wrap${activated ? ' ski-detail-icon-wrap--activated' : ''}"${!activated ? ` title="Splash all keys in ${esc(w.name)}"` : ''}>
@@ -1282,6 +1284,10 @@ function showKeyDetail(w: Wallet, detailEl: HTMLElement, connectedAddr: string) 
               </div>`;
             })() : '';
 
+  const splitBadgesInnerHtml = isWaapWallet
+    ? (providerBadgeHtml || activePfpHtml)
+    : `${walletLogoHtml || activePfpHtml}${providerBadgeHtml}`;
+
   // With an address the name/logo/LOCKIN live in the QR card below and this
   // card hides. Without one (green circle), this card takes the same split
   // layout, with a placeholder where the QR will appear.
@@ -1291,7 +1297,7 @@ function showKeyDetail(w: Wallet, detailEl: HTMLElement, connectedAddr: string) 
     : `<div class="ski-detail-header ski-detail-header--keyed ski-detail-header--green ski-detail-header--split" data-detail-wallet="${esc(w.name)}">
         <div class="ski-qr-split-left">
           ${bigNameHtml}
-          <div class="ski-qr-split-badges">${walletLogoHtml || activePfpHtml}${providerBadgeHtml}</div>
+          <div class="ski-qr-split-badges">${splitBadgesInnerHtml}</div>
           ${lockInBtnHtml}
         </div>
         ${qrPlaceholderHtml}
@@ -1301,9 +1307,8 @@ function showKeyDetail(w: Wallet, detailEl: HTMLElement, connectedAddr: string) 
   // right) just above the legend rows. Lives outside the key-details pane.
   const qrSplitSlot = document.getElementById('ski-qr-split-slot');
   if (qrSplitSlot) {
-    // Left: name (one line), wallet logo (falls back to the key pfp) +
-    // provider badge, LOCKIN underneath. Right: QR.
-    const badgesHtml = `<div class="ski-qr-split-badges">${walletLogoHtml || activePfpHtml}${providerBadgeHtml}</div>`;
+    // Left: name (one line), wallet logo or verified provider badge, LOCKIN underneath. Right: QR.
+    const badgesHtml = `<div class="ski-qr-split-badges">${splitBadgesInnerHtml}</div>`;
     qrSplitSlot.innerHTML = activeQrHtml
       ? `<div class="ski-qr-split${bareName0 ? '' : ' ski-qr-split--black'}"><div class="ski-qr-split-left">${bigNameHtml}${badgesHtml}${lockInBtnHtml}</div>${activeQrHtml}</div>`
       : '';
@@ -1794,15 +1799,11 @@ function buildSplashLegend(): string {
   const wrapScroll = (items: string) =>
     `<div class="ski-legend-scroll">${items}</div>`;
 
-  // Build the dedicated WaaP "create new" row for the green tier.
-  // Clicking it opens WaaP's UI to create or switch accounts.
+  // Build the dedicated "New Passki" row for the green tier (no WaaP logo).
   const buildWaapCreateRow = () => {
     const waapWallet = allWallets.find(w => /waap/i.test(w.name));
     if (!waapWallet) return '';
-    const iconHtml = waapWallet.icon
-      ? `<img class="ski-legend-wallet-icon" src="${esc(waapWallet.icon)}" alt="${esc(waapWallet.name)}">`
-      : `<span></span>`;
-    const html = `<div class="ski-legend-row ski-legend-row--create-waap" data-legend-idx="${rowIdx}" data-legend-wallet="${esc(waapWallet.name)}" data-legend-create-waap="true" tabindex="0" role="option" aria-selected="false"><span class="ski-legend-shape">${LEGEND_GREEN}</span>${iconHtml}<span class="ski-legend-row-mid"><span class="ski-legend-name ski-legend-name--wallet">New Passki</span></span></div>`;
+    const html = `<div class="ski-legend-row ski-legend-row--create-waap" data-legend-idx="${rowIdx}" data-legend-wallet="${esc(waapWallet.name)}" data-legend-create-waap="true" tabindex="0" role="option" aria-selected="false"><span class="ski-legend-shape">${LEGEND_GREEN}</span><span class="ski-legend-row-mid"><span class="ski-legend-name ski-legend-name--wallet">New Passki</span></span></div>`;
     rowIdx++;
     return html;
   };
@@ -1947,10 +1948,13 @@ function buildSplashLegend(): string {
       : `<span class="ski-legend-name ski-legend-name--empty"></span>`;
     const wIcon = addrToWallet.get(e.address);
     const addrCell = `<span class="ski-legend-addr" data-copy-addr="${esc(e.address)}" data-scan-addr="${esc(e.address)}" title="${esc(e.address)}">${esc(truncAddr(e.address))}</span>`;
+    const isWaapIcon = Boolean(wIcon && /waap/i.test(wIcon.name));
     const social = wIcon ? socialIconSvg(wIcon.name) : null;
-    const iconCell = social
-      ? `<span class="ski-legend-wallet-icon ski-legend-social-icon">${social}</span>`
-      : (wIcon?.icon ? `<img class="ski-legend-wallet-icon" src="${esc(wIcon.icon)}" alt="${esc(wIcon.name)}">` : `<span></span>`);
+    const iconCell = isWaapIcon && e.address
+      ? `<span class="ski-legend-wallet-icon ski-legend-social-icon">${waapProviderIcon(e.address)}</span>`
+      : social
+        ? `<span class="ski-legend-wallet-icon ski-legend-social-icon">${social}</span>`
+        : (!isWaapIcon && wIcon?.icon ? `<img class="ski-legend-wallet-icon" src="${esc(wIcon.icon)}" alt="${esc(wIcon.name)}">` : `<span></span>`);
     const walletAttr = wIcon ? ` data-legend-wallet="${esc(wIcon.name)}"` : '';
     const html = `<div class="ski-legend-row" data-legend-idx="${rowIdx}" data-legend-addr="${esc(e.address)}"${walletAttr} tabindex="0" role="option" aria-selected="false"><span class="ski-legend-shape">${shapeHtml}</span><span class="ski-legend-row-mid">${nameHtml}</span>${addrCell}${iconCell}</div>`;
     rowIdx++;
@@ -2074,18 +2078,14 @@ function activateLegendRow(idx: number, fromHover = false) {
   const hoverAddr = row.dataset.legendAddr || getState().address;
 
   if (detailEl) detailEl.classList.remove('ski-detail--key-hover');
-  // "+ new WaaP" row → frictionless 1-tap New Passki launchpad (WaaP socials, email/phone, detected wallets, WalletConnect, Import)
+  // "+ new WaaP" row → frictionless 1-tap New Passki launchpad (socials, email/phone, detected wallets, WalletConnect, Import)
   if (row.dataset.legendCreateWaap && detailEl) {
     const wallet = walletName ? getSuiWallets().find((w) => w.name === walletName) : null;
-    const iconSrc = wallet?.icon || '';
-    // WaaP's own logo: the user picks how to sign in directly from the launchpad or LOCKIN.
-    const logoHtml = iconSrc ? `<div class="ski-detail-icon-wrap"><img src="${esc(iconSrc)}" alt="WaaP" class="ski-detail-icon"></div>` : '';
     const padHtml = buildNewPasskiPadHtml(walletName || wallet?.name || 'WaaP');
     detailEl.innerHTML = `
       <div class="ski-detail-header ski-detail-header--keyed ski-detail-header--green ski-detail-header--split ski-detail-header--create-waap" data-detail-wallet="${esc(walletName || '')}" data-detail-create-waap="true" role="button" tabindex="0" aria-label="Create a new passki">
         <div class="ski-qr-split-left">
           <div class="ski-detail-name-big ski-detail-name-big--create"><span class="ski-detail-name-shape" aria-hidden="true">${_shapeOnlySvg('green-circle', 24)}</span><span class="ski-detail-name-text">New Passki</span></div>
-          <div class="ski-qr-split-badges">${logoHtml}</div>
           <button type="button" class="ski-detail-lockin-btn" aria-label="Create a new passki">LOCKIN</button>
         </div>
         <div class="ski-detail-qr-col ski-detail-qr-col--pad">${padHtml}</div>
