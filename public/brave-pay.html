@@ -1183,10 +1183,77 @@ curl -i -X POST https://passki.xyz/api/search/brave \
   -H "Content-Type: application/json" \
   -d '{"query":"SuiNS passkeys","mode":"llm-context","count":5}'
 
-# 2. Or invoke over Streamable HTTP MCP (6 tools incl. brave_search_x402 &amp; passki_mvr_resolve):
+# 2. Or invoke over Streamable HTTP MCP (7 tools incl. brave_search_x402 &amp; passki_ens_cryptorefills_quote):
 curl -s -X POST https://passki.xyz/mcp \
   -H "Content-Type: application/json" \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"brave_search_x402","arguments":{"query":"SuiNS passkeys","probeLive":true}}}'</pre>
+        </details>
+      </div>
+    </section>
+
+    <!-- SECTION 1B: .ETH & .PASSKI.ETH × CRYPTOREFILLS (BAT + X402 AGENT COMMERCE) -->
+    <section class="section" id="cryptorefills">
+      <div class="section-header">
+        <div>
+          <div class="section-kicker">Live Keyless MCP + x402 · Cryptorefills × ENS (.eth &amp; .passki.eth)</div>
+          <h2 class="section-title">Spend BAT &amp; x402 USDC on Cryptorefills via Any <code>.eth</code> Name</h2>
+          <p class="section-desc">
+            Resolve any Ethereum mainnet <code>.eth</code> name (like <code>arbuthnot.eth</code> or <code>passki.eth</code>) or any <strong>$0-gas <code>.passki.eth</code> subname</strong> into its live <strong>BAT</strong>, <strong>Base USDC ($0 ETH gas)</strong>, and <strong>Solana USDC ($0 SOL gas)</strong> rails + Seal-encrypted voucher inbox (<code>@passki.xyz</code>), and quote 10,500+ real-world Cryptorefills gift cards &amp; eSIMs with <strong>zero API keys</strong>.
+          </p>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <a class="btn btn-sm" href="https://github.com/Cryptorefills/agents" target="_blank" rel="noopener noreferrer">Cryptorefills MCP &#8599;</a>
+          <a class="btn btn-sm" href="/api/cryptorefills/catalog?q=eSIM&amp;country=US&amp;coin=BAT" target="_blank" rel="noopener noreferrer">Live BAT JSON &#8599;</a>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="field-row" style="margin-bottom:10px;flex-wrap:wrap;gap:8px;">
+          <input type="text" id="cr-ens-input" class="text-input" value="arbuthnot.eth" placeholder="name.eth or handle.passki.eth…" aria-label="ENS name or Passki subname" style="flex:1.2;min-width:190px;">
+          <input type="text" id="cr-brand-input" class="text-input" value="eSIM" placeholder="Brand or category (eSIM, Amazon, Uber…)" aria-label="Cryptorefills brand search" style="flex:1;min-width:160px;">
+          <select id="cr-country-select" class="cap-select" aria-label="Country">
+            <option value="US" selected>US</option>
+            <option value="GB">GB</option>
+            <option value="DE">DE</option>
+            <option value="NL">NL</option>
+            <option value="CA">CA</option>
+            <option value="JP">JP</option>
+          </select>
+          <select id="cr-coin-select" class="cap-select" aria-label="Quote coin">
+            <option value="BAT" selected>BAT (Brave Rewards)</option>
+            <option value="USDC">USDC (x402 $0 gas)</option>
+          </select>
+        </div>
+
+        <div class="field-row" style="justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+          <div class="sim-actions" style="flex-wrap:wrap;gap:6px;">
+            <button type="button" class="btn btn-brave" id="btn-cr-run">Resolve .eth &amp; Quote Live</button>
+            <button type="button" class="btn btn-sm" data-cr-preset-ens="arbuthnot.eth">arbuthnot.eth</button>
+            <button type="button" class="btn btn-sm" data-cr-preset-ens="passki.eth">passki.eth</button>
+            <button type="button" class="btn btn-sm" data-cr-preset-ens="vitalik.eth">vitalik.eth</button>
+            <button type="button" class="btn btn-sm" data-cr-preset-brand="eSIM">eSIM</button>
+            <button type="button" class="btn btn-sm" data-cr-preset-brand="Amazon">Amazon</button>
+            <button type="button" class="btn btn-sm" data-cr-preset-brand="Steam">Steam</button>
+          </div>
+          <div id="cr-status" style="font-family:var(--font-mono);font-size:12px;color:var(--muted);">
+            Live upstream: <code>api.cryptorefills.com/mcp/http</code> + ENS mainnet &amp; CCIP-Read
+          </div>
+        </div>
+
+        <div id="cr-output" style="margin-top:12px;"></div>
+
+        <details class="payload-drawer" style="margin-top:14px;">
+          <summary>MCP JSON-RPC 2.0 &amp; REST Integration (Passki × Cryptorefills)</summary>
+          <pre class="code-panel"># 1. Resolve any .eth or .passki.eth identity + live BAT/Base/Solana balances + Seal voucher inbox:
+curl -s "https://passki.xyz/api/cryptorefills/resolve?name=arbuthnot.eth"
+
+# 2. Fetch live Cryptorefills BAT / USDC quotes (zero API key):
+curl -s "https://passki.xyz/api/cryptorefills/catalog?q=eSIM&amp;country=US&amp;coin=BAT"
+
+# 3. Single MCP tool call for AI agents (Claude / Cursor / ChatGPT):
+curl -s -X POST https://passki.xyz/mcp \
+  -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"passki_ens_cryptorefills_quote","arguments":{"name":"arbuthnot.eth","query":"eSIM","countryCode":"US","coin":"BAT"}}}'</pre>
         </details>
       </div>
     </section>
@@ -2826,6 +2893,106 @@ curl -s -X POST https://passki.xyz/mcp \
       document.getElementById('btn-brave-probe')?.addEventListener('click', function () { probeBraveSearchX402(true); });
       document.getElementById('btn-brave-pay-search')?.addEventListener('click', payAndSearchWithBraveWallet);
       document.getElementById('btn-plan-sweep')?.addEventListener('click', runLiveSweepPlanner);
+
+      // ─── Cryptorefills × .eth / .passki.eth Live Console ───────────
+      function runCryptorefillsEnsQuote() {
+        const ensInput = document.getElementById('cr-ens-input');
+        const brandInput = document.getElementById('cr-brand-input');
+        const countrySel = document.getElementById('cr-country-select');
+        const coinSel = document.getElementById('cr-coin-select');
+        const statusEl = document.getElementById('cr-status');
+        const outEl = document.getElementById('cr-output');
+        if (!ensInput || !brandInput || !outEl) return;
+        const name = (ensInput.value || 'arbuthnot.eth').trim();
+        const q = (brandInput.value || 'eSIM').trim();
+        const country = (countrySel ? countrySel.value : 'US') || 'US';
+        const coin = (coinSel ? coinSel.value : 'BAT') || 'BAT';
+        if (statusEl) statusEl.textContent = 'Resolving ' + name + ' & querying live Cryptorefills MCP (' + coin + ')…';
+        outEl.innerHTML = '';
+
+        Promise.all([
+          fetch('/api/cryptorefills/resolve?name=' + encodeURIComponent(name)).then(function (r) { return r.json(); }),
+          fetch('/api/cryptorefills/catalog?q=' + encodeURIComponent(q) + '&country=' + encodeURIComponent(country) + '&coin=' + encodeURIComponent(coin)).then(function (r) { return r.json(); }),
+        ]).then(function (pair) {
+          const idData = pair[0] || {};
+          const catData = pair[1] || {};
+          const escHtml = function (s) {
+            return String(s == null ? '' : s)
+              .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+          };
+          const shortAddr = function (a) {
+            return a && a.length > 16 ? a.slice(0, 8) + '…' + a.slice(-6) : (a || '—');
+          };
+          if (statusEl) {
+            statusEl.textContent = idData.ok
+              ? 'Resolved ' + idData.name + ' (' + idData.source + ') · ' + ((catData.quotes || []).length) + ' live ' + coin + ' quotes'
+              : (idData.error || 'Resolution failed');
+          }
+
+          const addrs = idData.addresses || {};
+          const bals = idData.balances || {};
+          const rail = idData.recommendedRail || {};
+          const identityHtml = idData.ok
+            ? '<div style="padding:12px;border-radius:10px;border:1px solid rgba(255,255,255,0.12);background:rgba(15,23,42,0.55);margin-bottom:12px;">'
+              + '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">'
+              + '<strong>' + escHtml(idData.name) + '</strong>'
+              + '<span style="font-family:var(--font-mono);font-size:11px;padding:2px 8px;border-radius:999px;background:rgba(34,197,94,0.16);color:#86efac;">' + escHtml(rail.label || 'x402 ready') + '</span>'
+              + '</div>'
+              + '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:8px;font-family:var(--font-mono);font-size:12px;">'
+              + '<div><span style="color:var(--muted);">ETH / Base:</span> ' + escHtml(shortAddr(addrs.eth)) + '</div>'
+              + '<div><span style="color:var(--muted);">Solana:</span> ' + escHtml(shortAddr(addrs.sol)) + '</div>'
+              + '<div><span style="color:var(--muted);">Sui:</span> ' + escHtml(shortAddr(addrs.sui)) + '</div>'
+              + '<div><span style="color:var(--muted);">BAT:</span> ' + escHtml((Number(bals.batEth || 0) + Number(bals.batSol || 0)).toFixed(2)) + ' BAT</div>'
+              + '<div><span style="color:var(--muted);">Base USDC:</span> $' + escHtml(Number(bals.baseUsdc || 0).toFixed(2)) + '</div>'
+              + '<div><span style="color:var(--muted);">SOL USDC:</span> $' + escHtml(Number(bals.solUsdc || 0).toFixed(2)) + '</div>'
+              + '</div>'
+              + '<div style="margin-top:8px;font-size:12px;color:var(--muted);">Encrypted voucher delivery: <code>' + escHtml(idData.deliveryEmail) + '</code> (' + escHtml(idData.deliveryMode) + ') — ' + escHtml(rail.reason || '') + '</div>'
+              + '</div>'
+            : '<div style="color:#fca5a5;margin-bottom:10px;">' + escHtml(idData.error || 'Could not resolve ENS name') + '</div>';
+
+          const quotes = Array.isArray(catData.quotes) ? catData.quotes : [];
+          const brands = Array.isArray(catData.brands) ? catData.brands : [];
+          let catalogHtml = '';
+          if (quotes.length) {
+            catalogHtml += '<div style="font-size:12px;color:var(--muted);margin-bottom:6px;">Live Cryptorefills quotes for <strong>' + escHtml(catData.selectedBrand || q) + '</strong> (' + escHtml(country) + ') in <strong>' + escHtml(coin) + '</strong>:</div>';
+            catalogHtml += '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px;">';
+            quotes.slice(0, 6).forEach(function (item) {
+              const amt = item.coinAmount ? Number(item.coinAmount).toFixed(item.coin === 'USDC' ? 2 : 2) + ' ' + item.coin : item.coin;
+              const fv = item.faceValueUsd ? (' · ' + (item.currencyCode || 'USD') + ' ' + item.faceValueUsd) : '';
+              catalogHtml += '<div style="padding:10px;border-radius:10px;border:1px solid rgba(255,255,255,0.1);background:rgba(255,255,255,0.03);">'
+                + '<div style="font-weight:700;font-size:13px;margin-bottom:3px;">' + escHtml(item.denomination || item.brand) + '</div>'
+                + '<div style="font-family:var(--font-mono);font-size:12px;color:#fb923c;">' + escHtml(amt) + escHtml(fv) + '</div>'
+                + '<div style="font-size:11px;color:var(--muted);margin-top:4px;">' + escHtml(item.paymentMethod) + ' · ' + escHtml(item.deliveryType) + '</div>'
+                + '</div>';
+            });
+            catalogHtml += '</div>';
+          } else if (brands.length) {
+            catalogHtml += '<div style="font-size:12px;color:var(--muted);">Matching brands: ' + brands.slice(0, 6).map(function (b) { return escHtml(b.brand); }).join(', ') + '</div>';
+          } else {
+            catalogHtml += '<div style="font-size:12px;color:var(--muted);">' + escHtml(catData.error || 'No live quotes returned for this filter — try eSIM, Amazon, or Steam.') + '</div>';
+          }
+
+          outEl.innerHTML = identityHtml + catalogHtml;
+        }).catch(function (err) {
+          if (statusEl) statusEl.textContent = 'Request failed: ' + (err && err.message ? err.message : String(err));
+        });
+      }
+
+      document.getElementById('btn-cr-run')?.addEventListener('click', runCryptorefillsEnsQuote);
+      document.querySelectorAll('[data-cr-preset-ens]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const inp = document.getElementById('cr-ens-input');
+          if (inp) inp.value = btn.getAttribute('data-cr-preset-ens') || '';
+          runCryptorefillsEnsQuote();
+        });
+      });
+      document.querySelectorAll('[data-cr-preset-brand]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const inp = document.getElementById('cr-brand-input');
+          if (inp) inp.value = btn.getAttribute('data-cr-preset-brand') || '';
+          runCryptorefillsEnsQuote();
+        });
+      });
 
       document.getElementById('btn-rescan').addEventListener('click', scanEip6963);
       document.getElementById('btn-passkey-test').addEventListener('click', function () {

@@ -23,6 +23,11 @@ import { ROBOTS_HEADERS, SITEMAP_HEADERS, robotsTxt, sitemapXml } from './sitema
 import { encryptProxy } from './encrypt-proxy.js';
 import mintRoutes from './mint/routes.js';
 import { createPasskiMcpApp, PASSKI_MCP_PROTOCOL_VERSION, PASSKI_MCP_TOOLS } from './mcp.js';
+import {
+  resolveEnsCommerceTarget,
+  searchCryptorefillsCatalog,
+  quoteCryptorefillsBrand,
+} from './agents/cryptorefills-ens.js';
 import { createBraveSearchRouteApp } from './brave-search-route.js';
 import { createEnsSubnameApp, createXOAuthSubnameApp } from './ens-subname-routes.js';
 import {
@@ -476,6 +481,16 @@ app.get('/.well-known/x402.json', (c) => {
           'Non-custodial EIP-5564 stealth / gas-sponsored Sui USDC sweep planner for Brave Pay & Rewards Card.',
         networks: ['eip155:8453', 'sui:mainnet'],
       },
+      {
+        id: 'cryptorefills-ens-commerce',
+        method: 'GET',
+        url: `${origin}/api/cryptorefills/resolve?name=arbuthnot.eth`,
+        catalogUrl: `${origin}/api/cryptorefills/catalog?q=eSIM&country=US&coin=BAT`,
+        upstream: 'https://api.cryptorefills.com/mcp/http',
+        description:
+          'Resolve any .eth name or $0-gas .passki.eth subname into multi-chain addresses, live BAT/Base USDC/Solana USDC balances, Seal voucher inbox, and live Cryptorefills BAT/x402 gift card & eSIM quotes.',
+        networks: ['eip155:8453', 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp', 'eip155:1'],
+      },
     ],
   });
 });
@@ -695,6 +710,51 @@ app.post('/api/email/approval/:handle/:intentId/approve', async (c) => {
   if (!stub) return c.json({ error: 'Email hub unavailable' }, 503);
   const result = await stub.approveAgentSpend(intentId, proof);
   return c.json(result, result.ok ? 200 : 400);
+});
+
+app.get('/api/cryptorefills/resolve', async (c) => {
+  const name = (c.req.query('name') || '').trim();
+  if (!name) return c.json({ ok: false, error: 'Provide ?name=<name.eth|label.passki.eth>' }, 400);
+  const hub = c.env.PASSKI_X402_HUB
+    ? c.env.PASSKI_X402_HUB.get(c.env.PASSKI_X402_HUB.idFromName('ens-registry'))
+    : null;
+  try {
+    const target = await resolveEnsCommerceTarget(name, {
+      hub,
+      ethRpcUrl: c.env.ALCHEMY_ETH_URL,
+      heliusApiKey: c.env.HELIUS_API_KEY,
+    });
+    return c.json(target, 200, { 'cache-control': 'public, max-age=15' });
+  } catch (err) {
+    return c.json({ ok: false, error: err instanceof Error ? err.message : 'ENS resolution failed' }, 400);
+  }
+});
+
+app.get('/api/cryptorefills/catalog', async (c) => {
+  const q = (c.req.query('q') || 'eSIM').trim();
+  const country = (c.req.query('country') || 'US').trim().toUpperCase();
+  const coin = (c.req.query('coin') || 'BAT').trim().toUpperCase() === 'USDC' ? 'USDC' : 'BAT';
+  const brandOverride = (c.req.query('brand') || '').trim();
+  try {
+    const brands = await searchCryptorefillsCatalog(q, country);
+    const selectedBrand = brandOverride || brands[0]?.brand || q;
+    const quotes = await quoteCryptorefillsBrand(selectedBrand, country, coin).catch(() => []);
+    return c.json(
+      {
+        ok: true,
+        query: q,
+        countryCode: country,
+        coin,
+        selectedBrand,
+        brands,
+        quotes,
+      },
+      200,
+      { 'cache-control': 'public, max-age=30' },
+    );
+  } catch (err) {
+    return c.json({ ok: false, error: err instanceof Error ? err.message : 'Cryptorefills catalog error' }, 502);
+  }
 });
 
 app.post('/api/brave-pay/sweep-plan', async (c) => {

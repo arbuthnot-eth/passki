@@ -41,6 +41,12 @@ import {
 } from './mint/x402-v2-stealth.js';
 import { ULTRON_EVM_RECEIVER } from './mint/x402-paywall.js';
 import { handleSuiJsonRpc } from './sui-jsonrpc-shim.js';
+import {
+  resolveEnsCommerceTarget,
+  searchCryptorefillsCatalog,
+  quoteCryptorefillsBrand,
+  type EnsLookupHub,
+} from './agents/cryptorefills-ens.js';
 
 export const PASSKI_MCP_PROTOCOL_VERSION = '2025-03-26';
 
@@ -153,6 +159,34 @@ export const PASSKI_MCP_TOOLS = [
       required: ['query'],
     },
   },
+  {
+    name: 'passki_ens_cryptorefills_quote',
+    description:
+      'Resolve any Ethereum mainnet .eth name or $0-gas .passki.eth subname (ETH/Base, SOL, BTC, SUI + live BAT/USDC balances + Seal voucher inbox) and fetch live Cryptorefills gift card / eSIM quotes in BAT or USDC over MCP/x402.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: {
+          type: 'string',
+          description: 'ENS name or Passki subname (e.g. "arbuthnot.eth", "waap.passki.eth", "vitalik.eth").',
+        },
+        query: {
+          type: 'string',
+          description: 'Cryptorefills brand or category search (e.g. "eSIM", "Amazon", "Uber", "Steam"). Defaults to "eSIM".',
+        },
+        countryCode: {
+          type: 'string',
+          description: '2-letter ISO country code (default "US").',
+        },
+        coin: {
+          type: 'string',
+          enum: ['BAT', 'USDC'],
+          description: 'Quote currency on Cryptorefills (default "BAT").',
+        },
+      },
+      required: ['name'],
+    },
+  },
 ] as const;
 
 interface JsonRpcRequest {
@@ -171,6 +205,9 @@ export interface PasskiMcpDependencies {
   quoteMintFn?: typeof quoteMint;
   ultronStealthMetaAddress?: string;
   ultronSuiReceiver?: string;
+  ensHub?: EnsLookupHub | null;
+  ethRpcUrl?: string;
+  heliusApiKey?: string;
 }
 
 const DEFAULT_SUI_RECEIVER =
@@ -493,6 +530,52 @@ export async function handleMcpJsonRpc(
       }
     }
 
+    if (toolName === 'passki_ens_cryptorefills_quote') {
+      const rawName = typeof args.name === 'string' ? args.name.trim() : '';
+      if (!rawName) {
+        return {
+          status: 200,
+          body: { jsonrpc: '2.0', id, result: mcpTextResult('name is required (e.g. "arbuthnot.eth" or "waap.passki.eth")', true) },
+        };
+      }
+      const query = typeof args.query === 'string' && args.query.trim() ? args.query.trim() : 'eSIM';
+      const countryCode = typeof args.countryCode === 'string' && args.countryCode.trim() ? args.countryCode.trim().toUpperCase() : 'US';
+      const coin = typeof args.coin === 'string' && args.coin.trim().toUpperCase() === 'USDC' ? 'USDC' : 'BAT';
+      try {
+        const [target, brands] = await Promise.all([
+          resolveEnsCommerceTarget(rawName, {
+            hub: deps.ensHub,
+            ethRpcUrl: deps.ethRpcUrl,
+            heliusApiKey: deps.heliusApiKey,
+            fetchImpl: deps.fetchFn,
+          }),
+          searchCryptorefillsCatalog(query, countryCode, deps.fetchFn),
+        ]);
+        const topBrand = brands[0]?.brand || query;
+        const quotes = await quoteCryptorefillsBrand(topBrand, countryCode, coin, deps.fetchFn).catch(() => []);
+        return {
+          status: 200,
+          body: {
+            jsonrpc: '2.0',
+            id,
+            result: mcpTextResult({
+              identity: target,
+              catalog: { query, countryCode, coin, brands: brands.slice(0, 5), quotes: quotes.slice(0, 5) },
+            }),
+          },
+        };
+      } catch (err) {
+        return {
+          status: 200,
+          body: {
+            jsonrpc: '2.0',
+            id,
+            result: mcpTextResult(err instanceof Error ? err.message : String(err), true),
+          },
+        };
+      }
+    }
+
     return {
       status: 200,
       body: {
@@ -519,6 +602,9 @@ export function createPasskiMcpApp(deps: PasskiMcpDependencies = {}) {
       ULTRON_STEALTH_META_ADDRESS?: string;
       ULTRON_SUI_RECEIVER?: string;
       BRAVE_SEARCH_API_KEY?: string;
+      ALCHEMY_ETH_URL?: string;
+      HELIUS_API_KEY?: string;
+      PASSKI_X402_HUB?: DurableObjectNamespace & { get(id: DurableObjectId): EnsLookupHub };
     };
   }>();
 
@@ -555,12 +641,21 @@ export function createPasskiMcpApp(deps: PasskiMcpDependencies = {}) {
     }
 
     const origin = new URL(c.req.url).origin;
+    const ensHub =
+      deps.ensHub !== undefined
+        ? deps.ensHub
+        : c.env?.PASSKI_X402_HUB
+          ? c.env.PASSKI_X402_HUB.get(c.env.PASSKI_X402_HUB.idFromName('ens-registry'))
+          : null;
     const { status, body } = await handleMcpJsonRpc(payload, origin, {
       ...deps,
       braveSearchApiKey: deps.braveSearchApiKey ?? c.env?.BRAVE_SEARCH_API_KEY,
       ultronStealthMetaAddress:
         deps.ultronStealthMetaAddress ?? c.env?.ULTRON_STEALTH_META_ADDRESS,
       ultronSuiReceiver: deps.ultronSuiReceiver ?? c.env?.ULTRON_SUI_RECEIVER,
+      ensHub,
+      ethRpcUrl: deps.ethRpcUrl ?? c.env?.ALCHEMY_ETH_URL,
+      heliusApiKey: deps.heliusApiKey ?? c.env?.HELIUS_API_KEY,
     });
     if (body === null) {
       return new Response(null, { status, headers: corsHeaders });
