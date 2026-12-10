@@ -3142,10 +3142,9 @@ const WAL_TYPE    = '0x356a26eb9e012a68958082340d4c4116e7f55615cf27affcff209cf0a
 // of which package version was used to mint them.
 const IUSD_TYPE   = '0x2c5653668edefe2a782bf755e02bda56149e7b65b56f6245fb75b718941d2ec9::iusd::IUSD';
 
-// Known stablecoin coinTypes (grouped under $ icon)
+// Known stablecoin coinTypes (grouped under $ icon; iUSD intentionally excluded)
 const STABLE_TYPES = new Set([
   USDC_TYPE,
-  IUSD_TYPE, // Chansey v3 — iUSD is the .SKI-native activity-backed stable
 ]);
 // Extract short token name from coinType: "0xabc::module::NAME" → "NAME"
 function coinShortName(coinType: string): string {
@@ -3154,18 +3153,18 @@ function coinShortName(coinType: string): string {
 }
 // Decimals per coinType — fetched on-chain and cached
 // One-time purge of stale coin caches, bumped each time a cached
-// field's interpretation changes. v5 was added for Chansey v3 —
-// iUSD needed to flow through STABLE_TYPES + the decimals cache
-// needed to pick up iUSD's 9-decimal entry.
+// field's interpretation changes. v7 purges cached wallet balances
+// that previously included iUSD.
 try {
-  if (!localStorage.getItem('ski:dec:v6')) {
+  if (!localStorage.getItem('ski:dec:v7')) {
     localStorage.removeItem('ski:decimals');
     localStorage.removeItem('ski:coin-meta');
     localStorage.removeItem('ski:token-prices');
     for (const k of Object.keys(localStorage)) {
       if (k.startsWith('ski:balances:') || k.startsWith('ski:card-bal:')) localStorage.removeItem(k);
     }
-    localStorage.setItem('ski:dec:v6', '1');
+    localStorage.setItem('ski:dec:v7', '1');
+    localStorage.removeItem('ski:dec:v6');
     localStorage.removeItem('ski:dec:v5');
   }
 } catch {}
@@ -3353,9 +3352,14 @@ function _debounceSwapQuote() {
   }, SWAP_QUOTE_DEBOUNCE_MS);
 }
 
+function _isIusdCoin(coinType: string): boolean {
+  const lc = (coinType || '').toLowerCase();
+  return lc.includes('::iusd::') || coinShortName(coinType).toUpperCase() === 'IUSD';
+}
+
 function _isStableCoin(coinType: string): boolean {
   const name = coinShortName(coinType).toUpperCase();
-  return name === 'USDC' || name === 'USDT' || name === 'DAI' || name === 'AUSD' || name === 'BUCK' || name === 'USDY' || name === 'IUSD';
+  return name === 'USDC' || name === 'USDT' || name === 'DAI' || name === 'AUSD' || name === 'BUCK' || name === 'USDY';
 }
 
 function normalizeSuiAddress(addr: string): string {
@@ -3804,14 +3808,14 @@ export async function refreshPortfolio(force = false) {
   const nsProbe = { ok: false, owned: [] as string[] };
 
   try {
-    // gRPC for all balances + SUI price + token prices + SuiNS + SOL balance + iUSD SPL in parallel
+    // gRPC for all balances + SUI price + token prices + SuiNS + SOL/BTC/ETH/TRON balances in parallel
+    app.solIusdBalance = 0;
     const [allBalResult, suinsName, suiPrice] = await Promise.all([
       grpcClient.core.listBalances({ owner: fetchedFor }).catch(() => null),
       lookupSuiNS(fetchedFor, { authoritativeOnly: true, probe: nsProbe }),
       fetchSuiPrice(),
       fetchTokenPrices(),
       _fetchSolBalance(),
-      _fetchSolIusdBalance(),
       _fetchBtcBalance(),
       _fetchEthBalance(),
       _fetchTronBalance(),
@@ -3838,6 +3842,7 @@ export async function refreshPortfolio(force = false) {
     let stableTotal = 0;
     const newCoins: WalletCoin[] = [];
     for (const b of balances) {
+      if (_isIusdCoin(b.coinType)) continue; // iUSD excluded from wallet balances
       const raw = Number(b.balance ?? 0);
       if (!Number.isFinite(raw) || raw <= 0) continue;
       const dec = coinDecimals(b.coinType);
@@ -3865,10 +3870,9 @@ export async function refreshPortfolio(force = false) {
       const tp = getTokenPrice(c.symbol);
       if (tp != null && tp > 0) tokensUsd += c.balance * tp;
     }
-    // Include Solana balance in total — native SOL + iUSD SPL ($1 peg)
+    // Include Solana native SOL balance in total (iUSD excluded)
     const solPrice = getTokenPrice('SOL');
     const solUsd = (solPrice && app.solBalance > 0) ? app.solBalance * solPrice : 0;
-    const solIusdUsd = app.solIusdBalance > 0 ? app.solIusdBalance : 0;
     // Cross-chain: BTC + ETH native + ERC-20 USDC + USDT-TRC20 (each $1 peg).
     const btcPrice = getTokenPrice('BTC');
     const ethPrice = getTokenPrice('ETH');
@@ -3877,30 +3881,24 @@ export async function refreshPortfolio(force = false) {
     const ethUsdcUsd = app.ethUsdc > 0 ? app.ethUsdc : 0;
     const tronUsdtUsd = app.tronUsdt > 0 ? app.tronUsdt : 0;
     const crossChainUsd = btcUsd + ethUsd + ethUsdcUsd + tronUsdtUsd;
-    // Pending shade deposits — iUSD locked in StableShadeOrder<iUSD>
-    // objects. These auto-execute into SuiNS registrations for the
-    // holder within the grace period, or refund on cancel. Counting
-    // them in the total keeps the user's visible "net worth" honest
-    // across the shade lifecycle.
+    // Pending SUI shade deposits (iUSD stable orders intentionally excluded)
     let shadePendingUsd = 0;
     try {
       if (_shadeDoState && _shadeDoState.orders?.length) {
         const px = suiPrice ?? 0;
         for (const o of _shadeDoState.orders) {
-          if (o.status !== 'pending') continue;
+          if (o.status !== 'pending' || o.isStable) continue;
           const raw = Number(BigInt(o.depositMist || '0'));
-          if (o.isStable) {
-            shadePendingUsd += raw / 1e9; // iUSD 1:1
-          } else if (px > 0) {
+          if (px > 0) {
             shadePendingUsd += (raw / 1e9) * px;
           }
         }
       }
     } catch { /* non-fatal */ }
     if (suiUsd != null) {
-      app.usd = suiUsd + app.stableUsd + tokensUsd + solUsd + solIusdUsd + crossChainUsd + shadePendingUsd;
+      app.usd = suiUsd + app.stableUsd + tokensUsd + solUsd + crossChainUsd + shadePendingUsd;
     } else if (app.usd == null) {
-      const nonNullTotal = app.stableUsd + tokensUsd + solUsd + solIusdUsd + crossChainUsd + shadePendingUsd;
+      const nonNullTotal = app.stableUsd + tokensUsd + solUsd + crossChainUsd + shadePendingUsd;
       app.usd = nonNullTotal > 0 ? nonNullTotal : null;
     }
 
@@ -5855,11 +5853,6 @@ async function _fetchCardBalance(addr: string): Promise<{ suiUsd: number; stable
       const bal = BigInt(n.totalBalance);
       if (ct === '0x2::sui::SUI' || ct.endsWith('::sui::SUI')) {
         suiBal = Number(bal) / 1e9;
-      } else if (ct.includes('::iusd::IUSD')) {
-        // iUSD is 9-decimal (1e9), same as SUI. USDC/USDT are 6.
-        // Prior version divided iUSD by 1e6 and inflated the
-        // card by 1000× (e.g. $30 iUSD rendered as $30,001).
-        stableUsd += Number(bal) / 1e9;
       } else if (ct.includes('::usdc::USDC') || ct.toLowerCase().includes('usdt')) {
         stableUsd += Number(bal) / 1e6;
       }
@@ -6958,7 +6951,6 @@ function menuCopyAddress(e: Event) {
 function _treasuryPanelHtml(): string {
   const solPrice = getTokenPrice('SOL') ?? 82;
   const solUsd = app.solBalance > 0 ? (app.solBalance * solPrice).toFixed(2) : '0.00';
-  const solIusd = app.solIusdBalance > 0 ? app.solIusdBalance.toFixed(2) : '0.00';
   const totalRevenue = app.usd != null ? (app.usd * 0.05).toFixed(2) : '0.00'; // 5% of portfolio as proxy
 
   return `
@@ -7022,10 +7014,6 @@ function _treasuryPanelHtml(): string {
         <div class="wk-treasury-row">
           <span class="wk-treasury-key">SOL Balance</span>
           <span class="wk-treasury-val">${app.solBalance > 0 ? app.solBalance.toFixed(4) : '—'} SOL ($${solUsd})</span>
-        </div>
-        <div class="wk-treasury-row">
-          <span class="wk-treasury-key">iUSD (Solana)</span>
-          <span class="wk-treasury-val">${app.solIusdBalance > 0 ? app.solIusdBalance.toFixed(2) : '—'} iUSD ($${solIusd})</span>
         </div>
         <div class="wk-treasury-row">
           <span class="wk-treasury-key">Chains</span>
@@ -7397,13 +7385,9 @@ function renderSkiMenu() {
       const _suiPx = getSuiPriceWithFallback();
       let _shadeUsd = 0;
       for (const o of _shadeDoState.orders) {
-        if (o.status !== 'pending') continue;
+        if (o.status !== 'pending' || o.isStable) continue;
         const raw = Number(BigInt(o.depositMist || '0'));
-        if (o.isStable) {
-          _shadeUsd += raw / 1e9; // iUSD 1:1
-        } else {
-          _shadeUsd += (raw / 1e9) * _suiPx;
-        }
+        _shadeUsd += (raw / 1e9) * _suiPx;
       }
       if (_shadeUsd >= 0.01) {
         const _shadeTip = `${_shadeUsd.toFixed(2)} pending in shades`;
@@ -12494,7 +12478,6 @@ function bindEvents() {
             const price = getSuiPriceWithFallback();
             const SUI_CT = '0x0000000000000000000000000000000000000000000000000000000000000002::sui::SUI';
             const USDC_CT = '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC';
-            const IUSD_CT = '0x2c5653668edefe2a782bf755e02bda56149e7b65b56f6245fb75b718941d2ec9::iusd::IUSD';
             const IKA_CT = '0x7262fb2f7a3a14c888c438a3cd9b912469a58cf60f367352c46584262e8299aa::ika::IKA';
             const DEEP_CT = '0xdeeb7a4662eec9f2f3def03fb937a663dddaa2e215b8078a284d026b7946c270::deep::DEEP';
             for (const b of (gql2?.data?.address?.balances?.nodes ?? [])) {
@@ -12502,14 +12485,12 @@ function bindEvents() {
               const raw = BigInt(b.totalBalance ?? '0');
               if (ct === SUI_CT) totalUsd += (Number(raw) / 1e9) * price;
               else if (ct === USDC_CT) totalUsd += Number(raw) / 1e6;
-              else if (ct === IUSD_CT) totalUsd += Number(raw) / 1e9;
               else if (ct === IKA_CT) totalUsd += (Number(raw) / 1e9) * 0.003;
               else if (ct === DEEP_CT) totalUsd += (Number(raw) / 1e6) * 0.03;
             }
             const ws = getState();
             if (ws.address && addr?.toLowerCase() === ws.address.toLowerCase()) {
               if (app.solBalance > 0) totalUsd += app.solBalance * (getTokenPrice('SOL') ?? 83);
-              if (app.solIusdBalance > 0) totalUsd += app.solIusdBalance; // iUSD is $1 peg
             }
             // Cache the balance (memory + persisted)
             _cardBalCache = { addr, usd: totalUsd, ts: Date.now() };
@@ -15230,7 +15211,7 @@ function bindEvents() {
                 const num = v >= 0.50 ? Math.round(v).toLocaleString() : v > 0 ? v.toFixed(2) : '0';
                 return `<span class="ski-idle-addr-bal"><span class="ski-idle-addr-bal-sign">$</span><span class="ski-idle-addr-bal-num">${num}</span></span>`;
               };
-              const _solUsd2Fb = ((getTokenPrice('SOL') ?? 0) * app.solBalance) + app.solIusdBalance;
+              const _solUsd2Fb = (getTokenPrice('SOL') ?? 0) * app.solBalance;
               const _btcUsd2Fb = (getTokenPrice('BTC') ?? 0) * app.btcBalance;
               const _ethUsd2Fb = ((getTokenPrice('ETH') ?? 0) * app.ethBalance) + app.ethUsdc;
               const _tronUsd2Fb = app.tronUsdt;

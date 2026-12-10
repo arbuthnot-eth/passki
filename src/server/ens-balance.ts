@@ -3,7 +3,7 @@
  *
  * Sums live USD balances across every chain record bound to a user's `.passki.eth`
  * (or `.eth` / dWallet) identity:
- *   - Sui:      SUI + USDC + iUSD + USDT (via Sui GraphQL)
+ *   - Sui:      SUI + USDC + USDT (via Sui GraphQL)
  *   - Ethereum: ETH + USDC + USDT (via public EVM JSON-RPC)
  *   - Base:     ETH + USDC (via Base public JSON-RPC)
  *   - Solana:   SOL + SPL USDC + SPL USDT (via Helius or public Solana RPC)
@@ -60,7 +60,6 @@ const MEMPOOL_API = 'https://mempool.space/api/address';
 // Sui coin types (lowercased for case-insensitive GraphQL comparison)
 const SUI_CT = '0x0000000000000000000000000000000000000000000000000000000000000002::sui::sui';
 const SUI_USDC_CT = '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::usdc';
-const SUI_IUSD_CT = '0x2c5653668edefe2a782bf755e02bda56149e7b65b56f6245fb75b718941d2ec9::iusd::iusd';
 const SUI_USDT_CT = '0x375f70cf2ae4c00bf37117d0c85a2c71545e6ee05c4a5c7d282cd66a4504b068::usdt::usdt';
 const SUI_WUSDC_CT = '0x5d4b302506645c37ff133b98c4b50a5ae14841659738d6d733d59d0d217a93bf::coin::coin';
 
@@ -146,7 +145,6 @@ async function fetchSuiChainBalance(
         const raw = BigInt(node.totalBalance || '0');
         if (ct === SUI_CT) nativeAmount += Number(raw) / 1e9;
         else if (ct === SUI_USDC_CT || ct === SUI_USDT_CT || ct === SUI_WUSDC_CT) stablesUsd += Number(raw) / 1e6;
-        else if (ct === SUI_IUSD_CT) stablesUsd += Number(raw) / 1e9;
       }
     }
   } catch {}

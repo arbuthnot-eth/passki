@@ -23,7 +23,7 @@ describe('Multi-chain .eth portfolio & stables aggregator', () => {
                 nodes: [
                   { coinType: { repr: '0x0000000000000000000000000000000000000000000000000000000000000002::sui::SUI' }, totalBalance: '10000000000' }, // 10 SUI = $20
                   { coinType: { repr: '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC' }, totalBalance: '25000000' }, // $25 USDC
-                  { coinType: { repr: '0x2c5653668edefe2a782bf755e02bda56149e7b65b56f6245fb75b718941d2ec9::iusd::IUSD' }, totalBalance: '15000000000' }, // $15 iUSD
+                  { coinType: { repr: '0x2c5653668edefe2a782bf755e02bda56149e7b65b56f6245fb75b718941d2ec9::iusd::IUSD' }, totalBalance: '15000000000' }, // $15 iUSD (must be excluded)
                 ],
               },
             },
@@ -80,13 +80,13 @@ describe('Multi-chain .eth portfolio & stables aggregator', () => {
 
     expect(res.ok).toBe(true);
     expect(res.ensName).toBe('brando-sui.passki.eth');
-    // Stables: $25 Sui USDC + $15 iUSD + $30 ETH USDC + $12.50 Base USDC + $20 SOL USDC = $102.50
-    expect(res.stablesUsd).toBe(102.5);
+    // Stables (excluding iUSD): $25 Sui USDC + $30 ETH USDC + $12.50 Base USDC + $20 SOL USDC = $87.50
+    expect(res.stablesUsd).toBe(87.5);
     // Native: $20 SUI + $20 ETH + $50 SOL + $100 BTC = $190
     expect(res.nativeUsd).toBe(190);
-    // Total: $292.50
-    expect(res.totalUsd).toBe(292.5);
-    expect(res.chains.sui?.totalUsd).toBe(60);
+    // Total: $277.50
+    expect(res.totalUsd).toBe(277.5);
+    expect(res.chains.sui?.totalUsd).toBe(45);
     expect(res.chains.eth?.totalUsd).toBe(50);
     expect(res.chains.base?.totalUsd).toBe(12.5);
     expect(res.chains.sol?.totalUsd).toBe(70);
