@@ -1041,14 +1041,14 @@ try {
 } catch {}
 
 /** Generate (or return cached) QR SVG for a URL. Stored in localStorage. */
-async function getQrSvg(url: string, color?: string): Promise<string> {
+async function getQrSvg(url: string, color?: string, light = '#ffffff'): Promise<string> {
   const dark = color ?? '#60a5fa';
-  const key = `ski:qr:${dark}:${url}`;
+  const key = light === '#ffffff' ? `ski:qr:${dark}:${url}` : `ski:qr:${dark}:${light}:${url}`;
   try { const cached = localStorage.getItem(key); if (cached) return cached; } catch {}
   const mod = await import('qrcode');
   const QRCode = (mod as unknown as { default: typeof mod }).default ?? mod;
   const svg = await (QRCode as { toString: (url: string, opts: object) => Promise<string> })
-    .toString(url, { type: 'svg', margin: 1, color: { dark, light: '#ffffff' }, errorCorrectionLevel: 'M' });
+    .toString(url, { type: 'svg', margin: 1, color: { dark, light }, errorCorrectionLevel: 'M' });
   try { localStorage.setItem(key, svg); } catch {}
   return svg;
 }
@@ -6137,183 +6137,10 @@ function _hideNftPopover(immediate = false) {
   }, NFT_POPOVER_HIDE_MS);
 }
 
-/** Light balance cache for the NFT popover — shared across renders
- *  of the same target address so we don't spam GraphQL every time
- *  the card re-opens. 60s TTL is plenty for a display widget. */
-const _cardBalCache: Record<string, { suiUsd: number; stableUsd: number; totalUsd: number; ts: number }> = {};
-const _CARD_BAL_TTL_MS = 60 * 1000;
-
-async function _fetchCardBalance(addr: string): Promise<{ suiUsd: number; stableUsd: number; totalUsd: number } | null> {
-  if (!addr) return null;
-  const key = addr.toLowerCase();
-  const cached = _cardBalCache[key];
-  if (cached && Date.now() - cached.ts < _CARD_BAL_TTL_MS) return cached;
-  try {
-    const res = await fetch('https://graphql.mainnet.sui.io/graphql', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        query: `query($a: SuiAddress!) {
-          address(address: $a) {
-            balances(first: 20) { nodes { coinType { repr } totalBalance } }
-          }
-        }`,
-        variables: { a: addr },
-      }),
-    });
-    const data = await res.json() as { data?: { address?: { balances?: { nodes?: Array<{ coinType: { repr: string }; totalBalance: string }> } } } };
-    const nodes = data?.data?.address?.balances?.nodes ?? [];
-    const suiPrice = getSuiPriceWithFallback();
-    let suiBal = 0;
-    let stableUsd = 0;
-    for (const n of nodes) {
-      const ct = n.coinType.repr;
-      const bal = BigInt(n.totalBalance);
-      if (ct === '0x2::sui::SUI' || ct.endsWith('::sui::SUI')) {
-        suiBal = Number(bal) / 1e9;
-      } else if (ct.includes('::usdc::USDC') || ct.toLowerCase().includes('usdt')) {
-        stableUsd += Number(bal) / 1e6;
-      }
-    }
-    const suiUsd = suiBal * suiPrice;
-    const totalUsd = suiUsd + stableUsd;
-    const out = { suiUsd, stableUsd, totalUsd, ts: Date.now() };
-    _cardBalCache[key] = out;
-    return out;
-  } catch { return null; }
-}
-
-function _showNftPopover(chip: HTMLElement, domainBare: string) {
-  if (_nftPopoverHideTimer) { clearTimeout(_nftPopoverHideTimer); _nftPopoverHideTimer = null; }
-  _nftPopoverPinned = false;
-  const popover = _ensureNftPopover();
-  popover.dataset.domain = domainBare;
-  _lastNftCardDomain = domainBare;
-  try { sessionStorage.setItem('ski:nft-card-domain', domainBare); } catch {}
-  const suiSkiUrl = `https://${domainBare}.passki.xyz`;
-
-  // Owner's primary SuiNS name (reverse resolution)
-  const ownerAddr = nsRealOwnerAddr || getState().address || '';
-  const ownerName = app.suinsName || suinsCache[ownerAddr] || (() => { try { return localStorage.getItem(`ski:suins:${ownerAddr}`); } catch { return null; } })() || null;
-  const ownerBadge = ownerName
-    ? `<span class="ski-nft-owner-badge">${esc(ownerName.replace(/\.sui$/, ''))}</span>`
-    : `<span class="ski-nft-owner-addr">${ownerAddr.slice(0, 6)}\u2026${ownerAddr.slice(-4)}</span>`;
-
-  // Expiry info from owned domains — use placeholder if unavailable
-  const ownedEntry = nsOwnedDomains.find(d => d.name.replace(/\.sui$/, '').toLowerCase() === domainBare.toLowerCase());
-  let expiryHtml: string;
-  if (ownedEntry?.expirationMs) {
-    const daysLeft = Math.max(0, Math.ceil((ownedEntry.expirationMs - Date.now()) / 86_400_000));
-    const expiryDate = new Date(ownedEntry.expirationMs).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-    const urgencyCls = daysLeft <= 30 ? ' ski-nft-expiry--urgent' : daysLeft <= 90 ? ' ski-nft-expiry--warn' : '';
-    expiryHtml = `<span class="ski-nft-expiry${urgencyCls}">${expiryDate} \u00b7 ${daysLeft}d</span>`;
-  } else {
-    expiryHtml = `<span class="ski-nft-expiry">\u2014</span>`;
-  }
-
-  // Thunder badges: ⚡N (unquested on-chain, pulsing)
-  const unquestedCount = _thunderCounts[domainBare.toLowerCase()] ?? 0;
-  const unquestedBadge = unquestedCount > 0
-    ? `<span class="ski-nft-thunder ski-nft-thunder--unquested" title="${unquestedCount} pending thunder${unquestedCount > 1 ? 's' : ''} \u2014 tap to purge">\u26a1${unquestedCount}</span>`
-    : '';
-  const thunderBadgeHtml = unquestedBadge;
-  const thunderCardCls = unquestedCount > 0 ? ' ski-nft-card--thunder' : '';
-
-  // Balance row: resolve the target's total USD (SUI + stables)
-  // asynchronously. The card renders with an em-dash placeholder
-  // and a second pass fills it in via innerHTML on #ski-nft-bal.
-  const _balTargetAddr = nsTargetAddress || nsNftOwner || '';
-  const _balCached = _balTargetAddr ? _cardBalCache[_balTargetAddr.toLowerCase()] : null;
-  const _balInitial = _balCached
-    ? `$${_balCached.totalUsd.toFixed(2)}`
-    : '\u2014';
-
-  const collapsedCls = _nftCardExpanded ? '' : ' ski-nft-card--collapsed';
-  popover.innerHTML = `
-    <div class="ski-nft-card ski-nft-card--inline${thunderCardCls}${collapsedCls}" id="ski-nft-card">
-      <a class="ski-nft-qr" id="ski-nft-qr-slot" href="${esc(suiSkiUrl)}" target="_blank" rel="noopener" title="${esc(domainBare)}.passki.xyz"></a>
-      <div class="ski-nft-info">
-        ${thunderBadgeHtml ? (() => {
-    const totalUnquested = Object.values(_thunderCounts).reduce((s, c) => s + c, 0);
-    const sunHtml = `<span class="ski-nft-sun" id="ski-nft-sun" title="Purge">\u2600\ufe0f${totalUnquested > 0 ? totalUnquested : ''}</span>`;
-    return `<div class="ski-nft-badges">${sunHtml}${thunderBadgeHtml}</div>`;
-  })() : ''}
-        <span class="ski-nft-domain">${esc(domainBare)}<span class="ski-nft-tld">.sui</span></span>
-        <a class="ski-nft-link" href="${esc(suiSkiUrl)}" target="_blank" rel="noopener">${esc(domainBare)}.passki.xyz \u2197</a>
-        ${expiryHtml}
-        <span class="ski-nft-bal" id="ski-nft-bal" title="Total USD value (SUI + stables) held at the resolved target address">${_balInitial}</span>
-      </div>
-      <div class="ski-nft-owner">${ownerBadge}</div>
-      <button class="ski-nft-dismiss" id="ski-nft-dismiss" type="button" title="Clear">\u2715</button>
-    </div>`;
-
-  // Click-to-expand: tapping the card toggles the collapsed
-  // state. Dismiss button, explorer link, and quick-amount
-  // buttons stay click-through.
-  const cardEl = popover.querySelector('#ski-nft-card') as HTMLElement | null;
-  if (cardEl) {
-    cardEl.addEventListener('click', (ev) => {
-      const target = ev.target as HTMLElement | null;
-      if (!target) return;
-      if (target.closest('#ski-nft-dismiss, .ski-nft-link, .ski-nft-qr, .ski-nft-quick-amt')) return;
-      _nftCardExpanded = !_nftCardExpanded;
-      try { sessionStorage.setItem('ski:nft-card-expanded', _nftCardExpanded ? '1' : '0'); } catch {}
-      cardEl.classList.toggle('ski-nft-card--collapsed', !_nftCardExpanded);
-    });
-  }
-
-  // Quick-amount buttons: populate the thunder input with
-  // `@{name}$amount` (or `@{name}$` for the "type a value"
-  // variant) and park the cursor AFTER the `$` so the user can
-  // either hit send immediately or type digits to override.
-  popover.querySelectorAll<HTMLButtonElement>('.ski-nft-quick-amt').forEach((btn) => {
-    btn.addEventListener('click', (ev) => {
-      ev.stopPropagation();
-      const amt = btn.dataset.amt ?? '';
-      const fullValue = amt ? `@${domainBare}$${amt}` : `@${domainBare}$`;
-      const setter = (_idleOverlay as any)?._setThunderInputWithCursorAtEnd as
-        ((s: string) => void) | undefined;
-      if (setter) {
-        setter(fullValue);
-        return;
-      }
-      // Fallback: directly drive the input if the helper isn't
-      // available (e.g. card rendered before the idle overlay
-      // wired up its handlers).
-      const el = document.getElementById('ski-idle-thunder') as HTMLInputElement | null;
-      if (!el) return;
-      el.value = fullValue;
-      el.focus();
-      const len = el.value.length;
-      try { el.setSelectionRange(len, len); } catch {}
-      el.dispatchEvent(new Event('input', { bubbles: true }));
-    });
-  });
-
-  popover.removeAttribute('hidden');
-
-  // Async load QR — thunder-yellow when domain has pending thunder
-  const qrColor = unquestedCount > 0 ? '#facc15' : undefined;
-  const qrSlot = popover.querySelector('#ski-nft-qr-slot');
-  if (qrSlot) {
-    getQrSvg(suiSkiUrl, qrColor).then(svg => {
-      if (!popover.hasAttribute('hidden')) qrSlot.innerHTML = svg;
-    }).catch(() => {});
-  }
-
-  // Async load balance — 60s-cached per address. Fills in the
-  // #ski-nft-bal slot on success; leaves the placeholder em-dash
-  // on failure so the layout doesn't shift.
-  if (_balTargetAddr) {
-    _fetchCardBalance(_balTargetAddr).then(r => {
-      if (!r) return;
-      // Make sure the user hasn't clicked away to a different card
-      if (popover.dataset.domain !== domainBare) return;
-      const slot = popover.querySelector('#ski-nft-bal') as HTMLElement | null;
-      if (!slot) return;
-      slot.textContent = `$${r.totalUsd.toFixed(2)}`;
-    }).catch(() => {});
-  }
+function _showNftPopover(_chip: HTMLElement, _domainBare: string) {
+  // Name card retired — the identity QR (.passki.eth form) now lives under
+  // the top .sui label. Callers stay wired; this just keeps it hidden.
+  _hideNftPopover(true);
 }
 
 /** Sync NFT card to the input box value; fall back to most-thundered chip.
@@ -7889,7 +7716,11 @@ function renderSkiMenu() {
           <svg viewBox="0 0 100 100" width="16" height="16" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" style="flex-shrink:0"><rect x="6" y="6" width="88" height="88" rx="10" fill="#4da2ff" stroke="#ffffff" stroke-width="6"/></svg>
           <span class="wk-popout-name-text">${esc(bare)}<span class="wk-popout-name-tld">.sui</span></span>
           <a href="https://${esc(bare)}.passki.xyz" target="_blank" rel="noopener" class="wk-popout-name-link" title="View passki profile">\u2197</a>
-        </div>`;
+        </div>
+        <button type="button" class="wk-popout-eth-qr" id="wk-popout-eth-qr" data-eth-name="${esc(bare)}.passki.eth" title="Scan or tap to copy ${esc(bare)}.passki.eth (resolves ETH, Base, SOL, BTC, SUI in any ENS wallet)">
+          <span class="wk-popout-eth-qr-code" id="wk-popout-eth-qr-code" aria-hidden="true"></span>
+          <span class="wk-popout-eth-qr-name">${esc(bare)}<span class="wk-popout-eth-qr-tld">.passki.eth</span></span>
+        </button>`;
   })() : '';
 
   const settingsHtml = _skiSettingsHtml();
@@ -9764,6 +9595,29 @@ function renderSkiMenu() {
     _getAddrQrSvg(qrAddr, qrMode).then(svg => {
       if (document.getElementById('wk-addr-qr')) addrQrSlot.innerHTML = svg;
     }).catch(() => {});
+  }
+
+  // ─── Primary .passki.eth QR under the top name label ───────────────
+  {
+    const ethQrBtn = document.getElementById('wk-popout-eth-qr') as HTMLElement | null;
+    const ethQrSlot = document.getElementById('wk-popout-eth-qr-code');
+    const ethName = ethQrBtn?.dataset.ethName || '';
+    if (ethQrBtn && ethQrSlot && ethName) {
+      // Dark navy modules on a pale-blue field: on-theme, standard polarity
+      // so every wallet scanner reads it.
+      getQrSvg(ethName, '#0a1f44', '#cfe3ff').then(svg => {
+        if (document.getElementById('wk-popout-eth-qr-code') === ethQrSlot) ethQrSlot.innerHTML = svg;
+      }).catch(() => {});
+      ethQrBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        navigator.clipboard.writeText(ethName).catch(() => {});
+        const nameEl = ethQrBtn.querySelector('.wk-popout-eth-qr-name') as HTMLElement | null;
+        if (!nameEl) return;
+        const orig = nameEl.innerHTML;
+        nameEl.textContent = 'Copied! \u2713';
+        setTimeout(() => { nameEl.innerHTML = orig; }, 1400);
+      });
+    }
   }
 
   // ─── NS domain row bindings ─────────────────────────────────────────
