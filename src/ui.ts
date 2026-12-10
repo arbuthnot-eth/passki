@@ -5641,9 +5641,9 @@ function _nsRouteHtml(): string {
 }
 
 type RosterSortMode = 'exp-asc' | 'exp-desc' | 'az' | 'za';
-type RosterFilterMode = 'all' | 'active' | 'expired';
+type RosterFilterMode = 'active' | 'expired';
 function _rosterSortLabel(): string {
-  return _rosterSort === 'az' ? 'A\u2013Z' : _rosterSort === 'za' ? 'Z\u2013A' : _rosterSort === 'exp-desc' ? 'Exp\u2193' : 'Exp\u2191';
+  return _rosterSort === 'az' || _rosterSort === 'za' ? 'A\u2013Z' : 'Days';
 }
 function _rosterSortTitle(): string {
   return _rosterSort === 'az' ? 'A to Z' : _rosterSort === 'za' ? 'Z to A' : _rosterSort === 'exp-desc' ? 'latest expiry first' : 'soonest expiry first';
@@ -5657,13 +5657,10 @@ let _rosterSort: RosterSortMode = (() => {
   return 'exp-asc';
 })();
 
-let _rosterFilter: RosterFilterMode = (() => {
-  try {
-    const v = localStorage.getItem('ski:roster-filter');
-    if (v === 'all' || v === 'active' || v === 'expired') return v;
-  } catch {}
-  return 'all';
-})();
+// Expired names are filtered out on every load; the Exp pill shows them
+// for this page view only (not persisted).
+let _rosterFilter: RosterFilterMode = 'active';
+try { localStorage.removeItem('ski:roster-filter'); } catch {}
 
 interface HistoricalDomainEntry {
   name: string;
@@ -5797,13 +5794,12 @@ function _rosterViewListHtml(): string {
   const loading = _rosterViewDomains === null;
   const header = `<div class="wk-ns-owned-header wk-ns-owned-header--peek">
     <span class="wk-ns-owned-title">${_shapeOnlySvg('blue-square', 14)}<span class="wk-ns-owned-label">${esc(who)}</span><span class="wk-ns-owned-peek-tag">Roster</span></span>
-    <span class="wk-ns-owned-tally wk-ns-owned-tally--static" title="${activeCount} active${expiredCount ? `, ${expiredCount} expired` : ''}">${loading ? '\u2026' : `${activeCount}${expiredCount > 0 ? `+${expiredCount}` : ''}`}</span>
+    <span class="wk-ns-owned-tally wk-ns-owned-tally--static" title="${activeCount} active${expiredCount ? `, ${expiredCount} expired` : ''}">${loading ? '\u2026' : activeCount}</span>
   </div>`;
   const controlsHtml = `<div class="wk-ns-roster-controls" role="toolbar" aria-label="Sort and filter roster">
-    <button type="button" class="wk-ns-roster-ctl wk-ns-roster-ctl--sort" data-roster-sort="cycle" title="Sort: ${_rosterSortTitle()} (click to cycle)">${_rosterSortLabel()}</button>
-    <button type="button" class="wk-ns-roster-ctl${_rosterFilter === 'all' ? ' wk-ns-roster-ctl--active' : ''}" data-roster-filter="all" title="Show all names">All</button>
-    <button type="button" class="wk-ns-roster-ctl${_rosterFilter === 'active' ? ' wk-ns-roster-ctl--active' : ''}" data-roster-filter="active" title="Show active names">Act</button>
-    <button type="button" class="wk-ns-roster-ctl${_rosterFilter === 'expired' ? ' wk-ns-roster-ctl--active' : ''}${expiredCount > 0 ? ' wk-ns-roster-ctl--exp' : ''}" data-roster-filter="expired" title="Show expired names">Exp${expiredCount > 0 ? ` ${expiredCount}` : ''}</button>
+    <button type="button" class="wk-ns-roster-ctl wk-ns-roster-ctl--sort" data-roster-sort="mode" title="Sort by ${_rosterSort === 'az' || _rosterSort === 'za' ? 'name' : 'days left'} (click for ${_rosterSort === 'az' || _rosterSort === 'za' ? 'days left' : 'name'})">${_rosterSortLabel()}</button>
+    <button type="button" class="wk-ns-roster-ctl wk-ns-roster-ctl--rev" data-roster-sort="reverse" title="Order: ${_rosterSortTitle()} (click to reverse)">${_rosterSort === 'exp-desc' || _rosterSort === 'za' ? '\u2193' : '\u2191'}</button>
+    <button type="button" class="wk-ns-roster-ctl${_rosterFilter === 'expired' ? ' wk-ns-roster-ctl--active' : ''}${expiredCount > 0 ? ' wk-ns-roster-ctl--exp' : ''}" data-roster-filter="toggle-expired" aria-pressed="${_rosterFilter === 'expired'}" title="${_rosterFilter === 'expired' ? 'Back to active names' : 'Show expired names'}">Exp${expiredCount > 0 ? ` ${expiredCount}` : ''}</button>
   </div>`;
   const empty = loading
     ? `<div class="wk-ns-roster-empty">Loading ${esc(who)}\u2026</div>`
@@ -5987,15 +5983,14 @@ function _nsOwnedListHtml(): string {
   const rosterShape: SkiDotVariant = (primaryChipHtml || app.suinsName) ? 'blue-square' : 'black-diamond';
   const header = `<div class="wk-ns-owned-header">
     <span class="wk-ns-owned-title">${_shapeOnlySvg(rosterShape, 14)}<span class="wk-ns-owned-label">Roster</span></span>
-    ${statsHtml}<button class="wk-ns-owned-tally" id="wk-roster-tally" type="button" title="Toggle cost stats" onclick="event.stopPropagation();var s=document.getElementById('wk-roster-stats');if(s){var v=s.hasAttribute('hidden');if(v)s.removeAttribute('hidden');else s.setAttribute('hidden','');try{localStorage.setItem('ski:roster-stats',v?'1':'0')}catch(e){}}">${activeCount}${expiredCount > 0 ? `+${expiredCount}` : ''}</button>
+    ${statsHtml}<button class="wk-ns-owned-tally" id="wk-roster-tally" type="button" title="Toggle cost stats" onclick="event.stopPropagation();var s=document.getElementById('wk-roster-stats');if(s){var v=s.hasAttribute('hidden');if(v)s.removeAttribute('hidden');else s.setAttribute('hidden','');try{localStorage.setItem('ski:roster-stats',v?'1':'0')}catch(e){}}">${activeCount}</button>
   </div>`;
 
   // Sort & Filter toolbar placed inline next to the primary name chip
   const controlsHtml = `<div class="wk-ns-roster-controls" role="toolbar" aria-label="Sort and filter roster">
-    <button type="button" class="wk-ns-roster-ctl wk-ns-roster-ctl--sort" data-roster-sort="cycle" title="Sort: ${_rosterSortTitle()} (click to cycle)">${_rosterSortLabel()}</button>
-    <button type="button" class="wk-ns-roster-ctl${_rosterFilter === 'all' ? ' wk-ns-roster-ctl--active' : ''}" data-roster-filter="all" title="Show all names">All</button>
-    <button type="button" class="wk-ns-roster-ctl${_rosterFilter === 'active' ? ' wk-ns-roster-ctl--active' : ''}" data-roster-filter="active" title="Show active names">Act</button>
-    <button type="button" class="wk-ns-roster-ctl${_rosterFilter === 'expired' ? ' wk-ns-roster-ctl--active' : ''}${expiredCount > 0 ? ' wk-ns-roster-ctl--exp' : ''}" data-roster-filter="expired" title="Show expired names (burn NFT or remove to clear)">Exp${expiredCount > 0 ? ` ${expiredCount}` : ''}</button>
+    <button type="button" class="wk-ns-roster-ctl wk-ns-roster-ctl--sort" data-roster-sort="mode" title="Sort by ${_rosterSort === 'az' || _rosterSort === 'za' ? 'name' : 'days left'} (click for ${_rosterSort === 'az' || _rosterSort === 'za' ? 'days left' : 'name'})">${_rosterSortLabel()}</button>
+    <button type="button" class="wk-ns-roster-ctl wk-ns-roster-ctl--rev" data-roster-sort="reverse" title="Order: ${_rosterSortTitle()} (click to reverse)">${_rosterSort === 'exp-desc' || _rosterSort === 'za' ? '\u2193' : '\u2191'}</button>
+    <button type="button" class="wk-ns-roster-ctl${_rosterFilter === 'expired' ? ' wk-ns-roster-ctl--active' : ''}${expiredCount > 0 ? ' wk-ns-roster-ctl--exp' : ''}" data-roster-filter="toggle-expired" aria-pressed="${_rosterFilter === 'expired'}" title="${_rosterFilter === 'expired' ? 'Back to active names' : 'Show expired names'}">Exp${expiredCount > 0 ? ` ${expiredCount}` : ''}</button>
   </div>`;
 
   const primaryRowHtml = `<div class="wk-ns-owned-primary-row">${primaryChipHtml}${controlsHtml}</div>`;
@@ -11321,9 +11316,14 @@ function renderSkiMenu() {
       e.preventDefault();
       e.stopPropagation();
       const kind = sortBtn.dataset.rosterSort;
-      if (kind === 'cycle') {
-        const order: RosterSortMode[] = ['exp-asc', 'exp-desc', 'az', 'za'];
-        _rosterSort = order[(order.indexOf(_rosterSort) + 1) % order.length];
+      const _rev = _rosterSort === 'exp-desc' || _rosterSort === 'za';
+      const _alpha = _rosterSort === 'az' || _rosterSort === 'za';
+      if (kind === 'mode') {
+        // switch sort key, keep the current direction
+        _rosterSort = _alpha ? (_rev ? 'exp-desc' : 'exp-asc') : (_rev ? 'za' : 'az');
+      } else if (kind === 'reverse') {
+        // flip direction of whatever the sort is
+        _rosterSort = _alpha ? (_rev ? 'az' : 'za') : (_rev ? 'exp-asc' : 'exp-desc');
       } else if (kind === 'alpha') {
         _rosterSort = _rosterSort === 'az' ? 'za' : 'az';
       } else if (kind === 'exp') {
@@ -11340,9 +11340,8 @@ function renderSkiMenu() {
       e.preventDefault();
       e.stopPropagation();
       const mode = filterBtn.dataset.rosterFilter;
-      if (mode === 'all' || mode === 'active' || mode === 'expired') {
-        _rosterFilter = mode;
-        try { localStorage.setItem('ski:roster-filter', _rosterFilter); } catch {}
+      if (mode === 'toggle-expired') {
+        _rosterFilter = _rosterFilter === 'expired' ? 'active' : 'expired';
         _patchNsOwnedList();
       }
       return;
