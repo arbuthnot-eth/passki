@@ -3247,6 +3247,10 @@ import('./zklogin.js').then(({ registerZkLogin, configureZkLogin }) => {
 }).catch((err) => {
   console.warn('[.SKI] zkLogin lazy-load failed:', err);
 });
+// Register Brave Passkey (native Sui SIP-9 WebAuthn P-256 Wallet Standard adapter)
+import('./brave-passkey.js').then(({ registerBravePasskeyWallet }) => {
+  registerBravePasskeyWallet();
+}).catch(() => {});
 import('./waap.js').then(async ({ registerWaaP, purgeWaaPState, reinitWaaP }) => {
   // One-time cache migration — stale WaaP/silk/walletconnect storage from
   // before the provider-picker rollout can wedge the iframe on returning

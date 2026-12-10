@@ -12,6 +12,7 @@
 // @ts-ignore — bun resolves JSON imports at build time
 import { version as SKI_VERSION } from '../package.json';
 import { BRAVE_CREATORS_TIP_PATH } from './brave-creators-tip.js';
+import { BRAVE_LION_ICON_SVG, BRAVE_PASSKEY_WALLET_NAME } from './brave-passkey.js';
 
 import {
   subscribe,
@@ -2031,19 +2032,26 @@ function buildNewPasskiPadHtml(waapWalletName: string): string {
     tile(`data-new-passki-import="true" data-waap-wallet="${esc(waapWalletName)}"`, 'Import Wallet', SOCIAL_ICON_IMPORT),
   ];
 
-  // External browser/hardware wallets detected via Wallet Standard
-  const extWallets = getSuiWallets().filter((w) => !/waap/i.test(w.name));
-  const extTilesHtml = extWallets.length
-    ? `<div class="ski-np-divider" aria-hidden="true"></div>
-       <div class="ski-np-ext-row" aria-label="Detected wallets">
+  // External browser/hardware wallets detected via Wallet Standard,
+  // led by Brave Passkey (native Sui SIP-9 WebAuthn P-256 — works directly in Brave Browser).
+  const extWallets = getSuiWallets().filter(
+    (w) => !/waap/i.test(w.name) && w.name !== BRAVE_PASSKEY_WALLET_NAME,
+  );
+  const bravePasskeyTile = tile(
+    `data-new-passki-brave="true" data-waap-wallet="${esc(waapWalletName)}"`,
+    'Brave Passkey (Sui SIP-9)',
+    BRAVE_LION_ICON_SVG,
+  );
+  const extTilesHtml = `<div class="ski-np-divider" aria-hidden="true"></div>
+       <div class="ski-np-ext-row" aria-label="Passkey and detected wallets">
+         ${bravePasskeyTile}
          ${extWallets.map((ew) => {
            const ico = ew.icon
              ? `<img src="${esc(ew.icon)}" alt="${esc(ew.name)}" class="ski-np-ext-img">`
              : `<span class="ski-np-ext-fallback">${esc(ew.name.slice(0, 2).toUpperCase())}</span>`;
            return tile(`data-new-passki-ext="${esc(ew.name)}"`, `Connect ${ew.name}`, ico);
          }).join('')}
-       </div>`
-    : '';
+       </div>`;
 
   return `<div class="ski-new-passki-pad" data-waap-wallet="${esc(waapWalletName)}">
     <div class="ski-np-grid" role="group" aria-label="Sign in or connect options">${waapTiles.join('')}</div>
@@ -19015,6 +19023,59 @@ export function initUI() {
         } finally {
           // Restore the full WaaP picker for future generic LOCKIN flows.
           void configureWaaPLoginMethod('all');
+        }
+      })();
+      return;
+    }
+
+    const npBraveTile = (e.target as HTMLElement).closest<HTMLElement>('[data-new-passki-brave]');
+    if (npBraveTile) {
+      e.preventDefault();
+      e.stopPropagation();
+      const padHost = npBraveTile.closest<HTMLElement>('.ski-detail-qr-col--pad');
+      const wName = npBraveTile.dataset.waapWallet || 'WaaP';
+      if (padHost) {
+        padHost.innerHTML = `<div class="ski-new-passki-pad ski-np-subpanel">
+          <div class="ski-np-subhead">
+            <button type="button" class="ski-np-back" data-new-passki-back="true" data-waap-wallet="${esc(wName)}" aria-label="Back">&larr;</button>
+            <span>Brave</span>
+          </div>
+          <button type="button" class="ski-np-action ski-np-action--primary" data-new-passki-brave-create="true">New Passkey</button>
+          <button type="button" class="ski-np-action" data-new-passki-brave-recover="true">Use Existing</button>
+          <a class="ski-np-action" href="/brave-pay" rel="noopener">Brave Pay &#8599;</a>
+        </div>`;
+      }
+      return;
+    }
+
+    const npBraveCreate = (e.target as HTMLElement).closest<HTMLElement>('[data-new-passki-brave-create]');
+    if (npBraveCreate) {
+      e.preventDefault();
+      e.stopPropagation();
+      void (async () => {
+        try {
+          const { createBravePasskeyAccount } = await import('./brave-passkey.js');
+          const { wallet, address } = await createBravePasskeyAccount();
+          await lockInWallet(wallet, address);
+        } catch (err) {
+          showToast('Passkey failed: ' + _errMsg(err));
+        }
+      })();
+      return;
+    }
+
+    const npBraveRecover = (e.target as HTMLElement).closest<HTMLElement>('[data-new-passki-brave-recover]');
+    if (npBraveRecover) {
+      e.preventDefault();
+      e.stopPropagation();
+      void (async () => {
+        try {
+          showToast('Verify passkey twice to recover Sui address…');
+          const { recoverBravePasskeyAccount } = await import('./brave-passkey.js');
+          const { wallet, address } = await recoverBravePasskeyAccount();
+          await lockInWallet(wallet, address);
+        } catch (err) {
+          showToast('Passkey recovery failed: ' + _errMsg(err));
         }
       })();
       return;
