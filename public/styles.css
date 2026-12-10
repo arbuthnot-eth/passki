@@ -10404,3 +10404,15 @@ a.mvr-addr:hover { color: #60a5fa; }
 }
 .wk-dd-chain-main .wk-dd-address-row .wk-dd-address-banner { flex: 1; min-width: 0; }
 .wk-dd-address-row--hidden { display: none; }
+
+/* Simple send — coin picker, $ amount, All on one row (no QR, no swap) */
+.wk-send-simple { display: block; }
+.wk-send-simple-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.wk-send-simple-row .wk-coin-breakdown-wrap { flex-shrink: 0; position: relative; }
+.wk-send-simple-row .wk-coin-arrow { display: none; }
+.wk-send-simple-row .wk-send-row { flex: 1; min-width: 0; margin: 0; }
+.wk-send-simple-row .wk-send-all { flex-shrink: 0; }

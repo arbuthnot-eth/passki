@@ -7481,7 +7481,6 @@ function renderSkiMenu() {
   const balValHtml = balView === 'usd'
     ? `<span class="wk-popout-bal-val wk-popout-bal-val--usd">${fmtMenuBalHtml(app.usd)}</span>`
     : `<span class="wk-popout-bal-val wk-popout-bal-val--sui">${fmtMenuBalHtml(getTotalSui())}</span>`;
-  const _qrRight = (() => { try { return localStorage.getItem('ski:qr-right') === '1'; } catch { return false; } })();
   const balToggleHtml = `<div class="wk-popout-balance">
         <span class="wk-popout-bal-display">${dotSvg}${balValHtml}</span><span id="wk-ns-price-chip" class="wk-ns-price-chip">${_nsPriceHtml()}</span>
         <span class="wk-popout-bal-arrow" aria-hidden="true">\u25B8</span>
@@ -7779,11 +7778,8 @@ function renderSkiMenu() {
               </div>
             </div>
             ${balToggleHtml}
-            <div id="wk-coins-collapse" class="wk-qr-collapse-wrap${coinChipsOpen ? '' : ' wk-qr-collapse--hidden'}${_qrRight ? ' wk-qr-collapse--right' : ''}">
-              <div class="wk-qr-content-left">
-                <div class="wk-qr-content-qr" id="wk-addr-qr" title="${esc(displayAddr)}" data-qr-addr="${esc(displayAddr)}"></div>
-              </div>
-              <div class="wk-qr-content-main">
+            <div id="wk-coins-collapse" class="wk-qr-collapse-wrap wk-send-simple${coinChipsOpen ? '' : ' wk-qr-collapse--hidden'}">
+              <div class="wk-send-simple-row">
                 ${coinBreakdownHtml}
                 <div class="wk-send-row">
                   <span class="wk-send-dollar">$</span>
@@ -7792,13 +7788,7 @@ function renderSkiMenu() {
                     <button id="wk-send-clear" class="wk-send-input-clear" type="button" title="Clear" style="${pendingSendAmount && Number(pendingSendAmount) > 0 ? '' : 'display:none'}">\u2715</button>
                   </div>
                 </div>
-                <div class="wk-send-row-below">
-                  <div class="wk-send-quick-stack">
-                    <button id="wk-send-all" class="wk-send-all wk-send-all--${balView}" type="button" title="Use full balance">All</button>
-                    <button id="wk-send-min" class="wk-send-all wk-send-all--${balView}" type="button" title="Set 0.01">0.01</button>
-                  </div>
-                  <div id="wk-swap-select" class="wk-swap-select"></div>
-                </div>
+                <button id="wk-send-all" class="wk-send-all wk-send-all--${balView}" type="button" title="Use full balance">All</button>
               </div>
             </div>
             ${nsRowHtml}
@@ -9365,8 +9355,9 @@ function renderSkiMenu() {
         || (symbol === 'XAUM' ? { symbol: 'XAUM', coinType: '0x9d297676e7a4b771ab023291377b2adfaa4938fb9080b8d12430e4b108b836a9::xaum::XAUM', balance: 0, isStable: false } : null);
     if (!coin) { showToast(`No ${symbol} in wallet`); return; }
     const coinType = (coin as { coinType: string }).coinType;
-    const outOpt = SWAP_OUT_OPTIONS.find(o => o.key === swapOutputKey)!;
-    const isSwap = coinType !== outOpt.coinType;
+    // Simple send: the recipient gets exactly the coin you picked (no swap)
+    const outOpt = { coinType };
+    const isSwap = false;
 
     // Get recipient from NS target address
     const recipientAddr = nsTargetAddress ?? nsNftOwner ?? ws2.address;
@@ -9418,7 +9409,7 @@ function renderSkiMenu() {
         await signAndExecuteTransaction(swap.txBytes);
         showToast(`Swapped ${swap.fromSymbol} \u2192 $${amountStr} ${swap.toSymbol} \u2713`);
       } else if (selfSend) {
-        showToast('Input and output are the same token');
+        showToast('That\u2019s your own address \u2014 type a name to send to');
         return;
       } else {
         // Send selected token directly to recipient — no swap
