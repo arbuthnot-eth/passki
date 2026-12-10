@@ -11967,17 +11967,58 @@ function bindEvents() {
         try { localStorage.setItem(_CARD_BAL_KEY(label), JSON.stringify({ usd, addr, ts: Date.now() })); } catch {}
       };
 
-      const _renderIdleEnsCta = (card: HTMLElement) => {
+      const _syncIdleNeedsNamePulse = () => {
+        const needsName = Boolean(getState().address && !app.suinsName && !(_idleNsInput?.value || '').trim());
+        _idleOverlay?.querySelector('.ski-idle-ns-input-wrap')?.classList.toggle('ski-idle-ns-input-wrap--needs-name', needsName);
+        _idleOverlay?.querySelector('#ski-idle-ens-cta')?.classList.toggle('ski-idle-card-ens-cta--pulse', needsName);
+      };
+
+      const _focusIdleNameInput = (showHint = false) => {
+        const nsRow = _idleOverlay?.querySelector('.ski-idle-ns-row') as HTMLElement | null;
+        if (nsRow) {
+          nsRow.classList.remove('ski-idle-ns-row--pulse');
+          void nsRow.offsetWidth;
+          nsRow.classList.add('ski-idle-ns-row--pulse');
+        }
+        // Clear any blocking Rumble progress overlay so the user sees the input & availability clearly
+        const addrRow = _idleOverlay?.querySelector('#ski-idle-addr') as HTMLElement | null;
+        if (addrRow && !addrRow.hasAttribute('hidden') && addrRow.querySelector('.ski-rumble-step--skip')) {
+          addrRow.setAttribute('hidden', '');
+          _idleOverlay?.querySelector('.ski-idle-quick-btn--squid')?.classList.remove('ski-idle-quick-btn--active');
+        }
+        if (_idleNsInput) {
+          _idleNsInput.focus();
+          _idleNsInput.select();
+        }
+        if (showHint) {
+          showToast('Type a name to claim .sui — auto-mirrors to <name>.onsui.eth on ENS');
+        }
+      };
+
+      const _renderIdleEnsCta = (card: HTMLElement, previewLabel = '') => {
         const dismissBtn = _idleOverlay?.querySelector('#ski-idle-card-dismiss') as HTMLElement | null;
-        if (dismissBtn) dismissBtn.style.display = 'none';
-        if (_cardCacheKey === 'cta:onsui') return;
-        _cardCacheKey = 'cta:onsui';
+        if (dismissBtn) dismissBtn.style.display = previewLabel ? '' : 'none';
+        const cleanPreview = previewLabel.trim().toLowerCase().replace(/\.sui$/, '');
+        const key = `cta:onsui:${cleanPreview}`;
+        if (_cardCacheKey === key) {
+          _syncIdleNeedsNamePulse();
+          return;
+        }
+        _cardCacheKey = key;
         _cardCurrentName = '';
-        card.innerHTML = `<button class="ski-idle-card-ens-cta" id="ski-idle-ens-cta" type="button" title="Claim a .sui name — auto-resolves as name.onsui.eth on ENS">
-          <span class="ski-idle-card-ens-diamond" aria-hidden="true">${_shapeOnlySvg('black-diamond', 18)}</span>
-          <span class="ski-idle-card-ens-text">Set <strong>name.sui</strong></span>
-          <span class="ski-idle-card-ens-pill">\u2192 .onsui.eth</span>
+        const needsPulse = Boolean(getState().address && !app.suinsName && !cleanPreview);
+        const textHtml = cleanPreview
+          ? `Claim <strong>${esc(cleanPreview)}.sui</strong>`
+          : `Set <strong>name.sui</strong>`;
+        const pillHtml = cleanPreview
+          ? `\u2192 ${esc(cleanPreview)}.onsui.eth`
+          : `\u2192 .onsui.eth`;
+        card.innerHTML = `<button class="ski-idle-card-ens-cta${needsPulse ? ' ski-idle-card-ens-cta--pulse' : ''}" id="ski-idle-ens-cta" type="button" data-ens-preview="${esc(cleanPreview)}" title="Claim a .sui name — auto-resolves as ${esc(cleanPreview || 'name')}.onsui.eth on ENS">
+          <span class="ski-idle-card-ens-diamond" aria-hidden="true">${_shapeOnlySvg(cleanPreview ? 'green-circle' : 'black-diamond', 18)}</span>
+          <span class="ski-idle-card-ens-text">${textHtml}</span>
+          <span class="ski-idle-card-ens-pill">${pillHtml}</span>
         </button>`;
+        _syncIdleNeedsNamePulse();
       };
 
       const _updateIdleCard = (name: string) => {
@@ -12022,7 +12063,7 @@ function bindEvents() {
         if (!_activeStormCounterparty && (isOwnName || nsAvail === 'available' || (!nsAvail && !name))) {
           const primaryName = app.suinsName?.replace(/\.sui$/, '') || '';
           if (!primaryName) {
-            _renderIdleEnsCta(card);
+            _renderIdleEnsCta(card, name);
             return;
           }
           if (dismissBtn) dismissBtn.style.display = '';
@@ -12175,19 +12216,15 @@ function bindEvents() {
       // Click card → set name.sui (onsui.eth) OR copy .onsui.eth OR populate name input OR open roster OR recall vaults
       _idleOverlay.querySelector('#ski-idle-card')?.addEventListener('click', async (e) => {
         e.stopPropagation();
-        // Clickable "Set name.sui → .onsui.eth" CTA → focus name input and guide ENS/SuiNS claim
-        if ((e.target as HTMLElement).closest('#ski-idle-ens-cta')) {
-          const nsRow = _idleOverlay?.querySelector('.ski-idle-ns-row') as HTMLElement | null;
-          if (nsRow) {
-            nsRow.classList.remove('ski-idle-ns-row--pulse');
-            void nsRow.offsetWidth;
-            nsRow.classList.add('ski-idle-ns-row--pulse');
+        // Clickable "Set name.sui → .onsui.eth" CTA → if available name already typed, trigger claim; else focus input
+        const ensCta = (e.target as HTMLElement).closest<HTMLElement>('#ski-idle-ens-cta');
+        if (ensCta) {
+          const preview = ensCta.dataset.ensPreview || '';
+          if (preview && nsAvail === 'available' && _idleActionBtn && !_idleActionBtn.disabled) {
+            _idleActionBtn.click();
+            return;
           }
-          if (_idleNsInput) {
-            _idleNsInput.focus();
-            _idleNsInput.select();
-          }
-          showToast('Type a name to claim .sui — auto-mirrors to <name>.onsui.eth on ENS');
+          _focusIdleNameInput(true);
           return;
         }
         // Copy <name>.onsui.eth ENS mirror badge
@@ -12764,6 +12801,7 @@ function bindEvents() {
         _updateIdleStatus();
         _cardCacheKey = '';
         _updateIdleCard(val || '');
+        _syncIdleNeedsNamePulse();
         _renderThunderComposePreview();
         // Debounce fetch to avoid SuiNS rate limits
         if (_idleDebounce) clearTimeout(_idleDebounce);
@@ -14759,9 +14797,15 @@ function bindEvents() {
               const _resolved = nsTargetAddress || nsNftOwner;
               if (_resolved) targetRumble = _resolved;
             }
-            // Fast-fail: check SuiNS name before starting Rumble
+            // Fast-fail: check SuiNS name before starting Rumble — make clickable & autofocus name.sui
             if (!app.suinsName) {
-              addStep('\u2715 Rumble failed \u2014 SuiNS name/subname required', 'skip');
+              const failStep = addStep('\u2715 SuiNS name required \u2014 click to set name.sui \u2192', 'skip');
+              failStep.style.cursor = 'pointer';
+              failStep.addEventListener('click', (fe) => {
+                fe.stopPropagation();
+                _focusIdleNameInput(true);
+              });
+              _focusIdleNameInput(false);
               btn.disabled = false;
               btn.innerHTML = '\ud83e\udd91 Rumble';
               return;
@@ -18248,6 +18292,19 @@ function bindEvents() {
       // Render initial idle card: own primary SuiNS name if owned, otherwise clickable name.sui → .onsui.eth CTA
       _cardCacheKey = '';
       _updateIdleCard('');
+      _syncIdleNeedsNamePulse();
+      // Auto-focus name.sui input when a connected wallet doesn't have a SuiNS name yet
+      // (skip auto-popping mobile soft keyboards on coarse pointers; pulsing CTA stays 1-tap away).
+      if (getState().address && !app.suinsName && _idleNsInput) {
+        const isFinePointer = typeof window !== 'undefined' && window.matchMedia?.('(pointer: fine)').matches;
+        if (isFinePointer) {
+          requestAnimationFrame(() => {
+            if (_idleNsInput && document.contains(_idleNsInput) && !_idleNsInput.value) {
+              _idleNsInput.focus({ preventScroll: true });
+            }
+          });
+        }
+      }
 
       // Auto-clear the SKI menu name input
       const mainNsInput = document.getElementById('wk-ns-label-input') as HTMLInputElement | null;

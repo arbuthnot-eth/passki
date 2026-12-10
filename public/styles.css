@@ -3922,9 +3922,32 @@ body {
   color: #ffffff;
 }
 @keyframes skiNsRowPulse {
-  0% { box-shadow: 0 0 0 0 rgba(96, 165, 250, 0.65); border-radius: 8px; }
+  0% { box-shadow: 0 0 0 0 rgba(96, 165, 250, 0.72); border-radius: 8px; }
   70% { box-shadow: 0 0 0 6px rgba(96, 165, 250, 0); border-radius: 8px; }
   100% { box-shadow: 0 0 0 0 rgba(96, 165, 250, 0); border-radius: 8px; }
+}
+@keyframes skiNeedsNameBreath {
+  0%, 100% {
+    border-color: rgba(134, 239, 172, 0.42);
+    box-shadow: 0 0 0 0 rgba(74, 222, 128, 0.0), inset 0 0 8px rgba(74, 222, 128, 0.08);
+  }
+  50% {
+    border-color: rgba(96, 165, 250, 0.92);
+    box-shadow: 0 0 10px rgba(74, 222, 128, 0.36), inset 0 0 10px rgba(96, 165, 250, 0.22);
+  }
+}
+.ski-idle-ns-input-wrap--needs-name {
+  overflow: visible;
+}
+.ski-idle-ns-input-wrap--needs-name .ski-idle-ns-input {
+  border-color: rgba(134, 239, 172, 0.55);
+  animation: skiNeedsNameBreath 2.2s ease-in-out infinite;
+}
+.ski-idle-ns-input-wrap--needs-name .ski-idle-ns-input::placeholder {
+  color: rgba(187, 247, 208, 0.78);
+}
+.ski-idle-card-ens-cta--pulse .ski-idle-card-ens-pill {
+  animation: skiNeedsNameBreath 2.2s ease-in-out infinite;
 }
 .ski-idle-ns-row--pulse {
   animation: skiNsRowPulse 0.7s ease-out;
