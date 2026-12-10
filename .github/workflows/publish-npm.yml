@@ -1,19 +1,8 @@
 name: Publish npm Package
 
+# Manual-trigger only so pushes to master don't fail & email when
+# NODE_AUTH_TOKEN is rotated/expired. Kick off from Actions → Run workflow.
 on:
-  push:
-    branches: [master]
-    # Monorepo path filtering — publish `passki` ONLY when its own
-    # sources changed. suiami-only changes route to publish-suiami.yml
-    # and don't trigger an unrelated passki patch bump.
-    paths:
-      - 'src/**'
-      - 'public/**'
-      - 'package.json'
-      - 'bun.lock'
-      - 'wrangler.jsonc'
-      - 'README.md'
-      - '.github/workflows/publish-npm.yml'
   workflow_dispatch:
 
 # Least privilege by default; jobs opt in to what they need.

@@ -6,12 +6,6 @@ name: Publish suiami SDK
 # suiami SDK" → Run workflow.
 
 on:
-  push:
-    branches: [master]
-    paths:
-      - 'packages/suiami/**'
-      - 'contracts/suiami/**'
-      - '.github/workflows/publish-suiami.yml'
   workflow_dispatch:
     inputs:
       dry_run:
