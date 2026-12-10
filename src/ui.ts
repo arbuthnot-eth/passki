@@ -5742,10 +5742,10 @@ function _nsOwnedListHtml(): string {
     const shape: SkiDotVariant = isExpired ? 'red-hexagon' : d.kind === 'cap' ? 'black-diamond' : 'blue-square';
     const shapeSvg = _shapeOnlySvg(shape, 12);
     let expiryHtml = '';
+    let expiredDaysAgo = 0;
     if (d.expirationMs) {
       if (isExpired) {
-        const daysAgo = Math.max(1, Math.floor((now - d.expirationMs) / 86_400_000));
-        expiryHtml = `<span class="wk-ns-owned-expiry wk-ns-owned-expiry--expired">exp ${daysAgo}d</span>`;
+        expiredDaysAgo = Math.max(1, Math.floor((now - d.expirationMs) / 86_400_000));
       } else {
         const daysLeft = Math.max(0, Math.ceil((d.expirationMs - now) / 86_400_000));
         let cls = 'wk-ns-owned-expiry';
@@ -5777,7 +5777,7 @@ function _nsOwnedListHtml(): string {
     const expiredCls = isExpired ? ' wk-ns-owned-chip--expired' : '';
     const dimCls = anyMatches && !matches && _tcOn <= 0 ? ' wk-ns-owned-chip--dim' : '';
     const titleStr = isExpired
-      ? `${d.name} (expired — ${d.objectId ? 'click flame to burn NFT & reclaim SUI rebate' : 'expired history entry'})`
+      ? `${d.name} (expired${expiredDaysAgo ? ` ${expiredDaysAgo}d ago` : ''} — ${d.objectId ? 'click flame to burn NFT & reclaim SUI rebate' : 'expired history entry'})`
       : d.name;
     const html = `<button class="wk-ns-owned-chip${kioskCls}${primaryCls}${expiredCls}${dimCls}" data-domain="${esc(bare)}"${isExpired ? ' data-expired="1"' : ''} type="button" title="${esc(titleStr)}">${shapeSvg}<span class="wk-ns-owned-chip-name">${esc(bare)}</span>${badge}${expiryHtml}${thunderHtml}${expiredActionHtml}</button>`;
     if (isPrimary && _rosterFilter !== 'expired') {

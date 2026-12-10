@@ -2366,7 +2366,7 @@ body {
   margin: 0 2px;
 }
 .wk-ns-roster-empty {
-  grid-column: 1 / -1;
+  width: 100%;
   text-align: center;
   padding: 12px 6px;
   font-size: 0.62rem;
@@ -2374,13 +2374,14 @@ body {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, Liberation Mono, monospace;
 }
 .wk-ns-owned-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
   gap: 5px;
-  max-height: 216px;
+  max-height: 224px;
   overflow-y: auto;
   overflow-x: hidden;
-  padding-right: 2px;
+  padding: 2px 3px 2px 0;
   scrollbar-width: thin;
   scrollbar-color: rgba(255, 255, 255, 0.25) transparent;
 }
@@ -2416,30 +2417,27 @@ body {
 .wk-ns-owned-chip {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  min-width: 0;
+  gap: 5px;
+  width: auto;
   max-width: 100%;
-  overflow: hidden;
   border: 1px solid rgba(77, 162, 255, 0.72);
   border-radius: 6px;
   background: rgba(77, 162, 255, 0.08);
-  padding: 5px 7px;
+  padding: 5px 8px;
   cursor: pointer;
   transition: all 0.15s;
-  font-size: 0.64rem;
+  font-size: 0.65rem;
   font-weight: 600;
   color: rgba(255, 255, 255, 0.94);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, Liberation Mono, monospace;
   white-space: nowrap;
-  flex-shrink: 0;
+  flex: 0 0 auto;
 }
 .wk-ns-owned-chip-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  flex: 1 1 auto;
-  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
   text-align: left;
+  line-height: 1.15;
 }
 @media (hover: hover) {
   .wk-ns-owned-chip:hover {
