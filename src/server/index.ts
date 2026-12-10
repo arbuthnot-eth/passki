@@ -824,128 +824,57 @@ function escapeProfileHtml(str: string): string {
     .replace(/'/g, '&#39;');
 }
 
+// ── Public Handle Flex Profiles (`/u/:handle`, `/@:handle`, `<handle>.passki.xyz`) ──
+// Dynamic 1200×630 SVG Flex Card for X/Twitter/OpenGraph embeds
+app.get('/u/:handle/card.svg', async (c) => {
+  const { resolveHandleProfile, renderHandleFlexCardSvg } = await import('./handle-profile.js');
+  const data = await resolveHandleProfile(c.req.param('handle'), c.env);
+  if (!data) return c.text('Invalid handle', 400);
+  const svg = renderHandleFlexCardSvg(data);
+  return new Response(svg, {
+    status: 200,
+    headers: {
+      'content-type': 'image/svg+xml; charset=utf-8',
+      'cache-control': 'public, max-age=60, s-maxage=300',
+    },
+  });
+});
+
+app.get('/u/:handle', async (c) => {
+  const { resolveHandleProfile, renderHandleProfileHtml } = await import('./handle-profile.js');
+  const data = await resolveHandleProfile(c.req.param('handle'), c.env);
+  if (!data) return c.redirect('/', 302);
+  return new Response(renderHandleProfileHtml(data), {
+    status: 200,
+    headers: {
+      'content-type': 'text/html; charset=utf-8',
+      'cache-control': 'public, max-age=60, s-maxage=180',
+    },
+  });
+});
+
+app.get('/@:handle', (c) => {
+  const clean = (c.req.param('handle') || '').trim().toLowerCase().replace(/[^a-z0-9-]/g, '');
+  if (!clean) return c.redirect('/', 302);
+  return c.redirect(`/u/${encodeURIComponent(clean)}`, 302);
+});
+
 app.get('/', async (c) => {
   const url = new URL(c.req.url);
   const label = extractPasskiProfileLabel(url.hostname);
   if (!label) {
     return c.env.ASSETS.fetch(c.req.raw);
   }
-
-  const suinsName = `${label}.sui`;
-  let address: string | null = null;
-  try {
-    const res = await handleSuiJsonRpc('suix_resolveNameServiceAddress', [suinsName]);
-    if (typeof res === 'string' && /^0x[0-9a-fA-F]{64}$/.test(res)) {
-      address = res;
-    }
-  } catch {
-    address = null;
+  const { resolveHandleProfile, renderHandleProfileHtml } = await import('./handle-profile.js');
+  const data = await resolveHandleProfile(label, c.env);
+  if (!data) {
+    return c.env.ASSETS.fetch(c.req.raw);
   }
-
-  const safeLabel = escapeProfileHtml(label);
-  const safeName = escapeProfileHtml(suinsName);
-  const safeAddr = address ? escapeProfileHtml(address) : '';
-  const profileUrl = `https://${safeLabel}.passki.xyz/`;
-  const paidInbox = `${safeLabel}@passki.xyz`;
-  const desc = address
-    ? `${safeName} on passki.xyz — Sui address ${safeAddr.slice(0, 10)}…${safeAddr.slice(-6)}`
-    : `${safeName} on passki.xyz — SuiNS identity & multichain wallet`;
-
-  const statusBlock = address
-    ? `<div class="badge ok">Verified SuiNS Name</div>
-       <div class="addr-box">
-         <span class="addr-label">Sui Address</span>
-         <code class="addr" id="sui-addr">${safeAddr}</code>
-       </div>
-       <div class="addr-box">
-         <span class="addr-label">x402 Paid Inbox</span>
-         <code class="addr">${paidInbox}</code>
-       </div>
-       <div class="actions">
-         <button type="button" class="btn primary" id="copy-btn">Copy Address</button>
-         <a class="btn" href="https://suivision.xyz/account/${safeAddr}" target="_blank" rel="noopener">View on SuiVision &#8599;</a>
-         <a class="btn" href="https://passki.xyz/brave-pay#search" rel="noopener">Brave Search &amp; Pay</a>
-         <a class="btn" href="https://passki.xyz/" rel="noopener">Open passki.xyz</a>
-       </div>`
-    : `<div class="badge">Unregistered</div>
-       <p class="muted">No Sui address is currently linked to <strong>${safeName}</strong>.</p>
-       <div class="actions">
-         <a class="btn primary" href="https://passki.xyz/" rel="noopener">Claim or Explore on passki.xyz</a>
-       </div>`;
-
-  const html = `<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>${safeName} — passki.xyz</title>
-  <meta name="description" content="${desc}">
-  <link rel="canonical" href="${profileUrl}">
-  <meta property="og:type" content="profile">
-  <meta property="og:url" content="${profileUrl}">
-  <meta property="og:title" content="${safeName} — passki.xyz">
-  <meta property="og:description" content="${desc}">
-  <meta property="og:image" content="https://passki.xyz/assets/ski-512.png">
-  <meta property="og:site_name" content="passki.xyz">
-  <meta name="twitter:card" content="summary">
-  <meta name="twitter:title" content="${safeName} — passki.xyz">
-  <meta name="twitter:description" content="${desc}">
-  <meta name="twitter:image" content="https://passki.xyz/assets/ski-512.png">
-  <link rel="icon" href="https://passki.xyz/assets/ski-192.png" type="image/png">
-  <link rel="alternate" type="application/json" href="https://passki.xyz/.well-known/mcp.json" title="Passki MCP Server">
-  <link rel="alternate" type="application/json" href="https://passki.xyz/.well-known/x402.json" title="Passki x402 Discovery">
-  <style>
-    * { box-sizing: border-box; }
-    body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px; background: #0d1117; color: #e6edf3; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-    .card { width: 100%; max-width: 520px; background: #161b22; border: 1px solid #30363d; border-radius: 16px; padding: 28px; box-shadow: 0 12px 36px rgba(0,0,0,0.45); }
-    .top { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
-    .logo { width: 40px; height: 40px; border-radius: 10px; }
-    h1 { margin: 0; font-size: 1.55rem; letter-spacing: -0.02em; word-break: break-all; }
-    .sub { color: #8b949e; font-size: 0.9rem; margin-top: 2px; }
-    .badge { display: inline-block; font-size: 0.78rem; font-weight: 600; padding: 4px 10px; border-radius: 999px; background: #21262d; color: #8b949e; margin-bottom: 14px; }
-    .badge.ok { background: rgba(46,160,67,0.18); color: #3fb950; border: 1px solid rgba(63,185,80,0.35); }
-    .addr-box { background: #0d1117; border: 1px solid #30363d; border-radius: 10px; padding: 12px 14px; margin-bottom: 14px; }
-    .addr-label { display: block; font-size: 0.75rem; color: #8b949e; margin-bottom: 6px; text-transform: uppercase; letter-spacing: 0.04em; }
-    .addr { display: block; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.84rem; color: #79c0ff; word-break: break-all; }
-    .muted { color: #8b949e; line-height: 1.5; margin: 0 0 18px; }
-    .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
-    .btn { display: inline-flex; align-items: center; justify-content: center; padding: 9px 14px; border-radius: 10px; border: 1px solid #30363d; background: #21262d; color: #e6edf3; font-size: 0.88rem; font-weight: 600; text-decoration: none; cursor: pointer; }
-    .btn:hover { background: #30363d; }
-    .btn.primary { background: #1f6feb; border-color: #388bfd; color: #fff; }
-    .btn.primary:hover { background: #388bfd; }
-  </style>
-</head>
-<body>
-  <main class="card">
-    <div class="top">
-      <img class="logo" src="https://passki.xyz/assets/ski-192.png" alt="passki">
-      <div>
-        <h1>${safeName}</h1>
-        <div class="sub">${safeLabel}.passki.xyz</div>
-      </div>
-    </div>
-    ${statusBlock}
-  </main>
-  <script>
-    var btn = document.getElementById('copy-btn');
-    var addrEl = document.getElementById('sui-addr');
-    if (btn && addrEl && navigator.clipboard) {
-      btn.addEventListener('click', function () {
-        navigator.clipboard.writeText(addrEl.textContent || '').then(function () {
-          btn.textContent = 'Copied!';
-          setTimeout(function () { btn.textContent = 'Copy Address'; }, 1500);
-        });
-      });
-    }
-  </script>
-</body>
-</html>`;
-
-  return new Response(html, {
-    status: address ? 200 : 404,
+  return new Response(renderHandleProfileHtml(data), {
+    status: 200,
     headers: {
       'content-type': 'text/html; charset=utf-8',
-      'cache-control': 'public, max-age=60, s-maxage=300',
+      'cache-control': 'public, max-age=60, s-maxage=180',
     },
   });
 });

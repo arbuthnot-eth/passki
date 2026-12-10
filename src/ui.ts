@@ -939,7 +939,7 @@ function updateSkiDot(variant: SkiDotVariant, suinsName?: string) {
 
   if (link) {
     link.href = suinsName
-      ? `https://${suinsName.replace(/\.sui$/, '')}.passki.xyz`
+      ? `https://passki.xyz/u/${encodeURIComponent(suinsName.replace(/\.sui$/, ''))}`
       : 'https://passki.xyz';
   }
 
@@ -2067,7 +2067,7 @@ function buildSplashLegend(): string {
       const social = socialIconSvg(e.walletName);
       const hasSuins = !!e.suinsName;
       const nameHtml = hasSuins
-        ? (() => { const bare = e.suinsName!.replace(/\.sui$/, ''); return `<a href="https://${esc(bare)}.passki.xyz" target="_blank" rel="noopener" class="ski-legend-name">${esc(bare)}</a>`; })()
+        ? (() => { const bare = e.suinsName!.replace(/\.sui$/, ''); return `<a href="https://passki.xyz/u/${encodeURIComponent(bare)}" target="_blank" rel="noopener" class="ski-legend-name">${esc(bare)}</a>`; })()
         : `<span class="ski-legend-name ski-legend-name--empty"></span>`;
       // Blue square (has SuiNS): show only name, no hex address
       // Black diamond (no SuiNS): show hex address
@@ -2157,7 +2157,7 @@ function buildSplashLegend(): string {
         ? (isConn2 ? LEGEND_BLUE_DROP : LEGEND_BLUE)
         : (isConn2 ? LEGEND_DIAMOND_DROP : LEGEND_DIAMOND);
     const nameHtml = primaryName
-      ? (() => { const bare = primaryName.replace(/\.sui$/, ''); return `<a href="https://${esc(bare)}.passki.xyz" target="_blank" rel="noopener" class="ski-legend-name">${esc(bare)}</a>`; })()
+      ? (() => { const bare = primaryName.replace(/\.sui$/, ''); return `<a href="https://passki.xyz/u/${encodeURIComponent(bare)}" target="_blank" rel="noopener" class="ski-legend-name">${esc(bare)}</a>`; })()
       : `<span class="ski-legend-name ski-legend-name--empty"></span>`;
     const wIcon = addrToWallet.get(e.address);
     const addrCell = `<span class="ski-legend-addr" data-copy-addr="${esc(e.address)}" data-scan-addr="${esc(e.address)}" title="${esc(e.address)}">${esc(truncAddr(e.address))}</span>`;
@@ -4041,7 +4041,7 @@ function copyAddress() {
 function skiHref(): string {
   if (app.suinsName) {
     const name = app.suinsName.replace(/\.sui$/, '');
-    return 'https://' + encodeURIComponent(name) + '.passki.xyz';
+    return 'https://passki.xyz/u/' + encodeURIComponent(name);
   }
   return 'https://passki.xyz';
 }
@@ -4097,7 +4097,7 @@ function _renderProfileEl(el: HTMLElement) {
   // grid as a clickable choice (opens the provider picker via the badge),
   // but does NOT navigate to name.sui.ski before the social login is set.
   const profileReady = hasSuins && waapProviderReady;
-  const skiUrl = profileReady ? `https://${esc(label)}.passki.xyz` : '';
+  const skiUrl = profileReady ? `https://passki.xyz/u/${encodeURIComponent(label)}` : '';
   // Squid 🦑 is always rendered so the layout doesn't jump. Dimmed + greyscale
   // when the user has no IKA wallet yet — a visible-but-muted hint to Rumble.
   const squidDim = app.ikaWalletId ? '' : ';opacity:0.35;filter:grayscale(1)';
@@ -4197,7 +4197,7 @@ async function _autoPlugPasskiEthForPrimary(domain: string, ownerAddress: string
   }
   if (solVal) chains.sol = solVal;
   if (btcVal) chains.btc = btcVal;
-  const texts: Record<string, string> = { url: `https://${bare}.passki.xyz` };
+  const texts: Record<string, string> = { url: `https://passki.xyz/u/${bare}` };
 
   const fullName = `${bare}.passki.eth`;
   const timestamp = Date.now();
@@ -7764,7 +7764,7 @@ function renderSkiMenu() {
     return `<div class="wk-popout-name-badge">
           <svg viewBox="0 0 100 100" width="16" height="16" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" style="flex-shrink:0"><rect x="6" y="6" width="88" height="88" rx="10" fill="#4da2ff" stroke="#ffffff" stroke-width="6"/></svg>
           <span class="wk-popout-name-text" title="${esc(bare)}.sui \u00b7 resolves in any ENS wallet">${esc(bare)}<span class="wk-popout-name-tld">.passki.eth</span></span>
-          <a href="https://${esc(bare)}.passki.xyz" target="_blank" rel="noopener" class="wk-popout-name-link" title="View passki profile">\u2197</a>
+          <a href="/u/${encodeURIComponent(bare)}" target="_blank" rel="noopener" class="wk-popout-name-link" title="Flex &amp; share ${esc(bare)}.passki.eth profile">\u2197</a>
           <button type="button" class="wk-popout-name-x" id="wk-dd-disconnect" title="Deactivate (sign out)" aria-label="Deactivate">\u2715</button>
         </div>`;
   })() : '';
@@ -19334,10 +19334,18 @@ function bindEvents() {
       // Check OAuth return query params (?claimed=… or ?x_claim_error=…) and load any existing `.passki.eth` subname
       try {
         const u = new URL(window.location.href);
+        const claimParam = u.searchParams.get('claim');
         const claimedParam = u.searchParams.get('claimed');
         const xParam = u.searchParams.get('x');
         const xErrParam = u.searchParams.get('x_claim_error');
-        if (claimedParam) {
+        if (claimParam) {
+          const cleanClaim = claimParam.trim().replace(/^@+/, '').replace(/\.(passki\.eth|sui)$/i, '').toLowerCase().replace(/[^a-z0-9-]/g, '');
+          if (cleanClaim.length >= 3) {
+            setTimeout(() => _openPasskiEthSheet(cleanClaim), 250);
+          }
+          u.searchParams.delete('claim');
+          window.history.replaceState({}, '', u.pathname + u.search + u.hash);
+        } else if (claimedParam) {
           showToast(`\u2713 Claimed ${claimedParam}${xParam ? ` (@${xParam})` : ''}!`);
           u.searchParams.delete('claimed');
           u.searchParams.delete('x');
