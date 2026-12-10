@@ -826,6 +826,18 @@ function escapeProfileHtml(str: string): string {
     .replace(/'/g, '&#39;');
 }
 
+// ── Privacy & Passkey Co-Recovery Architecture (`/privacy`) ──
+app.get('/privacy', async () => {
+  const { renderPrivacyHtml } = await import('./handle-profile.js');
+  return new Response(renderPrivacyHtml(), {
+    status: 200,
+    headers: {
+      'content-type': 'text/html; charset=utf-8',
+      'cache-control': 'public, max-age=120, s-maxage=300',
+    },
+  });
+});
+
 // ── Passki-as-a-Service B2B Partner Portal (`/partners`, `/api/partners/*`) ──
 const PASSKI_MAINNET_RESOLVER = '0x02cb45e7b49a97ec314ac45d66d8819c98a7e0c5';
 const ENS_MAINNET_REGISTRY = '0x00000000000C2E074eC69A0dFb2997BA6C7d2e1e';

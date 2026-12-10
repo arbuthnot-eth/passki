@@ -9,6 +9,7 @@ import {
   renderLlmsTxt,
   renderManifestoHtml,
   renderPartnersPortalHtml,
+  renderPrivacyHtml,
   renderTvPayScreenHtml,
   type HandleProfileData,
 } from './handle-profile.js';
@@ -230,5 +231,13 @@ describe('Passki Viral Handle Profile (/u/:handle)', () => {
     expect(parsed.ok).toBe(true);
     expect(parsed.payUrl).toBe('https://passki.xyz/u/brando/25');
     expect(parsed.readmeBadgeSvg).toBe('https://passki.xyz/u/brando/25/badge.svg');
+  });
+
+  test('renders zero-paywall /privacy architecture page with stealth receive & passkey co-recovery', () => {
+    const html = renderPrivacyHtml();
+    expect(html).toContain('Stealth Receive (EIP-5564 + Sui)');
+    expect(html).toContain('Passkeys + Socials Working Together');
+    expect(html).toContain('Seal 2-of-3 Threshold Encryption');
+    expect(html).toContain('NIST FIPS 204 ML-DSA-65 Passkeys');
   });
 });

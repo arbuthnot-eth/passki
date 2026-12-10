@@ -1228,7 +1228,7 @@ export function renderHandleProfileHtml(
     </section>
 
     <footer>
-      <a href="/">passki.xyz</a> &middot; <a href="/partners">For Apps (*.yourapp.eth)</a> &middot; <a href="/manifesto">Manifesto</a> &middot; <a href="/llms.txt">AI Agents (llms.txt)</a> &middot; ENSv2 <code>0x02cb&hellip;e0c5</code>
+      <a href="/">passki.xyz</a> &middot; <a href="/privacy">Privacy &amp; Recovery</a> &middot; <a href="/partners">For Apps</a> &middot; <a href="/manifesto">Manifesto</a> &middot; <a href="/llms.txt">llms.txt</a>
     </footer>
   </main>
 
@@ -1412,6 +1412,7 @@ export function renderHandleProfileHtml(
 </html>`;
 }
 
+
 /** Render the live Passki Manifesto page at `/manifesto`. */
 export function renderManifestoHtml(): string {
   return `<!doctype html>
@@ -1579,25 +1580,29 @@ export function renderManifestoHtml(): string {
   <header class="topbar">
     <div class="topbar-inner">
       <a class="brand" href="/"><span class="sq"></span><span>passki.xyz</span> / manifesto</a>
-      <a class="cta" href="/">Claim Free Handle &rarr;</a>
+      <div style="display:flex;gap:10px;align-items:center">
+        <a href="/privacy" style="color:#94a3b8;text-decoration:none;font-size:0.82rem">Privacy &amp; Recovery</a>
+        <a class="cta" href="/">Claim Free Handle &rarr;</a>
+      </div>
     </div>
   </header>
   <article>
-    <div class="kicker">Passki Manifesto &middot; Once, Everywhere</div>
+    <div class="kicker">Passki Manifesto &middot; Private &middot; Recoverable &middot; Post-Quantum</div>
     <h1>Post-Quantum Universal Usernames</h1>
-    <p class="lead">Most people won&rsquo;t even know they&rsquo;re using crypto soon. They&rsquo;ll just have one username that logs them in with Face ID, makes them payable anywhere, and compounds in value forever.</p>
+    <p class="lead">Passkeys will inevitably outnumber every other form of login by an order of magnitude. Passki unites passkeys and social logins into one private, easily recoverable multichain wallet — payable anywhere with $0-gas Sui USDC.</p>
 
-    <h2>1. Crypto Disappears Into One Handle</h2>
-    <p>Asking a normal person to memorize a 12-word seed phrase, install browser extensions, bridge gas tokens, and pay $8 upfront just to get a username kills 99% of adoption.</p>
-    <p>Passki flips the funnel: anyone can claim <code>yourname.passki.eth</code> for <strong>$0.00</strong> with a hardware Passkey or social login — zero seed phrases, zero ETH gas, zero SuiNS required upfront — and immediately resolve across <strong>Ethereum, Base, Arbitrum, Optimism, Solana, Bitcoin, Sui &amp; TRON</strong> via ENSv2.</p>
+    <h2>1. Crypto Disappears Into One Private Handle</h2>
+    <p>Asking a normal person to memorize a 12-word seed phrase, pay gas upfront, or expose their entire net worth on a public ledger kills 99% of adoption.</p>
+    <p>Passki flips the funnel: anyone can claim <code>yourname.passki.eth</code> for <strong>$0.00</strong> with Face ID, Brave, Samsung Pass, or social login — zero seed phrases, zero ETH gas — and immediately send &amp; receive <strong>$0-gas Sui USDC</strong> plus resolve across <strong>Ethereum, Base, Arbitrum, Optimism, Solana, Bitcoin, Sui &amp; TRON</strong> via ENSv2.</p>
 
-    <h2>2. Why Universal Usernames Compound in Value</h2>
-    <p>Traditional usernames (an X handle, a Gmail, a Cash App tag) are rented from a single company. A <strong>Passki Handle</strong> compounds in value every time a new rail attaches to it:</p>
+    <h2>2. Privacy, Co-Recovery &amp; Compounding Value</h2>
+    <p>A public username without privacy is a surveillance trap. A <strong>Passki Handle</strong> combines privacy, effortless multi-login recovery, and compounding utility:</p>
     <ol>
-      <li><strong>Instant Global Payability:</strong> Every handle unlocks <code>passki.xyz/u/&lt;handle&gt;</code> and instant payment request links like <code>passki.xyz/u/brando/25</code> — payable from any browser, phone, or ENSv2 wallet.</li>
-      <li><strong>Key-Decoupled Aliases (<code>PasskiAlias</code> + IKA):</strong> Link multiple logins (PQ Passkey, Brave, Samsung Pass, social, external wallets), revoke a lost device, or relinquish control to a fresh key <strong>without ever changing your public ETH, Base, SOL, BTC, or SUI addresses</strong>.</li>
-      <li><strong>Post-Quantum Ready Today (ML-DSA-65):</strong> Built on NIST FIPS 204 ML-DSA-65 (Sui <code>0x07</code>) seeded from WebAuthn hardware PRF — so users upgrade to post-quantum security under the hood without changing their username.</li>
-      <li><strong>Zero-Spam Inbox &amp; AI Agent Passport (x402 + MCP):</strong> Every handle gets a refundable anti-spam email inbox (<code>handle@passki.xyz</code>) and scoped x402 agent spending budgets (Brave Search, APIs, commerce) with Passkey human-in-the-loop approval.</li>
+      <li><strong>Private by Default (Stealth Receive + Seal 2-of-3 Encryption):</strong> Publish one human-readable handle while receiving unlinkable one-time stealth addresses (EIP-5564 + Sui stealth) and Seal threshold-encrypted messages on Walrus — zero net-worth spying and zero server-held keys.</li>
+      <li><strong>Passkeys + Social Logins Working Together (<code>PasskiAlias</code> + IKA):</strong> Link Face ID, Brave, Samsung Pass, X, Google, GitHub, and external wallets to <em>one</em> recoverable wallet. Lose a device or rotate keys <strong>without ever changing your public ETH, Base, SOL, BTC, or SUI addresses</strong>.</li>
+      <li><strong>Post-Quantum Ready Today (ML-DSA-65):</strong> Built on NIST FIPS 204 ML-DSA-65 (Sui <code>0x07</code>) seeded from WebAuthn hardware PRF — defending long-lived identities against harvest-now, decrypt-later quantum threats.</li>
+      <li><strong>$0-Gas Sui USDC &amp; Global Pay Links:</strong> Share <code>passki.xyz/u/&lt;handle&gt;/25</code> anywhere — receive Apple Pay / Google Pay &rarr; Sui USDC or send to unclaimed <code>@handles</code> via 14-day escrow.</li>
+      <li><strong>Zero-Spam Paid Inbox &amp; Web4 AI Agents (x402 + MCP):</strong> Monetize your attention with a Seal-encrypted paid email inbox (<code>handle@passki.xyz</code>) and deploy spend-capped autonomous AI agents via <code>@passki/mcp</code>.</li>
     </ol>
 
     <h2>3. Accessible &amp; Usable From Anywhere</h2>
@@ -2170,6 +2175,7 @@ export async function renderTvPayScreenHtml(
 </html>`;
 }
 
+
 /** Machine-readable Web4 AI Agent discovery specification at `/llms.txt`. */
 export function renderLlmsTxt(): string {
   return `# Passki (passki.xyz) — Post-Quantum Universal Usernames for Web3 & Web4
@@ -2194,6 +2200,7 @@ export function renderLlmsTxt(): string {
 - Express Apple Pay / Google Pay -> Sui USDC guest onramp ($0 gas-sponsored Sui transfers; Base optional): \`POST https://passki.xyz/api/onramp/guest-order\`
 - Unclaimed handle USDC escrow (PayPal loop): \`POST https://passki.xyz/api/escrow/create\` and \`GET https://passki.xyz/api/escrow/handle/{handle}\`
 - Multi-tenant partner domains (\`*.yourapp.eth\`): \`https://passki.xyz/partners\`, \`POST https://passki.xyz/api/partners/register\`, \`GET https://passki.xyz/api/partners/verify/{domain}\`
+- Privacy & Passkey Co-Recovery Architecture: \`https://passki.xyz/privacy\`
 - Passki MCP Server endpoint: \`POST https://passki.xyz/mcp\` (or standalone stdio \`packages/passki-mcp\`)
 - Paid x402 inbox: \`{handle}@passki.xyz\`
 - Manifesto & Roadmap: \`https://passki.xyz/manifesto\`
@@ -2336,6 +2343,7 @@ export function renderPartnersPortalHtml(partners: PartnerDomainSummary[] = []):
     <div class="top-in">
       <a class="brand" href="/"><span class="sq"></span><span>passki.xyz / partners</span></a>
       <nav class="nav">
+        <a href="/privacy">Privacy</a>
         <a href="/u/brando">Live Demo</a>
         <a href="/manifesto">Manifesto</a>
         <a href="/llms.txt">llms.txt</a>
@@ -2492,6 +2500,139 @@ npx @passki/mcp</pre>
       }
     })();
   </script>
+</body>
+</html>`;
+}
+
+/**
+ * Render the Zero-Paywall Privacy & Passkey Co-Recovery Architecture Page at `/privacy`.
+ */
+export function renderPrivacyHtml(): string {
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Passki Privacy &amp; Recovery — Private, Post-Quantum Passkey Wallets</title>
+  <meta name="description" content="Passkeys will outnumber all other logins 10x. Passki unites Face ID, Brave, Samsung Pass, and social logins into one private, recoverable, post-quantum wallet with Stealth Receive and Seal 2-of-3 encryption.">
+  <link rel="canonical" href="https://passki.xyz/privacy">
+  <link rel="icon" href="https://passki.xyz/assets/ski-192.png" type="image/png">
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100vh;
+      background:
+        radial-gradient(960px 540px at 15% 0%, rgba(77, 162, 255, 0.16), transparent 60%),
+        radial-gradient(720px 500px at 90% 90%, rgba(52, 211, 153, 0.12), transparent 58%),
+        #060913;
+      color: #f1f5f9;
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+      line-height: 1.62;
+    }
+    .top {
+      position: sticky; top: 0; backdrop-filter: blur(16px);
+      background: rgba(6, 9, 19, 0.84); border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+    }
+    .top-in {
+      max-width: 900px; margin: 0 auto; padding: 12px 20px;
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .brand { display: inline-flex; align-items: center; gap: 8px; color: #fff; text-decoration: none; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 700; font-size: 0.88rem; }
+    .sq { width: 13px; height: 13px; border-radius: 3px; background: #4da2ff; border: 1.5px solid #fff; }
+    .nav { display: flex; gap: 14px; font-size: 0.82rem; }
+    .nav a { color: #94a3b8; text-decoration: none; }
+    .nav a:hover { color: #fff; }
+    main { max-width: 900px; margin: 0 auto; padding: 40px 20px 80px; display: flex; flex-direction: column; gap: 22px; }
+    .hero {
+      padding: 30px 28px; border-radius: 22px;
+      background: linear-gradient(155deg, rgba(15, 23, 42, 0.9), rgba(15, 23, 42, 0.65));
+      border: 1px solid rgba(148, 163, 184, 0.22);
+    }
+    .kicker { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.74rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.12em; color: #4ade80; margin-bottom: 10px; }
+    h1 { margin: 0 0 12px; font-size: clamp(1.9rem, 4.8vw, 2.9rem); letter-spacing: -0.035em; line-height: 1.1; }
+    .lead { margin: 0; color: #cbd5e1; font-size: 1.04rem; max-width: 720px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+    .card {
+      padding: 22px; border-radius: 18px;
+      background: rgba(12, 18, 36, 0.88);
+      border: 1px solid rgba(148, 163, 184, 0.2);
+    }
+    .c-tag { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: #60a5fa; margin-bottom: 8px; }
+    .card h2 { margin: 0 0 8px; font-size: 1.12rem; letter-spacing: -0.02em; }
+    .card p { margin: 0; font-size: 0.88rem; color: #cbd5e1; }
+    .card code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: #93c5fd; font-size: 0.82rem; }
+    .guarantee {
+      padding: 24px 26px; border-radius: 20px;
+      background: linear-gradient(135deg, rgba(22, 163, 74, 0.16), rgba(15, 23, 42, 0.9));
+      border: 1px solid rgba(74, 222, 128, 0.38);
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px;
+    }
+    .guarantee h2 { margin: 0 0 6px; font-size: 1.18rem; }
+    .guarantee p { margin: 0; font-size: 0.88rem; color: #cbd5e1; max-width: 600px; }
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center;
+      padding: 11px 18px; border-radius: 12px; border: 1px solid rgba(147, 197, 253, 0.5);
+      background: linear-gradient(135deg, #2563eb, #3b82f6); color: #fff;
+      font-size: 0.86rem; font-weight: 700; text-decoration: none;
+    }
+    footer { text-align: center; font-size: 0.78rem; color: #64748b; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    footer a { color: #94a3b8; text-decoration: none; }
+  </style>
+</head>
+<body>
+  <header class="top">
+    <div class="top-in">
+      <a class="brand" href="/"><span class="sq"></span><span>passki.xyz / privacy</span></a>
+      <nav class="nav">
+        <a href="/partners">For Apps</a>
+        <a href="/u/brando">Live Demo</a>
+        <a href="/manifesto">Manifesto</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="kicker">Open Protocol &middot; Zero Server-Held Keys &middot; Free Forever</div>
+      <h1>Public usernames shouldn&rsquo;t leak your net worth</h1>
+      <p class="lead">Passkeys will inevitably outnumber every other login by an order of magnitude. Passki unites Face ID, Brave, Samsung Pass, and social logins into one <strong>easily recoverable, private, post-quantum multichain wallet</strong> — completely open and free to use.</p>
+    </section>
+
+    <section class="grid">
+      <div class="card">
+        <div class="c-tag">Unlinkable Payments</div>
+        <h2>Stealth Receive (EIP-5564 + Sui)</h2>
+        <p>Publish one readable handle (<code>alice.passki.eth</code>). Every sender derives a fresh one-time stealth address on the fly — nobody can inspect your balance, salary, or counterparty graph.</p>
+      </div>
+      <div class="card">
+        <div class="c-tag">Co-Recovery Without Seed Phrases</div>
+        <h2>Passkeys + Socials Working Together</h2>
+        <p><code>PasskiAlias</code> + IKA 2PC-MPC decouples your login from your addresses. Link Face ID, Brave, Samsung Pass, X, Google, or GitHub to the same wallet — lose a device or rotate keys without ever breaking your ETH, Base, SOL, BTC, or SUI addresses.</p>
+      </div>
+      <div class="card">
+        <div class="c-tag">Zero-Plaintext Messaging</div>
+        <h2>Seal 2-of-3 Threshold Encryption</h2>
+        <p>Messages, invoices, and anti-spam paid inbox payloads (<code>alice@passki.xyz</code>) are threshold-encrypted with Mysten Seal on Walrus. Zero plaintext and zero raw private keys ever touch Passki servers.</p>
+      </div>
+      <div class="card">
+        <div class="c-tag">Quantum Defense Today</div>
+        <h2>NIST FIPS 204 ML-DSA-65 Passkeys</h2>
+        <p>Hardware WebAuthn PRF deterministically seeds Sui Protocol 145 (<code>0x07</code>) ML-DSA-65 post-quantum signatures — defending long-lived identities against harvest-now, decrypt-later attacks.</p>
+      </div>
+    </section>
+
+    <section class="guarantee">
+      <div>
+        <h2>Open-source, verifiable, $0 to start</h2>
+        <p>Claim a free <code>.passki.eth</code> handle with $0-gas Sui USDC transfers, or plug your own <code>*.yourapp.eth</code> domain into our open ENSv2 CCIP-Read gateway.</p>
+      </div>
+      <a class="btn" href="/">Open passki.xyz &rarr;</a>
+    </section>
+
+    <footer>
+      <a href="/">passki.xyz</a> &middot; <a href="/partners">For Apps</a> &middot; <a href="/manifesto">Manifesto</a> &middot; <a href="/llms.txt">AI Agents (llms.txt)</a> &middot; <a href="https://github.com/arbuthnot-eth/passki" target="_blank" rel="noopener">GitHub</a>
+    </footer>
+  </main>
 </body>
 </html>`;
 }
