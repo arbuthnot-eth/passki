@@ -7281,6 +7281,10 @@ function _skiSettingsHtml(): string {
           <span class="wk-settings-label">Provider</span>
           <span class="wk-settings-value">${ws.walletName || 'Unknown'}</span>
         </div>
+        <div class="wk-settings-row">
+          <span class="wk-settings-label">Session</span>
+          <button type="button" class="wk-settings-button wk-settings-button--danger" data-disconnect-action="true">Deactivate</button>
+        </div>
       </div>
       ${ws.address ? `
       <div class="wk-settings-group" id="wk-alias-group">
@@ -7791,10 +7795,11 @@ function renderSkiMenu() {
               <button class="wk-dd-item wk-dd-ski" id="wk-dd-switch" type="button">Lockin</button>
               <button class="wk-dd-item wk-dd-settings" id="wk-dd-settings" type="button" title="Settings">Settings</button>
               <button class="wk-dd-item wk-dd-treasury-btn" id="wk-dd-treasury-btn" type="button" title="Treasury">\ud83c\udfdb\ufe0f</button>
+              <button class="wk-dd-item disconnect" data-disconnect-action="true" type="button" title="Deactivate (sign out)">Deactivate</button>
             </div>`;
     const actionsHtml = `<span class="wk-popout-name-actions">
-              <button type="button" class="wk-popout-name-gear" id="wk-dd-corner-btn" title="More (Lockin, Settings, Treasury)" aria-expanded="false" aria-controls="wk-dd-corner-tray">\u2699</button>
-              <button type="button" class="wk-popout-name-x" id="wk-dd-disconnect" title="Deactivate (sign out)" aria-label="Deactivate">\u2715</button>
+              <button type="button" class="wk-popout-name-gear" id="wk-dd-corner-btn" title="More (Lockin, Settings, Treasury, Deactivate)" aria-expanded="false" aria-controls="wk-dd-corner-tray">\u2699</button>
+              <button type="button" class="wk-popout-name-x" id="wk-dd-disconnect" data-disconnect-action="true" title="Deactivate (sign out)" aria-label="Deactivate">\u2715</button>
             </span>`;
     if (app.suinsName) {
       const bare = app.suinsName.replace(/\.sui$/, '');
@@ -7940,7 +7945,9 @@ function renderSkiMenu() {
     const msgInput = document.getElementById('wk-thunder-msg') as HTMLInputElement | null;
     if (msgInput) { msgInput.value = ''; msgInput.focus(); }
   });
-  document.getElementById('wk-dd-disconnect')?.addEventListener('click', (e) => { e.stopPropagation(); menuDisconnect(); });
+  document.querySelectorAll('[data-disconnect-action]').forEach((el) => {
+    el.addEventListener('click', (e) => { e.stopPropagation(); menuDisconnect(); });
+  });
   document.getElementById('wk-dd-corner-btn')?.addEventListener('click', (e) => {
     e.stopPropagation();
     const tray = document.getElementById('wk-dd-corner-tray');
