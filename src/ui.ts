@@ -750,7 +750,7 @@ function getInlineSkiSvg(): string {
 
   let svg = _buildSkiSvg('ski-modal-svg', 'ski-modal-logo', 'ski', variant, _skiLiftVisible);
   if (!svg) {
-    return `<a href="https://sui.ski" target="_blank" rel="noopener" id="ski-modal-brand-link" class="ski-modal-brand-link">
+    return `<a href="https://passki.xyz" target="_blank" rel="noopener" id="ski-modal-brand-link" class="ski-modal-brand-link">
       <img src="${SKI_SVG_URI}" class="ski-modal-logo" id="ski-modal-svg-fallback">
     </a>`;
   }
@@ -788,7 +788,7 @@ function getInlineSkiSvg(): string {
 
   const overlays = dotOverlay + extraOverlay;
   if (overlays) svg = svg.replace('</svg>', overlays + '</svg>');
-  return `<a href="https://sui.ski" target="_blank" rel="noopener" id="ski-modal-brand-link" class="ski-modal-brand-link">${svg}</a>`;
+  return `<a href="https://passki.xyz" target="_blank" rel="noopener" id="ski-modal-brand-link" class="ski-modal-brand-link">${svg}</a>`;
 }
 
 // Pill button SVG — 'ski-pill' prefix, lift always hidden
@@ -899,8 +899,8 @@ function updateSkiDot(variant: SkiDotVariant, suinsName?: string) {
 
   if (link) {
     link.href = suinsName
-      ? `https://${suinsName.replace(/\.sui$/, '')}.sui.ski`
-      : 'https://sui.ski';
+      ? `https://${suinsName.replace(/\.sui$/, '')}.passki.xyz`
+      : 'https://passki.xyz';
   }
 
   const titleEl = document.querySelector('.ski-modal-title') as HTMLElement | null;
@@ -1242,7 +1242,7 @@ function showKeyDetail(w: Wallet, detailEl: HTMLElement, connectedAddr: string) 
   const providerBadgeHtml = /waap/i.test(w.name) && addr0
     ? `<div class="ski-detail-provider-badge" aria-hidden="true">${waapProviderIcon(addr0)}</div>`
     : '';
-  const lockInBtnHtml = `<button type="button" class="ski-detail-lockin-btn" data-detail-lockin="true" aria-label="Lock In">LOCKIN</button>`;
+  const lockInBtnHtml = `<button type="button" class="ski-detail-lockin-btn" data-detail-lockin="true" data-lockin-addr="${esc(addr0)}" aria-label="Lock In">LOCKIN</button>`;
 
   const otherKeysHtml = displayAddrs.slice(1).map((addr: string, i: number) => keyCardHtml(addr, i + 1)).join('');
 
@@ -1250,13 +1250,8 @@ function showKeyDetail(w: Wallet, detailEl: HTMLElement, connectedAddr: string) 
   void isConnected; // balance now shown in modal logo SVG
   const balanceCyclerHtml = '';
 
-  detailEl.innerHTML = `
-    <div class="ski-detail-header ski-detail-header--keyed" data-detail-wallet="${esc(w.name)}">
-      <div class="ski-detail-left-col"${addr0 ? ` data-addr-idx="0" data-full-addr="${esc(addr0)}"` : ''}>
-        ${bigNameHtml}
-        <div class="ski-detail-logo-row">
-          <div class="ski-detail-logo-stack">
-            ${w.icon ? (() => {
+  // Wallet (WaaP) logo — doubles as the Splash-all toggle.
+  const walletLogoHtml = w.icon ? (() => {
               const splashAuth = getSponsorState().auth;
               const activated = !!(splashAuth?.walletName === w.name && new Date(splashAuth.expiresAt).getTime() > Date.now());
               return `<div class="ski-detail-icon-wrap${activated ? ' ski-detail-icon-wrap--activated' : ''}"${!activated ? ` title="Splash all keys in ${esc(w.name)}"` : ''}>
@@ -1269,23 +1264,50 @@ function showKeyDetail(w: Wallet, detailEl: HTMLElement, connectedAddr: string) 
                 </div>
                 ${activated ? `<div class="ski-revoke-tooltip" aria-hidden="true">Withdraw <span class="ski-revoke-tooltip-name">${esc(w.name)}</span> Splash <img src="${SUI_DROP_URI}" class="ski-revoke-tooltip-drop" alt=""></div>` : ''}
               </div>`;
-            })() : ''}
-          </div>
+            })() : '';
+
+  // With an address the name/logo/LOCKIN live in the QR card below and this
+  // card hides. Without one (green circle), this card takes the same split
+  // layout, with a placeholder where the QR will appear.
+  const qrPlaceholderHtml = `<div class="ski-detail-qr-col"><div class="ski-detail-qr ski-detail-qr--placeholder" aria-hidden="true"><span>QR after<br>LOCKIN</span></div></div>`;
+  detailEl.innerHTML = activeQrHtml
+    ? `<div class="ski-detail-header ski-detail-header--keyed" data-detail-wallet="${esc(w.name)}" hidden></div>`
+    : `<div class="ski-detail-header ski-detail-header--keyed ski-detail-header--green ski-detail-header--split" data-detail-wallet="${esc(w.name)}">
+        <div class="ski-qr-split-left">
+          ${bigNameHtml}
+          <div class="ski-qr-split-badges">${walletLogoHtml || activePfpHtml}${providerBadgeHtml}</div>
           ${lockInBtnHtml}
         </div>
-      </div>
-    </div>
-  `;
+        ${qrPlaceholderHtml}
+      </div>`;
 
   // Render the shared split row (legend color icons on the left, QR on the
   // right) just above the legend rows. Lives outside the key-details pane.
   const qrSplitSlot = document.getElementById('ski-qr-split-slot');
   if (qrSplitSlot) {
-    const badgesHtml = `<div class="ski-qr-split-badges">${activePfpHtml}${providerBadgeHtml}</div>`;
+    // Left: name (one line), wallet logo (falls back to the key pfp) +
+    // provider badge, LOCKIN underneath. Right: QR.
+    const badgesHtml = `<div class="ski-qr-split-badges">${walletLogoHtml || activePfpHtml}${providerBadgeHtml}</div>`;
     qrSplitSlot.innerHTML = activeQrHtml
-      ? `<div class="ski-qr-split">${badgesHtml}${activeQrHtml}</div>`
+      ? `<div class="ski-qr-split${bareName0 ? '' : ' ski-qr-split--black'}"><div class="ski-qr-split-left">${bigNameHtml}${badgesHtml}${lockInBtnHtml}</div>${activeQrHtml}</div>`
       : '';
+    const nameEl = qrSplitSlot.querySelector<HTMLElement>('.ski-detail-name-big');
+    if (nameEl) {
+      const fit = () => fitOneLine(nameEl, 11);
+      requestAnimationFrame(fit);
+      document.fonts?.ready.then(fit).catch(() => {});
+    }
   }
+
+  // LOCKIN: connect this wallet if needed, then sign the .SKI session.
+  document.querySelectorAll<HTMLButtonElement>('#ski-qr-split-slot [data-detail-lockin], #ski-modal-detail [data-detail-lockin]').forEach((btn) => {
+    syncLockinButton(btn);
+    btn.onclick = (e) => {
+      e.preventDefault();
+      e.stopPropagation(); // don't fall through to the header's connect-only click
+      void lockInWallet(w, btn.dataset.lockinAddr || '');
+    };
+  });
 
   // Async: if a `<bareName>.whelm.eth` subname is bound in the SUIAMI
   // roster, inject it under the SuiNS name so the user sees both handles.
@@ -1542,7 +1564,7 @@ function showKeyDetail(w: Wallet, detailEl: HTMLElement, connectedAddr: string) 
   }
 
   // Wallet icon wrap: sponsor the extension using the keyed-in wallet (or revoke if active)
-  const walletIconWrapEl = detailEl.querySelector<HTMLElement>('.ski-detail-icon-wrap');
+  const walletIconWrapEl = document.querySelector<HTMLElement>('#ski-qr-split-slot .ski-detail-icon-wrap') ?? detailEl.querySelector<HTMLElement>('.ski-detail-icon-wrap');
   if (walletIconWrapEl) {
     walletIconWrapEl.addEventListener('click', async (e) => {
       e.stopPropagation();
@@ -1604,7 +1626,7 @@ function showKeyDetail(w: Wallet, detailEl: HTMLElement, connectedAddr: string) 
       const slot = wrap?.querySelector('.ski-detail-suins-slot');
       if (slot) {
         const bare = name.replace(/\.sui$/, '');
-        const suiSkiUrl = `https://${bare}.sui.ski`;
+        const suiSkiUrl = `https://${bare}.passki.xyz`;
         slot.innerHTML = `<span class="ski-suins-qr-wrap"><a href="${esc(suiSkiUrl)}" target="_blank" rel="noopener" class="ski-detail-suins">${esc(bare)}</a><span class="ski-suins-qr-popup" hidden></span></span>`;
         const qrPopup = slot.querySelector<HTMLElement>('.ski-suins-qr-popup');
         if (qrPopup) {
@@ -1779,7 +1801,7 @@ function buildSplashLegend(): string {
     const iconHtml = waapWallet.icon
       ? `<img class="ski-legend-wallet-icon" src="${esc(waapWallet.icon)}" alt="${esc(waapWallet.name)}">`
       : `<span></span>`;
-    const html = `<div class="ski-legend-row ski-legend-row--create-waap" data-legend-idx="${rowIdx}" data-legend-wallet="${esc(waapWallet.name)}" data-legend-create-waap="true" tabindex="0" role="option" aria-selected="false"><span class="ski-legend-shape">${LEGEND_GREEN}</span>${iconHtml}<span class="ski-legend-row-mid"><span class="ski-legend-name ski-legend-name--create-waap">NEW PASSKI</span></span></div>`;
+    const html = `<div class="ski-legend-row ski-legend-row--create-waap" data-legend-idx="${rowIdx}" data-legend-wallet="${esc(waapWallet.name)}" data-legend-create-waap="true" tabindex="0" role="option" aria-selected="false"><span class="ski-legend-shape">${LEGEND_GREEN}</span>${iconHtml}<span class="ski-legend-row-mid"><span class="ski-legend-name ski-legend-name--wallet">New Passki</span></span></div>`;
     rowIdx++;
     return html;
   };
@@ -1829,7 +1851,7 @@ function buildSplashLegend(): string {
       const social = socialIconSvg(e.walletName);
       const hasSuins = !!e.suinsName;
       const nameHtml = hasSuins
-        ? (() => { const bare = e.suinsName!.replace(/\.sui$/, ''); return `<a href="https://${esc(bare)}.sui.ski" target="_blank" rel="noopener" class="ski-legend-name">${esc(bare)}</a>`; })()
+        ? (() => { const bare = e.suinsName!.replace(/\.sui$/, ''); return `<a href="https://${esc(bare)}.passki.xyz" target="_blank" rel="noopener" class="ski-legend-name">${esc(bare)}</a>`; })()
         : `<span class="ski-legend-name ski-legend-name--empty"></span>`;
       // Blue square (has SuiNS): show only name, no hex address
       // Black diamond (no SuiNS): show hex address
@@ -1866,8 +1888,8 @@ function buildSplashLegend(): string {
       } else {
         const hasBlueSquare = tierGroups.has(1) && (tierGroups.get(1)!.length > 0);
         // Blue-square groups (tier 1) always expanded; tier 2 opens when no blue-square exists
-        const openClass = (tier === 1) || (tier === 2 && !hasBlueSquare) ? ' ski-legend-group--open' : '';
-        allHtml += `<div class="ski-legend-group${openClass}"><div class="ski-legend-group-head">${ARROW}${rowsHtml[0]}</div><div class="ski-legend-group-body"><div class="ski-legend-group-inner">${rowsHtml.slice(1).join('')}</div></div></div>`;
+        const openClass = legendGroupOpen(`tier-${tier}`, (tier === 1) || (tier === 2 && !hasBlueSquare)) ? ' ski-legend-group--open' : '';
+        allHtml += `<div class="ski-legend-group${openClass}" data-legend-group="tier-${tier}"><div class="ski-legend-group-head">${ARROW}${rowsHtml[0]}</div><div class="ski-legend-group-body"><div class="ski-legend-group-inner">${rowsHtml.slice(1).join('')}</div></div></div>`;
       }
     }
     return `<div class="ski-splash-legend">
@@ -1939,7 +1961,7 @@ function buildSplashLegend(): string {
         ? (isConn2 ? LEGEND_BLUE_DROP : LEGEND_BLUE)
         : (isConn2 ? LEGEND_DIAMOND_DROP : LEGEND_DIAMOND);
     const nameHtml = primaryName
-      ? (() => { const bare = primaryName.replace(/\.sui$/, ''); return `<a href="https://${esc(bare)}.sui.ski" target="_blank" rel="noopener" class="ski-legend-name">${esc(bare)}</a>`; })()
+      ? (() => { const bare = primaryName.replace(/\.sui$/, ''); return `<a href="https://${esc(bare)}.passki.xyz" target="_blank" rel="noopener" class="ski-legend-name">${esc(bare)}</a>`; })()
       : `<span class="ski-legend-name ski-legend-name--empty"></span>`;
     const wIcon = addrToWallet.get(e.address);
     const addrCell = `<span class="ski-legend-addr" data-copy-addr="${esc(e.address)}" data-scan-addr="${esc(e.address)}" title="${esc(e.address)}">${esc(truncAddr(e.address))}</span>`;
@@ -1965,8 +1987,8 @@ function buildSplashLegend(): string {
     if (rowsHtml.length === 1) {
       sponsoredHtml += rowsHtml[0];
     } else {
-      const openClass = tier === 2 ? ' ski-legend-group--open' : '';
-      sponsoredHtml += `<div class="ski-legend-group${openClass}"><div class="ski-legend-group-head">${ARROW_S}${rowsHtml[0]}</div><div class="ski-legend-group-body"><div class="ski-legend-group-inner">${rowsHtml.slice(1).join('')}</div></div></div>`;
+      const openClass = legendGroupOpen(`sponsored-${tier}`, tier === 2) ? ' ski-legend-group--open' : '';
+      sponsoredHtml += `<div class="ski-legend-group${openClass}" data-legend-group="sponsored-${tier}"><div class="ski-legend-group-head">${ARROW_S}${rowsHtml[0]}</div><div class="ski-legend-group-body"><div class="ski-legend-group-inner">${rowsHtml.slice(1).join('')}</div></div></div>`;
     }
   }
 
@@ -1988,6 +2010,24 @@ let activeLegendIdx = -1;
 // Long-press detail lock: when true, hover doesn't update the right pane
 let detailLocked = false;
 let lockedWallet: Wallet | null = null;
+
+/** A legend group's expanded state: what the user left it at, else the default. */
+function legendGroupOpen(key: string, fallback: boolean): boolean {
+  try {
+    const v = localStorage.getItem(`ski:legend-open:${key}`);
+    if (v === '1') return true;
+    if (v === '0') return false;
+  } catch {}
+  return fallback;
+}
+
+/** Re-apply the selected row's markers after the legend is re-rendered. */
+function markLegendSelection(): void {
+  const row = document.querySelector<HTMLElement>(`.ski-legend-row[data-legend-idx="${activeLegendIdx}"]`);
+  if (!row) return;
+  row.classList.add('active');
+  row.setAttribute('aria-selected', 'true');
+}
 
 function activateLegendRow(idx: number, fromHover = false) {
   // Respect lock: on passive hover, highlight the row but leave right pane alone
@@ -2020,32 +2060,25 @@ function activateLegendRow(idx: number, fromHover = false) {
   if (row.dataset.legendCreateWaap && detailEl) {
     const wallet = walletName ? getSuiWallets().find((w) => w.name === walletName) : null;
     const iconSrc = wallet?.icon || '';
-    // Show the user's preferred provider as the logo (if any). Clicking that
-    // logo opens the picker; clicking anywhere else on the header connects
-    // directly with the preferred provider.
-    const preferred = (() => { try { return localStorage.getItem('ski:waap-preferred-provider') || ''; } catch { return ''; } })();
-    const preferredIconSvg = preferred === 'twitter' ? SOCIAL_ICON_X
-      : preferred === 'google' ? SOCIAL_ICON_GOOGLE
-      : preferred === 'discord' ? SOCIAL_ICON_DISCORD
-      : preferred === 'github' ? `<svg width="38" height="38" viewBox="0 0 38 38" xmlns="http://www.w3.org/2000/svg" aria-label="GitHub"><rect width="38" height="38" rx="8" fill="#24292e"/><svg x="7" y="7" width="24" height="24" viewBox="0 0 24 24"><path fill="#fff" fill-rule="evenodd" d="M12 .297a12 12 0 00-3.793 23.387c.6.11.82-.26.82-.577v-2.03c-3.338.724-4.042-1.61-4.042-1.61-.546-1.386-1.333-1.756-1.333-1.756-1.09-.745.083-.729.083-.729 1.205.085 1.838 1.238 1.838 1.238 1.07 1.834 2.807 1.304 3.492.997.108-.776.418-1.305.762-1.605-2.665-.304-5.467-1.333-5.467-5.932 0-1.31.468-2.38 1.236-3.22-.124-.304-.536-1.524.118-3.176 0 0 1.008-.322 3.3 1.23a11.49 11.49 0 016.003 0c2.292-1.552 3.3-1.23 3.3-1.23.654 1.652.242 2.872.118 3.176.77.84 1.235 1.91 1.235 3.22 0 4.61-2.807 5.625-5.48 5.922.43.372.814 1.103.814 2.222v3.293c0 .322.218.694.825.577A12 12 0 0012 .297"/></svg></svg>`
-      : '';
-    const logoHtml = preferredIconSvg
-      ? `<div class="ski-detail-icon-wrap" data-waap-open-picker="true" role="button" tabindex="0" aria-label="Change provider">${preferredIconSvg}</div>`
-      : (iconSrc ? `<div class="ski-detail-icon-wrap" data-waap-open-picker="true" role="button" tabindex="0" aria-label="Choose provider"><img src="${esc(iconSrc)}" alt="" class="ski-detail-icon"></div>` : '');
+    // WaaP's own logo: the user picks how to sign in inside WaaP.
+    const logoHtml = iconSrc ? `<div class="ski-detail-icon-wrap"><img src="${esc(iconSrc)}" alt="WaaP" class="ski-detail-icon"></div>` : '';
     detailEl.innerHTML = `
-      <div class="ski-detail-header ski-detail-header--keyed ski-detail-header--create-waap" data-detail-wallet="${esc(walletName || '')}" data-detail-create-waap="true" role="button" tabindex="0" aria-label="Create a new passki">
-        <div class="ski-detail-icon-row">
-          <div class="ski-detail-icons-top">
-            ${logoHtml}
-          </div>
-          <div class="ski-detail-active-text-row">
-            <div class="ski-detail-active-pfp"><div class="ski-key-pfp ski-key-pfp--green-circle"><svg width="47" height="47" viewBox="0 0 47 47" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><circle cx="23.5" cy="23.5" r="21" fill="#22c55e" stroke="#ffffff" stroke-width="5"/></svg></div></div>
-            <div class="ski-detail-key-text">
-              <span class="ski-detail-create-waap-headline">NEW PASSKI</span>
-            </div>
-          </div>
+      <div class="ski-detail-header ski-detail-header--keyed ski-detail-header--green ski-detail-header--split ski-detail-header--create-waap" data-detail-wallet="${esc(walletName || '')}" data-detail-create-waap="true" role="button" tabindex="0" aria-label="Create a new passki">
+        <div class="ski-qr-split-left">
+          <div class="ski-detail-name-big ski-detail-name-big--create"><span class="ski-detail-name-shape" aria-hidden="true">${_shapeOnlySvg('green-circle', 24)}</span><span class="ski-detail-name-text">New Passki</span></div>
+          <div class="ski-qr-split-badges">${logoHtml}</div>
+          <button type="button" class="ski-detail-lockin-btn" aria-label="Create a new passki">LOCKIN</button>
         </div>
+        <div class="ski-detail-qr-col"><div class="ski-detail-qr ski-detail-qr--placeholder" aria-hidden="true"><span>QR after<br>LOCKIN</span></div></div>
       </div>`;
+    const qrSlot = document.getElementById('ski-qr-split-slot');
+    if (qrSlot) qrSlot.innerHTML = '';
+    const createName = detailEl.querySelector<HTMLElement>('.ski-detail-name-big--create');
+    if (createName) {
+      const fit = () => fitOneLine(createName, 11);
+      requestAnimationFrame(fit);
+      document.fonts?.ready.then(fit).catch(() => {});
+    }
     activeDetailAddr = '';
     activeDetailSui = 0;
     activeDetailUsd = null;
@@ -2135,6 +2168,76 @@ export function mountBalanceCycler(el: HTMLElement): () => void {
 /** The deterministic lockin message — no nonce, so the same wallet always produces the same signature → same thunder key. */
 function _thunderLockinMessage(address: string): string {
   return [`Lock in`, '', address].join('\n');
+}
+
+/** Shrink an element's font until its text fits on one line (down to `min` px). */
+function fitOneLine(el: HTMLElement, min: number): void {
+  if (!el.isConnected) return;
+  el.style.fontSize = '';
+  let size = parseFloat(getComputedStyle(el).fontSize) || 24;
+  while (el.scrollWidth > el.clientWidth + 0.5 && size > min) {
+    size -= 1;
+    el.style.fontSize = `${size}px`;
+  }
+}
+
+/** A stored, unexpired .SKI sign-in for this address. */
+function hasLiveSkiSession(address: string): boolean {
+  try {
+    const s = JSON.parse(localStorage.getItem(`ski:session:${address}`) || 'null') as { expiresAt?: string } | null;
+    return !!s?.expiresAt && new Date(s.expiresAt).getTime() > Date.now();
+  } catch { return false; }
+}
+
+function isLockedIn(address: string): boolean {
+  const ws = getState();
+  if (!address || ws.status !== 'connected' || !ws.address) return false;
+  return normalizeSuiAddress(ws.address) === normalizeSuiAddress(address) && hasLiveSkiSession(ws.address);
+}
+
+function syncLockinButton(btn: HTMLElement): void {
+  const locked = isLockedIn(btn.dataset.lockinAddr || '');
+  btn.classList.toggle('ski-detail-lockin-btn--locked', locked);
+  btn.textContent = locked ? 'LOCKED IN' : 'LOCKIN';
+  btn.setAttribute('aria-label', locked ? 'Locked in' : 'Lock In');
+}
+
+// Refresh every LOCKIN button when a session is signed or restored.
+window.addEventListener('ski:locked-in', () => {
+  document.querySelectorAll<HTMLElement>('[data-detail-lockin]').forEach(syncLockinButton);
+});
+
+/**
+ * LOCKIN: make `wallet` the connected wallet (if it isn't), then sign the
+ * .SKI session message. That signature is the owner proof the server checks
+ * for shade status/cancel and the session agent, so "locked in" means the
+ * device can actually prove it controls the address.
+ */
+async function lockInWallet(wallet: Wallet, address: string): Promise<void> {
+  const ws = getState();
+  const connectedHere = ws.status === 'connected' && ws.walletName === wallet.name
+    && (!address || (!!ws.address && normalizeSuiAddress(ws.address) === normalizeSuiAddress(address)));
+  if (connectedHere) {
+    if (hasLiveSkiSession(ws.address)) { showToast('Already locked in'); return; }
+    window.dispatchEvent(new CustomEvent('ski:request-signin'));
+    return;
+  }
+  // Not connected to this wallet yet: connect, then sign once it reports in.
+  // ski.ts already restores a stored session on connect (and auto-prompts
+  // Keystone), so only ask for a fresh signature when neither applies.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const onConnected = (ev: Event) => {
+    window.removeEventListener('ski:wallet-connected', onConnected);
+    if (timer) clearTimeout(timer);
+    const a = (ev as CustomEvent<{ address?: string }>).detail?.address;
+    if (!a || hasLiveSkiSession(a)) return;
+    if (/keystone/i.test(getState().walletName || '')) return;
+    window.dispatchEvent(new CustomEvent('ski:request-signin'));
+  };
+  window.addEventListener('ski:wallet-connected', onConnected);
+  timer = setTimeout(() => window.removeEventListener('ski:wallet-connected', onConnected), 120_000);
+  if (/waap/i.test(wallet.name)) await tryWaapProofConnect(wallet);
+  else await selectWallet(wallet);
 }
 
 async function lockInIdentity(): Promise<void> {
@@ -2306,14 +2409,14 @@ function renderModal(): void {
               <div class="ski-modal-header-left">
                 <div class="ski-brand-logo-row">
                   <div class="ski-logo-btn-wrap">
-                    <button type="button" id="ski-logo-btn" class="ski-logo-btn" title="Scan to open sui.ski" aria-label="Show QR code for sui.ski">
+                    <button type="button" id="ski-logo-btn" class="ski-logo-btn" title="Scan to open passki.xyz" aria-label="Show QR code for passki.xyz">
                       ${getInlineSkiSvg()}
                     </button>
                     <div id="ski-brand-pfp" class="ski-brand-pfp">${ws.address ? keyPfpHtml(ws.address, app.suinsName || null) : ''}</div>
                     <div id="ski-brand-balance" class="ski-brand-balance"></div>
                     <div id="ski-qr-popup" class="ski-qr-popup" hidden>
-                      <img src="${SUI_SKI_QR_URI}" alt="sui.ski QR code" class="ski-qr-img">
-                      <span class="ski-qr-url">sui.ski</span>
+                      <img src="${SUI_SKI_QR_URI}" alt="passki.xyz QR code" class="ski-qr-img">
+                      <span class="ski-qr-url">passki.xyz</span>
                     </div>
                   </div>
                 </div>
@@ -2865,7 +2968,7 @@ function normalizeSuiAddress(addr: string): string {
   return '0x' + hex;
 }
 
-async function lookupSuiNS(address: string, opts?: { authoritativeOnly?: boolean }): Promise<string | null> {
+async function lookupSuiNS(address: string, opts?: { authoritativeOnly?: boolean; probe?: { ok: boolean; owned: string[] } }): Promise<string | null> {
   try {
     const normalized = normalizeSuiAddress(address);
     // Single round-trip: primary + owned SuinsRegistration NFTs.
@@ -2897,6 +3000,15 @@ async function lookupSuiNS(address: string, opts?: { authoritativeOnly?: boolean
       };
     };
     const def = json?.data?.address?.defaultNameRecord?.domain;
+    // Report what the address actually owns, so callers can drop a cached
+    // name that doesn't belong to it.
+    if (opts?.probe && json?.data?.address) {
+      opts.probe.ok = true;
+      for (const n of json.data.address.objects?.nodes ?? []) {
+        const d = n?.contents?.json?.['domain_name'];
+        if (typeof d === 'string') opts.probe.owned.push(d.endsWith('.sui') ? d : `${d}.sui`);
+      }
+    }
     if (def && typeof def === 'string') return def;
 
     // authoritativeOnly: refuse to fall back to heuristic paths. The
@@ -3293,12 +3405,13 @@ export async function refreshPortfolio(force = false) {
   portfolioInFlight = true;
   lastPortfolioMs = now;
   const fetchedFor = ws.address; // capture before any await
+  const nsProbe = { ok: false, owned: [] as string[] };
 
   try {
     // gRPC for all balances + SUI price + token prices + SuiNS + SOL balance + iUSD SPL in parallel
     const [allBalResult, suinsName, suiPrice] = await Promise.all([
       grpcClient.core.listBalances({ owner: fetchedFor }).catch(() => null),
-      lookupSuiNS(fetchedFor, { authoritativeOnly: true }),
+      lookupSuiNS(fetchedFor, { authoritativeOnly: true, probe: nsProbe }),
       fetchSuiPrice(),
       fetchTokenPrices(),
       _fetchSolBalance(),
@@ -3320,6 +3433,9 @@ export async function refreshPortfolio(force = false) {
     const balances = allBalResult?.balances ?? [];
     const coinTypes = balances.map(b => b.coinType).filter(Boolean);
     await _fetchMissingDecimals(coinTypes);
+    // Re-check: the wallet can switch during that await too, and everything
+    // below writes into the shared app state (name, balances).
+    if (getState().address !== fetchedFor) return;
 
     let nextSui = 0;
     let nextNsBalance = 0;
@@ -3401,6 +3517,17 @@ export async function refreshPortfolio(force = false) {
     if (suinsName) {
       app.suinsName = suinsName;
       try { localStorage.setItem(`ski:suins:${fetchedFor}`, suinsName); } catch {}
+    } else if (nsProbe.ok && app.suinsName) {
+      // No primary on-chain. Keep the prior name only if this address still
+      // owns it (the default lookup is occasionally flaky); otherwise it's
+      // left over from another wallet or a lookup, so drop it.
+      const bare = (n: string) => n.replace(/\.sui$/i, '').toLowerCase();
+      const cur = bare(app.suinsName);
+      if (!nsProbe.owned.some((n) => bare(n) === cur)) {
+        app.suinsName = '';
+        delete suinsCache[fetchedFor];
+        try { localStorage.removeItem(`ski:suins:${fetchedFor}`); } catch {}
+      }
     }
 
     // Cache summary totals for instant display on next page load
@@ -3467,9 +3594,9 @@ function copyAddress() {
 function skiHref(): string {
   if (app.suinsName) {
     const name = app.suinsName.replace(/\.sui$/, '');
-    return 'https://' + encodeURIComponent(name) + '.sui.ski';
+    return 'https://' + encodeURIComponent(name) + '.passki.xyz';
   }
-  return 'https://sui.ski';
+  return 'https://passki.xyz';
 }
 
 // ─── Render: Widget Pill ─────────────────────────────────────────────
@@ -3523,7 +3650,7 @@ function _renderProfileEl(el: HTMLElement) {
   // grid as a clickable choice (opens the provider picker via the badge),
   // but does NOT navigate to name.sui.ski before the social login is set.
   const profileReady = hasSuins && waapProviderReady;
-  const skiUrl = profileReady ? `https://${esc(label)}.sui.ski` : '';
+  const skiUrl = profileReady ? `https://${esc(label)}.passki.xyz` : '';
   // Squid 🦑 is always rendered so the layout doesn't jump. Dimmed + greyscale
   // when the user has no IKA wallet yet — a visible-but-muted hint to Rumble.
   const squidDim = app.ikaWalletId ? '' : ';opacity:0.35;filter:grayscale(1)';
@@ -3537,7 +3664,7 @@ function _renderProfileEl(el: HTMLElement) {
 
   el.innerHTML = profileReady
     ? `<div class="wk-widget">
-      <a class="wk-widget-btn connected" href="${skiUrl}" target="_blank" rel="noopener" title="${esc(label)}.sui.ski">
+      <a class="wk-widget-btn connected" href="${skiUrl}" target="_blank" rel="noopener" title="${esc(label)}.passki.xyz">
         ${innerHtml}
       </a>
     </div>`
@@ -4489,7 +4616,10 @@ let nsSectionOpen = (() => {
   } catch { return false; }
 })();
 function _persistNsSectionOpen() { try { sessionStorage.setItem('ski:ns-section-open', nsSectionOpen ? '1' : '0'); } catch {} }
-let coinChipsOpen = (() => { try { return sessionStorage.getItem('ski:coins-open') !== '0'; } catch { return true; } })();
+// Balance section: open by default, closed only if the user closed it
+// themselves (remembered across loads). Other flows that collapse it
+// (roster, Thunder, collapse-all) only close it for this page view.
+let coinChipsOpen = (() => { try { return localStorage.getItem('ski:coins-open') !== '0'; } catch { return true; } })();
 function _persistCoinChipsOpen() { try { sessionStorage.setItem('ski:coins-open', coinChipsOpen ? '1' : '0'); } catch {} }
 let addrSectionOpen = (() => {
   try {
@@ -5271,7 +5401,7 @@ function _showNftPopover(chip: HTMLElement, domainBare: string) {
   popover.dataset.domain = domainBare;
   _lastNftCardDomain = domainBare;
   try { sessionStorage.setItem('ski:nft-card-domain', domainBare); } catch {}
-  const suiSkiUrl = `https://${domainBare}.sui.ski`;
+  const suiSkiUrl = `https://${domainBare}.passki.xyz`;
 
   // Owner's primary SuiNS name (reverse resolution)
   const ownerAddr = nsRealOwnerAddr || getState().address || '';
@@ -5312,7 +5442,7 @@ function _showNftPopover(chip: HTMLElement, domainBare: string) {
   const collapsedCls = _nftCardExpanded ? '' : ' ski-nft-card--collapsed';
   popover.innerHTML = `
     <div class="ski-nft-card ski-nft-card--inline${thunderCardCls}${collapsedCls}" id="ski-nft-card">
-      <a class="ski-nft-qr" id="ski-nft-qr-slot" href="${esc(suiSkiUrl)}" target="_blank" rel="noopener" title="${esc(domainBare)}.sui.ski"></a>
+      <a class="ski-nft-qr" id="ski-nft-qr-slot" href="${esc(suiSkiUrl)}" target="_blank" rel="noopener" title="${esc(domainBare)}.passki.xyz"></a>
       <div class="ski-nft-info">
         ${thunderBadgeHtml ? (() => {
     const totalUnquested = Object.values(_thunderCounts).reduce((s, c) => s + c, 0);
@@ -5320,7 +5450,7 @@ function _showNftPopover(chip: HTMLElement, domainBare: string) {
     return `<div class="ski-nft-badges">${sunHtml}${thunderBadgeHtml}</div>`;
   })() : ''}
         <span class="ski-nft-domain">${esc(domainBare)}<span class="ski-nft-tld">.sui</span></span>
-        <a class="ski-nft-link" href="${esc(suiSkiUrl)}" target="_blank" rel="noopener">${esc(domainBare)}.sui.ski \u2197</a>
+        <a class="ski-nft-link" href="${esc(suiSkiUrl)}" target="_blank" rel="noopener">${esc(domainBare)}.passki.xyz \u2197</a>
         ${expiryHtml}
         <span class="ski-nft-bal" id="ski-nft-bal" title="Total USD value (SUI + stables) held at the resolved target address">${_balInitial}</span>
       </div>
@@ -6668,10 +6798,7 @@ function renderSkiMenu() {
   const _qrRight = (() => { try { return localStorage.getItem('ski:qr-right') === '1'; } catch { return false; } })();
   const balToggleHtml = `<div class="wk-popout-balance">
         <span class="wk-popout-bal-display">${dotSvg}${balValHtml}</span><span id="wk-ns-price-chip" class="wk-ns-price-chip">${_nsPriceHtml()}</span>
-        <label class="ski-layout-toggle wk-qr-side-toggle" title="QR position">
-          <input type="checkbox" id="wk-qr-side-toggle"${_qrRight ? ' checked' : ''}>
-          <span class="ski-layout-track"><span class="ski-layout-thumb"></span></span>
-        </label>
+        <span class="wk-popout-bal-arrow" aria-hidden="true">\u25B8</span>
         <label class="ski-layout-toggle wk-popout-bal-toggle" title="Toggle USD / SUI">
           <input type="checkbox" id="wk-bal-toggle"${balView === 'usd' ? ' checked' : ''}>
           <span class="ski-layout-track"><span class="ski-layout-thumb"></span></span>
@@ -6933,7 +7060,7 @@ function renderSkiMenu() {
     return `<div class="wk-popout-name-badge">
           <svg viewBox="0 0 100 100" width="16" height="16" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" style="flex-shrink:0"><rect x="6" y="6" width="88" height="88" rx="10" fill="#4da2ff" stroke="#ffffff" stroke-width="6"/></svg>
           <span class="wk-popout-name-text">${esc(bare)}<span class="wk-popout-name-tld">.sui</span></span>
-          <a href="https://${esc(bare)}.sui.ski" target="_blank" rel="noopener" class="wk-popout-name-link" title="View .ski profile">\u2197</a>
+          <a href="https://${esc(bare)}.passki.xyz" target="_blank" rel="noopener" class="wk-popout-name-link" title="View passki profile">\u2197</a>
         </div>`;
   })() : '';
 
@@ -7077,12 +7204,6 @@ function renderSkiMenu() {
     if (msgInput) { msgInput.value = ''; msgInput.focus(); }
   });
   document.getElementById('wk-dd-disconnect')?.addEventListener('click', menuDisconnect);
-  document.getElementById('wk-qr-side-toggle')?.addEventListener('change', (e) => {
-    const checked = (e.target as HTMLInputElement).checked;
-    try { localStorage.setItem('ski:qr-right', checked ? '1' : '0'); } catch {}
-    const collapse = document.getElementById('wk-coins-collapse');
-    if (collapse) collapse.classList.toggle('wk-qr-collapse--right', checked);
-  });
   document.getElementById('wk-bal-toggle')?.addEventListener('change', menuToggleBalance);
   _renderNetworkSelect();
   document.getElementById('wk-network-select')?.addEventListener('click', (e) => {
@@ -8500,6 +8621,7 @@ function renderSkiMenu() {
     if ((e.target as HTMLElement).closest('.wk-popout-bal-icon-btn')) return;
     coinChipsOpen = !coinChipsOpen;
     _persistCoinChipsOpen();
+    try { localStorage.setItem('ski:coins-open', coinChipsOpen ? '1' : '0'); } catch {}
     document.getElementById('wk-coins-collapse')?.classList.toggle('wk-qr-collapse--hidden', !coinChipsOpen);
     _updateSendBtnMode();
   });
@@ -16808,7 +16930,7 @@ function bindEvents() {
             setTimeout(() => document.addEventListener('click', _dismiss, true), 0);
             try {
               // Dark modules on a white slot background — white-on-white is invisible.
-              const svg = await getQrSvg(`https://${name}.sui.ski`, '#0a0a0f');
+              const svg = await getQrSvg(`https://${name}.passki.xyz`, '#0a0a0f');
               const slot = pop.querySelector('.ski-convo-qr-pop-slot') as HTMLElement | null;
               if (slot) slot.innerHTML = svg;
             } catch {
@@ -18610,7 +18732,7 @@ export function initUI() {
     const slot = document.getElementById('ski-legend-slot');
     if (slot) {
       const next = buildSplashLegend();
-      if (slot.innerHTML !== next) slot.innerHTML = next;
+      if (slot.innerHTML !== next) { slot.innerHTML = next; markLegendSelection(); }
     }
     // Refresh active card (sponsor state affects splash toggle display)
     const detailEl = document.getElementById('ski-modal-detail');
@@ -18756,59 +18878,27 @@ export function initUI() {
         // (data-waap-open-picker). Clicking elsewhere on the header connects
         // directly using the cached preferred provider (or falls through to
         // the picker if none is set yet).
-        const clickedLogo = (e.target as HTMLElement).closest<HTMLElement>('[data-waap-open-picker]');
-        const hasPreferred = (() => { try { return !!localStorage.getItem('ski:waap-preferred-provider'); } catch { return false; } })();
-        if (clickedDetailHeader.dataset.detailCreateWaap && clickedDetailHeader.dataset.pickerOpen !== 'true' && (clickedLogo || !hasPreferred)) {
-          clickedDetailHeader.dataset.pickerOpen = 'true';
-          const iconX = SOCIAL_ICON_X;
-          const iconG = SOCIAL_ICON_GOOGLE;
-          const iconD = SOCIAL_ICON_DISCORD;
-          const iconGH = `<svg width="38" height="38" viewBox="0 0 38 38" xmlns="http://www.w3.org/2000/svg" aria-label="GitHub"><rect width="38" height="38" rx="8" fill="#24292e"/><svg x="7" y="7" width="24" height="24" viewBox="0 0 24 24"><path fill="#fff" fill-rule="evenodd" d="M12 .297a12 12 0 00-3.793 23.387c.6.11.82-.26.82-.577v-2.03c-3.338.724-4.042-1.61-4.042-1.61-.546-1.386-1.333-1.756-1.333-1.756-1.09-.745.083-.729.083-.729 1.205.085 1.838 1.238 1.838 1.238 1.07 1.834 2.807 1.304 3.492.997.108-.776.418-1.305.762-1.605-2.665-.304-5.467-1.333-5.467-5.932 0-1.31.468-2.38 1.236-3.22-.124-.304-.536-1.524.118-3.176 0 0 1.008-.322 3.3 1.23a11.49 11.49 0 016.003 0c2.292-1.552 3.3-1.23 3.3-1.23.654 1.652.242 2.872.118 3.176.77.84 1.235 1.91 1.235 3.22 0 4.61-2.807 5.625-5.48 5.922.43.372.814 1.103.814 2.222v3.293c0 .322.218.694.825.577A12 12 0 0012 .297"/></svg></svg>`;
-          const walletName = clickedDetailHeader.dataset.detailWallet || '';
-          const preferred = (() => { try { return localStorage.getItem('ski:waap-preferred-provider') || ''; } catch { return ''; } })();
-          const chip = (p: string, svg: string, label: string) => `<button type="button" class="ski-waap-provider-chip${preferred === p ? ' ski-waap-provider-chip--pref' : ''}" data-waap-provider="${p}" data-wallet-name="${esc(walletName)}" aria-label="Continue with ${label}">${svg}</button>`;
-          clickedDetailHeader.innerHTML = `
-            <div class="ski-waap-picker">
-              <div class="ski-waap-picker-title">CHOOSE PROVIDER</div>
-              <div class="ski-waap-picker-chips">
-                ${chip('twitter', iconX, 'X')}
-                ${chip('google', iconG, 'Google')}
-                ${chip('discord', iconD, 'Discord')}
-                ${chip('github', iconGH, 'GitHub')}
-              </div>
-            </div>`;
-          return;
-        }
+        // New Passki: always a fresh WaaP sign-in. Don't reuse the current
+        // WaaP session or the saved provider; WaaP shows its own picker so
+        // the user decides how to log in.
         if (clickedDetailHeader.dataset.detailCreateWaap) {
-          // Picker already open and tapped the frame (not a chip) — no-op
-          if (clickedDetailHeader.dataset.pickerOpen === 'true') return;
-          // Picker not open and user has a preferred provider → connect with it.
-          const preferred = (() => { try { return localStorage.getItem('ski:waap-preferred-provider') || ''; } catch { return ''; } })() as 'twitter'|'google'|'discord'|'github'|'';
-          if (!preferred) return;
           void (async () => {
-            const { getCurrentWaapProvider } = await import('./waap.js');
-            const current = getCurrentWaapProvider();
-            if (current === preferred) {
-              closeModal();
-              try { await disconnect(); } catch {}
-              try {
-                for (let i = localStorage.length - 1; i >= 0; i--) {
-                  const k = localStorage.key(i);
-                  if (k && !k.startsWith('ski:')) localStorage.removeItem(k);
-                }
-              } catch {}
-              try { await connect(wallet, { skipSilent: true }); }
-              catch (err) { showToast('Failed to connect: ' + _errMsg(err)); }
-              return;
-            }
+            closeModal();
+            try { await disconnect(); } catch {}
+            // Log WaaP itself out too, even if another wallet was the connected
+            // one, so it can't hand back the existing account.
             try {
-              sessionStorage.setItem('ski:waap-auto-connect', preferred);
+              const wd = wallet.features['standard:disconnect'] as { disconnect?: () => Promise<void> } | undefined;
+              await wd?.disconnect?.();
+            } catch {}
+            try {
               for (let i = localStorage.length - 1; i >= 0; i--) {
                 const k = localStorage.key(i);
                 if (k && !k.startsWith('ski:')) localStorage.removeItem(k);
               }
             } catch {}
-            window.location.reload();
+            try { await connect(wallet, { skipSilent: true }); }
+            catch (err) { showToast('Failed to connect: ' + _errMsg(err)); }
           })();
           return;
         }
@@ -18853,7 +18943,13 @@ export function initUI() {
     const isHeadPadding = headEl && _toggleTarget === headEl;
     if (arrowBtn || headShape || isHeadPadding) {
       const group = (arrowBtn || headEl)?.closest('.ski-legend-group');
-      if (group) group.classList.toggle('ski-legend-group--open');
+      if (group) {
+        const open = group.classList.toggle('ski-legend-group--open');
+        const key = (group as HTMLElement).dataset.legendGroup;
+        if (key) try { localStorage.setItem(`ski:legend-open:${key}`, open ? '1' : '0'); } catch {}
+      }
+      // The arrow only expands/collapses; it doesn't change the selection.
+      if (arrowBtn) return;
       // Also activate the head row as the active wallet
       const headRow = (arrowBtn || headEl)?.closest('.ski-legend-group-head')?.querySelector<HTMLElement>('.ski-legend-row');
       if (headRow) {
@@ -18943,7 +19039,7 @@ export function initUI() {
         const slot = document.getElementById('ski-legend-slot');
         if (slot) {
           const next = buildSplashLegend();
-          if (slot.innerHTML !== next) slot.innerHTML = next;
+          if (slot.innerHTML !== next) { slot.innerHTML = next; markLegendSelection(); }
         }
         const detailEl = document.getElementById('ski-modal-detail');
         const ws = getState();

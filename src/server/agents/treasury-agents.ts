@@ -1267,7 +1267,7 @@ export class TreasuryAgents extends Agent<Env, TreasuryAgentsState> {
         const usdcTagged = formatAmount(usdcRaw, 6);
 
         // Prism URI — opens sui.ski, auto-builds USDC transfer with tagged amount
-        const prismUri = `https://sui.ski/?prism=usdc:${usdcTagged}`;
+        const prismUri = `https://passki.xyz/?prism=usdc:${usdcTagged}`;
 
         // Solana Pay URI (secondary — for SOL deposits)
         const solPayAmount = (taggedLamports / 1e9).toFixed(9);
@@ -4755,7 +4755,7 @@ export class TreasuryAgents extends Agent<Env, TreasuryAgentsState> {
                     const _a = this.getUltronAddress().toLowerCase().replace(/^0x/, '').slice(0, 14);
                     const _b = normalizeSuiAddress(kaminoMatch.suiAddress).toLowerCase().replace(/^0x/, '').slice(0, 14);
                     const groupId = `t-${[_a, _b].sort().join('')}`;
-                    await fetch(`https://sui.ski/api/timestream/${encodeURIComponent(groupId)}/send`, {
+                    await fetch(`https://passki.xyz/api/timestream/${encodeURIComponent(groupId)}/send`, {
                       method: 'POST',
                       headers: { 'content-type': 'application/json' },
                       body: JSON.stringify({
@@ -7181,7 +7181,7 @@ export class TreasuryAgents extends Agent<Env, TreasuryAgentsState> {
         const _a = ultronAddr.toLowerCase().replace(/^0x/, '').slice(0, 14);
         const _b = normalizeSuiAddress(userAddress).toLowerCase().replace(/^0x/, '').slice(0, 14);
         const groupId = `t-${[_a, _b].sort().join('')}`;
-        await fetch(`https://sui.ski/api/timestream/${encodeURIComponent(groupId)}/send`, {
+        await fetch(`https://passki.xyz/api/timestream/${encodeURIComponent(groupId)}/send`, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({

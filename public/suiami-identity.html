@@ -217,7 +217,7 @@
 <p>This is a one-way bridge today: ENS → Sui → SUIAMI. The reverse (SUIAMI → ENS) works via the <code>eth</code> field in the encrypted Walrus blob — decrypt a SUIAMI entry and you get the ETH address, which can be reverse-resolved to an ENS name.</p>
 <hr>
 <h2>Cloudflare Integration</h2>
-<p>sui.ski runs on Cloudflare Workers + Durable Objects. Every request to sui.ski passes through Cloudflare&#39;s edge, which means every SUIAMI interaction has access to Cloudflare&#39;s full request context — headers, geolocation, threat score, ASN, device fingerprint — before it ever touches our code.</p>
+<p>passki.xyz runs on Cloudflare Workers + Durable Objects. Every request to passki.xyz passes through Cloudflare&#39;s edge, which means every SUIAMI interaction has access to Cloudflare&#39;s full request context — headers, geolocation, threat score, ASN, device fingerprint — before it ever touches our code.</p>
 <h3>Edge-Enriched Identity</h3>
 <p>Cloudflare injects <code>cf-ipcountry</code>, <code>cf-connecting-ip</code>, ASN, and other request metadata on every hit. We encrypt this into the SUIAMI Walrus blob alongside the cross-chain addresses, gated by the same Seal policy (<code>seal_approve_roster_reader</code>) — only other SUIAMI members can see it.</p>
 <p>This turns every SUIAMI entry from a static address map into a <strong>living identity signal</strong>:</p>

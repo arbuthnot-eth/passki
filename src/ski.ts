@@ -66,7 +66,7 @@ function storeSession(s: StoredSession) {
 // (hex/base64/ISO) so plain btoa() works without any encoding tricks.
 
 const XDOMAIN_COOKIE = 'ski_xdomain';
-const XDOMAIN_DOMAIN = 'sui.ski';
+const XDOMAIN_DOMAIN = 'passki.xyz';
 
 function writeSharedSession(s: StoredSession): void {
   try {
@@ -194,6 +194,7 @@ export async function signIn(isReconnect = false): Promise<boolean> {
     await establishSession(address, stored.signature, stored.bytes, stored.visitorId);
     // Ensure splash drop on session restore (non-blocking)
     ensureSplashDrop(address, stored.visitorId).catch(() => {});
+    window.dispatchEvent(new CustomEvent('ski:locked-in', { detail: { address } }));
     return true;
   }
 
@@ -244,6 +245,7 @@ export async function signIn(isReconnect = false): Promise<boolean> {
     // Activate device splash drop now that we have a session + fingerprint
     if (!isReconnect) ensureSplashDrop(address, visitorId).catch(() => {});
 
+    window.dispatchEvent(new CustomEvent('ski:locked-in', { detail: { address } }));
     return true;
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Signing failed';
@@ -2140,7 +2142,7 @@ const _deployOffchainResolver = async (opts?: {
   signers?: string[];
   dryRun?: boolean;
 }) => {
-  const DEFAULT_URL = 'https://sui.ski/ens-resolver/{sender}/{data}.json';
+  const DEFAULT_URL = 'https://passki.xyz/ens-resolver/{sender}/{data}.json';
   // Default signer set: Worker's ENS_SIGNER_PRIVATE_KEY-derived address
   // (hot signer — can sign every CCIP-read response in microseconds) plus
   // eth@ultron (IKA-derived standing co-signer, threshold-gated, rotation

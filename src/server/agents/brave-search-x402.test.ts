@@ -1,7 +1,13 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { DatabaseSync } from 'node:sqlite';
 import { secp256k1 } from '@noble/curves/secp256k1.js';
+
+const DatabaseSync = await (async () => {
+  const isBun = typeof (globalThis as { Bun?: unknown }).Bun !== 'undefined';
+  const spec = isBun ? 'bun:sqlite' : 'node:sqlite';
+  const mod = (await import(spec)) as { Database?: new (p: string) => any; DatabaseSync?: new (p: string) => any };
+  return (isBun ? mod.Database : mod.DatabaseSync)!;
+})();
 
 import {
   BRAVE_SEARCH_X402_BASE_URL,

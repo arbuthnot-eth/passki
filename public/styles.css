@@ -9222,3 +9222,163 @@ a.mvr-addr:hover { color: #60a5fa; }
   }
   .mvr-chain { grid-column: 1 / -1; }
 }
+
+/* ─── Unified Modal Split Card + Color-Matched Legend Alignment ─────── */
+
+/* QR row left column: wallet logo + provider badge, LOCKIN underneath */
+.ski-qr-split-left {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+.ski-qr-split-badges .ski-detail-icon-wrap {
+  width: 48px; height: 48px; flex: 0 0 48px;
+  border-radius: 12px; overflow: hidden;
+}
+.ski-qr-split-badges .ski-detail-icon {
+  width: 100%; height: 100%; border-radius: 12px; object-fit: cover;
+}
+.ski-qr-split-badges .ski-detail-provider-badge { width: 48px; height: 48px; flex: 0 0 48px; }
+.ski-qr-split-left .ski-detail-lockin-btn { width: 100%; }
+
+/* Name card holds only the name now — keep it short */
+#ski-modal-detail .ski-detail-header--keyed { padding: 8px 12px; gap: 0; }
+#ski-modal-detail .ski-detail-left-col { gap: 2px; }
+#ski-modal-detail .ski-detail-whelm-slot:empty { display: none; }
+
+/* Name card is empty once the name lives in the QR row — hide it */
+.ski-detail-header[hidden] { display: none; }
+#ski-modal-detail:has(> .ski-detail-header[hidden]) { display: none; }
+
+/* QR row: fixed QR column so the left column gets the rest */
+.ski-qr-split { grid-template-columns: minmax(0, 1fr) min(128px, 40%); }
+/* Edge to edge, in the blue highlight the name card used to have */
+.ski-qr-split {
+  margin: 0 0 8px;
+  border: 1px solid rgba(59, 130, 246, 0.86);
+  border-radius: 8px;
+  background: linear-gradient(135deg, rgba(13, 38, 94, 0.66), rgba(10, 24, 56, 0.75));
+  box-shadow: 0 0 0 1px rgba(59, 130, 246, 0.2) inset;
+}
+.ski-qr-split-left { min-width: 0; width: 100%; }
+.ski-qr-split-left .ski-detail-name-block { gap: 4px; }
+.ski-qr-split-left .ski-detail-whelm-slot { min-height: 0; }
+.ski-qr-split-left .ski-detail-whelm-slot:empty { display: none; }
+.ski-qr-split-left .ski-detail-name-big {
+  display: block; width: 100%; padding: 0;
+  font-size: 24px; text-overflow: ellipsis;
+  line-height: 1.2; padding-bottom: 1px;
+}
+.ski-qr-split-left .ski-detail-name-shape { margin-right: 5px; }
+.ski-qr-split-left .ski-detail-name-shape svg { width: 0.75em; height: 0.75em; }
+.ski-qr-split-left .ski-detail-name-big-input .ski-create-waap-name-input { max-width: 110px; }
+
+/* LOCKED IN state */
+.ski-detail-lockin-btn--locked {
+  border-color: rgba(134, 239, 172, 0.95);
+  background: rgba(34, 197, 94, 0.55);
+  cursor: default;
+}
+
+/* Selected wallet in the legend: outlined in the same blue as the QR card.
+   Keyed off aria-selected (the real selection), not .active (moves on hover). */
+.ski-legend-row[aria-selected="true"],
+.ski-legend-row[aria-selected="true"]:focus-visible {
+  box-shadow: inset 0 0 0 1.5px rgba(59, 130, 246, 0.86), 0 0 10px rgba(59, 130, 246, 0.18);
+}
+/* Rows grow to fit their logos so the selection outline wraps them */
+.ski-legend-row {
+  height: auto;
+  min-height: 36px;
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+.ski-legend-group-head > .ski-legend-row { padding-left: 4px; }
+/* Align standalone rows with collapsible group rows (16px arrow gutter + 4px pad = 20px)
+   whenever a group is present in the legend, so every diamond/square/circle and icon
+   forms a crisp vertical column. */
+.ski-legend-scroll:has(.ski-legend-group) > .ski-legend-row { padding-left: 20px; }
+/* Line the dropdown rows up with the New Passki head row: the head row
+   starts after the 16px arrow + 4px padding, and has no spacer column
+   before its label, so the sub-rows match both. */
+.ski-legend-group-body .ski-legend-row { padding-left: 20px; }
+.ski-legend-group-body .ski-legend-name--empty { display: none; }
+/* Half the gap between the QR card and the legend */
+.ski-splash-legend { padding-top: 4px; }
+
+/* Green-circle rows get a green selection outline */
+.ski-legend-row[aria-selected="true"]:has(.ski-legend-shape circle[fill="#22c55e"]) {
+  box-shadow: inset 0 0 0 1.5px rgba(34, 197, 94, 0.85), 0 0 10px rgba(34, 197, 94, 0.18);
+}
+/* New Passki card: same layout as an external wallet's card */
+.ski-detail-header--create-waap .ski-detail-name-big--create { font-size: clamp(22px, 9cqw, 30px); margin: 2px 0 8px; }
+.ski-detail-header--create-waap .ski-detail-logo-stack .ski-detail-icon-wrap svg { width: 100%; height: 100%; display: block; }
+
+/* Card colour follows the selected row's shape:
+   blue square → blue (default), green circle → green, black diamond → black */
+.ski-detail-header--keyed.ski-detail-header--green,
+#ski-modal-detail .ski-detail-header--keyed.ski-detail-header--green {
+  border-color: rgba(134, 239, 172, 0.85);
+  background: linear-gradient(135deg, rgba(8, 64, 36, 0.66), rgba(5, 40, 24, 0.78));
+  box-shadow: 0 0 0 1px rgba(34, 197, 94, 0.22) inset;
+}
+#ski-modal-detail .ski-detail-header--keyed.ski-detail-header--green:hover {
+  border-color: rgba(187, 247, 208, 1);
+  box-shadow: 0 0 0 1px rgba(34, 197, 94, 0.4) inset, 0 0 12px rgba(34, 197, 94, 0.22);
+}
+.ski-qr-split.ski-qr-split--black {
+  border-color: rgba(255, 255, 255, 0.4);
+  background: linear-gradient(135deg, rgba(0, 0, 0, 0.88), rgba(12, 12, 16, 0.92));
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.06) inset;
+}
+/* Diamond rows: white outline when selected, to match the black card */
+.ski-legend-row[aria-selected="true"]:has(.ski-legend-shape polygon) {
+  box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.6), 0 0 10px rgba(255, 255, 255, 0.08);
+}
+
+/* Green (no address yet) cards use the QR card's split layout */
+#ski-modal-detail .ski-detail-header--split {
+  grid-template-columns: minmax(0, 1fr) min(128px, 40%);
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+}
+.ski-detail-header--split .ski-detail-qr-col { width: 100%; display: flex; flex-direction: column; align-items: center; }
+.ski-detail-header--split .ski-detail-qr { width: 100%; max-width: 128px; margin: 0 auto; }
+.ski-detail-qr--placeholder {
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(34, 197, 94, 0.05);
+  border: 1.5px dashed rgba(134, 239, 172, 0.4);
+  color: rgba(187, 247, 208, 0.55);
+  font-size: 11px; font-weight: 700; letter-spacing: 0.08em;
+  text-align: center; line-height: 1.4;
+  cursor: default;
+}
+.ski-detail-header--split .ski-detail-name-big-input { justify-content: center; max-width: 100%; }
+.ski-detail-header--split .ski-detail-name-big-input .ski-create-waap-name-input { max-width: 96px; font-size: 1.05rem; height: 32px; }
+.ski-detail-header--split .ski-detail-name-big-input .ski-create-waap-tld { font-size: 1.05rem; }
+.ski-detail-header--split .ski-detail-name-big--create { margin: 0; font-size: 22px; }
+.ski-detail-header--split .ski-qr-split-badges .ski-detail-icon-wrap svg { width: 100%; height: 100%; display: block; }
+.ski-detail-header--split .ski-detail-name-shape svg { width: 20px; height: 20px; }
+
+/* SKI menu balance row: it's the expand control for the QR / coins section */
+.wk-popout-balance {
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s;
+}
+.wk-popout-balance:hover {
+  background: rgba(59, 130, 246, 0.1);
+  border-color: rgba(96, 165, 250, 0.45);
+}
+.wk-popout-bal-arrow {
+  margin-left: auto;
+  color: rgba(226, 232, 240, 0.75);
+  font-size: 0.9rem;
+  line-height: 1;
+  transition: transform 0.2s ease, color 0.12s;
+}
+.wk-popout-balance:hover .wk-popout-bal-arrow { color: #ffffff; }
+.wk-popout-balance:has(+ #wk-coins-collapse:not(.wk-qr-collapse--hidden)) .wk-popout-bal-arrow {
+  transform: rotate(90deg);
+}

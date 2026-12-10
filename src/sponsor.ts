@@ -623,7 +623,7 @@ export async function executeSponsored(
     if (!allowed) {
       throw new Error(
         `Your address is not on the sponsor's allowed list. ` +
-        `Ask the sponsor to add you at sui.ski.`,
+        `Ask the sponsor to add you at passki.xyz.`,
       );
     }
   }

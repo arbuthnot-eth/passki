@@ -130,14 +130,17 @@ export async function registerWaaP(providerHint?: SocialProvider): Promise<void>
   }
 
   try {
-    // If the caller pre-picked a social provider, restrict the WaaP modal
-    // to only that one option so the user lands on a single-button screen.
-    const authMethods: AuthenticationMethod[] = providerHint
-      ? ['social']
-      : ['social', 'email', 'phone'];
-    const socials: SocialProvider[] = providerHint
-      ? [providerHint]
-      : ['twitter', 'google', 'discord', 'github'];
+    // Always pass the FULL social list. Passing a single entry triggers
+    // WaaP's server-side auto-redirect mode which fires the iframe straight
+    // at /api/auth/callback/<provider> → x.com/twitter.com OAuth. On Android
+    // that redirect chain gets hijacked by installed apps (X / legacy
+    // Twitter) and the OAuth state cookie drops, causing an endless login
+    // loop. Keeping the in-iframe picker as the first step means the flow
+    // stays same-origin until the user taps a provider, dodging the deep-
+    // link interception. `providerHint` is retained only for currentProvider
+    // bookkeeping and UI pre-selection.
+    const authMethods: AuthenticationMethod[] = ['social', 'email', 'phone'];
+    const socials: SocialProvider[] = ['twitter', 'google', 'discord', 'github'];
     const wallet = initWaaPSui({
       useStaging: false,
       config: {

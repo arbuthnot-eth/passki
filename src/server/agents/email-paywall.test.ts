@@ -11,8 +11,14 @@
 
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DatabaseSync } from 'node:sqlite';
 import type { AgentEmail } from 'agents/email';
+
+const DatabaseSync = await (async () => {
+  const isBun = typeof (globalThis as { Bun?: unknown }).Bun !== 'undefined';
+  const spec = isBun ? 'bun:sqlite' : 'node:sqlite';
+  const mod = (await import(spec)) as { Database?: new (p: string) => any; DatabaseSync?: new (p: string) => any };
+  return (isBun ? mod.Database : mod.DatabaseSync)!;
+})();
 import {
   BASE_MAINNET_NETWORK,
   BASE_MAINNET_USDC_ADDRESS,

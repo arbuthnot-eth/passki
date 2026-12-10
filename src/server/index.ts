@@ -22,6 +22,18 @@ import { BRAVE_CREATORS_TIP_PATH, BRAVE_CREATORS_TIP_URL } from '../brave-creato
 import { ROBOTS_HEADERS, SITEMAP_HEADERS, robotsTxt, sitemapXml } from './sitemap.js';
 import { encryptProxy } from './encrypt-proxy.js';
 import mintRoutes from './mint/routes.js';
+import { createPasskiMcpApp } from './mcp.js';
+import {
+  extractSimpleMimeEmail,
+  parsePasskiEmailHandle,
+  BASE_MAINNET_NETWORK,
+  SUI_MAINNET_NETWORK,
+  type EmailMessageStatus,
+  type PasskeyApprovalProof,
+  type X402PaymentProof,
+} from './agents/email-paywall.js';
+import { planBravePaySweep } from './agents/brave-search-x402.js';
+import type { PasskiX402Hub } from './agents/passki-x402-hub.js';
 import { verifyVectorIntent } from './vector-intent.js';
 import { createPublicClient, http, erc20Abi, type Address } from 'viem';
 import { mainnet } from 'viem/chains';
@@ -29,6 +41,7 @@ import { mainnet } from 'viem/chains';
 // but DKG WASM must run client-side (browser) — Workers can't run it.
 
 interface Env {
+  ASSETS: Fetcher;
   ShadeExecutorAgent: DurableObjectNamespace;
   TreasuryAgents: DurableObjectNamespace;
   Chronicom: DurableObjectNamespace;
@@ -44,6 +57,10 @@ interface Env {
   SuiInboundWatcher: DurableObjectNamespace;
   UltronPostal: DurableObjectNamespace;
   IntentRegistry: DurableObjectNamespace;
+  PASSKI_X402_HUB?: DurableObjectNamespace<PasskiX402Hub>;
+  EMAIL?: { send(message: unknown): Promise<{ messageId?: string } | void> };
+  ULTRON_STEALTH_META_ADDRESS?: string;
+  ULTRON_SUI_RECEIVER?: string;
   TRADEPORT_API_KEY: string;
   TRADEPORT_API_USER: string;
   SHADE_KEEPER_PRIVATE_KEY?: string; // ultron.sui signing key (legacy name — consume via ultronKeypair(env))
@@ -66,8 +83,10 @@ const app = new Hono<{ Bindings: Env }>();
 // Encrypt: stub mode until pre-alpha exposes gRPC-Web or grpc-gateway.
 app.route('/api/zklogin', createZkLoginApp());
 app.route('/api/encrypt', encryptProxy);
-// Gholdengo Make It Rain — Mint v1 live SuiNS pricing
+// Gholdengo Make It Rain + Gold Rush — Mint x402 v2 dual-rail paywall
 app.route('/api/mint', mintRoutes);
+// Passki Streamable HTTP MCP endpoint (Brave Search x402, SuiNS, Mint, Brave Pay)
+app.route('/mcp', createPasskiMcpApp());
 
 // ── CF edge context for SUIAMI CF-history enrichment ────────────────
 // Returns HMAC-signed CF metadata the client encrypts + uploads to
@@ -445,12 +464,341 @@ app.get('/api/test-ika-wasm', async (c) => {
   return c.json(result);
 });
 
+// ── Passki Paid Inbox (`<handle>@passki.xyz`) & Brave Pay Sweep API ──
+
+function isAdminRequest(c: Context<{ Bindings: Env }>): boolean {
+  const auth =
+    c.req.header('x-treasury-auth') ||
+    c.req.header('authorization')?.replace(/^Bearer\s+/i, '');
+  const expected = getTreasuryAuth(c.env);
+  return Boolean(expected && constantTimeEqual(auth, expected));
+}
+
+function getEmailHubStub(env: Env, handle: string) {
+  if (!env.PASSKI_X402_HUB) return null;
+  return env.PASSKI_X402_HUB.get(env.PASSKI_X402_HUB.idFromName(`inbox:${handle.toLowerCase()}`));
+}
+
+app.get('/api/email/identity/:address', (c) => {
+  const raw = decodeURIComponent(c.req.param('address') || '');
+  const identity = parsePasskiEmailHandle(raw);
+  if (!identity) {
+    return c.json({ ok: false, error: 'Invalid Passki email identity (expected <handle>@passki.xyz)' }, 400);
+  }
+  return c.json({ ok: true, identity });
+});
+
+app.get('/api/email/inbox/:handle/summary', async (c) => {
+  const handle = (c.req.param('handle') || '').trim().toLowerCase();
+  const identity = parsePasskiEmailHandle(`${handle}@passki.xyz`);
+  if (!identity) return c.json({ error: 'Invalid Passki handle' }, 400);
+  const stub = getEmailHubStub(c.env, identity.handle);
+  if (!stub) return c.json({ error: 'Email hub unavailable' }, 503);
+  const summary = await stub.getInboxSummary(identity.handle);
+  return c.json({ ok: true, identity, summary });
+});
+
+app.get('/api/email/inbox/:handle/messages', async (c) => {
+  if (!isAdminRequest(c)) return c.json({ error: 'Unauthorized' }, 403);
+  const handle = (c.req.param('handle') || '').trim().toLowerCase();
+  const identity = parsePasskiEmailHandle(`${handle}@passki.xyz`);
+  if (!identity) return c.json({ error: 'Invalid Passki handle' }, 400);
+  const stub = getEmailHubStub(c.env, identity.handle);
+  if (!stub) return c.json({ error: 'Email hub unavailable' }, 503);
+  const statusParam = c.req.query('status');
+  const status =
+    statusParam === 'held' || statusParam === 'delivered' || statusParam === 'rejected'
+      ? (statusParam as EmailMessageStatus)
+      : undefined;
+  const messages = (await stub.listMessages(identity.handle, status)) as unknown[];
+  return c.json({ ok: true, handle: identity.handle, count: messages.length, messages });
+});
+
+app.post('/api/email/bond/release', async (c) => {
+  let body: { handle?: string; bondId?: string; proof?: X402PaymentProof; autoAllowlist?: boolean };
+  try {
+    body = (await c.req.json()) as typeof body;
+  } catch {
+    return c.json({ error: 'Invalid JSON body' }, 400);
+  }
+  const identity = body.handle ? parsePasskiEmailHandle(`${body.handle}@passki.xyz`) : null;
+  if (!identity || !body.bondId || !body.proof) {
+    return c.json({ error: 'handle, bondId, and proof are required' }, 400);
+  }
+  const stub = getEmailHubStub(c.env, identity.handle);
+  if (!stub) return c.json({ error: 'Email hub unavailable' }, 503);
+  const paymentSig = c.req.header('PAYMENT-SIGNATURE');
+  const proof: X402PaymentProof = {
+    ...body.proof,
+    ...(paymentSig && !body.proof.signature ? { signature: paymentSig } : {}),
+  };
+  const result = await stub.releaseHeldEmail(body.bondId, proof, body.autoAllowlist !== false);
+  return c.json(result, result.ok ? 200 : 402);
+});
+
+app.post('/api/email/bond/refund', async (c) => {
+  if (!isAdminRequest(c)) return c.json({ error: 'Unauthorized' }, 403);
+  let body: { handle?: string; bondId?: string };
+  try {
+    body = (await c.req.json()) as typeof body;
+  } catch {
+    return c.json({ error: 'Invalid JSON body' }, 400);
+  }
+  const identity = body.handle ? parsePasskiEmailHandle(`${body.handle}@passki.xyz`) : null;
+  if (!identity || !body.bondId) {
+    return c.json({ error: 'handle and bondId are required' }, 400);
+  }
+  const stub = getEmailHubStub(c.env, identity.handle);
+  if (!stub) return c.json({ error: 'Email hub unavailable' }, 503);
+  const result = await stub.refundBond(body.bondId);
+  return c.json(result, result.ok ? 200 : 400);
+});
+
+app.get('/api/email/allowlist/:handle', async (c) => {
+  if (!isAdminRequest(c)) return c.json({ error: 'Unauthorized' }, 403);
+  const identity = parsePasskiEmailHandle(`${c.req.param('handle') || ''}@passki.xyz`);
+  if (!identity) return c.json({ error: 'Invalid Passki handle' }, 400);
+  const stub = getEmailHubStub(c.env, identity.handle);
+  if (!stub) return c.json({ error: 'Email hub unavailable' }, 503);
+  const entries = await stub.listAllowlist(identity.handle);
+  return c.json({ ok: true, handle: identity.handle, entries });
+});
+
+app.post('/api/email/allowlist/:handle', async (c) => {
+  if (!isAdminRequest(c)) return c.json({ error: 'Unauthorized' }, 403);
+  const identity = parsePasskiEmailHandle(`${c.req.param('handle') || ''}@passki.xyz`);
+  if (!identity) return c.json({ error: 'Invalid Passki handle' }, 400);
+  let body: { senderEmail?: string };
+  try {
+    body = (await c.req.json()) as typeof body;
+  } catch {
+    return c.json({ error: 'Invalid JSON body' }, 400);
+  }
+  if (!body.senderEmail) return c.json({ error: 'senderEmail required' }, 400);
+  const stub = getEmailHubStub(c.env, identity.handle);
+  if (!stub) return c.json({ error: 'Email hub unavailable' }, 503);
+  const entries = await stub.addAllowlistSender(identity.handle, body.senderEmail);
+  return c.json({ ok: true, handle: identity.handle, entries });
+});
+
+app.delete('/api/email/allowlist/:handle', async (c) => {
+  if (!isAdminRequest(c)) return c.json({ error: 'Unauthorized' }, 403);
+  const identity = parsePasskiEmailHandle(`${c.req.param('handle') || ''}@passki.xyz`);
+  if (!identity) return c.json({ error: 'Invalid Passki handle' }, 400);
+  const senderEmail = c.req.query('senderEmail') || '';
+  if (!senderEmail) return c.json({ error: 'senderEmail query param required' }, 400);
+  const stub = getEmailHubStub(c.env, identity.handle);
+  if (!stub) return c.json({ error: 'Email hub unavailable' }, 503);
+  const entries = await stub.removeAllowlistSender(identity.handle, senderEmail);
+  return c.json({ ok: true, handle: identity.handle, entries });
+});
+
+app.get('/api/email/approval/:handle/:intentId', async (c) => {
+  const identity = parsePasskiEmailHandle(`${c.req.param('handle') || ''}@passki.xyz`);
+  const intentId = (c.req.param('intentId') || '').trim();
+  if (!identity || !intentId) return c.json({ error: 'Invalid handle or intentId' }, 400);
+  const stub = getEmailHubStub(c.env, identity.handle);
+  if (!stub) return c.json({ error: 'Email hub unavailable' }, 503);
+  const approval = await stub.getSpendApproval(intentId);
+  if (!approval) return c.json({ error: 'Approval intent not found' }, 404);
+  return c.json({ ok: true, approval });
+});
+
+app.post('/api/email/approval/:handle/:intentId/approve', async (c) => {
+  const identity = parsePasskiEmailHandle(`${c.req.param('handle') || ''}@passki.xyz`);
+  const intentId = (c.req.param('intentId') || '').trim();
+  if (!identity || !intentId) return c.json({ error: 'Invalid handle or intentId' }, 400);
+  let proof: PasskeyApprovalProof;
+  try {
+    proof = (await c.req.json()) as PasskeyApprovalProof;
+  } catch {
+    return c.json({ error: 'Invalid JSON body' }, 400);
+  }
+  const stub = getEmailHubStub(c.env, identity.handle);
+  if (!stub) return c.json({ error: 'Email hub unavailable' }, 503);
+  const result = await stub.approveAgentSpend(intentId, proof);
+  return c.json(result, result.ok ? 200 : 400);
+});
+
+app.post('/api/brave-pay/sweep-plan', async (c) => {
+  let body: {
+    availableUsdc?: string | number;
+    minSweepUsdc?: string | number;
+    network?: string;
+    destination?: string;
+    resolvedFromName?: string;
+  };
+  try {
+    body = (await c.req.json()) as typeof body;
+  } catch {
+    return c.json({ error: 'Invalid JSON body' }, 400);
+  }
+  try {
+    const plan = planBravePaySweep({
+      availableUsdc: BigInt(String(body.availableUsdc ?? '0')),
+      ...(body.minSweepUsdc !== undefined ? { minSweepUsdc: BigInt(String(body.minSweepUsdc)) } : {}),
+      network: body.network === SUI_MAINNET_NETWORK ? SUI_MAINNET_NETWORK : BASE_MAINNET_NETWORK,
+      destination: String(body.destination ?? ''),
+      ...(body.resolvedFromName ? { resolvedFromName: body.resolvedFromName } : {}),
+    });
+    return c.json({ ok: true, plan: { ...plan, amountUsdc: plan.amountUsdc.toString() } });
+  } catch (err) {
+    return c.json({ ok: false, error: err instanceof Error ? err.message : String(err) }, 400);
+  }
+});
+
+// ── Wildcard SuiNS profile pages (<name>.passki.xyz) ──
+const RESERVED_PASSKI_SUBDOMAINS = new Set(['www', 'api', 'hb', 't', 'd', 'dev', 'staging']);
+const SUINS_LABEL_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/;
+
+function extractPasskiProfileLabel(hostname: string): string | null {
+  const host = hostname.toLowerCase();
+  if (!host.endsWith('.passki.xyz')) return null;
+  const label = host.slice(0, -'.passki.xyz'.length);
+  if (!label || RESERVED_PASSKI_SUBDOMAINS.has(label)) return null;
+  if (!SUINS_LABEL_RE.test(label)) return null;
+  return label;
+}
+
+function escapeProfileHtml(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+app.get('/', async (c) => {
+  const url = new URL(c.req.url);
+  const label = extractPasskiProfileLabel(url.hostname);
+  if (!label) {
+    return c.env.ASSETS.fetch(c.req.raw);
+  }
+
+  const suinsName = `${label}.sui`;
+  let address: string | null = null;
+  try {
+    const res = await handleSuiJsonRpc('suix_resolveNameServiceAddress', [suinsName]);
+    if (typeof res === 'string' && /^0x[0-9a-fA-F]{64}$/.test(res)) {
+      address = res;
+    }
+  } catch {
+    address = null;
+  }
+
+  const safeLabel = escapeProfileHtml(label);
+  const safeName = escapeProfileHtml(suinsName);
+  const safeAddr = address ? escapeProfileHtml(address) : '';
+  const profileUrl = `https://${safeLabel}.passki.xyz/`;
+  const paidInbox = `${safeLabel}@passki.xyz`;
+  const desc = address
+    ? `${safeName} on passki.xyz — Sui address ${safeAddr.slice(0, 10)}…${safeAddr.slice(-6)}`
+    : `${safeName} on passki.xyz — SuiNS identity & multichain wallet`;
+
+  const statusBlock = address
+    ? `<div class="badge ok">Verified SuiNS Name</div>
+       <div class="addr-box">
+         <span class="addr-label">Sui Address</span>
+         <code class="addr" id="sui-addr">${safeAddr}</code>
+       </div>
+       <div class="addr-box">
+         <span class="addr-label">x402 Paid Inbox</span>
+         <code class="addr">${paidInbox}</code>
+       </div>
+       <div class="actions">
+         <button type="button" class="btn primary" id="copy-btn">Copy Address</button>
+         <a class="btn" href="https://suivision.xyz/account/${safeAddr}" target="_blank" rel="noopener">View on SuiVision &#8599;</a>
+         <a class="btn" href="https://passki.xyz/brave-pay" rel="noopener">Brave Pay</a>
+         <a class="btn" href="https://passki.xyz/" rel="noopener">Open passki.xyz</a>
+       </div>`
+    : `<div class="badge">Unregistered</div>
+       <p class="muted">No Sui address is currently linked to <strong>${safeName}</strong>.</p>
+       <div class="actions">
+         <a class="btn primary" href="https://passki.xyz/" rel="noopener">Claim or Explore on passki.xyz</a>
+       </div>`;
+
+  const html = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>${safeName} — passki.xyz</title>
+  <meta name="description" content="${desc}">
+  <link rel="canonical" href="${profileUrl}">
+  <meta property="og:type" content="profile">
+  <meta property="og:url" content="${profileUrl}">
+  <meta property="og:title" content="${safeName} — passki.xyz">
+  <meta property="og:description" content="${desc}">
+  <meta property="og:image" content="https://passki.xyz/assets/ski-512.png">
+  <meta property="og:site_name" content="passki.xyz">
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:title" content="${safeName} — passki.xyz">
+  <meta name="twitter:description" content="${desc}">
+  <meta name="twitter:image" content="https://passki.xyz/assets/ski-512.png">
+  <link rel="icon" href="https://passki.xyz/assets/ski-192.png" type="image/png">
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px; background: #0d1117; color: #e6edf3; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    .card { width: 100%; max-width: 520px; background: #161b22; border: 1px solid #30363d; border-radius: 16px; padding: 28px; box-shadow: 0 12px 36px rgba(0,0,0,0.45); }
+    .top { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
+    .logo { width: 40px; height: 40px; border-radius: 10px; }
+    h1 { margin: 0; font-size: 1.55rem; letter-spacing: -0.02em; word-break: break-all; }
+    .sub { color: #8b949e; font-size: 0.9rem; margin-top: 2px; }
+    .badge { display: inline-block; font-size: 0.78rem; font-weight: 600; padding: 4px 10px; border-radius: 999px; background: #21262d; color: #8b949e; margin-bottom: 14px; }
+    .badge.ok { background: rgba(46,160,67,0.18); color: #3fb950; border: 1px solid rgba(63,185,80,0.35); }
+    .addr-box { background: #0d1117; border: 1px solid #30363d; border-radius: 10px; padding: 12px 14px; margin-bottom: 14px; }
+    .addr-label { display: block; font-size: 0.75rem; color: #8b949e; margin-bottom: 6px; text-transform: uppercase; letter-spacing: 0.04em; }
+    .addr { display: block; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.84rem; color: #79c0ff; word-break: break-all; }
+    .muted { color: #8b949e; line-height: 1.5; margin: 0 0 18px; }
+    .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
+    .btn { display: inline-flex; align-items: center; justify-content: center; padding: 9px 14px; border-radius: 10px; border: 1px solid #30363d; background: #21262d; color: #e6edf3; font-size: 0.88rem; font-weight: 600; text-decoration: none; cursor: pointer; }
+    .btn:hover { background: #30363d; }
+    .btn.primary { background: #1f6feb; border-color: #388bfd; color: #fff; }
+    .btn.primary:hover { background: #388bfd; }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <div class="top">
+      <img class="logo" src="https://passki.xyz/assets/ski-192.png" alt="passki">
+      <div>
+        <h1>${safeName}</h1>
+        <div class="sub">${safeLabel}.passki.xyz</div>
+      </div>
+    </div>
+    ${statusBlock}
+  </main>
+  <script>
+    var btn = document.getElementById('copy-btn');
+    var addrEl = document.getElementById('sui-addr');
+    if (btn && addrEl && navigator.clipboard) {
+      btn.addEventListener('click', function () {
+        navigator.clipboard.writeText(addrEl.textContent || '').then(function () {
+          btn.textContent = 'Copied!';
+          setTimeout(function () { btn.textContent = 'Copy Address'; }, 1500);
+        });
+      });
+    }
+  </script>
+</body>
+</html>`;
+
+  return new Response(html, {
+    status: address ? 200 : 404,
+    headers: {
+      'content-type': 'text/html; charset=utf-8',
+      'cache-control': 'public, max-age=60, s-maxage=300',
+    },
+  });
+});
+
 // ── Squids spec (Walrus-hosted markdown, edge-cached) ──
 const SQUIDS_BLOB = 'Cplsr0QVx14gd7bkdBW2zSyCCdz0TmXKlMfTDOm9L50';
 app.get('/squids', async (c) => {
   // Serve from CF edge cache — Walrus fetch only on cache miss
   // Version in cache key — bump to bust cache on content changes
-  const cacheKey = new Request('https://sui.ski/squids?v=2');
+  const cacheKey = new Request('https://passki.xyz/squids?v=3');
   const cache = caches.default;
   const cached = await cache.match(cacheKey);
   if (cached) return cached;
@@ -462,8 +810,8 @@ app.get('/squids', async (c) => {
 <title>Rumble Your Squids — Keyless IKA-Native Agents</title>
 <meta property="og:title" content="Rumble Your Squids — Keyless IKA-Native Agents">
 <meta property="og:description" content="Zero private keys on Cloudflare Workers. Agents sign via IKA 2PC-MPC. Cross-chain DeFi from the edge.">
-<meta property="og:url" content="https://sui.ski/squids">
-<meta property="og:site_name" content="sui.ski">
+<meta property="og:url" content="https://passki.xyz/squids">
+<meta property="og:site_name" content="passki.xyz">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/github-markdown-css/5.5.1/github-markdown-dark.min.css">
 <style>body{background:#0d1117;padding:2rem;display:flex;justify-content:center}.markdown-body{max-width:900px;width:100%;padding:2rem}</style>
 <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"><\/script>
@@ -5333,7 +5681,44 @@ app.post('/api/iou/sweep', async (c) => {
 // the Thunder IOU sweeper so expired escrows get recalled without
 // requiring either the sender or the recipient to be online.
 export default {
-  fetch: app.fetch,
+  async fetch(request: Request, env: Env, ctx: ExecutionContext) {
+    const url = new URL(request.url);
+    // Keep apex passki.xyz / www.passki.xyz / devnet root HTML served directly
+    // from Cloudflare Assets so static _headers & CSP stay untouched.
+    if ((request.method === 'GET' || request.method === 'HEAD') && url.pathname === '/' && !extractPasskiProfileLabel(url.hostname)) {
+      return env.ASSETS.fetch(request);
+    }
+    return app.fetch(request, env, ctx);
+  },
+  async email(message: ForwardableEmailMessage, env: Env, _ctx: ExecutionContext) {
+    const identity = parsePasskiEmailHandle(message.to);
+    if (!identity) {
+      message.setReject(`Unknown recipient domain or invalid Passki handle: ${message.to}`);
+      return;
+    }
+    const stub = getEmailHubStub(env, identity.handle);
+    if (!stub) {
+      message.setReject('Passki email hub unavailable');
+      return;
+    }
+    const rawBuf = await new Response(message.raw).arrayBuffer();
+    const extracted = extractSimpleMimeEmail(new Uint8Array(rawBuf));
+    const headers: Record<string, string> = {};
+    message.headers.forEach((v, k) => {
+      headers[k] = v;
+    });
+    const result = await stub.handleInboundEmail({
+      from: message.from,
+      to: message.to,
+      subject: extracted.subject,
+      text: extracted.text,
+      messageId: extracted.messageId,
+      headers,
+    });
+    if (result.action === 'rejected') {
+      message.setReject(`Passki inbox rejected message: ${result.reason}`);
+    }
+  },
   async scheduled(_event: ScheduledEvent, env: Env, ctx: ExecutionContext) {
     ctx.waitUntil((async () => {
       try {
@@ -5367,3 +5752,4 @@ export { AggronBatcher } from './agents/aggron-batcher.js';
 export { SuiInboundWatcher } from './agents/sui-inbound-watcher.js';
 export { UltronPostal } from './agents/ultron-postal.js';
 export { IntentRegistry } from './agents/intent-registry.js';
+export { PasskiX402Hub } from './agents/passki-x402-hub.js';
