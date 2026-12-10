@@ -21,7 +21,7 @@ import type { Context } from 'hono';
 import { secp256k1 } from '@noble/curves/secp256k1.js';
 import { ed25519 } from '@noble/curves/ed25519.js';
 import { keccak_256 } from '@noble/hashes/sha3.js';
-import { sha256 } from '@noble/hashes/sha2.js';
+import { deriveHandleStealthKeys } from '../stealth-eip5564.js';
 import { senderDeriveSuiStealth } from './agents/weavile-stealth-derive.js';
 import { lookupSuinsName, isSuinsHolder, type SuinsName } from './suins-lookup.js';
 
@@ -1085,9 +1085,10 @@ export async function handleEnsCcipRead(c: Context): Promise<Response> {
         else if (key === 'eip5564.stealth' || key === 'stealth') {
           const seedAddr = (chainKey('eth') || record.sui_address || '').toLowerCase();
           if (seedAddr) {
-            const sp = secp256k1.getPublicKey(sha256(new TextEncoder().encode(`passki:eip5564:spend:${bareLabel}:${seedAddr}`)), true);
-            const vp = secp256k1.getPublicKey(sha256(new TextEncoder().encode(`passki:eip5564:view:${bareLabel}:${seedAddr}`)), true);
-            value = `st:eth:0x${Array.from(sp, (b) => b.toString(16).padStart(2, '0')).join('')}${Array.from(vp, (b) => b.toString(16).padStart(2, '0')).join('')}`;
+            const { spendPriv32, viewPriv32, parsed } = deriveHandleStealthKeys(bareLabel, seedAddr);
+            spendPriv32.fill(0);
+            viewPriv32.fill(0);
+            value = parsed.metaAddress;
           }
         } else {
           const v = chainKey(key);

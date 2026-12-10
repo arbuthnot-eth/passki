@@ -8,6 +8,8 @@
   "exports": {
     ".": "./public/dist/ski.js",
     "./embed": "./public/dist/embed.js",
+    "./stealth": "./src/stealth-eip5564.ts",
+    "./pq": "./src/sui-pq.ts",
     "./styles": "./public/styles.css",
     "./assets/*": "./public/assets/*"
   },

@@ -2,6 +2,7 @@
 module passki_alias::alias_tests;
 
 use std::string;
+use sui::clock;
 use sui::test_scenario;
 use passki_alias::alias::{Self, PasskiAlias};
 
@@ -130,5 +131,122 @@ fun test_cannot_revoke_last_alias() {
         test_scenario::return_shared(alias_obj);
     };
 
+    scenario.end();
+}
+
+#[test]
+fun test_ai_agent_daily_spend_cap_and_24h_window_reset() {
+    let human = @0xA1;
+    let ai_agent = @0xD4;
+
+    let mut scenario = test_scenario::begin(human);
+    let mut clk = clock::create_for_testing(scenario.ctx());
+    clk.set_for_testing(1_000_000);
+
+    let alias_id = alias::create_alias(string::utf8(b"brando.passki.eth"), b"blob1", scenario.ctx());
+
+    // Human grants AI agent a $20.00/day (20_000_000 micro-USD) spend cap
+    scenario.next_tx(human);
+    {
+        let mut alias_obj = scenario.take_shared_by_id<PasskiAlias>(alias_id);
+        alias::grant_agent_policy(&mut alias_obj, ai_agent, 20_000_000, &clk, scenario.ctx());
+        assert!(alias::has_agent_policy(&alias_obj, ai_agent), 200);
+        assert!(!alias::is_alias(&alias_obj, ai_agent), 201); // Agent is NOT a full owner alias!
+        assert!(alias::agent_remaining_micro_usd(&alias_obj, ai_agent, &clk) == 20_000_000, 202);
+        test_scenario::return_shared(alias_obj);
+    };
+
+    // AI agent spends $12.50, then $7.50 (reaches exact $20.00 cap)
+    scenario.next_tx(ai_agent);
+    {
+        let mut alias_obj = scenario.take_shared_by_id<PasskiAlias>(alias_id);
+        alias::authorize_agent_spend(&mut alias_obj, 12_500_000, &clk, scenario.ctx());
+        assert!(alias::agent_remaining_micro_usd(&alias_obj, ai_agent, &clk) == 7_500_000, 203);
+        alias::authorize_agent_spend(&mut alias_obj, 7_500_000, &clk, scenario.ctx());
+        assert!(alias::agent_remaining_micro_usd(&alias_obj, ai_agent, &clk) == 0, 204);
+        test_scenario::return_shared(alias_obj);
+    };
+
+    // Advance Sui Clock by 24 hours — window resets automatically to $20.00
+    clk.increment_for_testing(86_400_000);
+    scenario.next_tx(ai_agent);
+    {
+        let mut alias_obj = scenario.take_shared_by_id<PasskiAlias>(alias_id);
+        assert!(alias::agent_remaining_micro_usd(&alias_obj, ai_agent, &clk) == 20_000_000, 205);
+        alias::authorize_agent_spend(&mut alias_obj, 5_000_000, &clk, scenario.ctx());
+        assert!(alias::agent_remaining_micro_usd(&alias_obj, ai_agent, &clk) == 15_000_000, 206);
+        test_scenario::return_shared(alias_obj);
+    };
+
+    // Human revokes agent immediately
+    scenario.next_tx(human);
+    {
+        let mut alias_obj = scenario.take_shared_by_id<PasskiAlias>(alias_id);
+        alias::revoke_agent_policy(&mut alias_obj, ai_agent, scenario.ctx());
+        assert!(!alias::has_agent_policy(&alias_obj, ai_agent), 207);
+        test_scenario::return_shared(alias_obj);
+    };
+
+    clk.destroy_for_testing();
+    scenario.end();
+}
+
+#[test]
+#[expected_failure(abort_code = alias::EAgentLimitExceeded)]
+fun test_ai_agent_cannot_exceed_daily_cap() {
+    let human = @0xA1;
+    let ai_agent = @0xD4;
+
+    let mut scenario = test_scenario::begin(human);
+    let mut clk = clock::create_for_testing(scenario.ctx());
+    clk.set_for_testing(1_000_000);
+
+    let alias_id = alias::create_alias(string::utf8(b"brando.passki.eth"), b"blob1", scenario.ctx());
+
+    scenario.next_tx(human);
+    {
+        let mut alias_obj = scenario.take_shared_by_id<PasskiAlias>(alias_id);
+        alias::grant_agent_policy(&mut alias_obj, ai_agent, 10_000_000, &clk, scenario.ctx());
+        test_scenario::return_shared(alias_obj);
+    };
+
+    scenario.next_tx(ai_agent);
+    {
+        let mut alias_obj = scenario.take_shared_by_id<PasskiAlias>(alias_id);
+        alias::authorize_agent_spend(&mut alias_obj, 10_000_001, &clk, scenario.ctx());
+        test_scenario::return_shared(alias_obj);
+    };
+
+    clk.destroy_for_testing();
+    scenario.end();
+}
+
+#[test]
+#[expected_failure(abort_code = alias::ENotAuthorizedAlias)]
+fun test_ai_agent_cannot_escalate_privileges_or_add_aliases() {
+    let human = @0xA1;
+    let ai_agent = @0xD4;
+    let attacker = @0xE5;
+
+    let mut scenario = test_scenario::begin(human);
+    let clk = clock::create_for_testing(scenario.ctx());
+    let alias_id = alias::create_alias(string::utf8(b"brando.passki.eth"), b"blob1", scenario.ctx());
+
+    scenario.next_tx(human);
+    {
+        let mut alias_obj = scenario.take_shared_by_id<PasskiAlias>(alias_id);
+        alias::grant_agent_policy(&mut alias_obj, ai_agent, 50_000_000, &clk, scenario.ctx());
+        test_scenario::return_shared(alias_obj);
+    };
+
+    // Scoped agent attempts to add attacker as a full alias — MUST abort!
+    scenario.next_tx(ai_agent);
+    {
+        let mut alias_obj = scenario.take_shared_by_id<PasskiAlias>(alias_id);
+        alias::add_alias(&mut alias_obj, attacker, scenario.ctx());
+        test_scenario::return_shared(alias_obj);
+    };
+
+    clk.destroy_for_testing();
     scenario.end();
 }

@@ -11,8 +11,10 @@
 
 import QRCode from 'qrcode';
 import { sha256 } from '@noble/hashes/sha2.js';
-import { keccak_256 } from '@noble/hashes/sha3.js';
-import { secp256k1 } from '@noble/curves/secp256k1.js';
+import {
+  runEip5564RoundTripProof,
+  type Eip5564RoundTripProof,
+} from '../stealth-eip5564.js';
 import { lookupSuinsName } from './suins-lookup.js';
 
 const GQL_URL = 'https://graphql.mainnet.sui.io/graphql';
@@ -2640,6 +2642,8 @@ export function renderPrivacyHtml(): string {
 </html>`;
 }
 
+export { runEip5564RoundTripProof, type Eip5564RoundTripProof };
+
 export interface DerivedEip5564Stealth {
   scheme: 'eip-5564-secp256k1';
   handle: string;
@@ -2652,40 +2656,9 @@ export interface DerivedEip5564Stealth {
   chain: 'ethereum/base/l2s';
 }
 
-export interface Eip5564RoundTripProof extends DerivedEip5564Stealth {
-  receiverViewTagMatched: boolean;
-  receiverRecoveredAddress: string;
-  cryptographicallyMatched: boolean;
-  stealthPrivKeyFingerprint: string;
-  deriveMs: number;
-  scanAndRecoverMs: number;
-}
-
-const SECP256K1_N = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141n;
-
-function bytesToHexClean(bytes: Uint8Array): string {
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-}
-
-function bytesToBigInt(bytes: Uint8Array): bigint {
-  let v = 0n;
-  for (const b of bytes) v = (v << 8n) | BigInt(b);
-  return v;
-}
-
-function bigIntToBytes32(n: bigint): Uint8Array {
-  const out = new Uint8Array(32);
-  let cur = n;
-  for (let i = 31; i >= 0; i--) {
-    out[i] = Number(cur & 0xffn);
-    cur >>= 8n;
-  }
-  return out;
-}
-
 /**
  * Derive a fresh, unlinkable EIP-5564 one-time stealth address for `handle` using
- * real secp256k1 ECDH + keccak256.
+ * our pure ERC-5564 library (`src/stealth-eip5564.ts`).
  */
 export function deriveEip5564StealthForHandle(label: string, seedAddress: string): DerivedEip5564Stealth {
   const proof = runEip5564RoundTripProof(label, seedAddress);
@@ -2699,67 +2672,6 @@ export function deriveEip5564StealthForHandle(label: string, seedAddress: string
     spendingPubKey: proof.spendingPubKey,
     viewingPubKey: proof.viewingPubKey,
     chain: proof.chain,
-  };
-}
-
-/**
- * Execute a full, verifiable EIP-5564 Sender -> Announcement -> Receiver Scan -> Private Key Recovery
- * round-trip proof on secp256k1:
- *   Sender:   R = r*G, S = r*P_view, h = keccak256(S), P_stealth = P_spend + h*G
- *   Receiver: S' = p_view*R, h' = keccak256(S'), p_stealth = (p_spend + h') mod n, pub(p_stealth) == P_stealth
- */
-export function runEip5564RoundTripProof(label: string, seedAddress: string): Eip5564RoundTripProof {
-  const spendScalar = sha256(new TextEncoder().encode(`passki:eip5564:spend:${label}:${seedAddress.toLowerCase()}`));
-  const viewScalar = sha256(new TextEncoder().encode(`passki:eip5564:view:${label}:${seedAddress.toLowerCase()}`));
-  const spendPub = secp256k1.getPublicKey(spendScalar, true);
-  const viewPub = secp256k1.getPublicKey(viewScalar, true);
-  const metaAddress = `st:eth:0x${bytesToHexClean(spendPub)}${bytesToHexClean(viewPub)}`;
-
-  // ── 1. Sender derivation (uses ONLY public metaAddress) ──
-  const t0 = performance.now();
-  const ephPriv = secp256k1.utils.randomSecretKey();
-  const ephPub = secp256k1.getPublicKey(ephPriv, true);
-  const sharedSender = secp256k1.getSharedSecret(ephPriv, viewPub, true);
-  const hashedSender = keccak_256(sharedSender);
-  const viewTag = `0x${hashedSender[0].toString(16).padStart(2, '0')}`;
-  const spendPoint = secp256k1.Point.fromBytes(spendPub);
-  const offsetPoint = secp256k1.Point.fromBytes(secp256k1.getPublicKey(hashedSender, false));
-  const stealthUncompressed = spendPoint.add(offsetPoint).toBytes(false);
-  const stealthAddress = `0x${bytesToHexClean(keccak_256(stealthUncompressed.slice(1)).slice(12))}`;
-  const deriveMs = Math.round((performance.now() - t0) * 100) / 100;
-
-  // ── 2. Receiver scan & stealth private key recovery (uses ONLY R, viewTag, p_view, p_spend) ──
-  const t1 = performance.now();
-  const sharedReceiver = secp256k1.getSharedSecret(viewScalar, ephPub, true);
-  const hashedReceiver = keccak_256(sharedReceiver);
-  const receiverViewTag = `0x${hashedReceiver[0].toString(16).padStart(2, '0')}`;
-  const receiverViewTagMatched = receiverViewTag === viewTag;
-  const pSpend = bytesToBigInt(spendScalar) % SECP256K1_N;
-  const hScalar = bytesToBigInt(hashedReceiver) % SECP256K1_N;
-  const pStealth = (pSpend + hScalar) % SECP256K1_N;
-  const stealthPrivBytes = bigIntToBytes32(pStealth);
-  const recoveredUncompressed = secp256k1.getPublicKey(stealthPrivBytes, false);
-  const receiverRecoveredAddress = `0x${bytesToHexClean(keccak_256(recoveredUncompressed.slice(1)).slice(12))}`;
-  const stealthPrivKeyFingerprint = `sha256:${bytesToHexClean(sha256(stealthPrivBytes)).slice(0, 16)}…`;
-  stealthPrivBytes.fill(0);
-  const scanAndRecoverMs = Math.round((performance.now() - t1) * 100) / 100;
-
-  return {
-    scheme: 'eip-5564-secp256k1',
-    handle: `${label}.passki.eth`,
-    metaAddress,
-    stealthAddress,
-    ephemeralPubKey: `0x${bytesToHexClean(ephPub)}`,
-    viewTag,
-    spendingPubKey: `0x${bytesToHexClean(spendPub)}`,
-    viewingPubKey: `0x${bytesToHexClean(viewPub)}`,
-    chain: 'ethereum/base/l2s',
-    receiverViewTagMatched,
-    receiverRecoveredAddress,
-    cryptographicallyMatched: receiverRecoveredAddress === stealthAddress && receiverViewTagMatched,
-    stealthPrivKeyFingerprint,
-    deriveMs,
-    scanAndRecoverMs,
   };
 }
 

@@ -18,6 +18,8 @@
 module passki_alias::alias;
 
 use std::string::String;
+use sui::clock::Clock;
+use sui::dynamic_field as df;
 use sui::dynamic_object_field as dof;
 use sui::event;
 use sui::vec_set::{Self, VecSet};
@@ -32,13 +34,31 @@ const EZeroAddress: u64 = 4;
 const EInvalidSealNamespace: u64 = 5;
 const ESlotAlreadyOccupied: u64 = 6;
 const ESlotNotFound: u64 = 7;
+const EAgentNotAuthorized: u64 = 8;
+const EAgentLimitExceeded: u64 = 9;
+const EInvalidSpendAmount: u64 = 10;
 
-// ─── Dynamic Field Key ───────────────────────────────────────────────
+const WINDOW_24H_MS: u64 = 86_400_000;
+
+// ─── Dynamic Field Keys & Policies ───────────────────────────────────
 
 /// Typed slot key for held capabilities (`DWalletCap`, `SuinsRegistration`, etc.)
 /// attached to `PasskiAlias` via dynamic object fields.
 public struct CapSlot has copy, drop, store {
     label: vector<u8>,
+}
+
+/// Dynamic field key for a scoped Web4 AI agent spend policy.
+/// Agents live strictly outside `aliases`, so they can NEVER add/revoke keys
+/// or withdraw `DWalletCap`s — only authorize spends up to their 24h cap.
+public struct AgentSlot has copy, drop, store {
+    agent: address,
+}
+
+public struct AgentPolicy has copy, drop, store {
+    daily_limit_micro_usd: u64,
+    spent_in_window_micro_usd: u64,
+    window_start_ms: u64,
 }
 
 // ─── Shared Alias Object ─────────────────────────────────────────────
@@ -96,6 +116,27 @@ public struct CapWithdrawn has copy, drop {
     alias_id: ID,
     slot: vector<u8>,
     by: address,
+}
+
+public struct AgentPolicyGranted has copy, drop {
+    alias_id: ID,
+    agent: address,
+    daily_limit_micro_usd: u64,
+    granted_by: address,
+}
+
+public struct AgentPolicyRevoked has copy, drop {
+    alias_id: ID,
+    agent: address,
+    revoked_by: address,
+}
+
+public struct AgentSpendAuthorized has copy, drop {
+    alias_id: ID,
+    agent: address,
+    amount_micro_usd: u64,
+    spent_in_window_micro_usd: u64,
+    daily_limit_micro_usd: u64,
 }
 
 // ─── Creation ────────────────────────────────────────────────────────
@@ -288,6 +329,97 @@ public fun withdraw_cap<T: key + store>(
     cap
 }
 
+// ─── Scoped Web4 AI Agent Daily Spend Caps ───────────────────────────
+
+/// Grant or update an autonomous AI agent's 24-hour rolling USD spend cap (in micro-USD,
+/// e.g. 20_000_000 = $20.00/day). Only an authorized human alias can call this.
+public fun grant_agent_policy(
+    alias_obj: &mut PasskiAlias,
+    agent: address,
+    daily_limit_micro_usd: u64,
+    clock: &Clock,
+    ctx: &TxContext,
+) {
+    assert_authorized(alias_obj, ctx.sender());
+    assert!(agent != @0x0, EZeroAddress);
+    assert!(daily_limit_micro_usd > 0, EInvalidSpendAmount);
+
+    let key = AgentSlot { agent };
+    let now_ms = clock.timestamp_ms();
+    if (df::exists_(&alias_obj.id, key)) {
+        let policy = df::borrow_mut<AgentSlot, AgentPolicy>(&mut alias_obj.id, key);
+        policy.daily_limit_micro_usd = daily_limit_micro_usd;
+    } else {
+        df::add(&mut alias_obj.id, key, AgentPolicy {
+            daily_limit_micro_usd,
+            spent_in_window_micro_usd: 0,
+            window_start_ms: now_ms,
+        });
+    };
+
+    event::emit(AgentPolicyGranted {
+        alias_id: alias_obj.id.to_inner(),
+        agent,
+        daily_limit_micro_usd,
+        granted_by: ctx.sender(),
+    });
+}
+
+/// Immediately revoke an AI agent's spend policy.
+public fun revoke_agent_policy(
+    alias_obj: &mut PasskiAlias,
+    agent: address,
+    ctx: &TxContext,
+) {
+    assert_authorized(alias_obj, ctx.sender());
+    let key = AgentSlot { agent };
+    assert!(df::exists_(&alias_obj.id, key), EAgentNotAuthorized);
+    let _removed: AgentPolicy = df::remove(&mut alias_obj.id, key);
+
+    event::emit(AgentPolicyRevoked {
+        alias_id: alias_obj.id.to_inner(),
+        agent,
+        revoked_by: ctx.sender(),
+    });
+}
+
+/// Authorize an AI agent spend (e.g. x402 API payment or micro-transfer).
+/// Enforces the 24-hour rolling spend limit on-chain via Sui Clock (`0x6`).
+/// Resets the window automatically once 24 hours have elapsed.
+public fun authorize_agent_spend(
+    alias_obj: &mut PasskiAlias,
+    amount_micro_usd: u64,
+    clock: &Clock,
+    ctx: &TxContext,
+) {
+    assert!(amount_micro_usd > 0, EInvalidSpendAmount);
+    let agent = ctx.sender();
+    let key = AgentSlot { agent };
+    assert!(df::exists_(&alias_obj.id, key), EAgentNotAuthorized);
+
+    let now_ms = clock.timestamp_ms();
+    let policy = df::borrow_mut<AgentSlot, AgentPolicy>(&mut alias_obj.id, key);
+    if (now_ms >= policy.window_start_ms + WINDOW_24H_MS) {
+        policy.spent_in_window_micro_usd = 0;
+        policy.window_start_ms = now_ms;
+    };
+    assert!(
+        policy.spent_in_window_micro_usd + amount_micro_usd <= policy.daily_limit_micro_usd,
+        EAgentLimitExceeded,
+    );
+    policy.spent_in_window_micro_usd = policy.spent_in_window_micro_usd + amount_micro_usd;
+    let spent_after = policy.spent_in_window_micro_usd;
+    let limit = policy.daily_limit_micro_usd;
+
+    event::emit(AgentSpendAuthorized {
+        alias_id: alias_obj.id.to_inner(),
+        agent,
+        amount_micro_usd,
+        spent_in_window_micro_usd: spent_after,
+        daily_limit_micro_usd: limit,
+    });
+}
+
 // ─── Mysten Seal Threshold Decryption Policy ─────────────────────────
 
 /// Mysten Seal policy entry point.
@@ -333,6 +465,27 @@ public fun seal_blob_id(alias_obj: &PasskiAlias): vector<u8> {
 
 public fun has_cap(alias_obj: &PasskiAlias, slot: vector<u8>): bool {
     dof::exists_(&alias_obj.id, CapSlot { label: slot })
+}
+
+public fun has_agent_policy(alias_obj: &PasskiAlias, agent: address): bool {
+    df::exists_(&alias_obj.id, AgentSlot { agent })
+}
+
+public fun agent_remaining_micro_usd(
+    alias_obj: &PasskiAlias,
+    agent: address,
+    clock: &Clock,
+): u64 {
+    let key = AgentSlot { agent };
+    if (!df::exists_(&alias_obj.id, key)) return 0;
+    let policy = df::borrow<AgentSlot, AgentPolicy>(&alias_obj.id, key);
+    if (clock.timestamp_ms() >= policy.window_start_ms + WINDOW_24H_MS) {
+        return policy.daily_limit_micro_usd
+    };
+    if (policy.spent_in_window_micro_usd >= policy.daily_limit_micro_usd) {
+        return 0
+    };
+    policy.daily_limit_micro_usd - policy.spent_in_window_micro_usd
 }
 
 fun assert_authorized(alias_obj: &PasskiAlias, sender: address) {
