@@ -9251,28 +9251,59 @@ a.mvr-addr:hover { color: #60a5fa; }
 .ski-detail-header[hidden] { display: none; }
 #ski-modal-detail:has(> .ski-detail-header[hidden]) { display: none; }
 
-/* QR row: fixed QR column so the left column gets the rest */
-.ski-qr-split { grid-template-columns: minmax(0, 1fr) min(128px, 40%); }
+/* QR row: equal 50/50 split and fixed height across Blue Square, Black Diamond,
+   and Green New Passki so switching selected rows never shifts columns or the legend. */
+.ski-qr-split,
+#ski-modal-detail .ski-detail-header--split,
+#ski-modal-detail .ski-detail-header--create-waap.ski-detail-header--split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: stretch;
+  gap: 12px;
+  padding: 10px 12px;
+  margin: 0 0 8px;
+  height: 164px;
+  box-sizing: border-box;
+  border-radius: 8px;
+}
 /* Edge to edge, in the blue highlight the name card used to have */
 .ski-qr-split {
-  margin: 0 0 8px;
   border: 1px solid rgba(59, 130, 246, 0.86);
-  border-radius: 8px;
   background: linear-gradient(135deg, rgba(13, 38, 94, 0.66), rgba(10, 24, 56, 0.75));
   box-shadow: 0 0 0 1px rgba(59, 130, 246, 0.2) inset;
 }
-.ski-qr-split-left { min-width: 0; width: 100%; }
-.ski-qr-split-left .ski-detail-name-block { gap: 4px; }
+.ski-qr-split-left {
+  min-width: 0;
+  width: 100%;
+  height: 100%;
+  justify-content: space-between;
+  gap: 6px;
+}
+.ski-qr-split-left .ski-detail-name-block { gap: 2px; width: 100%; }
 .ski-qr-split-left .ski-detail-whelm-slot { min-height: 0; }
 .ski-qr-split-left .ski-detail-whelm-slot:empty { display: none; }
 .ski-qr-split-left .ski-detail-name-big {
   display: block; width: 100%; padding: 0;
-  font-size: 24px; text-overflow: ellipsis;
+  font-size: 22px; text-overflow: ellipsis;
   line-height: 1.2; padding-bottom: 1px;
 }
 .ski-qr-split-left .ski-detail-name-shape { margin-right: 5px; }
 .ski-qr-split-left .ski-detail-name-shape svg { width: 0.75em; height: 0.75em; }
-.ski-qr-split-left .ski-detail-name-big-input .ski-create-waap-name-input { max-width: 110px; }
+.ski-qr-split-left .ski-detail-name-big-input {
+  width: 100%;
+  max-width: 100%;
+  justify-content: center;
+}
+.ski-qr-split-left .ski-detail-name-big-input .ski-create-waap-name-input {
+  flex: 1 1 56px;
+  min-width: 0;
+  max-width: 78px;
+  font-size: 0.95rem;
+  height: 30px;
+}
+.ski-qr-split-left .ski-detail-name-big-input .ski-create-waap-tld {
+  font-size: 0.95rem;
+}
 
 /* LOCKED IN state */
 .ski-detail-lockin-btn--locked {
@@ -9340,15 +9371,25 @@ a.mvr-addr:hover { color: #60a5fa; }
   box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.6), 0 0 10px rgba(255, 255, 255, 0.08);
 }
 
-/* Green (no address yet) cards use the QR card's split layout */
-#ski-modal-detail .ski-detail-header--split {
-  grid-template-columns: minmax(0, 1fr) min(128px, 40%);
+/* Green (no address yet) & QR cards share the exact same 50/50 split & 164px height */
+.ski-qr-split .ski-detail-qr-col,
+.ski-detail-header--split .ski-detail-qr-col {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 12px;
-  padding: 10px 12px;
+  justify-content: center;
+  gap: 4px;
+  min-width: 0;
 }
-.ski-detail-header--split .ski-detail-qr-col { width: 100%; display: flex; flex-direction: column; align-items: center; }
-.ski-detail-header--split .ski-detail-qr { width: 100%; max-width: 128px; margin: 0 auto; }
+.ski-qr-split .ski-detail-qr,
+.ski-detail-header--split .ski-detail-qr {
+  width: 100%;
+  max-width: 116px;
+  aspect-ratio: 1;
+  margin: 0 auto;
+}
 .ski-detail-qr--placeholder {
   display: flex; align-items: center; justify-content: center;
   background: rgba(34, 197, 94, 0.05);
@@ -9358,38 +9399,36 @@ a.mvr-addr:hover { color: #60a5fa; }
   text-align: center; line-height: 1.4;
   cursor: default;
 }
-.ski-detail-header--split .ski-detail-name-big-input { justify-content: center; max-width: 100%; }
-.ski-detail-header--split .ski-detail-name-big-input .ski-create-waap-name-input { max-width: 96px; font-size: 1.05rem; height: 32px; }
-.ski-detail-header--split .ski-detail-name-big-input .ski-create-waap-tld { font-size: 1.05rem; }
-.ski-detail-header--split .ski-detail-name-big--create { margin: 0; font-size: 22px; }
+.ski-detail-header--split .ski-detail-name-big--create { margin: 0; font-size: 20px; }
 .ski-detail-header--split .ski-qr-split-badges .ski-detail-icon-wrap svg { width: 100%; height: 100%; display: block; }
-.ski-detail-header--split .ski-detail-name-shape svg { width: 20px; height: 20px; }
+.ski-detail-header--split .ski-detail-name-shape svg { width: 18px; height: 18px; }
 
-/* New Passki frictionless 1-tap launchpad (socials, email/phone, detected wallets, WalletConnect, Import) */
-#ski-modal-detail .ski-detail-header--create-waap.ski-detail-header--split {
-  grid-template-columns: minmax(0, 0.84fr) minmax(0, 1.16fr);
-  gap: 10px;
-  align-items: stretch;
-}
+/* New Passki frictionless 1-tap launchpad — sized identically to the QR column */
 .ski-detail-qr-col--pad {
   justify-content: center;
   min-width: 0;
+  height: 100%;
 }
 .ski-new-passki-pad {
   width: 100%;
+  height: 100%;
   background: rgba(5, 28, 18, 0.56);
   border: 1px solid rgba(134, 239, 172, 0.28);
   border-radius: 10px;
-  padding: 7px;
+  padding: 5px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  justify-content: center;
+  gap: 4px;
   box-sizing: border-box;
+  overflow-y: auto;
+  scrollbar-width: none;
 }
+.ski-new-passki-pad::-webkit-scrollbar { display: none; }
 .ski-np-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 6px;
+  gap: 4px;
 }
 .ski-np-divider {
   height: 1px;
@@ -9399,16 +9438,16 @@ a.mvr-addr:hover { color: #60a5fa; }
 .ski-np-ext-row {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 6px;
+  gap: 4px;
 }
 .ski-np-tile {
   position: relative;
   width: 100%;
   aspect-ratio: 1;
-  max-width: 38px;
+  max-width: 32px;
   padding: 0;
   border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 9px;
+  border-radius: 8px;
   background: rgba(15, 23, 42, 0.72);
   cursor: pointer;
   overflow: hidden;
