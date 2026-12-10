@@ -1,7 +1,7 @@
 {
   "name": "passki",
-  "version": "0.1.29",
-  "description": "passki — Sui-native sign-in, once, everywhere.",
+  "version": "0.1.30",
+  "description": "Transferable multi-chain IKA dWallets, Post-Quantum Sui Passkeys (ML-DSA-65), and $0-gas .passki.eth ENS identity.",
   "type": "module",
   "main": "public/dist/ski.js",
   "module": "public/dist/ski.js",
@@ -21,13 +21,17 @@
   ],
   "keywords": [
     "sui",
-    "wallet",
-    "web3",
-    "sign-in",
-    "suins",
+    "passkey",
+    "post-quantum",
+    "ml-dsa",
+    "ika",
+    "dwallet",
+    "ens",
+    "ccip-read",
+    "waap",
     "wallet-standard",
-    "dapp",
-    "cloudflare-workers"
+    "suins",
+    "x402"
   ],
   "license": "MIT",
   "homepage": "https://passki.xyz",
