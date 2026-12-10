@@ -10403,3 +10403,4 @@ a.mvr-addr:hover { color: #60a5fa; }
   color: #e6f0ff; font-weight: 700; font-size: 0.9rem;
 }
 .wk-dd-chain-main .wk-dd-address-row .wk-dd-address-banner { flex: 1; min-width: 0; }
+.wk-dd-address-row--hidden { display: none; }

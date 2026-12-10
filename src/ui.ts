@@ -3518,6 +3518,8 @@ let networkView: NetworkKey = (() => {
 })();
 
 let _networkSelectOpen = false;
+/** Hex address under the chain QR — hidden until the QR is tapped. */
+let _chainAddrShown = false;
 const _NETWORK_ICON_SUI = `<svg viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg"><circle cx="20" cy="20" r="17" fill="#4da2ff" stroke="white" stroke-width="3"/><g transform="translate(20,20) scale(0.065)" fill="white"><path d="M-85-85C-50-130 0-100 0-70C0-40-50-50-50-20C-50 10 0 0 40-30" stroke="white" stroke-width="30" fill="none" stroke-linecap="round"/></g></svg>`;
 const _NETWORK_ICON_BTC = BTC_ICON_SVG;
 const SOL_ICON_SVG = `<svg viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg"><circle cx="20" cy="20" r="17.5" fill="#0B1022" stroke="white" stroke-width="2.5"/><g transform="translate(-0.5,0.5) scale(0.85)"><path d="M32.437 21.745a.47.47 0 00-.577-.245H11.909c-.364 0-.546.45-.289.714l3.943 4.041a.47.47 0 00.577.245H36.091c.364 0 .546-.451.289-.714l-3.943-4.041z" fill="url(#sol1)"/><path d="M15.563 29.268a.47.47 0 01.576-.244h19.952c.364 0 .546.449.289.711l-3.943 4.022a.47.47 0 01-.576.243H11.909c-.364 0-.546-.449-.289-.711l3.943-4.021z" fill="url(#sol2)"/><path d="M15.563 14.244A.47.47 0 0116.139 14h19.952c.364 0 .546.449.289.711l-3.943 4.021a.47.47 0 01-.576.244H11.909c-.364 0-.546-.449-.289-.711l3.943-4.021z" fill="url(#sol3)"/></g><defs><linearGradient id="sol1" x1="28.4" y1="8.49" x2="14.03" y2="35.32" gradientUnits="userSpaceOnUse"><stop stop-color="#00FFA3"/><stop offset="1" stop-color="#DC1FFF"/></linearGradient><linearGradient id="sol2" x1="28.4" y1="8.51" x2="14.14" y2="35.27" gradientUnits="userSpaceOnUse"><stop stop-color="#00FFA3"/><stop offset="1" stop-color="#DC1FFF"/></linearGradient><linearGradient id="sol3" x1="28.4" y1="8.51" x2="14.14" y2="35.27" gradientUnits="userSpaceOnUse"><stop stop-color="#00FFA3"/><stop offset="1" stop-color="#DC1FFF"/></linearGradient></defs></svg>`;
@@ -7469,7 +7471,7 @@ function renderSkiMenu() {
     || (networkView === 'eth' && !app.ethAddress);
   // Chain QR shown under the address (collapses with it)
   const _chainQrMode: 'sui' | 'usd' | 'btc' | 'sol' | 'eth' = networkView === 'btc' ? (app.btcAddress ? 'btc' : 'eth') : networkView === 'sui' ? balView : networkView;
-  const chainQrHtml = needsDWallet || !displayAddr ? '' : `<div class="wk-dd-chain-qr" id="wk-dd-chain-qr" data-qr-addr="${esc(displayAddr)}" data-qr-mode="${_chainQrMode}" title="${esc(displayAddr)} \u2014 tap to copy"></div>`;
+  const chainQrHtml = needsDWallet || !displayAddr ? '' : `<div class="wk-dd-chain-qr" id="wk-dd-chain-qr" data-qr-addr="${esc(displayAddr)}" data-qr-mode="${_chainQrMode}" title="Tap to ${_chainAddrShown ? 'hide' : 'show'} the address"></div>`;
 
   const addrShort = truncAddr(displayAddr);
 
@@ -7762,7 +7764,7 @@ function renderSkiMenu() {
                 <div id="wk-network-select" class="wk-dd-network-select wk-dd-chain-tabs"></div>
                 <div class="wk-dd-chain-main">
                 ${chainQrHtml}
-                <div class="wk-dd-address-row">
+                <div class="wk-dd-address-row${chainQrHtml && !_chainAddrShown ? ' wk-dd-address-row--hidden' : ''}" id="wk-dd-chain-addr-row">
                   ${needsDWallet
                     ? `<button class="wk-dd-address-banner wk-dd-address-banner--${networkView === 'sol' ? 'sol' : 'btc'} wk-dd-dwallet-setup" id="wk-dd-dwallet-setup" type="button" title="${networkView === 'sol' ? 'Create a dWallet to get a Solana address' : 'Create a dWallet to get BTC + ETH addresses'}">
                         <span class="wk-dd-address-text">Create \u2192</span>
@@ -9633,11 +9635,12 @@ function renderSkiMenu() {
       _getAddrQrSvg(qAddr, qMode, '#070b18').then(svg => {
         if (document.getElementById('wk-dd-chain-qr') === chainQr) chainQr.innerHTML = svg;
       }).catch(() => {});
+      // Tap the QR to reveal / hide the hex address below it
       chainQr.addEventListener('click', (e) => {
         e.stopPropagation();
-        navigator.clipboard.writeText(qAddr).catch(() => {});
-        chainQr.classList.add('wk-dd-chain-qr--copied');
-        setTimeout(() => chainQr.classList.remove('wk-dd-chain-qr--copied'), 1200);
+        _chainAddrShown = !_chainAddrShown;
+        document.getElementById('wk-dd-chain-addr-row')?.classList.toggle('wk-dd-address-row--hidden', !_chainAddrShown);
+        chainQr.title = `Tap to ${_chainAddrShown ? 'hide' : 'show'} the address`;
       });
     }
   }
