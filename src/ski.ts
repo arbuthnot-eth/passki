@@ -230,7 +230,7 @@ export async function signIn(isReconnect = false): Promise<boolean> {
     // a browser storage clear (restored before the next silent-connect attempt).
     if (/waap/i.test(ws.walletName)) {
       const provider = (() => {
-        try { return localStorage.getItem(`ski:waap-provider:${address}`) || 'x'; } catch { return 'x'; }
+        try { return localStorage.getItem(`ski:waap-provider:${address}`) || ''; } catch { return ''; }
       })();
       import('./waap-proof.js').then(({ storeWaapProof, snapshotWaapOAuth }) => {
         const oauthSnapshot = snapshotWaapOAuth();
