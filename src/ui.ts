@@ -286,6 +286,8 @@ export interface AppState {
   stableUsd: number;
   nsBalance: number;
   suinsName: string;
+  /** Free off-chain `.passki.eth` subname owned by this address ($0 gas, no SuiNS required). */
+  passkiEthName: string;
   ikaWalletId: string;
   btcAddress: string;
   ethAddress: string;
@@ -312,6 +314,7 @@ const app: AppState = {
   stableUsd: 0,
   nsBalance: 0,
   suinsName: (() => { try { const a = getState().address || localStorage.getItem('ski:last-address') || ''; return a ? (localStorage.getItem(`ski:suins:${a}`) || '') : ''; } catch { return ''; } })(),
+  passkiEthName: (() => { try { const a = getState().address || localStorage.getItem('ski:last-address') || ''; return a ? (localStorage.getItem(`ski:passki-eth:${a}`) || localStorage.getItem(`ski:passki-eth:${a.toLowerCase()}`) || '') : ''; } catch { return ''; } })(),
   ikaWalletId: (() => { try { const a = getState().address || localStorage.getItem('ski:last-address') || ''; return a ? (localStorage.getItem(`ski:has-ika:${a}`) || '') : ''; } catch { return ''; } })(),
   btcAddress: (() => { try { const a = getState().address || localStorage.getItem('ski:last-address') || ''; if (!a) return ''; const c = localStorage.getItem(`ski:ika-addrs:${a}`); return c ? (JSON.parse(c).btc || '') : ''; } catch { return ''; } })(),
   ethAddress: (() => { try { const a = getState().address || localStorage.getItem('ski:last-address') || ''; if (!a) return ''; const c = localStorage.getItem(`ski:ika-addrs:${a}`); return c ? (JSON.parse(c).eth || '') : ''; } catch { return ''; } })(),
@@ -4064,10 +4067,16 @@ function copyAddress() {
 
 // ─── Profile link ────────────────────────────────────────────────────
 
+function getPrimaryHandleBare(): string {
+  if (app.suinsName) return app.suinsName.replace(/\.sui$/i, '');
+  if (app.passkiEthName) return app.passkiEthName.replace(/\.passki\.eth$/i, '');
+  return '';
+}
+
 function skiHref(): string {
-  if (app.suinsName) {
-    const name = app.suinsName.replace(/\.sui$/, '');
-    return 'https://passki.xyz/u/' + encodeURIComponent(name);
+  const bare = getPrimaryHandleBare();
+  if (bare) {
+    return 'https://passki.xyz/u/' + encodeURIComponent(bare);
   }
   return 'https://passki.xyz';
 }
@@ -4091,9 +4100,10 @@ function _renderProfileEl(el: HTMLElement) {
   if (_hydrating && el.innerHTML.length > 0) return;
 
   // Connected: [icon(s)] [name/addr] [balance]
-  const hasSuins = !!app.suinsName;
-  const label = hasSuins ? app.suinsName.replace(/\.sui$/, '') : truncAddr(ws.address);
-  const labelClass = hasSuins ? 'wk-widget-title' : 'wk-widget-title is-address';
+  const bareHandle = getPrimaryHandleBare();
+  const hasHandle = !!bareHandle;
+  const label = hasHandle ? bareHandle : truncAddr(ws.address);
+  const labelClass = hasHandle ? 'wk-widget-title' : 'wk-widget-title is-address';
 
   // Wallet icon + optional social badge (badge is a sibling, not inside the clipped icon span)
   // The WaaP badge displays the locally-stored social provider (X / Google /
@@ -4123,7 +4133,7 @@ function _renderProfileEl(el: HTMLElement) {
   // If the WaaP badge is `?` the widget renders as a button — still in the
   // grid as a clickable choice (opens the provider picker via the badge),
   // but does NOT navigate to name.sui.ski before the social login is set.
-  const profileReady = hasSuins && waapProviderReady;
+  const profileReady = hasHandle && waapProviderReady;
   const skiUrl = profileReady ? `https://passki.xyz/u/${encodeURIComponent(label)}` : '';
   // Squid 🦑 is always rendered so the layout doesn't jump. Dimmed + greyscale
   // when the user has no IKA wallet yet — a visible-but-muted hint to Rumble.
@@ -7332,6 +7342,10 @@ function _skiSettingsHtml(): string {
           <a href="https://www.npmjs.com/package/passki" target="_blank" rel="noopener" class="wk-settings-value wk-settings-tip" title="Passki on npm">passki.xyz &#8599;</a>
         </div>
         <div class="wk-settings-row">
+          <span class="wk-settings-label">Manifesto</span>
+          <a href="/manifesto" target="_blank" rel="noopener" class="wk-settings-value wk-settings-tip" title="The Passki Manifesto">Read &#8599;</a>
+        </div>
+        <div class="wk-settings-row">
           <span class="wk-settings-label">Brave Hub</span>
           <a href="/brave-pay#search" target="_blank" rel="noopener" class="wk-settings-value wk-settings-tip" title="Live Brave Search x402 & Brave Pay Hub">Search &amp; Pay &#8599;</a>
         </div>
@@ -7801,19 +7815,18 @@ function renderSkiMenu() {
               <button type="button" class="wk-popout-name-gear" id="wk-dd-corner-btn" title="More (Lockin, Settings, Treasury, Deactivate)" aria-expanded="false" aria-controls="wk-dd-corner-tray">\u2699</button>
               <button type="button" class="wk-popout-name-x" id="wk-dd-disconnect" data-disconnect-action="true" title="Deactivate (sign out)" aria-label="Deactivate">\u2715</button>
             </span>`;
-    if (app.suinsName) {
-      const bare = app.suinsName.replace(/\.sui$/, '');
+    const bare = getPrimaryHandleBare();
+    if (bare) {
       return `<div class="wk-popout-name-badge">
             <svg viewBox="0 0 100 100" width="16" height="16" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" style="flex-shrink:0"><rect x="6" y="6" width="88" height="88" rx="10" fill="#4da2ff" stroke="#ffffff" stroke-width="6"/></svg>
-            <span class="wk-popout-name-text" title="${esc(bare)}.sui \u00b7 resolves in any ENS wallet">${esc(bare)}<span class="wk-popout-name-tld">.passki.eth</span></span>
+            <span class="wk-popout-name-text" title="${esc(bare)}.passki.eth \u00b7 resolves in any ENS wallet">${esc(bare)}<span class="wk-popout-name-tld">.passki.eth</span></span>
             <a href="/u/${encodeURIComponent(bare)}" target="_blank" rel="noopener" class="wk-popout-name-link" title="Flex &amp; share ${esc(bare)}.passki.eth profile">\u2197</a>
             ${actionsHtml}
           </div>${cornerTrayHtml}`;
     }
-    const shortSelf = ws.address ? `${ws.address.slice(0, 6)}\u2026${ws.address.slice(-4)}` : 'Passki';
-    return `<div class="wk-popout-name-badge wk-popout-name-badge--anon">
-          ${_shapeOnlySvg('black-diamond', 14)}
-          <span class="wk-popout-name-text wk-popout-name-text--mono">${esc(shortSelf)}</span>
+    return `<div class="wk-popout-name-badge wk-popout-name-badge--claim-free" id="wk-dd-claim-free-handle" title="Claim a free universal .passki.eth handle ($0 ETH, no SuiNS needed)">
+          ${_shapeOnlySvg('green-circle', 14)}
+          <span class="wk-popout-name-text wk-popout-name-text--claim">Claim <span class="wk-popout-name-tld">.passki.eth</span> <span class="wk-popout-free-pill">Free</span></span>
           ${actionsHtml}
         </div>${cornerTrayHtml}`;
   })();
@@ -7947,6 +7960,12 @@ function renderSkiMenu() {
   });
   document.querySelectorAll('[data-disconnect-action]').forEach((el) => {
     el.addEventListener('click', (e) => { e.stopPropagation(); menuDisconnect(); });
+  });
+  document.getElementById('wk-dd-claim-free-handle')?.addEventListener('click', (e) => {
+    const t = e.target as HTMLElement;
+    if (t.closest('.wk-popout-name-actions')) return;
+    e.stopPropagation();
+    window.dispatchEvent(new CustomEvent('ski:open-passki-eth-claim'));
   });
   document.getElementById('wk-dd-corner-btn')?.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -19348,6 +19367,10 @@ function bindEvents() {
                 throw new Error(data.error || `HTTP ${res.status}`);
               }
               _claimedPasskiEth = data.record;
+              app.passkiEthName = data.record.fullName;
+              try { localStorage.setItem(`ski:passki-eth:${ws.address.toLowerCase()}`, data.record.fullName); } catch {}
+              renderWidget();
+              renderSkiMenu();
               if (statusEl) {
                 statusEl.innerHTML = `\u2713 <strong>${esc(data.record.fullName)}</strong> saved ($0 ETH)! <a href="/api/ens/profile/${encodeURIComponent(data.record.label)}" target="_blank" rel="noopener" style="color:#86efac;text-decoration:underline;">View live ENS JSON \u2197</a>`;
               }
@@ -19407,11 +19430,21 @@ function bindEvents() {
           const rec = (ev as CustomEvent<{ record?: ClaimedPasskiEthRecord }>).detail?.record;
           if (rec) {
             _claimedPasskiEth = rec;
+            app.passkiEthName = rec.fullName;
+            const curA = getState().address;
+            if (curA) { try { localStorage.setItem(`ski:passki-eth:${curA.toLowerCase()}`, rec.fullName); } catch {} }
+            renderWidget();
+            renderSkiMenu();
             _cardCacheKey = '';
             _updateIdleCard(nsLabel || '');
           }
         };
+        const onOpenClaim = () => {
+          if (_isStaleIdleMount()) { window.removeEventListener('ski:open-passki-eth-claim', onOpenClaim); return; }
+          _openPasskiEthSheet('');
+        };
         window.addEventListener('ski:ens-record-updated', onEnsUpdated);
+        window.addEventListener('ski:open-passki-eth-claim', onOpenClaim);
 
         const initAddr = getState().address;
         if (initAddr && /^0x[0-9a-fA-F]{64}$/.test(initAddr)) {
@@ -19422,6 +19455,12 @@ function bindEvents() {
               const rec = j?.records?.find((r) => r.parent === 'passki.eth') || j?.records?.[0] || null;
               if (rec) {
                 _claimedPasskiEth = rec;
+                if (app.passkiEthName !== rec.fullName) {
+                  app.passkiEthName = rec.fullName;
+                  try { localStorage.setItem(`ski:passki-eth:${initAddr.toLowerCase()}`, rec.fullName); } catch {}
+                  renderWidget();
+                  renderSkiMenu();
+                }
                 _cardCacheKey = '';
                 _updateIdleCard(nsLabel || '');
               }

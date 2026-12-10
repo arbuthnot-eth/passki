@@ -2,8 +2,10 @@ import { describe, expect, test } from 'bun:test';
 import {
   ethToTronAddress,
   normalizeHandleLabel,
+  parsePaymentAmountUsd,
   renderHandleFlexCardSvg,
   renderHandleProfileHtml,
+  renderManifestoHtml,
   type HandleProfileData,
 } from './handle-profile.js';
 
@@ -97,5 +99,31 @@ describe('Passki Viral Handle Profile (/u/:handle)', () => {
     expect(html).toContain('Available Now');
     expect(html).toContain('Claim grace.passki.eth Free');
     expect(html).toContain('/?claim=grace');
+  });
+
+  test('parses USD payment link amounts and renders /u/:handle/:amount page + SVG card', () => {
+    const p25 = parsePaymentAmountUsd('25');
+    expect(p25).toEqual({ slug: '25', display: '$25', numeric: 25 });
+    const pCents = parsePaymentAmountUsd('$5.5');
+    expect(pCents).toEqual({ slug: '5.50', display: '$5.50', numeric: 5.5 });
+    expect(parsePaymentAmountUsd('0')).toBeNull();
+    expect(parsePaymentAmountUsd('abc')).toBeNull();
+
+    const payHtml = renderHandleProfileHtml(SAMPLE_BRANDO, p25);
+    expect(payHtml).toContain('Pay $25 USD');
+    expect(payHtml).toContain('/u/brando/25/card.svg');
+    expect(payHtml).toContain('Copy Pay Link');
+
+    const paySvg = renderHandleFlexCardSvg(SAMPLE_BRANDO, p25);
+    expect(paySvg).toContain('INSTANT MULTICHAIN PAYMENT REQUEST');
+    expect(paySvg).toContain('$25');
+    expect(paySvg).toContain('passki.xyz/u/brando/25');
+  });
+
+  test('renders live /manifesto page cleanly', () => {
+    const html = renderManifestoHtml();
+    expect(html).toContain('Post-Quantum Universal Usernames');
+    expect(html).toContain('PasskiAlias');
+    expect(html).toContain('/u/brando');
   });
 });

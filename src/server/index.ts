@@ -824,7 +824,35 @@ function escapeProfileHtml(str: string): string {
     .replace(/'/g, '&#39;');
 }
 
-// ── Public Handle Flex Profiles (`/u/:handle`, `/@:handle`, `<handle>.passki.xyz`) ──
+// ── Passki Manifesto (`/manifesto`) ──
+app.get('/manifesto', async () => {
+  const { renderManifestoHtml } = await import('./handle-profile.js');
+  return new Response(renderManifestoHtml(), {
+    status: 200,
+    headers: {
+      'content-type': 'text/html; charset=utf-8',
+      'cache-control': 'public, max-age=300, s-maxage=900',
+    },
+  });
+});
+
+// ── Public Handle Flex Profiles (`/u/:handle`, `/u/:handle/:amount`, `/@:handle`, `<handle>.passki.xyz`) ──
+// Dynamic 1200×630 SVG Payment Request Card (`/u/:handle/:amount/card.svg`)
+app.get('/u/:handle/:amount/card.svg', async (c) => {
+  const { resolveHandleProfile, renderHandleFlexCardSvg, parsePaymentAmountUsd } = await import('./handle-profile.js');
+  const payment = parsePaymentAmountUsd(c.req.param('amount'));
+  if (!payment) return c.text('Invalid amount', 400);
+  const data = await resolveHandleProfile(c.req.param('handle'), c.env);
+  if (!data) return c.text('Invalid handle', 400);
+  return new Response(renderHandleFlexCardSvg(data, payment), {
+    status: 200,
+    headers: {
+      'content-type': 'image/svg+xml; charset=utf-8',
+      'cache-control': 'public, max-age=60, s-maxage=300',
+    },
+  });
+});
+
 // Dynamic 1200×630 SVG Flex Card for X/Twitter/OpenGraph embeds
 app.get('/u/:handle/card.svg', async (c) => {
   const { resolveHandleProfile, renderHandleFlexCardSvg } = await import('./handle-profile.js');
@@ -836,6 +864,22 @@ app.get('/u/:handle/card.svg', async (c) => {
     headers: {
       'content-type': 'image/svg+xml; charset=utf-8',
       'cache-control': 'public, max-age=60, s-maxage=300',
+    },
+  });
+});
+
+// Instant Payment Request Page (`/u/:handle/:amount`, e.g. `/u/brando/25`)
+app.get('/u/:handle/:amount', async (c) => {
+  const { resolveHandleProfile, renderHandleProfileHtml, parsePaymentAmountUsd } = await import('./handle-profile.js');
+  const payment = parsePaymentAmountUsd(c.req.param('amount'));
+  if (!payment) return c.redirect(`/u/${encodeURIComponent(c.req.param('handle'))}`, 302);
+  const data = await resolveHandleProfile(c.req.param('handle'), c.env);
+  if (!data) return c.redirect('/', 302);
+  return new Response(renderHandleProfileHtml(data, payment), {
+    status: 200,
+    headers: {
+      'content-type': 'text/html; charset=utf-8',
+      'cache-control': 'public, max-age=60, s-maxage=180',
     },
   });
 });

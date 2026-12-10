@@ -35,7 +35,7 @@
     "directory": "public",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/", "/u/*", "/@*", "/agents/*", "/api/*", "/mcp", "/ens-resolver/*", "/squids", "/sitemap.xml", "/robots.txt", "/.well-known/*", "/tip"]
+    "run_worker_first": ["/", "/u/*", "/@*", "/manifesto", "/agents/*", "/api/*", "/mcp", "/ens-resolver/*", "/squids", "/sitemap.xml", "/robots.txt", "/.well-known/*", "/tip"]
   },
 
   // Durable Objects

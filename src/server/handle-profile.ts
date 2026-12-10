@@ -351,10 +351,32 @@ export async function resolveHandleProfile(
   };
 }
 
-/** Render a razor-sharp 1200×630 SVG OpenGraph / Twitter Flex Card for `/u/:handle/card.svg`. */
-export function renderHandleFlexCardSvg(data: HandleProfileData): string {
+export interface RequestedPaymentAmount {
+  /** URL-safe canonical string, e.g. "25" or "5.50" */
+  slug: string;
+  /** Display USD string, e.g. "$25" or "$5.50" */
+  display: string;
+  numeric: number;
+}
+
+export function parsePaymentAmountUsd(raw: string): RequestedPaymentAmount | null {
+  const clean = (raw || '').trim().replace(/^\$/, '');
+  if (!/^\d{1,7}(?:\.\d{1,2})?$/.test(clean)) return null;
+  const n = Number(clean);
+  if (!Number.isFinite(n) || n <= 0 || n > 1_000_000) return null;
+  const isWhole = Math.abs(n - Math.round(n)) < 1e-9;
+  const slug = isWhole ? String(Math.round(n)) : n.toFixed(2);
+  const display = `$${slug}`;
+  return { slug, display, numeric: n };
+}
+
+/** Render a razor-sharp 1200×630 SVG OpenGraph / Twitter Flex Card for `/u/:handle/card.svg` or `/u/:handle/:amount/card.svg`. */
+export function renderHandleFlexCardSvg(
+  data: HandleProfileData,
+  payment?: RequestedPaymentAmount | null,
+): string {
   const safeLabel = escapeHtml(data.label);
-  const safeUrl = escapeHtml(`passki.xyz/u/${data.label}`);
+  const safeUrl = escapeHtml(payment ? `passki.xyz/u/${data.label}/${payment.slug}` : `passki.xyz/u/${data.label}`);
   const chainNames = data.chains
     .filter((c) => c.id !== 'email')
     .map((c) => (c.id === 'eth' ? 'ETH · BASE · L2s' : c.label));
@@ -371,7 +393,7 @@ export function renderHandleFlexCardSvg(data: HandleProfileData): string {
     return svg;
   }).join('');
 
-  const topRoster = data.roster.filter((h) => h !== data.label).slice(0, 6);
+  const topRoster = payment ? [] : data.roster.filter((h) => h !== data.label).slice(0, 6);
   let rx = 76;
   const rosterSvgs = topRoster.map((h) => {
     const w = Math.max(72, h.length * 10.5 + 30);
@@ -384,11 +406,16 @@ export function renderHandleFlexCardSvg(data: HandleProfileData): string {
     return svg;
   }).join('');
 
-  const statusText = data.registered
-    ? `ENSv2 MULTICHAIN VERIFIED${data.roster.length > 1 ? ` · ${data.roster.length} HANDLES` : ''}`
-    : 'AVAILABLE · CLAIM FREE ($0 ETH)';
-  const statusFill = data.registered ? '#34d399' : '#4ade80';
-  const accentFill = data.registered ? '#4da2ff' : '#22c55e';
+  const statusText = payment
+    ? `INSTANT MULTICHAIN PAYMENT REQUEST · ${payment.display} USD`
+    : data.registered
+      ? `ENSv2 MULTICHAIN VERIFIED${data.roster.length > 1 ? ` · ${data.roster.length} HANDLES` : ''}`
+      : 'AVAILABLE · CLAIM FREE ($0 ETH)';
+  const statusFill = payment ? '#4ade80' : data.registered ? '#34d399' : '#4ade80';
+  const accentFill = payment ? '#22c55e' : data.registered ? '#4da2ff' : '#22c55e';
+  const headlineSvg = payment
+    ? `<text x="76" y="252" fill="#4ade80" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif" font-size="78" font-weight="800" letter-spacing="-2">${escapeHtml(payment.display)} <tspan fill="#ffffff" font-weight="700">&#8594; ${safeLabel}</tspan><tspan fill="#60a5fa" font-weight="600">.passki.eth</tspan></text>`
+    : `<text x="76" y="264" fill="#ffffff" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif" font-size="88" font-weight="800" letter-spacing="-2.5">${safeLabel}<tspan fill="#60a5fa" font-weight="600">.passki.eth</tspan></text>`;
 
   return `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
@@ -412,10 +439,10 @@ export function renderHandleFlexCardSvg(data: HandleProfileData): string {
       ? '<rect width="52" height="52" rx="12" fill="#4da2ff" stroke="#ffffff" stroke-width="3.5"/>'
       : '<circle cx="26" cy="26" r="24" fill="#22c55e" stroke="#ffffff" stroke-width="3.5"/>'}
     <text x="72" y="24" fill="${statusFill}" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="16" font-weight="700" letter-spacing="1.4">${escapeHtml(statusText)}</text>
-    <text x="72" y="48" fill="#94a3b8" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif" font-size="18">1 handle · every chain · zero ETH gas</text>
+    <text x="72" y="48" fill="#94a3b8" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif" font-size="18">${payment ? 'Pay from any chain or ENSv2 wallet · zero fees to claim yours' : '1 handle · every chain · zero ETH gas'}</text>
   </g>
 
-  <text x="76" y="264" fill="#ffffff" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif" font-size="88" font-weight="800" letter-spacing="-2.5">${safeLabel}<tspan fill="#60a5fa" font-weight="600">.passki.eth</tspan></text>
+  ${headlineSvg}
 
   ${pillSvgs}
 
@@ -427,25 +454,41 @@ export function renderHandleFlexCardSvg(data: HandleProfileData): string {
 </svg>`;
 }
 
-/** Render the interactive public Handle Flex Profile HTML page (`/u/:handle`). */
-export function renderHandleProfileHtml(data: HandleProfileData): string {
+/** Render the interactive public Handle Flex Profile or Instant Payment Request HTML page. */
+export function renderHandleProfileHtml(
+  data: HandleProfileData,
+  payment?: RequestedPaymentAmount | null,
+): string {
   const safeLabel = escapeHtml(data.label);
   const safeEns = escapeHtml(data.ensName);
   const safeSuins = escapeHtml(data.suinsName);
-  const safeUrl = escapeHtml(data.url);
-  const safeCardUrl = `https://passki.xyz/u/${encodeURIComponent(data.label)}/card.svg`;
+  const pageUrl = payment ? `${data.url}/${payment.slug}` : data.url;
+  const safeUrl = escapeHtml(pageUrl);
+  const safeCardUrl = payment
+    ? `https://passki.xyz/u/${encodeURIComponent(data.label)}/${encodeURIComponent(payment.slug)}/card.svg`
+    : `https://passki.xyz/u/${encodeURIComponent(data.label)}/card.svg`;
 
   const chainSummary = data.chains
     .filter((c) => c.id !== 'email')
     .map((c) => (c.id === 'eth' ? 'ETH/Base' : c.label))
     .join(' · ');
-  const description = data.registered
-    ? `${data.ensName} — live ENSv2 multichain handle (${chainSummary || 'SUI'})${data.roster.length > 1 ? ` · ${data.roster.length} handles on Passki` : ''}`
-    : `${data.ensName} is available — claim free ($0 ETH) for ETH, Base, SOL, BTC & SUI on passki.xyz`;
+  const pageTitle = payment
+    ? `Pay ${payment.display} to ${data.ensName} — Passki`
+    : `${data.ensName} — Passki Multichain Handle`;
+  const ogTitle = payment
+    ? `Pay ${payment.display} to ${data.ensName}`
+    : `${data.ensName} — 1 Handle, Every Chain`;
+  const description = payment
+    ? `Send ${payment.display} USD to ${data.ensName} on ${chainSummary || 'SUI, ETH, Base, SOL or BTC'} via Passki.`
+    : data.registered
+      ? `${data.ensName} — live ENSv2 multichain handle (${chainSummary || 'SUI'})${data.roster.length > 1 ? ` · ${data.roster.length} handles on Passki` : ''}`
+      : `${data.ensName} is available — claim free ($0 ETH) for ETH, Base, SOL, BTC & SUI on passki.xyz`;
 
-  const tweetText = data.registered
-    ? `${data.ensName} — 1 handle, every chain (${chainSummary || 'SUI · ETH · Base · SOL · BTC'})\n\n${data.url}`
-    : `Just checked ${data.ensName} on passki.xyz — 1 handle across ETH, Base, SOL, BTC & SUI\n\n${data.url}`;
+  const tweetText = payment
+    ? `Pay ${payment.display} to ${data.ensName} from any chain:\n\n${pageUrl}`
+    : data.registered
+      ? `${data.ensName} — 1 handle, every chain (${chainSummary || 'SUI · ETH · Base · SOL · BTC'})\n\n${data.url}`
+      : `Just checked ${data.ensName} on passki.xyz — 1 handle across ETH, Base, SOL, BTC & SUI\n\n${data.url}`;
   const xShareUrl = `https://x.com/intent/tweet?text=${encodeURIComponent(tweetText)}`;
 
   const firstChain = data.chains[0] ?? null;
@@ -511,19 +554,19 @@ export function renderHandleProfileHtml(data: HandleProfileData): string {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>${safeEns} — Passki Multichain Handle</title>
+  <title>${escapeHtml(pageTitle)}</title>
   <meta name="description" content="${escapeHtml(description)}">
   <link rel="canonical" href="${safeUrl}">
   <meta property="og:type" content="profile">
   <meta property="og:url" content="${safeUrl}">
-  <meta property="og:title" content="${safeEns} — 1 Handle, Every Chain">
+  <meta property="og:title" content="${escapeHtml(ogTitle)}">
   <meta property="og:description" content="${escapeHtml(description)}">
   <meta property="og:image" content="${safeCardUrl}">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta property="og:site_name" content="passki.xyz">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="${safeEns} — 1 Handle, Every Chain">
+  <meta name="twitter:title" content="${escapeHtml(ogTitle)}">
   <meta name="twitter:description" content="${escapeHtml(description)}">
   <meta name="twitter:image" content="${safeCardUrl}">
   <link rel="icon" href="https://passki.xyz/assets/ski-192.png" type="image/png">
@@ -928,6 +971,58 @@ export function renderHandleProfileHtml(data: HandleProfileData): string {
       font-weight: 600;
     }
     .claim-status { width: 100%; font-size: 0.78rem; color: #94a3b8; margin-top: 4px; min-height: 1.1em; }
+    .pay-req-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 18px;
+      padding: 14px 18px;
+      border-radius: 14px;
+      background: linear-gradient(135deg, rgba(22, 163, 74, 0.2), rgba(16, 185, 129, 0.08));
+      border: 1px solid rgba(74, 222, 128, 0.48);
+    }
+    .pay-req-amt {
+      font-size: 1.65rem;
+      font-weight: 800;
+      color: #86efac;
+      letter-spacing: -0.03em;
+    }
+    .pay-req-sub {
+      font-size: 0.8rem;
+      color: #cbd5e1;
+    }
+    .req-inline-form {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 5px 4px 10px;
+      border-radius: 11px;
+      background: rgba(15, 23, 42, 0.78);
+      border: 1px solid var(--border);
+    }
+    .req-inline-form span { color: #4ade80; font-weight: 800; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .req-inline-form input {
+      width: 64px;
+      background: transparent;
+      border: 0;
+      color: #fff;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.82rem;
+      outline: none;
+    }
+    .req-inline-form button {
+      border: 0;
+      border-radius: 8px;
+      padding: 5px 9px;
+      background: rgba(34, 197, 94, 0.22);
+      color: #86efac;
+      font-size: 0.74rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .req-inline-form button:hover { background: rgba(34, 197, 94, 0.36); color: #fff; }
     footer {
       text-align: center;
       font-size: 0.76rem;
@@ -956,6 +1051,13 @@ export function renderHandleProfileHtml(data: HandleProfileData): string {
 
   <main class="wrap">
     <section class="hero">
+      ${payment ? `<div class="pay-req-banner">
+        <div>
+          <div class="pay-req-amt">Pay ${escapeHtml(payment.display)} USD</div>
+          <div class="pay-req-sub">Send ${escapeHtml(payment.display)} in USDC or native token to <strong>${safeEns}</strong> on any chain below</div>
+        </div>
+        <button type="button" class="btn primary" data-copy="${safeUrl}">Copy Pay Link</button>
+      </div>` : ''}
       <div class="hero-top">
         <div class="avatar" aria-hidden="true">${escapeHtml(data.label.slice(0, 1).toUpperCase())}</div>
         <div class="hero-ident">
@@ -969,10 +1071,11 @@ export function renderHandleProfileHtml(data: HandleProfileData): string {
         </div>
       </div>
       <div class="hero-actions">
-        <button type="button" class="btn flex" id="copy-profile-url" data-copy="${safeUrl}">Copy Handle Link</button>
+        <button type="button" class="btn flex" id="copy-profile-url" data-copy="${safeUrl}">${payment ? 'Copy Pay Link' : 'Copy Handle Link'}</button>
         <a class="btn" href="${escapeHtml(xShareUrl)}" target="_blank" rel="noopener">Flex on &#120143;</a>
         ${data.registered ? `<a class="btn" href="https://app.ens.domains/${encodeURIComponent(data.ensName)}" target="_blank" rel="noopener">ENSv2 &#8599;</a>` : ''}
         ${firstChain ? `<button type="button" class="btn primary copy-btn" data-copy="${escapeHtml(firstChain.address)}">Copy ${escapeHtml(firstChain.label)}</button>` : ''}
+        ${data.registered && !payment ? `<form class="req-inline-form" id="req-link-form"><span>$</span><input id="req-amt-input" type="text" inputmode="decimal" placeholder="25" aria-label="Request amount in USD" /><button type="submit">Pay Link &rarr;</button></form>` : ''}
       </div>
     </section>
 
@@ -994,7 +1097,7 @@ export function renderHandleProfileHtml(data: HandleProfileData): string {
     </section>
 
     <footer>
-      <a href="/">passki.xyz</a> &middot; ENSv2 OffchainResolver <code>0x02cb&hellip;e0c5</code> &middot; <a href="/brave-pay">Brave Hub</a>
+      <a href="/">passki.xyz</a> &middot; <a href="/manifesto">Manifesto</a> &middot; ENSv2 OffchainResolver <code>0x02cb&hellip;e0c5</code> &middot; <a href="/brave-pay">Brave Hub</a>
     </footer>
   </main>
 
@@ -1032,6 +1135,18 @@ export function renderHandleProfileHtml(data: HandleProfileData): string {
         });
       }
 
+      var reqForm = document.getElementById('req-link-form');
+      var reqInput = document.getElementById('req-amt-input');
+      if (reqForm && reqInput) {
+        reqForm.addEventListener('submit', function (ev) {
+          ev.preventDefault();
+          var raw = (reqInput.value || '').trim().replace(/^\\$/, '');
+          if (/^\\d{1,7}(?:\\.\\d{1,2})?$/.test(raw) && Number(raw) > 0) {
+            window.location.href = '/u/${encodeURIComponent(data.label)}/' + encodeURIComponent(raw);
+          }
+        });
+      }
+
       var claimForm = document.getElementById('claim-check-form');
       var claimInput = document.getElementById('claim-check-input');
       var claimStatus = document.getElementById('claim-status');
@@ -1060,6 +1175,237 @@ export function renderHandleProfileHtml(data: HandleProfileData): string {
       }
     })();
   </script>
+</body>
+</html>`;
+}
+
+/** Render the live Passki Manifesto page at `/manifesto`. */
+export function renderManifestoHtml(): string {
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>The Passki Manifesto — Post-Quantum Universal Usernames</title>
+  <meta name="description" content="Crypto disappears into one universal username. Free .passki.eth handles, post-quantum passkeys, key-decoupled aliases, instant multichain payments, and AI agent rails.">
+  <link rel="canonical" href="https://passki.xyz/manifesto">
+  <meta property="og:type" content="article">
+  <meta property="og:url" content="https://passki.xyz/manifesto">
+  <meta property="og:title" content="The Passki Manifesto — Post-Quantum Universal Usernames">
+  <meta property="og:description" content="One passkey, one universal username, payable everywhere — zero seed phrases, zero gas to claim, compounding value forever.">
+  <meta property="og:image" content="https://passki.xyz/u/brando/card.svg">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="https://passki.xyz/assets/ski-192.png" type="image/png">
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background:
+        radial-gradient(860px 460px at 15% 0%, rgba(77, 162, 255, 0.14), transparent 60%),
+        radial-gradient(640px 460px at 90% 95%, rgba(52, 211, 153, 0.1), transparent 55%),
+        #060913;
+      color: #e2e8f0;
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+      line-height: 1.68;
+      -webkit-font-smoothing: antialiased;
+    }
+    .topbar {
+      position: sticky;
+      top: 0;
+      backdrop-filter: blur(16px);
+      background: rgba(6, 9, 19, 0.8);
+      border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+    }
+    .topbar-inner {
+      max-width: 740px;
+      margin: 0 auto;
+      padding: 12px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.86rem;
+      font-weight: 700;
+      color: #f8fafc;
+      text-decoration: none;
+    }
+    .sq { width: 13px; height: 13px; border-radius: 3px; background: #4da2ff; border: 1.5px solid #fff; display: inline-block; }
+    .cta {
+      padding: 6px 13px;
+      border-radius: 999px;
+      background: linear-gradient(135deg, #2563eb, #3b82f6);
+      color: #fff;
+      font-size: 0.78rem;
+      font-weight: 700;
+      text-decoration: none;
+    }
+    article {
+      max-width: 740px;
+      margin: 0 auto;
+      padding: 44px 20px 80px;
+    }
+    .kicker {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.74rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.12em;
+      color: #60a5fa;
+      margin-bottom: 10px;
+    }
+    h1 {
+      margin: 0 0 14px;
+      font-size: clamp(2rem, 5vw, 3rem);
+      line-height: 1.08;
+      letter-spacing: -0.035em;
+      color: #ffffff;
+    }
+    .lead {
+      font-size: 1.12rem;
+      color: #94a3b8;
+      margin: 0 0 34px;
+    }
+    h2 {
+      margin: 38px 0 12px;
+      font-size: 1.32rem;
+      letter-spacing: -0.02em;
+      color: #f8fafc;
+      padding-top: 20px;
+      border-top: 1px solid rgba(148, 163, 184, 0.14);
+    }
+    p { margin: 0 0 14px; color: #cbd5e1; }
+    ul, ol { margin: 0 0 16px; padding-left: 20px; color: #cbd5e1; }
+    li { margin-bottom: 10px; }
+    strong { color: #f8fafc; }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.86em;
+      padding: 2px 6px;
+      border-radius: 5px;
+      background: rgba(15, 23, 42, 0.9);
+      border: 1px solid rgba(148, 163, 184, 0.18);
+      color: #93c5fd;
+    }
+    .phase-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 12px;
+      margin-top: 14px;
+    }
+    .phase {
+      background: rgba(13, 19, 34, 0.8);
+      border: 1px solid rgba(148, 163, 184, 0.16);
+      border-radius: 14px;
+      padding: 16px;
+    }
+    .phase-tag {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.68rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: #4ade80;
+      margin-bottom: 6px;
+    }
+    .phase h3 { margin: 0 0 6px; font-size: 0.98rem; color: #fff; }
+    .phase p { margin: 0; font-size: 0.86rem; color: #94a3b8; }
+    .foot-cta {
+      margin-top: 42px;
+      padding: 24px;
+      border-radius: 18px;
+      background: linear-gradient(135deg, rgba(15, 23, 42, 0.92), rgba(30, 58, 138, 0.28));
+      border: 1px solid rgba(96, 165, 250, 0.32);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .foot-cta h3 { margin: 0 0 4px; color: #fff; font-size: 1.08rem; }
+    .foot-cta p { margin: 0; font-size: 0.88rem; color: #94a3b8; }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      padding: 10px 18px;
+      border-radius: 11px;
+      background: linear-gradient(135deg, #2563eb, #3b82f6);
+      color: #fff;
+      font-weight: 700;
+      font-size: 0.88rem;
+      text-decoration: none;
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/"><span class="sq"></span><span>passki.xyz</span> / manifesto</a>
+      <a class="cta" href="/">Claim Free Handle &rarr;</a>
+    </div>
+  </header>
+  <article>
+    <div class="kicker">Passki Manifesto &middot; Once, Everywhere</div>
+    <h1>Post-Quantum Universal Usernames</h1>
+    <p class="lead">Most people won&rsquo;t even know they&rsquo;re using crypto soon. They&rsquo;ll just have one username that logs them in with Face ID, makes them payable anywhere, and compounds in value forever.</p>
+
+    <h2>1. Crypto Disappears Into One Handle</h2>
+    <p>Asking a normal person to memorize a 12-word seed phrase, install browser extensions, bridge gas tokens, and pay $8 upfront just to get a username kills 99% of adoption.</p>
+    <p>Passki flips the funnel: anyone can claim <code>yourname.passki.eth</code> for <strong>$0.00</strong> with a hardware Passkey or social login — zero seed phrases, zero ETH gas, zero SuiNS required upfront — and immediately resolve across <strong>Ethereum, Base, Arbitrum, Optimism, Solana, Bitcoin, Sui &amp; TRON</strong> via ENSv2.</p>
+
+    <h2>2. Why Universal Usernames Compound in Value</h2>
+    <p>Traditional usernames (an X handle, a Gmail, a Cash App tag) are rented from a single company. A <strong>Passki Handle</strong> compounds in value every time a new rail attaches to it:</p>
+    <ol>
+      <li><strong>Instant Global Payability:</strong> Every handle unlocks <code>passki.xyz/u/&lt;handle&gt;</code> and instant payment request links like <code>passki.xyz/u/brando/25</code> — payable from any browser, phone, or ENSv2 wallet.</li>
+      <li><strong>Key-Decoupled Aliases (<code>PasskiAlias</code> + IKA):</strong> Link multiple logins (PQ Passkey, Brave, Samsung Pass, social, external wallets), revoke a lost device, or relinquish control to a fresh key <strong>without ever changing your public ETH, Base, SOL, BTC, or SUI addresses</strong>.</li>
+      <li><strong>Post-Quantum Ready Today (ML-DSA-65):</strong> Built on NIST FIPS 204 ML-DSA-65 (Sui <code>0x07</code>) seeded from WebAuthn hardware PRF — so users upgrade to post-quantum security under the hood without changing their username.</li>
+      <li><strong>Zero-Spam Inbox &amp; AI Agent Passport (x402 + MCP):</strong> Every handle gets a refundable anti-spam email inbox (<code>handle@passki.xyz</code>) and scoped x402 agent spending budgets (Brave Search, APIs, commerce) with Passkey human-in-the-loop approval.</li>
+    </ol>
+
+    <h2>3. Accessible &amp; Usable From Anywhere</h2>
+    <ul>
+      <li><strong>Zero extensions required:</strong> Native in Safari, Chrome, Brave Mobile, Samsung Internet, and desktop.</li>
+      <li><strong>Zero upfront crypto:</strong> Claim free, share your handle, get paid first — optional on-chain upgrades (<code>.sui</code> ownership, IKA dWallets) fund themselves from funds you already received.</li>
+      <li><strong>Zero lock-in:</strong> Resolves natively in MetaMask, Rainbow, Coinbase Wallet, Brave Wallet, Rabby, and <code>app.ens.domains</code>.</li>
+    </ul>
+
+    <h2>4. The Roadmap</h2>
+    <div class="phase-grid">
+      <div class="phase">
+        <div class="phase-tag">Phase 1 &middot; Live Now</div>
+        <h3>$0 Handles &amp; Instant Pay Links</h3>
+        <p>Free-first <code>.passki.eth</code> identity across the widget, live <code>/u/&lt;handle&gt;</code> flex profiles, dynamic OG cards, and <code>/u/&lt;handle&gt;/&lt;amount&gt;</code> payment request links.</p>
+      </div>
+      <div class="phase">
+        <div class="phase-tag">Phase 2 &middot; Next</div>
+        <h3>Invisible USD &amp; Paid Inbox</h3>
+        <p>One clean USD balance across chains, live Cloudflare Email Routing for <code>@passki.xyz</code> x402 anti-spam bonds, and &ldquo;Continue with Passki&rdquo; OIDC sign-in.</p>
+      </div>
+      <div class="phase">
+        <div class="phase-tag">Phase 3</div>
+        <h3>On-Chain PasskiAlias &amp; Agent Budgets</h3>
+        <p>Mainnet <code>passki_alias::alias</code> with Mysten Seal decryption for shared multi-login custody plus daily-capped x402 agent treasuries.</p>
+      </div>
+      <div class="phase">
+        <div class="phase-tag">Phase 4</div>
+        <h3>White-Label <code>*.yourapp.eth</code> SDK</h3>
+        <p>Developer platform via <code>npm i passki</code> letting any AI app, fintech, or game issue universal post-quantum payable handles in 5 lines of code.</p>
+      </div>
+    </div>
+
+    <div class="foot-cta">
+      <div>
+        <h3>Claim your universal handle in 10 seconds</h3>
+        <p>Free ($0 ETH) &middot; Works on every chain &middot; See live example: <a href="/u/brando" style="color:#93c5fd">passki.xyz/u/brando</a></p>
+      </div>
+      <a class="btn" href="/">Open passki.xyz &rarr;</a>
+    </div>
+  </article>
 </body>
 </html>`;
 }
