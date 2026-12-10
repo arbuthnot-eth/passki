@@ -10289,3 +10289,60 @@ a.mvr-addr:hover { color: #60a5fa; }
 .wk-popout-balance:has(+ #wk-coins-collapse:not(.wk-qr-collapse--hidden)) .wk-popout-bal-arrow {
   transform: rotate(90deg);
 }
+
+/* Roster show/hide — sits right of the target address; on someone else's
+   name it peeks THEIR roster (falls back to yours when the input clears). */
+.wk-ns-roster-peek-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.04);
+  color: rgba(255, 255, 255, 0.7);
+  font: inherit;
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+.wk-ns-roster-peek-btn:hover {
+  background: rgba(77, 162, 255, 0.14);
+  border-color: rgba(77, 162, 255, 0.4);
+  color: #fff;
+}
+.wk-ns-roster-peek-btn--open {
+  background: rgba(77, 162, 255, 0.18);
+  border-color: rgba(77, 162, 255, 0.5);
+  color: #cfe5ff;
+}
+.wk-ns-owned-peek-tag {
+  margin-left: 6px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.3);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, Liberation Mono, monospace;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+.wk-ns-owned-header--peek .wk-ns-owned-label {
+  text-transform: none;
+  letter-spacing: 0.02em;
+  color: rgba(77, 162, 255, 0.9);
+}
+.wk-ns-owned-tally--static { cursor: default; }
+/* Fit sort/filter pills beside the primary chip in the 240px roster */
+.wk-ns-owned-primary-row .wk-ns-roster-controls { gap: 2px; flex-wrap: nowrap; }
+.wk-ns-owned-primary-row .wk-ns-roster-ctl { padding: 2px 3px; }
+.wk-ns-roster-ctl--sort {
+  color: rgba(207, 229, 255, 0.95);
+  border-color: rgba(77, 162, 255, 0.45);
+  background: rgba(77, 162, 255, 0.12);
+  min-width: 2.6em;
+  text-align: center;
+}

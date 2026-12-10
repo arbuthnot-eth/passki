@@ -5142,8 +5142,13 @@ function _persistRosterOpen() { try { sessionStorage.setItem('ski:roster-open', 
 function _toggleRoster() {
   nsRosterOpen = !nsRosterOpen;
   _persistRosterOpen();
+  // Closing the roster drops any peeked (someone else's) roster
+  if (!nsRosterOpen && _rosterViewAddr) _clearRosterView(false);
   const list = document.getElementById('wk-ns-owned-list');
   if (list) list.classList.toggle('wk-ns-owned-list--hidden', !nsRosterOpen);
+  if (!nsRosterOpen) _patchNsOwnedList();
+  // Keep the address-row Roster/Hide button label in step
+  if (document.getElementById('wk-ns-roster-peek-btn')) _patchNsRoute();
   // Close balance section when roster opens
   if (nsRosterOpen && coinChipsOpen) {
     coinChipsOpen = false;
@@ -5151,6 +5156,56 @@ function _toggleRoster() {
     document.getElementById('wk-coins-collapse')?.classList.toggle('wk-qr-collapse--hidden', true);
     document.getElementById('wk-send-btn')?.dispatchEvent(new CustomEvent('ns-status-change'));
   }
+}
+// Peek roster — show another address's roster (e.g. the owner of the name
+// typed into the input) instead of the signed-in wallet's. Cleared when the
+// input empties, so the roster falls back to the keyed-in user.
+let _rosterViewAddr: string | null = null;
+let _rosterViewLabel = '';
+let _rosterViewDomains: OwnedDomain[] | null = null; // null = loading
+let _rosterViewSeq = 0;
+function _rosterViewActive(): boolean {
+  if (!_rosterViewAddr) return false;
+  if (!nsLabel.trim()) { _clearRosterView(false); return false; }
+  return true;
+}
+function _clearRosterView(patch = true) {
+  if (!_rosterViewAddr) return;
+  _rosterViewAddr = null;
+  _rosterViewLabel = '';
+  _rosterViewDomains = null;
+  _rosterViewSeq++;
+  if (patch) { _patchNsOwnedList(); _patchNsRoute(); }
+}
+/** Show/hide the roster of `addr` (the resolved owner of the typed name). */
+function _toggleRosterView(addr: string, label: string) {
+  const walletLc = (getState().address || '').toLowerCase();
+  const addrLc = addr.toLowerCase();
+  // Own address → plain roster toggle
+  if (addrLc === walletLc) { _clearRosterView(); _toggleRoster(); _patchNsRoute(); return; }
+  if (_rosterViewAddr && _rosterViewAddr.toLowerCase() === addrLc && nsRosterOpen) {
+    _clearRosterView(false);
+    _toggleRoster();
+    _patchNsOwnedList();
+    _patchNsRoute();
+    return;
+  }
+  _rosterViewAddr = addr;
+  _rosterViewLabel = label;
+  _rosterViewDomains = null;
+  const seq = ++_rosterViewSeq;
+  if (!nsRosterOpen) _toggleRoster();
+  _patchNsOwnedList();
+  _patchNsRoute();
+  fetchOwnedDomains(addr).then(domains => {
+    if (seq !== _rosterViewSeq) return;
+    _rosterViewDomains = domains;
+    _patchNsOwnedList();
+  }).catch(() => {
+    if (seq !== _rosterViewSeq) return;
+    _rosterViewDomains = [];
+    _patchNsOwnedList();
+  });
 }
 let nsSectionOpen = (() => {
   try {
@@ -5465,6 +5520,7 @@ async function fetchAndShowNsPrice(label: string, opts?: { force?: boolean }) {
 }
 
 function _patchNsPrice() {
+  _syncRosterViewToInput();
   const chip = document.getElementById('wk-ns-price-chip');
   if (chip) chip.innerHTML = _nsPriceHtml();
   // Show clear button when price/listing populates the row
@@ -5569,15 +5625,29 @@ function _nsRouteHtml(): string {
   const rowCls = isDim ? 'wk-ns-target-row--toggle' : 'wk-ns-target-row--copy';
   const rowTitle = isDim ? 'Show names' : `Copy Target ${shortAddr}`;
   const transferBtn = canEditTarget ? `<button id="wk-ns-transfer-btn" class="wk-ns-transfer-btn" type="button" title="Transfer ${esc(nsLabel)}.sui NFT">\u27a4</button>` : '';
+  // Roster show/hide — right of the address; for someone else's name it
+  // shows THEIR roster (cleared back to yours when the input empties).
+  const _peekIsOther = !isOwnerAddr && !isOwnedName && displayAddr.toLowerCase() !== walletAddr;
+  const _peekOpen = nsRosterOpen && (_peekIsOther
+    ? (_rosterViewActive() && _rosterViewAddr!.toLowerCase() === displayAddr.toLowerCase())
+    : !_rosterViewActive());
+  const _peekWho = _peekIsOther && nsLabel ? `${esc(nsLabel)}.sui` : 'your';
+  const rosterBtn = isDim ? '' : `<button id="wk-ns-roster-peek-btn" class="wk-ns-roster-peek-btn${_peekOpen ? ' wk-ns-roster-peek-btn--open' : ''}" type="button" data-peek-addr="${esc(displayAddr)}" aria-pressed="${_peekOpen}" title="${_peekOpen ? 'Hide' : 'Show'} ${_peekWho}${_peekIsOther ? '\u2019s' : ''} roster">${_shapeOnlySvg('blue-square', 10)}<span>${_peekOpen ? 'Hide' : 'Roster'}</span></button>`;
   // When owned, the leading icon becomes the yellow set-target button (no separate setTargetBtn needed)
   const leadingIcon = canEditTarget
     ? `<button id="wk-ns-set-target-btn" class="wk-ns-set-target-btn" type="button" title="Change target address">\u25ce</button>`
     : `<span class="wk-ns-target-icon">\u25ce</span>`;
-  return `<div class="wk-ns-target-row ${colorClass} ${rowCls}"${isDim ? '' : ` data-copy-target="${esc(displayAddr)}"`} title="${rowTitle}">${leadingIcon}<span class="wk-ns-target-addr">${shortAddr}</span>${extra}${transferBtn}</div>`;
+  return `<div class="wk-ns-target-row ${colorClass} ${rowCls}"${isDim ? '' : ` data-copy-target="${esc(displayAddr)}"`} title="${rowTitle}">${leadingIcon}<span class="wk-ns-target-addr">${shortAddr}</span>${rosterBtn}${extra}${transferBtn}</div>`;
 }
 
 type RosterSortMode = 'exp-asc' | 'exp-desc' | 'az' | 'za';
 type RosterFilterMode = 'all' | 'active' | 'expired';
+function _rosterSortLabel(): string {
+  return _rosterSort === 'az' ? 'A\u2013Z' : _rosterSort === 'za' ? 'Z\u2013A' : _rosterSort === 'exp-desc' ? 'Exp\u2193' : 'Exp\u2191';
+}
+function _rosterSortTitle(): string {
+  return _rosterSort === 'az' ? 'A to Z' : _rosterSort === 'za' ? 'Z to A' : _rosterSort === 'exp-desc' ? 'latest expiry first' : 'soonest expiry first';
+}
 
 let _rosterSort: RosterSortMode = (() => {
   try {
@@ -5679,7 +5749,72 @@ function _syncRosterHistory(addr: string, liveDomains: OwnedDomain[]): OwnedDoma
   return merged;
 }
 
+/** Read-only roster for a peeked address (owner of the typed name). */
+function _rosterViewListHtml(): string {
+  const now = Date.now();
+  const addr = _rosterViewAddr || '';
+  const who = _rosterViewLabel ? `${_rosterViewLabel}.sui` : `${addr.slice(0, 6)}\u2026${addr.slice(-4)}`;
+  const domains = (_rosterViewDomains ?? []).map(d => ({
+    ...d,
+    expired: Boolean(d.expired || (d.expirationMs && d.expirationMs < now)),
+  }));
+  const activeCount = domains.filter(d => !d.expired).length;
+  const expiredCount = domains.length - activeCount;
+  const filtered = domains.filter(d => _rosterFilter === 'active' ? !d.expired : _rosterFilter === 'expired' ? d.expired : true);
+  const sorted = [...filtered].sort((a, b) => {
+    const aB = a.name.replace(/\.sui$/, '').toLowerCase();
+    const bB = b.name.replace(/\.sui$/, '').toLowerCase();
+    if (_rosterSort === 'az') return aB.localeCompare(bB);
+    if (_rosterSort === 'za') return bB.localeCompare(aB);
+    const desc = _rosterSort === 'exp-desc';
+    const ea = a.expirationMs ?? (desc ? -Infinity : Infinity);
+    const eb = b.expirationMs ?? (desc ? -Infinity : Infinity);
+    if (ea !== eb) return desc ? eb - ea : ea - eb;
+    return aB.localeCompare(bB);
+  });
+  // The typed name leads the row, like your primary does in your roster
+  const leadBare = _rosterViewLabel.toLowerCase();
+  let leadHtml = '';
+  const chips: string[] = [];
+  for (const d of sorted) {
+    const bare = d.name.replace(/\.sui$/, '');
+    const shape: SkiDotVariant = d.expired ? 'red-hexagon' : d.kind === 'cap' ? 'black-diamond' : 'blue-square';
+    let expiryHtml = '';
+    if (d.expirationMs && !d.expired) {
+      const daysLeft = Math.max(0, Math.ceil((d.expirationMs - now) / 86_400_000));
+      let cls = 'wk-ns-owned-expiry';
+      if (daysLeft <= 30) cls += ' wk-ns-owned-expiry--urgent';
+      else if (daysLeft <= 90) cls += ' wk-ns-owned-expiry--warn';
+      expiryHtml = `<span class="${cls}">${daysLeft}d</span>`;
+    }
+    const badge = d.inKiosk ? '<span class="wk-ns-owned-kiosk">listed</span>' : d.kind === 'cap' ? '<span class="wk-ns-owned-cap">cap</span>' : '';
+    const isLead = !d.expired && bare.toLowerCase() === leadBare;
+    const cls = `wk-ns-owned-chip${d.inKiosk ? ' wk-ns-owned-chip--kiosk' : ''}${isLead ? ' wk-ns-owned-chip--primary' : ''}${d.expired ? ' wk-ns-owned-chip--expired' : ''}`;
+    const title = d.expired ? `${d.name} (expired)` : d.name;
+    const html = `<button class="${cls}" data-domain="${esc(bare)}"${d.expired ? ' data-expired="1"' : ''} type="button" title="${esc(title)}">${_shapeOnlySvg(shape, 12)}<span class="wk-ns-owned-chip-name">${esc(bare)}</span>${badge}${expiryHtml}</button>`;
+    if (isLead && _rosterFilter !== 'expired') leadHtml = html; else chips.push(html);
+  }
+  const loading = _rosterViewDomains === null;
+  const header = `<div class="wk-ns-owned-header wk-ns-owned-header--peek">
+    <span class="wk-ns-owned-title">${_shapeOnlySvg('blue-square', 14)}<span class="wk-ns-owned-label">${esc(who)}</span><span class="wk-ns-owned-peek-tag">Roster</span></span>
+    <span class="wk-ns-owned-tally wk-ns-owned-tally--static" title="${activeCount} active${expiredCount ? `, ${expiredCount} expired` : ''}">${loading ? '\u2026' : `${activeCount}${expiredCount > 0 ? `+${expiredCount}` : ''}`}</span>
+  </div>`;
+  const controlsHtml = `<div class="wk-ns-roster-controls" role="toolbar" aria-label="Sort and filter roster">
+    <button type="button" class="wk-ns-roster-ctl wk-ns-roster-ctl--sort" data-roster-sort="cycle" title="Sort: ${_rosterSortTitle()} (click to cycle)">${_rosterSortLabel()}</button>
+    <button type="button" class="wk-ns-roster-ctl${_rosterFilter === 'all' ? ' wk-ns-roster-ctl--active' : ''}" data-roster-filter="all" title="Show all names">All</button>
+    <button type="button" class="wk-ns-roster-ctl${_rosterFilter === 'active' ? ' wk-ns-roster-ctl--active' : ''}" data-roster-filter="active" title="Show active names">Act</button>
+    <button type="button" class="wk-ns-roster-ctl${_rosterFilter === 'expired' ? ' wk-ns-roster-ctl--active' : ''}${expiredCount > 0 ? ' wk-ns-roster-ctl--exp' : ''}" data-roster-filter="expired" title="Show expired names">Exp${expiredCount > 0 ? ` ${expiredCount}` : ''}</button>
+  </div>`;
+  const empty = loading
+    ? `<div class="wk-ns-roster-empty">Loading ${esc(who)}\u2026</div>`
+    : chips.length === 0 && !leadHtml
+      ? `<div class="wk-ns-roster-empty">${domains.length === 0 ? `No names held by ${esc(who)}` : 'No matching names'}</div>`
+      : '';
+  return `<div class="wk-ns-owned-inner wk-ns-owned-inner--peek">${header}<div class="wk-ns-owned-primary-row">${leadHtml}${controlsHtml}</div><div class="wk-ns-owned-grid">${chips.join('')}${empty}</div></div>`;
+}
+
 function _nsOwnedListHtml(): string {
+  if (_rosterViewActive()) return _rosterViewListHtml();
   const now = Date.now();
   const wsAddr = getState().address || '';
   const allDomains = _syncRosterHistory(wsAddr, nsOwnedDomains);
@@ -5856,12 +5991,8 @@ function _nsOwnedListHtml(): string {
   </div>`;
 
   // Sort & Filter toolbar placed inline next to the primary name chip
-  const isAz = _rosterSort === 'az' || _rosterSort === 'za';
-  const isExp = _rosterSort === 'exp-asc' || _rosterSort === 'exp-desc';
   const controlsHtml = `<div class="wk-ns-roster-controls" role="toolbar" aria-label="Sort and filter roster">
-    <button type="button" class="wk-ns-roster-ctl${isAz ? ' wk-ns-roster-ctl--active' : ''}" data-roster-sort="alpha" title="Sort alphabetically (click again to reverse)">${_rosterSort === 'za' ? 'Z\u2013A' : 'A\u2013Z'}</button>
-    <button type="button" class="wk-ns-roster-ctl${isExp ? ' wk-ns-roster-ctl--active' : ''}" data-roster-sort="exp" title="Sort by expiration (click again to reverse)">${_rosterSort === 'exp-desc' ? 'Exp\u2193' : 'Exp\u2191'}</button>
-    <span class="wk-ns-roster-sep" aria-hidden="true"></span>
+    <button type="button" class="wk-ns-roster-ctl wk-ns-roster-ctl--sort" data-roster-sort="cycle" title="Sort: ${_rosterSortTitle()} (click to cycle)">${_rosterSortLabel()}</button>
     <button type="button" class="wk-ns-roster-ctl${_rosterFilter === 'all' ? ' wk-ns-roster-ctl--active' : ''}" data-roster-filter="all" title="Show all names">All</button>
     <button type="button" class="wk-ns-roster-ctl${_rosterFilter === 'active' ? ' wk-ns-roster-ctl--active' : ''}" data-roster-filter="active" title="Show active names">Act</button>
     <button type="button" class="wk-ns-roster-ctl${_rosterFilter === 'expired' ? ' wk-ns-roster-ctl--active' : ''}${expiredCount > 0 ? ' wk-ns-roster-ctl--exp' : ''}" data-roster-filter="expired" title="Show expired names (burn NFT or remove to clear)">Exp${expiredCount > 0 ? ` ${expiredCount}` : ''}</button>
@@ -6496,7 +6627,13 @@ async function _fetchShadeOrdersForRoster(address: string) {
   }
 }
 
+/** Input emptied → peeked roster falls back to the keyed-in user's roster. */
+function _syncRosterViewToInput() {
+  if (_rosterViewAddr && !nsLabel.trim()) _clearRosterView(false), _patchNsOwnedList();
+}
+
 function _patchNsRoute() {
+  _syncRosterViewToInput();
   const el = document.getElementById('wk-ns-route');
   if (!el) return;
   if (_suiamiVerifyHtml) { el.innerHTML = _suiamiVerifyHtml; return; }
@@ -9936,6 +10073,13 @@ function renderSkiMenu() {
     if (target.id === 'wk-ns-digest-link') {
       return;
     }
+    // Roster show/hide for the displayed address (theirs or yours)
+    const peekBtn = target.closest<HTMLElement>('#wk-ns-roster-peek-btn');
+    if (peekBtn) {
+      const addr = peekBtn.dataset.peekAddr || '';
+      if (addr) _toggleRosterView(addr, nsLabel.trim().toLowerCase().replace(/\.sui$/, ''));
+      return;
+    }
     // Target address text — click to copy
     if (target.closest('.wk-ns-target-addr')) {
       const addr = nsTargetAddress ?? nsNftOwner ?? getState().address;
@@ -11178,7 +11322,10 @@ function renderSkiMenu() {
       e.preventDefault();
       e.stopPropagation();
       const kind = sortBtn.dataset.rosterSort;
-      if (kind === 'alpha') {
+      if (kind === 'cycle') {
+        const order: RosterSortMode[] = ['exp-asc', 'exp-desc', 'az', 'za'];
+        _rosterSort = order[(order.indexOf(_rosterSort) + 1) % order.length];
+      } else if (kind === 'alpha') {
         _rosterSort = _rosterSort === 'az' ? 'za' : 'az';
       } else if (kind === 'exp') {
         _rosterSort = _rosterSort === 'exp-asc' ? 'exp-desc' : 'exp-asc';
@@ -11502,6 +11649,7 @@ function renderSkiMenu() {
 
 async function handleDisconnect(reopenModal = false) {
   _stopShadeCountdown();
+  _clearRosterView(false);
   app.skiMenuOpen = false;
   try { localStorage.setItem('ski:lift', '0'); } catch {}
   app.copied = false;
