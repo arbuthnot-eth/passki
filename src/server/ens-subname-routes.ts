@@ -24,6 +24,7 @@ import {
   type EnsSubnameTexts,
 } from './agents/ens-subnames.js';
 import type { PasskiX402Hub } from './agents/passki-x402-hub.js';
+import { aggregateMultiChainBalances } from './ens-balance.js';
 
 export interface EnsSubnameRoutesEnv {
   PASSKI_X402_HUB?: DurableObjectNamespace<PasskiX402Hub>;
@@ -31,6 +32,8 @@ export interface EnsSubnameRoutesEnv {
   X_CLIENT_ID?: string;
   X_CLIENT_SECRET?: string;
   PASSKI_BASE_URL?: string;
+  HELIUS_API_KEY?: string;
+  ALCHEMY_ETH_URL?: string;
 }
 
 const CLAIM_SIG_MAX_AGE_MS = 5 * 60 * 1000;
@@ -110,6 +113,63 @@ export function createEnsSubnameApp() {
     }
     const records = await hub.ensListByOwner(address);
     return c.json({ ok: true, address, records });
+  });
+
+  // Sum live SUI + ETH + Base + SOL + BTC + stables across a user's .eth records
+  router.get('/balance', async (c) => {
+    const hub = getEnsHub(c.env);
+    const rawAddr = (c.req.query('address') || '').trim().toLowerCase();
+    const rawName = (c.req.query('name') || '').trim().toLowerCase();
+    let sui = /^0x[0-9a-f]{64}$/.test(rawAddr) ? rawAddr : null;
+    let eth = (c.req.query('eth') || '').trim() || null;
+    let base = (c.req.query('base') || '').trim() || null;
+    let sol = (c.req.query('sol') || '').trim() || null;
+    let btc = (c.req.query('btc') || '').trim() || null;
+    let ensName: string | null = null;
+
+    if (hub) {
+      try {
+        let rec = null;
+        if (rawName) {
+          const m = rawName.match(/^([a-z0-9-]+)\.(passki\.eth|waap\.eth|whelm\.eth)$/);
+          if (m) {
+            rec = await hub.ensLookupSubname(m[2], m[1]);
+          } else if (/^[a-z0-9-]{3,63}$/.test(rawName)) {
+            rec = await hub.ensLookupSubname(DEFAULT_ENS_SUBNAME_PARENT, rawName);
+          }
+        }
+        if (!rec && sui) {
+          const list = await hub.ensListByOwner(sui);
+          rec = list.find((r) => r.parent === DEFAULT_ENS_SUBNAME_PARENT) || list[0] || null;
+        }
+        if (rec) {
+          ensName = rec.fullName;
+          sui = rec.chains.sui || rec.ownerSui || sui;
+          eth = rec.chains.eth || eth;
+          base = rec.chains.base || base;
+          sol = rec.chains.sol || sol;
+          btc = rec.chains.btc || btc;
+        }
+      } catch (err) {
+        console.warn('[api/ens/balance] hub lookup failed:', err);
+      }
+    }
+
+    if (!sui && !eth && !base && !sol && !btc) {
+      return c.json({ error: 'Provide address, name, or at least one chain address' }, 400);
+    }
+
+    const summary = await aggregateMultiChainBalances({
+      ensName,
+      sui,
+      eth,
+      base,
+      sol,
+      btc,
+      heliusApiKey: c.env.HELIUS_API_KEY,
+      ethRpcUrl: c.env.ALCHEMY_ETH_URL,
+    });
+    return c.json(summary, 200, { 'cache-control': 'public, max-age=15' });
   });
 
   router.post('/claim', async (c) => {

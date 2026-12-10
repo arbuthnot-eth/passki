@@ -4012,6 +4012,75 @@ function hasValidSkiSession(address: string): boolean {
   } catch { return false; }
 }
 
+// Cross-chain `.eth` / `.passki.eth` summed balance (SUI + SOL + ETH + Base + BTC + all stables)
+let ensMultiChainAddr = '';
+let ensMultiChainName = '';
+let ensMultiChainTotalUsd: number | null = null;
+let ensMultiChainStablesUsd: number | null = null;
+let ensMultiChainTooltip = '';
+let ensMultiChainFetchedAt = 0;
+let ensMultiChainInFlight: Promise<void> | null = null;
+
+function resetEnsMultiChainBalance() {
+  ensMultiChainAddr = '';
+  ensMultiChainName = '';
+  ensMultiChainTotalUsd = null;
+  ensMultiChainStablesUsd = null;
+  ensMultiChainTooltip = '';
+  ensMultiChainFetchedAt = 0;
+}
+
+export async function refreshEnsMultiChainBalance(force = false): Promise<void> {
+  const ws = getState();
+  const addr = ws.address?.toLowerCase() || '';
+  if (!addr || !/^0x[0-9a-f]{64}$/.test(addr)) return;
+  if (ensMultiChainAddr && ensMultiChainAddr !== addr) resetEnsMultiChainBalance();
+  if (!force && ensMultiChainFetchedAt && Date.now() - ensMultiChainFetchedAt < 20_000) return;
+  if (ensMultiChainInFlight) return ensMultiChainInFlight;
+
+  ensMultiChainInFlight = (async () => {
+    try {
+      const qs = new URLSearchParams({ address: addr });
+      if (app.ethAddress) qs.set('eth', app.ethAddress);
+      if (app.solAddress) qs.set('sol', app.solAddress);
+      if (app.btcAddress) qs.set('btc', app.btcAddress);
+      const res = await fetch(`/api/ens/balance?${qs.toString()}`);
+      if (!res.ok) return;
+      const j = (await res.json()) as {
+        ok?: boolean;
+        ensName?: string | null;
+        totalUsd?: number;
+        stablesUsd?: number;
+        chains?: Record<string, { totalUsd?: number; stablesUsd?: number } | undefined>;
+      };
+      if (!j.ok || getState().address?.toLowerCase() !== addr) return;
+      ensMultiChainAddr = addr;
+      ensMultiChainName = j.ensName || '';
+      ensMultiChainTotalUsd = typeof j.totalUsd === 'number' ? j.totalUsd : null;
+      ensMultiChainStablesUsd = typeof j.stablesUsd === 'number' ? j.stablesUsd : null;
+      ensMultiChainFetchedAt = Date.now();
+      const parts: string[] = [];
+      if (ensMultiChainName) parts.push(ensMultiChainName);
+      for (const [k, label] of [['sui', 'SUI'], ['eth', 'ETH'], ['base', 'Base'], ['sol', 'SOL'], ['btc', 'BTC']] as const) {
+        const c = j.chains?.[k];
+        if (c && typeof c.totalUsd === 'number' && c.totalUsd > 0) {
+          parts.push(`${label} $${c.totalUsd.toFixed(2)}`);
+        }
+      }
+      if (typeof j.stablesUsd === 'number' && j.stablesUsd > 0) {
+        parts.push(`Stables $${j.stablesUsd.toFixed(2)}`);
+      }
+      ensMultiChainTooltip = parts.join(' \u00b7 ');
+      renderSkiBtn();
+    } catch {
+      // Non-fatal — keep local Sui balance
+    } finally {
+      ensMultiChainInFlight = null;
+    }
+  })();
+  return ensMultiChainInFlight;
+}
+
 // Registry of externally mounted ski buttons (same pattern as externalCyclers)
 const externalSkiBtns = new Set<HTMLElement>();
 const externalDotBtns = new Set<HTMLElement>();
@@ -4021,22 +4090,34 @@ function _renderSkiBtnEl(el: HTMLElement) {
 
   if (!ws.address) {
     el.innerHTML = getSkiBtnSvg(_hydrating ? 'black-diamond' : 'green-circle');
+    el.title = 'Open SKI menu';
     return;
   }
 
   // During hydration the shell cache is already correct — skip re-render
   if (_hydrating && el.innerHTML.length > 0) return;
 
-  const hasPrimary = !!app.suinsName;
+  const currentAddr = ws.address.toLowerCase();
+  const multiUsd = ensMultiChainAddr === currentAddr ? ensMultiChainTotalUsd : null;
+  const multiName = ensMultiChainAddr === currentAddr ? ensMultiChainName : '';
+  const hasNamedOrMulti = Boolean(
+    app.suinsName ||
+    multiName ||
+    (multiUsd !== null && multiUsd > 0),
+  );
   el.classList.toggle('ski-menu-open', app.skiMenuOpen);
   el.classList.toggle('ski-bal-usd', balView === 'usd');
-  const showDrop = app.splashSponsor || hasValidSkiSession(ws.address);
 
-  if (hasPrimary) {
+  if (hasNamedOrMulti) {
     const dotSvg = balView === 'usd'
       ? `<svg class="ski-btn-price-icon" viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="17" fill="#22c55e" stroke="white" stroke-width="3"/><text x="20" y="20" text-anchor="middle" dominant-baseline="central" font-family="Inter,system-ui,sans-serif" font-size="22" font-weight="700" fill="white">$</text></svg>`
       : `<svg class="ski-btn-price-icon" viewBox="0 0 40 40" aria-hidden="true"><rect x="1" y="1" width="38" height="38" rx="6" fill="#4da2ff" stroke="white" stroke-width="2"/><g transform="translate(10,7) scale(0.067)" fill="white"><path fill-rule="evenodd" clip-rule="evenodd" d="${SUI_DROP_PATH}"/></g></svg>`;
-    const rawUsd = fmtUsd(app.usd);
+    // Prefer the cross-chain .eth sum (SUI + SOL + ETH + Base + BTC + stables) when loaded,
+    // never dropping below local app.usd (which may include tokens not in the stable/native set).
+    const effectiveUsd = multiUsd !== null
+      ? Math.max(multiUsd, app.usd ?? 0)
+      : app.usd;
+    const rawUsd = fmtUsd(effectiveUsd);
     const fmtBalSplit = (raw: string) => {
       const dot = raw.indexOf('.');
       if (dot < 0) return `<span class="ski-btn-bal-whole">${esc(raw)}</span>`;
@@ -4046,10 +4127,14 @@ function _renderSkiBtnEl(el: HTMLElement) {
       ? `<span class="ski-btn-price-label ski-btn-price-label--usd">${fmtBalSplit(rawUsd ? rawUsd.replace(/^\$/, '') : '--')}</span>`
       : `<span class="ski-btn-price-label">${fmtBalSplit(fmtSui(getTotalSui()))}</span>`;
     el.innerHTML = `<span class="ski-btn-dot" title="SKI Menu" aria-label="Switch USD/SUI">${dotSvg}</span>${balLabel}`;
+    el.title = ensMultiChainAddr === currentAddr && ensMultiChainTooltip
+      ? ensMultiChainTooltip
+      : 'Open SKI menu';
     return;
   }
 
   el.innerHTML = getSkiBtnSvg('black-diamond');
+  el.title = 'Open SKI menu';
 }
 
 function _shapeWithDropSvg(variant: SkiDotVariant, sizePx: number): string {
@@ -18556,6 +18641,7 @@ function bindEvents() {
               showToast(`\u2713 ${data.record.fullName} ${action === 'claim' ? 'claimed' : 'updated'}!`);
               _cardCacheKey = '';
               _updateIdleCard('');
+              void refreshEnsMultiChainBalance(true);
             } catch (err) {
               const m = err instanceof Error ? err.message : String(err);
               if (statusEl) statusEl.textContent = m;
@@ -19179,6 +19265,7 @@ export function initUI() {
     if (sameState && ws.status === 'connected') return; // no-op re-emit
 
     if (ws.status === 'connected' && ws.address) {
+      void refreshEnsMultiChainBalance(false);
       // Persist this address under the wallet name so it survives disconnect/switch
       if (ws.walletName) {
         try {
@@ -19380,6 +19467,7 @@ export function initUI() {
 
     if (ws.status === 'disconnected') {
       stopPolling();
+      resetEnsMultiChainBalance();
       // Remove idle overlay so it doesn't float over the closed menu
       if (_idleOverlay) { _idleOverlay.remove(); document.getElementById('ski-idle-card')?.remove(); _idleOverlay = null; document.body.classList.remove('ski-idle-active'); document.querySelector<HTMLElement>('.ski-header')?.style.removeProperty('--ski-header-w'); document.getElementById('wk-dd-ns-section')?.classList.remove('wk-dd-ns-section--elevated'); }
       try { localStorage.setItem('ski:idle-open', '0'); } catch {}
