@@ -82,12 +82,12 @@ const COIN_SUI = 784n;
 
 // Parents this gateway serves subnames under. New entries go live the
 // moment L1 binds `ENS.setResolver(namehash(<parent>), gatewayAddr)`.
-// whelm.eth adopted first (2026-04-17 pivot, already IKA-native); waap.eth
-// stays in the set so it lights up automatically after a future
-// `whelm('waap')` without touching this file again.
+// passki.eth is the flagship parent (active through 2030 on 0x9e82…3314),
+// alongside waap.eth and legacy whelm.eth.
 const ACCEPTED_PARENTS: ReadonlySet<string> = new Set([
-  'whelm.eth',
+  'passki.eth',
   'waap.eth',
+  'whelm.eth',
 ]);
 
 // Response TTL — how far in the future we sign the expiry. 5 min
@@ -699,13 +699,58 @@ export async function handleEnsCcipRead(c: Context): Promise<Response> {
   }
 
   const bareLabel = labels[labels.length - 3]; // user label directly under the accepted parent
-  const record = await lookupRoster(bareLabel, activeParent);
+
+  // Check PasskiX402Hub SQLite subname registry first (free X OAuth & Passki-signed
+  // `.passki.eth` claims + bulk multi-chain records), then merge with on-chain SUIAMI
+  // roster / IKA dWallet records so both paths work seamlessly together.
+  let hubSubname: {
+    ownerSui: string;
+    xHandle: string | null;
+    chains: Record<string, string | undefined>;
+    texts: Record<string, string | undefined>;
+  } | null = null;
+  try {
+    const hubNs = (c.env as any).PASSKI_X402_HUB as
+      | { idFromName(name: string): unknown; get(id: unknown): { ensLookupSubname(p: string, l: string): Promise<any> } }
+      | undefined;
+    if (hubNs) {
+      const stub = hubNs.get(hubNs.idFromName('ens-registry'));
+      hubSubname = await stub.ensLookupSubname(activeParent, bareLabel);
+    }
+  } catch (err) {
+    console.warn('[ens-resolver] hub subname lookup failed:', err);
+  }
+
+  const rosterRecord = await lookupRoster(bareLabel, activeParent);
+  const record: RosterRecord | null = rosterRecord
+    ? {
+        ...rosterRecord,
+        sui_address: hubSubname?.chains?.sui || hubSubname?.ownerSui || rosterRecord.sui_address,
+        chains: {
+          ...rosterRecord.chains,
+          ...Object.fromEntries(
+            Object.entries(hubSubname?.chains ?? {}).filter(([, v]) => typeof v === 'string' && v.length > 0) as Array<[string, string]>,
+          ),
+        },
+      }
+    : hubSubname
+      ? {
+          name: `${bareLabel}.${activeParent}`,
+          sui_address: hubSubname.chains.sui || hubSubname.ownerSui,
+          chains: Object.fromEntries(
+            Object.entries(hubSubname.chains).filter(([, v]) => typeof v === 'string' && v.length > 0) as Array<[string, string]>,
+          ),
+          dwallet_caps: [],
+          walrus_blob_id: '',
+          updated_ms: 0,
+        }
+      : null;
 
   // v6: intersect chain exposure with PublicChains whitelist when set.
   // If the record owner opted into whitelist mode, serve only chains in
   // `visible`. v5 fallback (no whitelist key) exposes full record.chains.
   let publicChainsFilter: Record<string, string> | null = null;
-  if (record?.sui_address) {
+  if (record?.sui_address && !hubSubname) {
     publicChainsFilter = await lookupPublicChains(record.sui_address);
   }
   const chainKey = (key: string): string | null => {
@@ -771,13 +816,9 @@ export async function handleEnsCcipRead(c: Context): Promise<Response> {
       result = encodeAddrCoinTypeResult(sui ? bytesToHex(new TextEncoder().encode(sui)) : null);
     } else if (coinType >= 0x80000000n) {
       // ENSIP-19 EVM chain-specific coinType: 0x80000000 | chainId.
-      // Underpins the new `name@chain` syntax (vitalik.eth@base, etc.)
-      // that ENSv2 + on.eth standardize. Since EVM addresses are
-      // chain-agnostic — the same hex address holds value on every
-      // EVM rollup — we return ultron's canonical ETH address for
-      // ALL EVM chain coinTypes. Wallet sends to that address on
-      // whichever chain it's currently on.
-      const eth = chainKey('eth');
+      // Prefer explicit `base` record for Base (8453), falling back to canonical `eth`.
+      const isBase = coinType === (0x80000000n | 8453n);
+      const eth = (isBase ? chainKey('base') : null) || chainKey('eth');
       result = encodeAddrCoinTypeResult(eth);
     } else {
       result = encodeAddrCoinTypeResult(null);
@@ -788,7 +829,11 @@ export async function handleEnsCcipRead(c: Context): Promise<Response> {
       bytesToHex(innerBytes.slice(4)),
     ) as [`0x${string}`, string];
     let value = '';
-    if (record) {
+    if (hubSubname?.texts && typeof hubSubname.texts[key] === 'string' && hubSubname.texts[key]) {
+      value = hubSubname.texts[key]!;
+    } else if (key === 'com.twitter' && hubSubname?.xHandle) {
+      value = hubSubname.xHandle;
+    } else if (record) {
       if (key === 'sui') value = record.sui_address;
       else if (key === 'name') value = record.name || bareLabel;
       else {

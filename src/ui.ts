@@ -7362,7 +7362,7 @@ function renderSkiMenu() {
             ${nsRowHtml}
             <!-- Thunder bar hidden pending v4 migration (#63) -->
             <div class="wk-dd-whelm-row">
-              <button class="wk-dd-whelm-deploy" id="wk-dd-whelm-deploy" type="button" title="Deploy OffchainResolver + bind whelm.eth in one Phantom prompt (~$15 in ETH gas, requires whelm.eth owner Phantom account)">Deploy whelm.eth resolver</button>
+              <button class="wk-dd-whelm-deploy" id="wk-dd-whelm-deploy" type="button" title="Deploy OffchainResolver (passki.xyz) + bind passki.eth in one prompt (~$0.10–$0.30 in ETH gas, requires passki.eth owner 0x9e82…3314)">Deploy &amp; Bind passki.eth</button>
             </div>
           </div>
           <div class="wk-dd-panel wk-dd-panel--settings">
@@ -11158,6 +11158,37 @@ function bindEvents() {
             </div>
           </div>
         </div>
+        <div class="ski-send-sheet ski-eth-sheet" id="ski-passki-eth-sheet" hidden aria-hidden="true">
+          <div class="ski-send-sheet-backdrop" id="ski-eth-sheet-backdrop"></div>
+          <div class="ski-send-sheet-panel ski-eth-sheet-panel">
+            <div class="ski-send-sheet-grab"></div>
+            <div class="ski-eth-sheet-head">
+              <span class="ski-send-sheet-title" style="margin:0;">Free .passki.eth</span>
+              <span class="ski-np-subbadge">$0 gas · CCIP-Read</span>
+              <button class="ski-eth-sheet-x" id="ski-eth-sheet-close" type="button" aria-label="Close">&times;</button>
+            </div>
+            <button class="ski-eth-x-btn" id="ski-eth-x-claim" type="button">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></svg>
+              <span>Claim with X (verify @handle)</span>
+            </button>
+            <div class="ski-eth-label-row">
+              <input class="ski-send-input ski-eth-input" id="ski-eth-label" type="text" placeholder="username" maxlength="63" spellcheck="false" autocomplete="off" aria-label="Subname label">
+              <span class="ski-eth-suffix">.passki.eth</span>
+              <button class="ski-eth-claim-btn" id="ski-eth-claim-btn" type="button">Claim Free</button>
+            </div>
+            <div class="ski-eth-records-grid">
+              <input class="ski-send-input ski-eth-rec-input" id="ski-eth-rec-eth" type="text" placeholder="ETH / Base (0x…)" spellcheck="false" autocomplete="off" aria-label="ETH or Base address">
+              <input class="ski-send-input ski-eth-rec-input" id="ski-eth-rec-sol" type="text" placeholder="Solana address" spellcheck="false" autocomplete="off" aria-label="Solana address">
+              <input class="ski-send-input ski-eth-rec-input" id="ski-eth-rec-btc" type="text" placeholder="Bitcoin (bc1…)" spellcheck="false" autocomplete="off" aria-label="Bitcoin address">
+              <input class="ski-send-input ski-eth-rec-input" id="ski-eth-rec-x" type="text" placeholder="X handle (@user)" spellcheck="false" autocomplete="off" aria-label="X handle">
+            </div>
+            <div class="ski-eth-status" id="ski-eth-status">Sets official ENS addr() for SUI, ETH, SOL &amp; BTC with 1 free Passki signature.</div>
+            <div class="ski-send-actions">
+              <button class="ski-send-cancel" id="ski-eth-cancel" type="button">Close</button>
+              <button class="ski-send-go" id="ski-eth-save-records" type="button">Save Records</button>
+            </div>
+          </div>
+        </div>
       `;
 
       // Append immediately so video starts loading and overlay is visible
@@ -11967,8 +11998,80 @@ function bindEvents() {
         try { localStorage.setItem(_CARD_BAL_KEY(label), JSON.stringify({ usd, addr, ts: Date.now() })); } catch {}
       };
 
+      interface ClaimedPasskiEthRecord {
+        parent: string;
+        label: string;
+        fullName: string;
+        ownerSui: string;
+        xHandle: string | null;
+        chains: { eth?: string; base?: string; btc?: string; sol?: string; sui?: string };
+        texts: { 'com.twitter'?: string; description?: string; avatar?: string; url?: string };
+      }
+      let _claimedPasskiEth: ClaimedPasskiEthRecord | null = null;
+
+      const _buildClientEnsClaimMsg = (params: {
+        action: 'claim' | 'update';
+        fullName: string;
+        ownerSui: string;
+        timestamp: number;
+        chains?: Record<string, string | undefined>;
+        texts?: Record<string, string | undefined>;
+      }): string => {
+        const lines = [
+          `Passki ENS ${params.action === 'claim' ? 'Claim' : 'Record Update'}`,
+          `Name: ${params.fullName.toLowerCase()}`,
+          `Owner: ${params.ownerSui.toLowerCase()}`,
+          `Timestamp: ${params.timestamp}`,
+        ];
+        const chainEntries = Object.entries(params.chains ?? {})
+          .filter(([, v]) => Boolean(v))
+          .sort(([a], [b]) => a.localeCompare(b));
+        if (chainEntries.length > 0) {
+          lines.push(`Chains: ${chainEntries.map(([k, v]) => `${k}=${v}`).join(',')}`);
+        }
+        const textEntries = Object.entries(params.texts ?? {})
+          .filter(([, v]) => Boolean(v))
+          .sort(([a], [b]) => a.localeCompare(b));
+        if (textEntries.length > 0) {
+          lines.push(`Texts: ${textEntries.map(([k, v]) => `${k}=${v}`).join(',')}`);
+        }
+        return lines.join('\n');
+      };
+
+      const _openPasskiEthSheet = (prefillLabel = '') => {
+        const sheet = _idleOverlay?.querySelector('#ski-passki-eth-sheet') as HTMLElement | null;
+        if (!sheet) return;
+        const labelInp = sheet.querySelector('#ski-eth-label') as HTMLInputElement | null;
+        const ethInp = sheet.querySelector('#ski-eth-rec-eth') as HTMLInputElement | null;
+        const solInp = sheet.querySelector('#ski-eth-rec-sol') as HTMLInputElement | null;
+        const btcInp = sheet.querySelector('#ski-eth-rec-btc') as HTMLInputElement | null;
+        const xInp = sheet.querySelector('#ski-eth-rec-x') as HTMLInputElement | null;
+        const statusEl = sheet.querySelector('#ski-eth-status') as HTMLElement | null;
+        const cleanPrefill = prefillLabel.trim().toLowerCase().replace(/\.sui$|\.passki\.eth$/i, '').replace(/_/g, '-');
+        if (labelInp) labelInp.value = _claimedPasskiEth?.label || cleanPrefill || (_idleNsInput?.value || '').trim();
+        if (ethInp) ethInp.value = _claimedPasskiEth?.chains?.eth || app.ethAddress || '';
+        if (solInp) solInp.value = _claimedPasskiEth?.chains?.sol || app.solAddress || '';
+        if (btcInp) btcInp.value = _claimedPasskiEth?.chains?.btc || app.btcAddress || '';
+        if (xInp) xInp.value = _claimedPasskiEth?.xHandle || _claimedPasskiEth?.texts?.['com.twitter'] || '';
+        if (statusEl) {
+          statusEl.textContent = _claimedPasskiEth
+            ? `Active: ${_claimedPasskiEth.fullName} — edit any chain address & Save (free, $0 L1 gas).`
+            : 'Claim a free .passki.eth subname via X or Passki signature ($0 gas).';
+        }
+        sheet.removeAttribute('hidden');
+        sheet.setAttribute('aria-hidden', 'false');
+        if (labelInp && !labelInp.value) labelInp.focus();
+      };
+
+      const _closePasskiEthSheet = () => {
+        const sheet = _idleOverlay?.querySelector('#ski-passki-eth-sheet') as HTMLElement | null;
+        if (!sheet) return;
+        sheet.setAttribute('hidden', '');
+        sheet.setAttribute('aria-hidden', 'true');
+      };
+
       const _syncIdleNeedsNamePulse = () => {
-        const needsName = Boolean(getState().address && !app.suinsName && !(_idleNsInput?.value || '').trim());
+        const needsName = Boolean(getState().address && !app.suinsName && !_claimedPasskiEth && !(_idleNsInput?.value || '').trim());
         _idleOverlay?.querySelector('.ski-idle-ns-input-wrap')?.classList.toggle('ski-idle-ns-input-wrap--needs-name', needsName);
         _idleOverlay?.querySelector('#ski-idle-ens-cta')?.classList.toggle('ski-idle-card-ens-cta--pulse', needsName);
       };
@@ -11991,7 +12094,7 @@ function bindEvents() {
           _idleNsInput.select();
         }
         if (showHint) {
-          showToast('Type a name to claim .sui — auto-mirrors to <name>.onsui.eth on ENS');
+          showToast('Type a name for .sui or click Claim .passki.eth for a free multi-chain .eth name');
         }
       };
 
@@ -11999,22 +12102,27 @@ function bindEvents() {
         const dismissBtn = _idleOverlay?.querySelector('#ski-idle-card-dismiss') as HTMLElement | null;
         if (dismissBtn) dismissBtn.style.display = previewLabel ? '' : 'none';
         const cleanPreview = previewLabel.trim().toLowerCase().replace(/\.sui$/, '');
-        const key = `cta:onsui:${cleanPreview}`;
+        const claimedName = _claimedPasskiEth?.fullName || '';
+        const key = `cta:passki-eth:${cleanPreview}:${claimedName}`;
         if (_cardCacheKey === key) {
           _syncIdleNeedsNamePulse();
           return;
         }
         _cardCacheKey = key;
         _cardCurrentName = '';
-        const needsPulse = Boolean(getState().address && !app.suinsName && !cleanPreview);
+        const needsPulse = Boolean(getState().address && !app.suinsName && !claimedName && !cleanPreview);
         const textHtml = cleanPreview
-          ? `Claim <strong>${esc(cleanPreview)}.sui</strong>`
-          : `Set <strong>name.sui</strong>`;
+          ? `Claim <strong>${esc(cleanPreview)}.passki.eth</strong>`
+          : claimedName
+            ? `<strong>${esc(claimedName)}</strong>`
+            : `Claim <strong>name.passki.eth</strong>`;
         const pillHtml = cleanPreview
-          ? `\u2192 ${esc(cleanPreview)}.onsui.eth`
-          : `\u2192 .onsui.eth`;
-        card.innerHTML = `<button class="ski-idle-card-ens-cta${needsPulse ? ' ski-idle-card-ens-cta--pulse' : ''}" id="ski-idle-ens-cta" type="button" data-ens-preview="${esc(cleanPreview)}" title="Claim a .sui name — auto-resolves as ${esc(cleanPreview || 'name')}.onsui.eth on ENS">
-          <span class="ski-idle-card-ens-diamond" aria-hidden="true">${_shapeOnlySvg(cleanPreview ? 'green-circle' : 'black-diamond', 18)}</span>
+          ? `Free \u2192`
+          : claimedName
+            ? `Records`
+            : `\uD835\uDD4F Free`;
+        card.innerHTML = `<button class="ski-idle-card-ens-cta${needsPulse ? ' ski-idle-card-ens-cta--pulse' : ''}" id="ski-idle-ens-cta" type="button" data-ens-preview="${esc(cleanPreview)}" title="Claim free .passki.eth subname & set SUI, ETH, SOL, BTC records">
+          <span class="ski-idle-card-ens-diamond" aria-hidden="true">${_shapeOnlySvg(claimedName ? 'blue-square' : cleanPreview ? 'green-circle' : 'black-diamond', 18)}</span>
           <span class="ski-idle-card-ens-text">${textHtml}</span>
           <span class="ski-idle-card-ens-pill">${pillHtml}</span>
         </button>`;
@@ -12216,15 +12324,11 @@ function bindEvents() {
       // Click card → set name.sui (onsui.eth) OR copy .onsui.eth OR populate name input OR open roster OR recall vaults
       _idleOverlay.querySelector('#ski-idle-card')?.addEventListener('click', async (e) => {
         e.stopPropagation();
-        // Clickable "Set name.sui → .onsui.eth" CTA → if available name already typed, trigger claim; else focus input
+        // Clickable "Claim name.passki.eth" CTA → open free .passki.eth claim & multi-chain records sheet
         const ensCta = (e.target as HTMLElement).closest<HTMLElement>('#ski-idle-ens-cta');
         if (ensCta) {
           const preview = ensCta.dataset.ensPreview || '';
-          if (preview && nsAvail === 'available' && _idleActionBtn && !_idleActionBtn.disabled) {
-            _idleActionBtn.click();
-            return;
-          }
-          _focusIdleNameInput(true);
+          _openPasskiEthSheet(preview);
           return;
         }
         // Copy <name>.onsui.eth ENS mirror badge
@@ -18289,7 +18393,165 @@ function bindEvents() {
         render();
       }
 
-      // Render initial idle card: own primary SuiNS name if owned, otherwise clickable name.sui → .onsui.eth CTA
+      // Bind `.passki.eth` Free Claim + Multi-Chain Records Sheet
+      {
+        const ethSheet = _idleOverlay.querySelector('#ski-passki-eth-sheet') as HTMLElement | null;
+        if (ethSheet) {
+          ethSheet.querySelector('#ski-eth-sheet-backdrop')?.addEventListener('click', (ev) => { ev.stopPropagation(); _closePasskiEthSheet(); });
+          ethSheet.querySelector('#ski-eth-sheet-close')?.addEventListener('click', (ev) => { ev.stopPropagation(); _closePasskiEthSheet(); });
+          ethSheet.querySelector('#ski-eth-cancel')?.addEventListener('click', (ev) => { ev.stopPropagation(); _closePasskiEthSheet(); });
+
+          const collectFormRecords = (ownerSui: string) => {
+            const ethVal = (ethSheet.querySelector('#ski-eth-rec-eth') as HTMLInputElement | null)?.value.trim() || '';
+            const solVal = (ethSheet.querySelector('#ski-eth-rec-sol') as HTMLInputElement | null)?.value.trim() || '';
+            const btcVal = (ethSheet.querySelector('#ski-eth-rec-btc') as HTMLInputElement | null)?.value.trim() || '';
+            const xVal = ((ethSheet.querySelector('#ski-eth-rec-x') as HTMLInputElement | null)?.value.trim() || '').replace(/^@+/, '');
+            const chains: Record<string, string> = { sui: ownerSui.toLowerCase() };
+            if (ethVal) chains.eth = ethVal.toLowerCase();
+            if (solVal) chains.sol = solVal;
+            if (btcVal) chains.btc = btcVal;
+            const texts: Record<string, string> = {};
+            if (xVal) texts['com.twitter'] = xVal;
+            return { chains, texts };
+          };
+
+          ethSheet.querySelector('#ski-eth-x-claim')?.addEventListener('click', async (ev) => {
+            ev.stopPropagation();
+            const ws = getState();
+            if (!ws.address) {
+              showToast('Connect a Passki first to claim your X .passki.eth subname');
+              openModal();
+              return;
+            }
+            const statusEl = ethSheet.querySelector('#ski-eth-status') as HTMLElement | null;
+            try {
+              const stRes = await fetch('/api/ens/status');
+              const st = (await stRes.json()) as { xOAuthConfigured?: boolean };
+              if (!st.xOAuthConfigured) {
+                if (statusEl) {
+                  statusEl.textContent = 'X OAuth client not configured yet — type your @handle below & click Claim Free (works right now with 1 Passki signature!).';
+                }
+                showToast('Type your handle & click Claim Free (or add X_CLIENT_ID secret for 1-click X OAuth)');
+                (ethSheet.querySelector('#ski-eth-label') as HTMLInputElement | null)?.focus();
+                return;
+              }
+            } catch {}
+            window.location.href = `/api/x/auth?address=${encodeURIComponent(ws.address)}&parent=passki.eth`;
+          });
+
+          const submitSignedEns = async (action: 'claim' | 'update') => {
+            const ws = getState();
+            if (!ws.address) {
+              showToast('Connect a Passki first');
+              openModal();
+              return;
+            }
+            const statusEl = ethSheet.querySelector('#ski-eth-status') as HTMLElement | null;
+            const labelInp = ethSheet.querySelector('#ski-eth-label') as HTMLInputElement | null;
+            const rawLabel = (labelInp?.value || _claimedPasskiEth?.label || '').trim()
+              .replace(/^@+/, '')
+              .replace(/\.passki\.eth$/i, '')
+              .toLowerCase()
+              .replace(/_/g, '-')
+              .replace(/[^a-z0-9-]/g, '');
+            if (rawLabel.length < 3) {
+              if (statusEl) statusEl.textContent = 'Enter at least 3 characters (letters, numbers, hyphens).';
+              labelInp?.focus();
+              return;
+            }
+            const fullName = `${rawLabel}.passki.eth`;
+            const { chains, texts } = collectFormRecords(ws.address);
+            const timestamp = Date.now();
+            const msg = _buildClientEnsClaimMsg({
+              action,
+              fullName,
+              ownerSui: ws.address,
+              timestamp,
+              chains,
+              texts,
+            });
+            if (statusEl) statusEl.textContent = `Sign with Passki to ${action === 'claim' ? 'claim' : 'update'} ${fullName}…`;
+            try {
+              const signed = await signPersonalMessage(new TextEncoder().encode(msg));
+              const res = await fetch(action === 'claim' ? '/api/ens/claim' : '/api/ens/records', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({
+                  label: rawLabel,
+                  parent: 'passki.eth',
+                  ownerSui: ws.address,
+                  timestamp,
+                  signature: signed.signature,
+                  chains,
+                  texts,
+                }),
+              });
+              const data = (await res.json()) as { ok?: boolean; error?: string; record?: ClaimedPasskiEthRecord };
+              if (!res.ok || !data.ok || !data.record) {
+                throw new Error(data.error || `HTTP ${res.status}`);
+              }
+              _claimedPasskiEth = data.record;
+              if (statusEl) statusEl.textContent = `\u2713 ${data.record.fullName} live (SUI/ETH/SOL/BTC records saved, $0 gas)!`;
+              showToast(`\u2713 ${data.record.fullName} ${action === 'claim' ? 'claimed' : 'updated'}!`);
+              _cardCacheKey = '';
+              _updateIdleCard('');
+            } catch (err) {
+              const m = err instanceof Error ? err.message : String(err);
+              if (statusEl) statusEl.textContent = m;
+              showToast(m);
+            }
+          };
+
+          ethSheet.querySelector('#ski-eth-claim-btn')?.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            void submitSignedEns('claim');
+          });
+          ethSheet.querySelector('#ski-eth-save-records')?.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            void submitSignedEns(_claimedPasskiEth ? 'update' : 'claim');
+          });
+        }
+      }
+
+      // Check OAuth return query params (?claimed=… or ?x_claim_error=…) and load any existing `.passki.eth` subname
+      try {
+        const u = new URL(window.location.href);
+        const claimedParam = u.searchParams.get('claimed');
+        const xParam = u.searchParams.get('x');
+        const xErrParam = u.searchParams.get('x_claim_error');
+        if (claimedParam) {
+          showToast(`\u2713 Claimed ${claimedParam}${xParam ? ` (@${xParam})` : ''}!`);
+          u.searchParams.delete('claimed');
+          u.searchParams.delete('x');
+          window.history.replaceState({}, '', u.pathname + u.search + u.hash);
+        } else if (xErrParam) {
+          showToast(xErrParam === 'oauth_unconfigured'
+            ? 'Use Claim Free with Passki signature (X_CLIENT_ID not set yet)'
+            : `X claim: ${xErrParam}`);
+          u.searchParams.delete('x_claim_error');
+          window.history.replaceState({}, '', u.pathname + u.search + u.hash);
+        }
+      } catch {}
+
+      {
+        const initAddr = getState().address;
+        if (initAddr && /^0x[0-9a-fA-F]{64}$/.test(initAddr)) {
+          fetch(`/api/ens/by-address/${encodeURIComponent(initAddr)}`)
+            .then((r) => (r.ok ? r.json() : null))
+            .then((j: { records?: ClaimedPasskiEthRecord[] } | null) => {
+              if (_isStaleIdleMount()) return;
+              const rec = j?.records?.find((r) => r.parent === 'passki.eth') || j?.records?.[0] || null;
+              if (rec) {
+                _claimedPasskiEth = rec;
+                _cardCacheKey = '';
+                _updateIdleCard(nsLabel || '');
+              }
+            })
+            .catch(() => {});
+        }
+      }
+
+      // Render initial idle card: own primary SuiNS name if owned, otherwise clickable Claim .passki.eth CTA
       _cardCacheKey = '';
       _updateIdleCard('');
       _syncIdleNeedsNamePulse();

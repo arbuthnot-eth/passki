@@ -43,6 +43,14 @@ import {
   type SqlStorageLike as EmailSqlStorageLike,
 } from './email-paywall.js';
 import { handleSuiJsonRpc } from '../sui-jsonrpc-shim.js';
+import {
+  PasskiEnsSubnameStore,
+  type EnsSubnameChains,
+  type EnsSubnameRecord,
+  type EnsSubnameTexts,
+  type OAuthPkceStateRecord,
+  type SqlStorageLike as EnsSqlStorageLike,
+} from './ens-subnames.js';
 
 export interface PasskiHubEnv {
   EMAIL?: { send(message: unknown): Promise<{ messageId?: string } | void> };
@@ -69,6 +77,17 @@ function makeNoopEmailSender(): PasskiEmailSender {
 export class PasskiX402Hub extends DurableObject<PasskiHubEnv> {
   private _replayStore: SqlStorageReplayStore | null = null;
   private _emailEngine: EmailPaywallEngine | null = null;
+  private _ensSubnames: PasskiEnsSubnameStore | null = null;
+
+  private ensSubnames(): PasskiEnsSubnameStore {
+    if (!this._ensSubnames) {
+      this._ensSubnames = new PasskiEnsSubnameStore(
+        this.ctx.storage.sql as unknown as EnsSqlStorageLike,
+      );
+      this._ensSubnames.ensureSchema();
+    }
+    return this._ensSubnames;
+  }
 
   private replayStore(): SqlStorageReplayStore {
     if (!this._replayStore) {
@@ -249,6 +268,55 @@ export class PasskiX402Hub extends DurableObject<PasskiHubEnv> {
     proof: PasskeyApprovalProof,
   ): Promise<ApproveAgentSpendResult> {
     return this.emailEngine().approveAgentSpend(intentId, proof);
+  }
+
+  // ── ENS Subname Registry RPC methods (`*.passki.eth`) ───────────────
+
+  async ensLookupSubname(parent: string, label: string): Promise<EnsSubnameRecord | null> {
+    return this.ensSubnames().lookup(parent, label);
+  }
+
+  async ensListByOwner(ownerSui: string): Promise<EnsSubnameRecord[]> {
+    return this.ensSubnames().listByOwner(ownerSui);
+  }
+
+  async ensClaimViaX(params: {
+    parent?: string;
+    xUserId: string;
+    xHandle: string;
+    ownerSui: string;
+    chains?: Partial<EnsSubnameChains>;
+    texts?: Partial<EnsSubnameTexts>;
+  }): Promise<EnsSubnameRecord> {
+    return this.ensSubnames().claimViaX(params);
+  }
+
+  async ensClaimViaPasski(params: {
+    parent?: string;
+    label: string;
+    ownerSui: string;
+    chains?: Partial<EnsSubnameChains>;
+    texts?: Partial<EnsSubnameTexts>;
+  }): Promise<EnsSubnameRecord> {
+    return this.ensSubnames().claimViaPasski(params);
+  }
+
+  async ensUpdateRecords(params: {
+    parent?: string;
+    label: string;
+    ownerSui: string;
+    chains?: Partial<EnsSubnameChains>;
+    texts?: Partial<EnsSubnameTexts>;
+  }): Promise<EnsSubnameRecord> {
+    return this.ensSubnames().updateRecords(params);
+  }
+
+  async ensSavePkceState(rec: OAuthPkceStateRecord): Promise<void> {
+    this.ensSubnames().savePkceState(rec);
+  }
+
+  async ensConsumePkceState(state: string): Promise<OAuthPkceStateRecord | null> {
+    return this.ensSubnames().consumePkceState(state);
   }
 }
 

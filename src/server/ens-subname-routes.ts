@@ -1,0 +1,376 @@
+/**
+ * Passki Free `.passki.eth` ENS Subname & X OAuth 2.0 PKCE Routes
+ *
+ * Mounted on:
+ *   - `/api/ens/*` — status, profile lookup, address lookup, free signed claims & bulk record updates
+ *   - `/api/x/*`   — X OAuth 2.0 PKCE start (`/api/x/auth`) + callback (`/api/x/callback`)
+ *
+ * Every wallet-signed write verifies against `verifyPersonalMessageSignaturePQ`
+ * so Brave PQ ML-DSA-65 (`0x07`), WaaP Secp256k1, SIP-9 Passkey (`0x06`), and
+ * Slush/Backpack/Phantom Ed25519 wallets all work with zero Ethereum L1 gas.
+ */
+
+import { Hono } from 'hono';
+import { verifyPersonalMessageSignaturePQ } from '../sui-pq.js';
+import {
+  ALLOWED_SUBNAME_PARENTS,
+  DEFAULT_ENS_SUBNAME_PARENT,
+  buildEnsClaimMessage,
+  normalizeEnsSubnameLabel,
+  normalizeParent,
+  sanitizeChains,
+  sanitizeTexts,
+  type EnsSubnameChains,
+  type EnsSubnameTexts,
+} from './agents/ens-subnames.js';
+import type { PasskiX402Hub } from './agents/passki-x402-hub.js';
+
+export interface EnsSubnameRoutesEnv {
+  PASSKI_X402_HUB?: DurableObjectNamespace<PasskiX402Hub>;
+  ENS_SIGNER_PRIVATE_KEY?: string;
+  X_CLIENT_ID?: string;
+  X_CLIENT_SECRET?: string;
+  PASSKI_BASE_URL?: string;
+}
+
+const CLAIM_SIG_MAX_AGE_MS = 5 * 60 * 1000;
+const PKCE_TTL_MS = 10 * 60 * 1000;
+
+function toBase64Url(bytes: Uint8Array): string {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+async function pkceChallenge(verifier: string): Promise<string> {
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
+  return toBase64Url(new Uint8Array(hash));
+}
+
+function randomBase64Url(byteLen = 32): string {
+  const buf = new Uint8Array(byteLen);
+  crypto.getRandomValues(buf);
+  return toBase64Url(buf);
+}
+
+function getEnsHub(env: EnsSubnameRoutesEnv) {
+  if (!env.PASSKI_X402_HUB) return null;
+  return env.PASSKI_X402_HUB.get(env.PASSKI_X402_HUB.idFromName('ens-registry'));
+}
+
+function resolveOrigin(reqUrl: string, env: EnsSubnameRoutesEnv): string {
+  if (env.PASSKI_BASE_URL) return env.PASSKI_BASE_URL.replace(/\/+$/, '');
+  try {
+    return new URL(reqUrl).origin;
+  } catch {
+    return 'https://passki.xyz';
+  }
+}
+
+export function createEnsSubnameApp() {
+  const router = new Hono<{ Bindings: EnsSubnameRoutesEnv }>();
+
+  router.get('/status', (c) => {
+    const origin = resolveOrigin(c.req.url, c.env);
+    return c.json({
+      ok: true,
+      defaultParent: DEFAULT_ENS_SUBNAME_PARENT,
+      acceptedParents: [...ALLOWED_SUBNAME_PARENTS],
+      gatewayUrl: `${origin}/ens-resolver/{sender}/{data}.json`,
+      ensSignerConfigured: Boolean(c.env.ENS_SIGNER_PRIVATE_KEY),
+      xOAuthConfigured: Boolean(c.env.X_CLIENT_ID),
+      hubReady: Boolean(c.env.PASSKI_X402_HUB),
+    });
+  });
+
+  router.get('/profile/:label', async (c) => {
+    const hub = getEnsHub(c.env);
+    if (!hub) return c.json({ error: 'ENS subname hub unavailable' }, 503);
+    try {
+      const parent = normalizeParent(c.req.query('parent'));
+      const label = normalizeEnsSubnameLabel(c.req.param('label'));
+      const record = await hub.ensLookupSubname(parent, label);
+      return c.json({
+        ok: true,
+        available: !record,
+        fullName: `${label}.${parent}`,
+        record,
+      });
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : 'Invalid label' }, 400);
+    }
+  });
+
+  router.get('/by-address/:address', async (c) => {
+    const hub = getEnsHub(c.env);
+    if (!hub) return c.json({ error: 'ENS subname hub unavailable' }, 503);
+    const address = c.req.param('address').trim().toLowerCase();
+    if (!/^0x[0-9a-f]{64}$/.test(address)) {
+      return c.json({ error: 'Valid 64-hex Sui address required' }, 400);
+    }
+    const records = await hub.ensListByOwner(address);
+    return c.json({ ok: true, address, records });
+  });
+
+  router.post('/claim', async (c) => {
+    const hub = getEnsHub(c.env);
+    if (!hub) return c.json({ error: 'ENS subname hub unavailable' }, 503);
+    try {
+      const body = (await c.req.json()) as {
+        label?: string;
+        parent?: string;
+        ownerSui?: string;
+        timestamp?: number;
+        signature?: string;
+        chains?: Partial<EnsSubnameChains>;
+        texts?: Partial<EnsSubnameTexts>;
+      };
+      const parent = normalizeParent(body.parent);
+      const label = normalizeEnsSubnameLabel(body.label || '');
+      const ownerSui = (body.ownerSui || '').trim().toLowerCase();
+      if (!/^0x[0-9a-f]{64}$/.test(ownerSui)) {
+        return c.json({ error: 'Valid 64-hex Sui address required' }, 400);
+      }
+      const ts = Number(body.timestamp || 0);
+      if (!Number.isFinite(ts) || Math.abs(Date.now() - ts) > CLAIM_SIG_MAX_AGE_MS) {
+        return c.json({ error: 'Claim signature timestamp expired — please retry' }, 400);
+      }
+      if (!body.signature || typeof body.signature !== 'string') {
+        return c.json({ error: 'Passki signature required to claim' }, 400);
+      }
+      const chains = sanitizeChains(body.chains);
+      const texts = sanitizeTexts(body.texts);
+      const fullName = `${label}.${parent}`;
+      const msg = buildEnsClaimMessage({
+        action: 'claim',
+        fullName,
+        ownerSui,
+        timestamp: ts,
+        chains,
+        texts,
+      });
+      const pk = await verifyPersonalMessageSignaturePQ(new TextEncoder().encode(msg), body.signature);
+      if (pk.toSuiAddress().toLowerCase() !== ownerSui) {
+        return c.json({ error: 'Signature does not match owner address' }, 403);
+      }
+      const record = await hub.ensClaimViaPasski({
+        parent,
+        label,
+        ownerSui,
+        chains,
+        texts,
+      });
+      return c.json({ ok: true, record });
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : 'Claim failed' }, 400);
+    }
+  });
+
+  router.post('/records', async (c) => {
+    const hub = getEnsHub(c.env);
+    if (!hub) return c.json({ error: 'ENS subname hub unavailable' }, 503);
+    try {
+      const body = (await c.req.json()) as {
+        label?: string;
+        parent?: string;
+        ownerSui?: string;
+        timestamp?: number;
+        signature?: string;
+        chains?: Partial<EnsSubnameChains>;
+        texts?: Partial<EnsSubnameTexts>;
+      };
+      const parent = normalizeParent(body.parent);
+      const label = normalizeEnsSubnameLabel(body.label || '');
+      const ownerSui = (body.ownerSui || '').trim().toLowerCase();
+      if (!/^0x[0-9a-f]{64}$/.test(ownerSui)) {
+        return c.json({ error: 'Valid 64-hex Sui address required' }, 400);
+      }
+      const ts = Number(body.timestamp || 0);
+      if (!Number.isFinite(ts) || Math.abs(Date.now() - ts) > CLAIM_SIG_MAX_AGE_MS) {
+        return c.json({ error: 'Update signature timestamp expired — please retry' }, 400);
+      }
+      if (!body.signature || typeof body.signature !== 'string') {
+        return c.json({ error: 'Passki signature required to update records' }, 400);
+      }
+      const chains = sanitizeChains(body.chains);
+      const texts = sanitizeTexts(body.texts);
+      const fullName = `${label}.${parent}`;
+      const msg = buildEnsClaimMessage({
+        action: 'update',
+        fullName,
+        ownerSui,
+        timestamp: ts,
+        chains,
+        texts,
+      });
+      const pk = await verifyPersonalMessageSignaturePQ(new TextEncoder().encode(msg), body.signature);
+      if (pk.toSuiAddress().toLowerCase() !== ownerSui) {
+        return c.json({ error: 'Signature does not match owner address' }, 403);
+      }
+      const record = await hub.ensUpdateRecords({
+        parent,
+        label,
+        ownerSui,
+        chains,
+        texts,
+      });
+      return c.json({ ok: true, record });
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : 'Record update failed' }, 400);
+    }
+  });
+
+  return router;
+}
+
+export function createXOAuthSubnameApp() {
+  const router = new Hono<{ Bindings: EnsSubnameRoutesEnv }>();
+
+  router.get('/auth', async (c) => {
+    const origin = resolveOrigin(c.req.url, c.env);
+    const wantsJson = (c.req.header('accept') || '').includes('application/json');
+    const suiAddress = (c.req.query('address') || '').trim().toLowerCase();
+    if (!/^0x[0-9a-f]{64}$/.test(suiAddress)) {
+      if (wantsJson) return c.json({ error: 'Connect a Passki wallet first (valid 64-hex Sui address required)' }, 400);
+      return c.redirect(`${origin}/?x_claim_error=connect_wallet`, 302);
+    }
+    let parent = DEFAULT_ENS_SUBNAME_PARENT;
+    try {
+      parent = normalizeParent(c.req.query('parent'));
+    } catch {
+      parent = DEFAULT_ENS_SUBNAME_PARENT;
+    }
+
+    const clientId = (c.env.X_CLIENT_ID || '').trim();
+    if (!clientId) {
+      if (wantsJson) {
+        return c.json({
+          error: 'X_CLIENT_ID secret not configured on Cloudflare Worker yet',
+          setupHint: 'Run `npx wrangler secret put X_CLIENT_ID` with your X OAuth 2.0 Client ID (Callback URL: https://passki.xyz/api/x/callback)',
+        }, 503);
+      }
+      return c.redirect(`${origin}/?x_claim_error=oauth_unconfigured`, 302);
+    }
+
+    const hub = getEnsHub(c.env);
+    if (!hub) {
+      return c.json({ error: 'ENS subname hub unavailable' }, 503);
+    }
+
+    const state = randomBase64Url(24);
+    const codeVerifier = randomBase64Url(32);
+    const codeChallenge = await pkceChallenge(codeVerifier);
+    const now = Date.now();
+    await hub.ensSavePkceState({
+      state,
+      codeVerifier,
+      suiAddress,
+      parent,
+      returnTo: origin,
+      createdAt: now,
+      expiresAt: now + PKCE_TTL_MS,
+    });
+
+    const redirectUri = `${origin}/api/x/callback`;
+    const authUrl = new URL('https://x.com/i/oauth2/authorize');
+    authUrl.searchParams.set('response_type', 'code');
+    authUrl.searchParams.set('client_id', clientId);
+    authUrl.searchParams.set('redirect_uri', redirectUri);
+    authUrl.searchParams.set('scope', 'users.read tweet.read');
+    authUrl.searchParams.set('state', state);
+    authUrl.searchParams.set('code_challenge', codeChallenge);
+    authUrl.searchParams.set('code_challenge_method', 'S256');
+    return c.redirect(authUrl.toString(), 302);
+  });
+
+  router.get('/callback', async (c) => {
+    const origin = resolveOrigin(c.req.url, c.env);
+    const errParam = c.req.query('error');
+    if (errParam) {
+      return c.redirect(`${origin}/?x_claim_error=${encodeURIComponent(errParam)}`, 302);
+    }
+    const code = (c.req.query('code') || '').trim();
+    const state = (c.req.query('state') || '').trim();
+    if (!code || !state) {
+      return c.redirect(`${origin}/?x_claim_error=missing_code`, 302);
+    }
+    const hub = getEnsHub(c.env);
+    const clientId = (c.env.X_CLIENT_ID || '').trim();
+    if (!hub || !clientId) {
+      return c.redirect(`${origin}/?x_claim_error=oauth_unconfigured`, 302);
+    }
+
+    const pkce = await hub.ensConsumePkceState(state);
+    if (!pkce) {
+      return c.redirect(`${origin}/?x_claim_error=expired_state`, 302);
+    }
+
+    try {
+      const redirectUri = `${pkce.returnTo}/api/x/callback`;
+      const tokenHeaders: Record<string, string> = {
+        'content-type': 'application/x-www-form-urlencoded',
+      };
+      const form = new URLSearchParams({
+        code,
+        grant_type: 'authorization_code',
+        redirect_uri: redirectUri,
+        code_verifier: pkce.codeVerifier,
+        client_id: clientId,
+      });
+      const clientSecret = (c.env.X_CLIENT_SECRET || '').trim();
+      if (clientSecret) {
+        tokenHeaders.authorization = `Basic ${btoa(`${clientId}:${clientSecret}`)}`;
+      }
+      const tokenRes = await fetch('https://api.x.com/2/oauth2/token', {
+        method: 'POST',
+        headers: tokenHeaders,
+        body: form.toString(),
+      });
+      if (!tokenRes.ok) {
+        const detail = await tokenRes.text().catch(() => '');
+        console.warn('[x-oauth] token exchange failed:', tokenRes.status, detail.slice(0, 200));
+        return c.redirect(`${pkce.returnTo}/?x_claim_error=token_exchange_failed`, 302);
+      }
+      const tokenJson = (await tokenRes.json()) as { access_token?: string };
+      if (!tokenJson.access_token) {
+        return c.redirect(`${pkce.returnTo}/?x_claim_error=missing_access_token`, 302);
+      }
+
+      const meRes = await fetch(
+        'https://api.x.com/2/users/me?user.fields=profile_image_url,description',
+        { headers: { authorization: `Bearer ${tokenJson.access_token}` } },
+      );
+      if (!meRes.ok) {
+        return c.redirect(`${pkce.returnTo}/?x_claim_error=user_lookup_failed`, 302);
+      }
+      const meJson = (await meRes.json()) as {
+        data?: { id?: string; username?: string; profile_image_url?: string; description?: string };
+      };
+      const xUserId = meJson.data?.id?.trim();
+      const xHandle = meJson.data?.username?.trim();
+      if (!xUserId || !xHandle) {
+        return c.redirect(`${pkce.returnTo}/?x_claim_error=invalid_x_profile`, 302);
+      }
+
+      const record = await hub.ensClaimViaX({
+        parent: pkce.parent,
+        xUserId,
+        xHandle,
+        ownerSui: pkce.suiAddress,
+        texts: {
+          avatar: meJson.data?.profile_image_url?.replace('_normal', '_400x400'),
+          description: meJson.data?.description,
+        },
+      });
+      return c.redirect(
+        `${pkce.returnTo}/?claimed=${encodeURIComponent(record.fullName)}&x=${encodeURIComponent(xHandle)}`,
+        302,
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'claim_failed';
+      return c.redirect(`${pkce.returnTo}/?x_claim_error=${encodeURIComponent(msg)}`, 302);
+    }
+  });
+
+  return router;
+}

@@ -24,6 +24,7 @@ import { encryptProxy } from './encrypt-proxy.js';
 import mintRoutes from './mint/routes.js';
 import { createPasskiMcpApp, PASSKI_MCP_PROTOCOL_VERSION, PASSKI_MCP_TOOLS } from './mcp.js';
 import { createBraveSearchRouteApp } from './brave-search-route.js';
+import { createEnsSubnameApp, createXOAuthSubnameApp } from './ens-subname-routes.js';
 import {
   extractSimpleMimeEmail,
   parsePasskiEmailHandle,
@@ -75,6 +76,8 @@ interface Env {
   ENCRYPT_GRPC_URL?: string; // dWallet Encrypt upstream (pre-alpha devnet)
   CF_HMAC_SECRET?: string; // HMAC-SHA256 key for /api/cf-context signed envelopes
   CF_IP_SALT?: string; // SHA-256 salt for ipHash in CF edge context
+  X_CLIENT_ID?: string; // X OAuth 2.0 PKCE client ID for free <handle>.passki.eth claims
+  X_CLIENT_SECRET?: string; // Optional X OAuth 2.0 confidential client secret
 }
 
 const app = new Hono<{ Bindings: Env }>();
@@ -89,6 +92,9 @@ app.route('/api/encrypt', encryptProxy);
 app.route('/api/mint', mintRoutes);
 // Keyless Brave Search API over x402 gateway (search.agent.s.brave.app)
 app.route('/api/search/brave', createBraveSearchRouteApp());
+// Free `.passki.eth` ENS subnames (X OAuth 2.0 PKCE + Passki-signed multi-chain records)
+app.route('/api/ens', createEnsSubnameApp());
+app.route('/api/x', createXOAuthSubnameApp());
 // Passki Streamable HTTP MCP endpoint (Brave Search x402, SuiNS, Mint, Brave Pay, MVR)
 app.route('/mcp', createPasskiMcpApp());
 

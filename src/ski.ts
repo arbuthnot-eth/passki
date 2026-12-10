@@ -1848,9 +1848,13 @@ const _bindWhelmEthResolver = async (
     console.error(`[bindResolver] resolverAddress must be 0x-prefixed 20-byte hex, got ${resolverAddress}`);
     return { error: 'invalid resolver address' };
   }
-  const eth = await getPhantomEth();
+  let eth = await getPhantomEth();
   if (!eth) {
-    console.error('[bindResolver] no Phantom ETH provider — unlock Phantom first');
+    const w = window as unknown as { ethereum?: EthProvider };
+    if (w.ethereum) eth = w.ethereum;
+  }
+  if (!eth) {
+    console.error('[bindResolver] no EVM wallet provider — unlock Brave Wallet, MetaMask, Rabby, or Phantom');
     return { error: 'no wallet' };
   }
   const ENS_REGISTRY = '0x00000000000C2E074eC69A0dFb2997BA6C7d2e1e';
@@ -2276,12 +2280,12 @@ const _deployAndBindWhelmEthOneShot = async () => {
     showToast('Phantom returned no EVM account');
     return { error: 'no-account' };
   }
-  const WRAPPED_OWNER = '0xa964b8b83290b60f27d57a8b9e07862ceb5e1bc1';
-  if (from !== WRAPPED_OWNER) {
-    showToast(`Phantom is on ${from.slice(0, 10)}… — switch to whelm.eth owner ${WRAPPED_OWNER.slice(0, 10)}…`);
-    return { error: 'wrong-account', expected: WRAPPED_OWNER, got: from };
+  const PASSKI_ETH_OWNER = '0x9e825c8db5758a7b888d281b83e28792233a3314';
+  if (from !== PASSKI_ETH_OWNER) {
+    showToast(`EVM wallet is on ${from.slice(0, 10)}… — switch to passki.eth owner ${PASSKI_ETH_OWNER.slice(0, 10)}…`);
+    return { error: 'wrong-account', expected: PASSKI_ETH_OWNER, got: from };
   }
-  showToast('Deploying OffchainResolver — confirm in Phantom');
+  showToast('Deploying OffchainResolver (passki.xyz) — confirm in wallet');
   const deployResult = await _deployOffchainResolver();
   if ('error' in deployResult && deployResult.error) {
     showToast(`Deploy failed: ${String(deployResult.error).slice(0, 80)}`);
@@ -2315,19 +2319,20 @@ const _deployAndBindWhelmEthOneShot = async () => {
     }
   }
   if (!confirmed) {
-    showToast('Deploy timeout — click Bind whelm.eth in settings once it confirms');
+    showToast('Deploy timeout — call bindWhelmEthResolver(addr, { ensName: "passki" }) once it confirms');
     return { error: 'deploy-timeout', deployTx, predictedAddress };
   }
-  showToast('✓ Deployed — binding whelm.eth');
-  const bindResult = await _bindWhelmEthResolver(predictedAddress, { ensName: 'whelm' });
+  showToast('✓ Deployed — binding passki.eth');
+  const bindResult = await _bindWhelmEthResolver(predictedAddress, { ensName: 'passki' });
   if ('error' in bindResult && bindResult.error) {
     return { error: 'bind-failed', detail: bindResult.error, predictedAddress, deployTx };
   }
   const bindTx = 'tx' in bindResult ? bindResult.tx : null;
-  showToast(`✓ whelm.eth resolver bound: ${predictedAddress.slice(0, 10)}…`);
+  showToast(`✓ passki.eth resolver bound: ${predictedAddress.slice(0, 10)}…`);
   return { ok: true, resolverAddress: predictedAddress, deployTx, bindTx };
 };
 (window as unknown as { deployAndBindWhelmEthOneShot: typeof _deployAndBindWhelmEthOneShot }).deployAndBindWhelmEthOneShot = _deployAndBindWhelmEthOneShot;
+(window as unknown as { deployAndBindPasskiEthOneShot: typeof _deployAndBindWhelmEthOneShot }).deployAndBindPasskiEthOneShot = _deployAndBindWhelmEthOneShot;
 
 // ── delegateWhelmEthManagement — approve an operator on NameWrapper ──
 //
