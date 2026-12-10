@@ -2179,9 +2179,13 @@ const _deployOffchainResolver = async (opts?: {
     }
   }
 
-  const eth = await getPhantomEth();
+  let eth: EthProvider | null = await getPhantomEth();
   if (!eth) {
-    console.error('[deployOCR] no Phantom ETH provider — unlock Phantom first');
+    const w = window as unknown as { ethereum?: EthProvider };
+    if (w.ethereum) eth = w.ethereum;
+  }
+  if (!eth) {
+    console.error('[deployOCR] no EVM wallet provider — unlock Brave Wallet, MetaMask, Rabby, or Phantom');
     return { error: 'no wallet' };
   }
 

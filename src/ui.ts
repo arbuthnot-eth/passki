@@ -8531,7 +8531,7 @@ function renderSkiMenu() {
     const btn = e.currentTarget as HTMLButtonElement;
     const original = btn.textContent;
     btn.disabled = true;
-    btn.textContent = 'Connecting Phantom…';
+    btn.textContent = 'Connecting EVM wallet…';
     try {
       const fn = (window as unknown as {
         deployAndBindWhelmEthOneShot?: () => Promise<{
@@ -8548,7 +8548,7 @@ function renderSkiMenu() {
       }
       const result = await fn();
       if (result.ok && result.resolverAddress) {
-        showToast(`✓ whelm.eth → ${result.resolverAddress.slice(0, 10)}…`, false, true);
+        showToast(`✓ passki.eth → ${result.resolverAddress.slice(0, 10)}…`, false, true);
       } else if (result.error) {
         showToast(`Deploy + bind failed: ${result.error.slice(0, 100)}`, false, true);
       }

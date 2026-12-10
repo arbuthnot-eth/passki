@@ -528,11 +528,27 @@ app.get(BRAVE_CREATORS_TIP_PATH, (c) => c.redirect(PASSKI_TIP_LANDING_PATH, 302)
 // wildcard `*.waap.eth` resolver callbacks from the on-chain
 // OffchainResolver (EIP-3668 redirect target). See
 // src/server/ens-resolver.ts.
+app.options('/ens-resolver/*', (c) => {
+  c.header('Access-Control-Allow-Origin', '*');
+  c.header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  c.header('Access-Control-Allow-Headers', 'Content-Type');
+  return c.body(null, 204);
+});
+app.options('/ens-resolver', (c) => {
+  c.header('Access-Control-Allow-Origin', '*');
+  c.header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  c.header('Access-Control-Allow-Headers', 'Content-Type');
+  return c.body(null, 204);
+});
 app.get('/ens-resolver/:sender/:data', async (c) => {
   const { handleEnsCcipRead } = await import('./ens-resolver.js');
   return handleEnsCcipRead(c);
 });
 app.post('/ens-resolver/:sender/:data', async (c) => {
+  const { handleEnsCcipRead } = await import('./ens-resolver.js');
+  return handleEnsCcipRead(c);
+});
+app.post('/ens-resolver', async (c) => {
   const { handleEnsCcipRead } = await import('./ens-resolver.js');
   return handleEnsCcipRead(c);
 });
