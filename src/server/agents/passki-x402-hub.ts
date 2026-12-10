@@ -545,6 +545,361 @@ export class PasskiX402Hub extends DurableObject<PasskiHubEnv> {
       updatedAt: now,
     };
   }
+
+  // ── Unclaimed Handle Escrow ("Pay Any @handle" PayPal Loop) ─────────
+
+  private _escrowSchemaReady = false;
+
+  private ensureEscrowSchema(): void {
+    if (this._escrowSchemaReady) return;
+    this.ctx.storage.sql.exec(`
+      CREATE TABLE IF NOT EXISTS handle_escrows (
+        escrow_id TEXT PRIMARY KEY,
+        target_handle TEXT NOT NULL,
+        amount_usd REAL NOT NULL,
+        chain TEXT NOT NULL DEFAULT 'sui',
+        asset TEXT NOT NULL DEFAULT 'USDC',
+        sender_label TEXT,
+        sender_address TEXT,
+        note TEXT,
+        tx_digest TEXT,
+        status TEXT NOT NULL DEFAULT 'pending',
+        claimed_by_address TEXT,
+        claimed_at INTEGER,
+        expires_at INTEGER NOT NULL,
+        created_at INTEGER NOT NULL
+      )
+    `);
+    this.ctx.storage.sql.exec(`
+      CREATE INDEX IF NOT EXISTS idx_handle_escrows_target
+      ON handle_escrows (target_handle, status)
+    `);
+    this._escrowSchemaReady = true;
+  }
+
+  async escrowCreate(params: {
+    escrowId: string;
+    targetHandle: string;
+    amountUsd: number;
+    senderLabel?: string | null;
+    senderAddress?: string | null;
+    note?: string | null;
+    txDigest?: string | null;
+    ttlDays?: number;
+  }): Promise<{
+    escrowId: string;
+    targetHandle: string;
+    amountUsd: number;
+    chain: string;
+    asset: string;
+    senderLabel: string | null;
+    senderAddress: string | null;
+    note: string | null;
+    txDigest: string | null;
+    status: string;
+    expiresAt: number;
+    createdAt: number;
+  }> {
+    this.ensureEscrowSchema();
+    const now = Date.now();
+    const ttlMs = Math.max(1, Math.min(90, params.ttlDays ?? 14)) * 24 * 60 * 60 * 1000;
+    const expiresAt = now + ttlMs;
+    const handle = params.targetHandle.toLowerCase();
+    const senderLabel = params.senderLabel ? String(params.senderLabel).slice(0, 64) : null;
+    const senderAddress = params.senderAddress ? String(params.senderAddress).slice(0, 128) : null;
+    const note = params.note ? String(params.note).slice(0, 160) : null;
+    const txDigest = params.txDigest ? String(params.txDigest).slice(0, 128) : null;
+    this.ctx.storage.sql.exec(
+      `INSERT INTO handle_escrows (
+        escrow_id, target_handle, amount_usd, chain, asset,
+        sender_label, sender_address, note, tx_digest,
+        status, claimed_by_address, claimed_at, expires_at, created_at
+      ) VALUES (?, ?, ?, 'sui', 'USDC', ?, ?, ?, ?, 'pending', NULL, NULL, ?, ?)`,
+      params.escrowId,
+      handle,
+      params.amountUsd,
+      senderLabel,
+      senderAddress,
+      note,
+      txDigest,
+      expiresAt,
+      now,
+    );
+    return {
+      escrowId: params.escrowId,
+      targetHandle: handle,
+      amountUsd: params.amountUsd,
+      chain: 'sui',
+      asset: 'USDC',
+      senderLabel,
+      senderAddress,
+      note,
+      txDigest,
+      status: 'pending',
+      expiresAt,
+      createdAt: now,
+    };
+  }
+
+  async escrowListForHandle(targetHandle: string): Promise<{
+    targetHandle: string;
+    totalPendingUsd: number;
+    pendingCount: number;
+    escrows: Array<{
+      escrowId: string;
+      targetHandle: string;
+      amountUsd: number;
+      chain: string;
+      asset: string;
+      senderLabel: string | null;
+      note: string | null;
+      txDigest: string | null;
+      status: string;
+      claimedByAddress: string | null;
+      expiresAt: number;
+      createdAt: number;
+    }>;
+  }> {
+    this.ensureEscrowSchema();
+    const handle = targetHandle.toLowerCase();
+    const now = Date.now();
+    const rows = this.ctx.storage.sql
+      .exec(
+        `SELECT escrow_id, target_handle, amount_usd, chain, asset, sender_label, note, tx_digest, status, claimed_by_address, expires_at, created_at
+         FROM handle_escrows
+         WHERE target_handle = ?
+         ORDER BY created_at DESC
+         LIMIT 50`,
+        handle,
+      )
+      .toArray() as Array<Record<string, unknown>>;
+
+    let totalPendingUsd = 0;
+    let pendingCount = 0;
+    const escrows = rows.map((r) => {
+      const rawStatus = String(r.status);
+      const expiresAt = Number(r.expires_at);
+      const status = rawStatus === 'pending' && expiresAt < now ? 'expired' : rawStatus;
+      const amountUsd = Number(r.amount_usd);
+      if (status === 'pending') {
+        totalPendingUsd += amountUsd;
+        pendingCount += 1;
+      }
+      return {
+        escrowId: String(r.escrow_id),
+        targetHandle: String(r.target_handle),
+        amountUsd,
+        chain: String(r.chain),
+        asset: String(r.asset),
+        senderLabel: r.sender_label != null ? String(r.sender_label) : null,
+        note: r.note != null ? String(r.note) : null,
+        txDigest: r.tx_digest != null ? String(r.tx_digest) : null,
+        status,
+        claimedByAddress: r.claimed_by_address != null ? String(r.claimed_by_address) : null,
+        expiresAt,
+        createdAt: Number(r.created_at),
+      };
+    });
+
+    return {
+      targetHandle: handle,
+      totalPendingUsd: Math.round(totalPendingUsd * 100) / 100,
+      pendingCount,
+      escrows,
+    };
+  }
+
+  async escrowClaimHandle(params: {
+    targetHandle: string;
+    claimantAddress: string;
+  }): Promise<{ claimedCount: number; totalClaimedUsd: number; escrowIds: string[] }> {
+    this.ensureEscrowSchema();
+    const handle = params.targetHandle.toLowerCase();
+    const now = Date.now();
+    const pending = this.ctx.storage.sql
+      .exec(
+        `SELECT escrow_id, amount_usd FROM handle_escrows
+         WHERE target_handle = ? AND status = 'pending' AND expires_at >= ?`,
+        handle,
+        now,
+      )
+      .toArray() as Array<Record<string, unknown>>;
+    if (pending.length === 0) {
+      return { claimedCount: 0, totalClaimedUsd: 0, escrowIds: [] };
+    }
+    this.ctx.storage.sql.exec(
+      `UPDATE handle_escrows
+       SET status = 'claimed', claimed_by_address = ?, claimed_at = ?
+       WHERE target_handle = ? AND status = 'pending' AND expires_at >= ?`,
+      params.claimantAddress.toLowerCase(),
+      now,
+      handle,
+      now,
+    );
+    const escrowIds = pending.map((r) => String(r.escrow_id));
+    const totalClaimedUsd = Math.round(pending.reduce((s, r) => s + Number(r.amount_usd), 0) * 100) / 100;
+    return { claimedCount: escrowIds.length, totalClaimedUsd, escrowIds };
+  }
+
+  // ── Multi-Tenant Partner ENSv2 Root Domains (`*.yourapp.eth`) ───────
+
+  private _partnerSchemaReady = false;
+
+  private ensurePartnerSchema(): void {
+    if (this._partnerSchemaReady) return;
+    this.ctx.storage.sql.exec(`
+      CREATE TABLE IF NOT EXISTS partner_domains (
+        domain TEXT PRIMARY KEY,
+        brand_name TEXT NOT NULL,
+        owner_address TEXT NOT NULL,
+        webhook_url TEXT,
+        default_chain TEXT NOT NULL DEFAULT 'sui',
+        resolver_bound INTEGER NOT NULL DEFAULT 0,
+        bound_resolver TEXT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      )
+    `);
+    this._partnerSchemaReady = true;
+  }
+
+  async partnerRegisterDomain(params: {
+    domain: string;
+    brandName: string;
+    ownerAddress: string;
+    webhookUrl?: string | null;
+    defaultChain?: string;
+  }): Promise<{
+    domain: string;
+    brandName: string;
+    ownerAddress: string;
+    webhookUrl: string | null;
+    defaultChain: string;
+    resolverBound: boolean;
+    boundResolver: string | null;
+    createdAt: number;
+    updatedAt: number;
+  }> {
+    this.ensurePartnerSchema();
+    const now = Date.now();
+    const domain = params.domain.trim().toLowerCase();
+    const brandName = params.brandName.trim().slice(0, 80);
+    const ownerAddress = params.ownerAddress.trim().toLowerCase().slice(0, 128);
+    const webhookUrl = params.webhookUrl ? String(params.webhookUrl).trim().slice(0, 256) : null;
+    const defaultChain = params.defaultChain === 'base' ? 'base' : 'sui';
+    const existing = await this.partnerGetDomain(domain);
+    const createdAt = existing?.createdAt ?? now;
+    const resolverBound = existing?.resolverBound ? 1 : 0;
+    const boundResolver = existing?.boundResolver ?? null;
+    this.ctx.storage.sql.exec(
+      `INSERT INTO partner_domains (
+        domain, brand_name, owner_address, webhook_url, default_chain,
+        resolver_bound, bound_resolver, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(domain) DO UPDATE SET
+        brand_name = excluded.brand_name,
+        owner_address = excluded.owner_address,
+        webhook_url = excluded.webhook_url,
+        default_chain = excluded.default_chain,
+        updated_at = excluded.updated_at`,
+      domain,
+      brandName,
+      ownerAddress,
+      webhookUrl,
+      defaultChain,
+      resolverBound,
+      boundResolver,
+      createdAt,
+      now,
+    );
+    return {
+      domain,
+      brandName,
+      ownerAddress,
+      webhookUrl,
+      defaultChain,
+      resolverBound: Boolean(resolverBound),
+      boundResolver,
+      createdAt,
+      updatedAt: now,
+    };
+  }
+
+  async partnerGetDomain(domain: string): Promise<{
+    domain: string;
+    brandName: string;
+    ownerAddress: string;
+    webhookUrl: string | null;
+    defaultChain: string;
+    resolverBound: boolean;
+    boundResolver: string | null;
+    createdAt: number;
+    updatedAt: number;
+  } | null> {
+    this.ensurePartnerSchema();
+    const rows = this.ctx.storage.sql
+      .exec(
+        `SELECT domain, brand_name, owner_address, webhook_url, default_chain, resolver_bound, bound_resolver, created_at, updated_at
+         FROM partner_domains WHERE domain = ? LIMIT 1`,
+        domain.trim().toLowerCase(),
+      )
+      .toArray() as Array<Record<string, unknown>>;
+    const r = rows[0];
+    if (!r) return null;
+    return {
+      domain: String(r.domain),
+      brandName: String(r.brand_name),
+      ownerAddress: String(r.owner_address),
+      webhookUrl: r.webhook_url != null ? String(r.webhook_url) : null,
+      defaultChain: String(r.default_chain),
+      resolverBound: Number(r.resolver_bound) === 1,
+      boundResolver: r.bound_resolver != null ? String(r.bound_resolver) : null,
+      createdAt: Number(r.created_at),
+      updatedAt: Number(r.updated_at),
+    };
+  }
+
+  async partnerListDomains(): Promise<Array<{
+    domain: string;
+    brandName: string;
+    ownerAddress: string;
+    defaultChain: string;
+    resolverBound: boolean;
+    boundResolver: string | null;
+    createdAt: number;
+  }>> {
+    this.ensurePartnerSchema();
+    const rows = this.ctx.storage.sql
+      .exec(
+        `SELECT domain, brand_name, owner_address, default_chain, resolver_bound, bound_resolver, created_at
+         FROM partner_domains ORDER BY created_at DESC LIMIT 100`,
+      )
+      .toArray() as Array<Record<string, unknown>>;
+    return rows.map((r) => ({
+      domain: String(r.domain),
+      brandName: String(r.brand_name),
+      ownerAddress: String(r.owner_address),
+      defaultChain: String(r.default_chain),
+      resolverBound: Number(r.resolver_bound) === 1,
+      boundResolver: r.bound_resolver != null ? String(r.bound_resolver) : null,
+      createdAt: Number(r.created_at),
+    }));
+  }
+
+  async partnerSetVerified(params: {
+    domain: string;
+    resolverBound: boolean;
+    boundResolver: string | null;
+  }): Promise<void> {
+    this.ensurePartnerSchema();
+    this.ctx.storage.sql.exec(
+      `UPDATE partner_domains SET resolver_bound = ?, bound_resolver = ?, updated_at = ? WHERE domain = ?`,
+      params.resolverBound ? 1 : 0,
+      params.boundResolver,
+      Date.now(),
+      params.domain.trim().toLowerCase(),
+    );
+  }
 }
 
 /**

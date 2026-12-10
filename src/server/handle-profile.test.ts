@@ -8,9 +8,11 @@ import {
   renderHandleProfileHtml,
   renderLlmsTxt,
   renderManifestoHtml,
+  renderPartnersPortalHtml,
   renderTvPayScreenHtml,
   type HandleProfileData,
 } from './handle-profile.js';
+import { handleJsonRpc, TOOLS as MCP_TOOLS } from '../../packages/passki-mcp/index.mjs';
 
 const SAMPLE_BRANDO: HandleProfileData = {
   label: 'brando',
@@ -166,5 +168,67 @@ describe('Passki Viral Handle Profile (/u/:handle)', () => {
     expect(llms).toContain('Sui USDC');
     expect(llms).toContain('/api/agent/resolve/{handle}');
     expect(llms).toContain('data-passki');
+  });
+
+  test('renders unclaimed handle USDC gift banner, gift form, and /partners B2B portal', () => {
+    const unclaimedWithGift: HandleProfileData = {
+      ...SAMPLE_BRANDO,
+      label: 'alice',
+      ensName: 'alice.passki.eth',
+      suinsName: 'alice.sui',
+      registered: false,
+      suiAddress: null,
+      ethAddress: null,
+      solAddress: null,
+      btcAddress: null,
+      tronAddress: null,
+      url: 'https://passki.xyz/u/alice',
+      roster: [],
+      chains: [],
+      pendingEscrowUsd: 15,
+      pendingEscrowCount: 2,
+    };
+    const html = renderHandleProfileHtml(unclaimedWithGift);
+    expect(html).toContain('$15 USDC Waiting for @alice');
+    expect(html).toContain('id="escrow-gift-form"');
+    expect(html).toContain('/partners');
+
+    const card = renderHandleFlexCardSvg(unclaimedWithGift);
+    expect(card).toContain('$15 USDC WAITING');
+
+    const partnersHtml = renderPartnersPortalHtml([
+      {
+        domain: 'superteam.eth',
+        brandName: 'Superteam',
+        ownerAddress: '0x2b3524ebf158c4b01f482c6d687d8ba0d922deaec04c3b495926d73cb0a7ee28',
+        defaultChain: 'sui',
+        resolverBound: true,
+        boundResolver: '0x02cb45e7b49a97ec314ac45d66d8819c98a7e0c5',
+        createdAt: Date.now(),
+      },
+    ]);
+    expect(partnersHtml).toContain('*.superteam.eth');
+    expect(partnersHtml).toContain('0x02cb45e7b49a97ec314ac45d66d8819c98a7e0c5');
+    expect(partnersHtml).toContain('Mainnet Bound');
+  });
+
+  test('@passki/mcp stdio JSON-RPC server lists tools and executes pay-link & resolve calls', async () => {
+    expect(MCP_TOOLS.length).toBe(5);
+    const init = await handleJsonRpc({ jsonrpc: '2.0', id: 1, method: 'initialize' });
+    expect(init?.result?.serverInfo?.name).toBe('@passki/mcp');
+
+    const list = await handleJsonRpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
+    expect(list?.result?.tools?.length).toBe(5);
+
+    const payCall = await handleJsonRpc({
+      jsonrpc: '2.0',
+      id: 3,
+      method: 'tools/call',
+      params: { name: 'passki_create_pay_link', arguments: { handle: '@Brando', amountUsd: 25 } },
+    });
+    const parsed = JSON.parse(payCall?.result?.content?.[0]?.text || '{}');
+    expect(parsed.ok).toBe(true);
+    expect(parsed.payUrl).toBe('https://passki.xyz/u/brando/25');
+    expect(parsed.readmeBadgeSvg).toBe('https://passki.xyz/u/brando/25/badge.svg');
   });
 });

@@ -44,6 +44,8 @@ export interface HandleProfileData {
   url: string;
   roster: string[];
   chains: HandleChainItem[];
+  pendingEscrowUsd?: number;
+  pendingEscrowCount?: number;
 }
 
 export interface HandleProfileEnv {
@@ -63,6 +65,10 @@ export interface HandleProfileEnv {
         chains?: Record<string, string | undefined>;
         texts?: Record<string, string | undefined>;
       }>>;
+      escrowListForHandle?: (targetHandle: string) => Promise<{
+        totalPendingUsd: number;
+        pendingCount: number;
+      }>;
     };
   };
 }
@@ -333,6 +339,19 @@ export async function resolveHandleProfile(
     });
   }
 
+  let pendingEscrowUsd = 0;
+  let pendingEscrowCount = 0;
+  if (!registered && env.PASSKI_X402_HUB) {
+    try {
+      const stub = env.PASSKI_X402_HUB.get(env.PASSKI_X402_HUB.idFromName('handle-escrow'));
+      if (typeof stub.escrowListForHandle === 'function') {
+        const res = await stub.escrowListForHandle(label);
+        pendingEscrowUsd = res?.totalPendingUsd ?? 0;
+        pendingEscrowCount = res?.pendingCount ?? 0;
+      }
+    } catch {}
+  }
+
   return {
     label,
     ensName: `${label}.passki.eth`,
@@ -348,6 +367,8 @@ export async function resolveHandleProfile(
     url: `https://passki.xyz/u/${label}`,
     roster,
     chains,
+    pendingEscrowUsd,
+    pendingEscrowCount,
   };
 }
 
@@ -406,11 +427,17 @@ export function renderHandleFlexCardSvg(
     return svg;
   }).join('');
 
+  const hasEscrow = !data.registered && (data.pendingEscrowUsd ?? 0) > 0;
+  const escrowDisplay = hasEscrow
+    ? `$${Number.isInteger(data.pendingEscrowUsd!) ? data.pendingEscrowUsd! : data.pendingEscrowUsd!.toFixed(2)}`
+    : '';
   const statusText = payment
     ? `INSTANT MULTICHAIN PAYMENT REQUEST · ${payment.display} USD`
-    : data.registered
-      ? `ENSv2 MULTICHAIN VERIFIED${data.roster.length > 1 ? ` · ${data.roster.length} HANDLES` : ''}`
-      : 'AVAILABLE · CLAIM FREE ($0 ETH)';
+    : hasEscrow
+      ? `${escrowDisplay} USDC WAITING · CLAIM WITH FACE ID`
+      : data.registered
+        ? `ENSv2 MULTICHAIN VERIFIED${data.roster.length > 1 ? ` · ${data.roster.length} HANDLES` : ''}`
+        : 'AVAILABLE · CLAIM FREE ($0 ETH)';
   const statusFill = payment ? '#4ade80' : data.registered ? '#34d399' : '#4ade80';
   const accentFill = payment ? '#22c55e' : data.registered ? '#4da2ff' : '#22c55e';
   const headlineSvg = payment
@@ -545,6 +572,19 @@ export function renderHandleProfileHtml(
       </section>`
     : '';
 
+  const pendingUsd = data.pendingEscrowUsd ?? 0;
+  const pendingCount = data.pendingEscrowCount ?? 0;
+  const pendingUsdStr = Number.isInteger(pendingUsd) ? `$${pendingUsd}` : `$${pendingUsd.toFixed(2)}`;
+  const escrowWaitingHtml = !data.registered && pendingUsd > 0
+    ? `<div class="pay-req-banner" style="margin-bottom:16px">
+        <div>
+          <div class="pay-req-amt">${escapeHtml(pendingUsdStr)} USDC Waiting for @${safeLabel}</div>
+          <div class="pay-req-sub">${pendingCount} unclaimed Sui USDC gift${pendingCount === 1 ? '' : 's'} held in 14-day escrow &mdash; claim <strong>${safeEns}</strong> with Face ID or X to unlock ($0 gas).</div>
+        </div>
+        <a class="btn primary" href="/?claim=${encodeURIComponent(data.label)}">Claim ${escapeHtml(pendingUsdStr)} Free &rarr;</a>
+      </div>`
+    : '';
+
   const mainBody = data.registered
     ? `<section class="pay-card">
         <div class="chain-tabs" role="tablist">${chainTabsHtml}</div>
@@ -552,11 +592,21 @@ export function renderHandleProfileHtml(
       </section>
       ${rosterPillsHtml}`
     : `<section class="available-card">
+        ${escrowWaitingHtml}
         <div class="avail-pill"><span class="avail-dot"></span>Available Now &middot; $0 ETH Gas</div>
-        <p class="avail-copy"><strong>${safeEns}</strong> isn&rsquo;t claimed yet. Lock it in with 1 Passkey or X login to resolve on <strong>ETH, Base, Arbitrum, Solana, Bitcoin &amp; Sui</strong> anywhere ENSv2 works.</p>
-        <div class="hero-actions">
+        <p class="avail-copy"><strong>${safeEns}</strong> isn&rsquo;t claimed yet. Lock it in with 1 Passkey or X login to resolve on <strong>ETH, Base, Arbitrum, Solana, Bitcoin &amp; Sui</strong> anywhere ENSv2 works &mdash; with <strong>$0 gas Sui USDC transfers</strong>.</p>
+        <div class="hero-actions" style="margin-bottom:18px">
           <a class="btn primary big" href="/?claim=${encodeURIComponent(data.label)}">Claim ${safeEns} Free &rarr;</a>
           <a class="btn" href="/u/brando">See live example: brando.passki.eth</a>
+        </div>
+        <div style="border-top:1px solid var(--border);padding-top:16px">
+          <div style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:0.74rem;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:#86efac;margin-bottom:8px">Send Sui USDC Before They Join (14-Day Escrow)</div>
+          <form id="escrow-gift-form" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+            <div class="claim-input-wrap" style="padding:0 10px"><span style="color:#4ade80">$</span><input id="escrow-amt" type="text" inputmode="decimal" value="5" style="width:56px;padding:8px 0 8px 4px" aria-label="Gift USD amount" /></div>
+            <div class="claim-input-wrap" style="flex:1;min-width:160px"><input id="escrow-note" type="text" placeholder="Note (e.g. thanks for the PR!)" style="width:100%;padding:8px 0" maxlength="120" /></div>
+            <button type="submit" class="btn primary">Create Gift Link &rarr;</button>
+          </form>
+          <div id="escrow-gift-status" style="margin-top:8px;font-size:0.8rem;color:#93c5fd"></div>
         </div>
       </section>`;
 
@@ -1178,7 +1228,7 @@ export function renderHandleProfileHtml(
     </section>
 
     <footer>
-      <a href="/">passki.xyz</a> &middot; <a href="/manifesto">Manifesto</a> &middot; <a href="/llms.txt">AI Agents (llms.txt)</a> &middot; ENSv2 OffchainResolver <code>0x02cb&hellip;e0c5</code> &middot; <a href="/brave-pay">Brave Hub</a>
+      <a href="/">passki.xyz</a> &middot; <a href="/partners">For Apps (*.yourapp.eth)</a> &middot; <a href="/manifesto">Manifesto</a> &middot; <a href="/llms.txt">AI Agents (llms.txt)</a> &middot; ENSv2 <code>0x02cb&hellip;e0c5</code>
     </footer>
   </main>
 
@@ -1287,6 +1337,46 @@ export function renderHandleProfileHtml(
           if (/^\\d{1,7}(?:\\.\\d{1,2})?$/.test(raw) && Number(raw) > 0) {
             window.location.href = '/u/${encodeURIComponent(data.label)}/' + encodeURIComponent(raw);
           }
+        });
+      }
+
+      var escrowForm = document.getElementById('escrow-gift-form');
+      var escrowAmt = document.getElementById('escrow-amt');
+      var escrowNote = document.getElementById('escrow-note');
+      var escrowStatus = document.getElementById('escrow-gift-status');
+      if (escrowForm && escrowAmt) {
+        escrowForm.addEventListener('submit', function (ev) {
+          ev.preventDefault();
+          var amt = (escrowAmt.value || '').trim().replace(/^\\$/, '');
+          if (!/^\\d{1,5}(?:\\.\\d{1,2})?$/.test(amt) || Number(amt) <= 0) {
+            if (escrowStatus) escrowStatus.textContent = 'Enter a valid USD amount (e.g. 5 or 25).';
+            return;
+          }
+          if (escrowStatus) escrowStatus.textContent = 'Creating 14-day Sui USDC escrow for @' + handleLabel + '\u2026';
+          fetch('/api/escrow/create', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              targetHandle: handleLabel,
+              amountUsd: Number(amt),
+              note: escrowNote ? escrowNote.value.trim() : ''
+            })
+          })
+            .then(function (r) { return r.json(); })
+            .then(function (j) {
+              if (!j || !j.ok) {
+                if (escrowStatus) escrowStatus.textContent = (j && j.error) || 'Could not create gift escrow.';
+                return;
+              }
+              var xText = 'Sent you $' + j.escrow.amountUsd + ' USDC on @passki — claim ' + handleLabel + '.passki.eth with Face ID in 3s ($0 gas): ' + j.shareUrl;
+              var xHref = 'https://x.com/intent/tweet?text=' + encodeURIComponent(xText);
+              if (escrowStatus) {
+                escrowStatus.innerHTML = 'Escrow ready (<code>' + j.escrow.escrowId + '</code>) &middot; Fund Sui USDC to <code>' + j.escrowVaultSui.slice(0, 10) + '&hellip;' + j.escrowVaultSui.slice(-6) + '</code> &middot; <a href="' + xHref + '" target="_blank" rel="noopener" style="color:#4ade80;font-weight:700">Post on &#120143; &#8599;</a>';
+              }
+            })
+            .catch(function () {
+              if (escrowStatus) escrowStatus.textContent = 'Network error creating gift escrow.';
+            });
         });
       }
 
@@ -2102,7 +2192,9 @@ export function renderLlmsTxt(): string {
 - Dynamic 1200x630 OpenGraph SVG card: \`https://passki.xyz/u/{handle}/card.svg\` or \`/u/{handle}/{amountUsd}/card.svg\`
 - GitHub README SVG badge: \`https://passki.xyz/u/{handle}/badge.svg\` or \`/u/{handle}/{amountUsd}/badge.svg\`
 - Express Apple Pay / Google Pay -> Sui USDC guest onramp ($0 gas-sponsored Sui transfers; Base optional): \`POST https://passki.xyz/api/onramp/guest-order\`
-- Passki MCP Server endpoint: \`POST https://passki.xyz/mcp\`
+- Unclaimed handle USDC escrow (PayPal loop): \`POST https://passki.xyz/api/escrow/create\` and \`GET https://passki.xyz/api/escrow/handle/{handle}\`
+- Multi-tenant partner domains (\`*.yourapp.eth\`): \`https://passki.xyz/partners\`, \`POST https://passki.xyz/api/partners/register\`, \`GET https://passki.xyz/api/partners/verify/{domain}\`
+- Passki MCP Server endpoint: \`POST https://passki.xyz/mcp\` (or standalone stdio \`packages/passki-mcp\`)
 - Paid x402 inbox: \`{handle}@passki.xyz\`
 - Manifesto & Roadmap: \`https://passki.xyz/manifesto\`
 
@@ -2118,4 +2210,288 @@ Drop on any HTML page or app:
 [![Pay brando.passki.eth](https://passki.xyz/u/brando/badge.svg)](https://passki.xyz/u/brando)
 \`\`\`
 `;
+}
+
+export interface PartnerDomainSummary {
+  domain: string;
+  brandName: string;
+  ownerAddress: string;
+  defaultChain: string;
+  resolverBound: boolean;
+  boundResolver: string | null;
+  createdAt: number;
+}
+
+/**
+ * Render the Self-Serve B2B Partner Portal at `/partners` ("Passki-as-a-Service":
+ * connect any `*.yourapp.eth` domain to Passki's Mainnet ENSv2 CCIP-Read gateway).
+ */
+export function renderPartnersPortalHtml(partners: PartnerDomainSummary[] = []): string {
+  const resolverAddr = '0x02cb45e7b49a97ec314ac45d66d8819c98a7e0c5';
+  const partnerRows = partners.length > 0
+    ? partners.map((p) => `
+      <div class="p-row">
+        <div>
+          <div class="p-domain">*.${escapeHtml(p.domain)}</div>
+          <div class="p-meta">${escapeHtml(p.brandName)} &middot; default rail: ${escapeHtml(p.defaultChain.toUpperCase())}</div>
+        </div>
+        <div class="p-right">
+          <span class="badge ${p.resolverBound ? 'live' : ''}">${p.resolverBound ? 'Mainnet Bound \u2713' : 'Pending setResolver'}</span>
+          <button type="button" class="btn sm verify-btn" data-verify-domain="${escapeHtml(p.domain)}">Verify L1</button>
+        </div>
+      </div>`).join('')
+    : '<div class="empty">Be the first partner domain alongside <code>passki.eth</code> &amp; <code>waap.eth</code>.</div>';
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Passki for Apps — Issue Free *.yourapp.eth Handles &amp; $0-Gas Sui USDC</title>
+  <meta name="description" content="Plug any .eth domain into Passki's Ethereum Mainnet ENSv2 CCIP-Read gateway in 5 minutes. Issue post-quantum passkey wallets, universal multichain handles, and $0-gas Sui USDC to every user and AI agent.">
+  <link rel="canonical" href="https://passki.xyz/partners">
+  <link rel="icon" href="https://passki.xyz/assets/ski-192.png" type="image/png">
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background:
+        radial-gradient(920px 520px at 15% 0%, rgba(77, 162, 255, 0.16), transparent 60%),
+        radial-gradient(680px 480px at 88% 92%, rgba(34, 197, 94, 0.11), transparent 55%),
+        #060913;
+      color: #f1f5f9;
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+      line-height: 1.55;
+    }
+    .top {
+      position: sticky; top: 0; backdrop-filter: blur(16px);
+      background: rgba(6, 9, 19, 0.82); border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+    }
+    .top-in {
+      max-width: 900px; margin: 0 auto; padding: 12px 20px;
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .brand { display: inline-flex; align-items: center; gap: 8px; color: #fff; text-decoration: none; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 700; font-size: 0.88rem; }
+    .sq { width: 13px; height: 13px; border-radius: 3px; background: #4da2ff; border: 1.5px solid #fff; }
+    .nav { display: flex; gap: 14px; font-size: 0.82rem; }
+    .nav a { color: #94a3b8; text-decoration: none; }
+    .nav a:hover { color: #fff; }
+    main { max-width: 900px; margin: 0 auto; padding: 36px 20px 72px; display: flex; flex-direction: column; gap: 22px; }
+    .hero {
+      padding: 28px; border-radius: 22px;
+      background: linear-gradient(155deg, rgba(15, 23, 42, 0.9), rgba(15, 23, 42, 0.65));
+      border: 1px solid rgba(148, 163, 184, 0.22);
+    }
+    .kicker { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.74rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.1em; color: #4ade80; margin-bottom: 8px; }
+    h1 { margin: 0 0 10px; font-size: clamp(1.9rem, 4.5vw, 2.8rem); letter-spacing: -0.03em; line-height: 1.1; }
+    .lead { color: #cbd5e1; font-size: 1.02rem; margin: 0; max-width: 680px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+    .card {
+      padding: 22px; border-radius: 18px;
+      background: rgba(12, 18, 36, 0.86);
+      border: 1px solid rgba(148, 163, 184, 0.18);
+    }
+    .card h2 { margin: 0 0 10px; font-size: 1.12rem; letter-spacing: -0.02em; }
+    .field { display: flex; flex-direction: column; gap: 5px; margin-bottom: 12px; }
+    .field label { font-size: 0.76rem; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.06em; }
+    .field input, .field select {
+      padding: 10px 12px; border-radius: 10px; border: 1px solid rgba(148, 163, 184, 0.24);
+      background: #070b18; color: #fff; font-size: 0.9rem; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      outline: none;
+    }
+    .field input:focus { border-color: #60a5fa; }
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      padding: 10px 16px; border-radius: 10px; border: 1px solid rgba(148, 163, 184, 0.28);
+      background: rgba(30, 41, 59, 0.8); color: #fff; font-size: 0.85rem; font-weight: 700; cursor: pointer; text-decoration: none;
+    }
+    .btn.primary { background: linear-gradient(135deg, #2563eb, #3b82f6); border-color: rgba(147, 197, 253, 0.5); }
+    .btn.sm { padding: 6px 10px; font-size: 0.76rem; }
+    pre {
+      margin: 10px 0 0; padding: 14px; border-radius: 12px; background: #070b18;
+      border: 1px solid rgba(148, 163, 184, 0.18); overflow-x: auto;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.78rem; color: #dbeafe;
+    }
+    code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: #93c5fd; }
+    .p-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+      padding: 12px 14px; border-radius: 12px; background: rgba(7, 11, 24, 0.75);
+      border: 1px solid rgba(148, 163, 184, 0.16); margin-top: 8px;
+    }
+    .p-domain { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.94rem; font-weight: 800; color: #fff; }
+    .p-meta { font-size: 0.78rem; color: #94a3b8; }
+    .p-right { display: flex; align-items: center; gap: 8px; }
+    .badge {
+      padding: 4px 10px; border-radius: 999px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.72rem; font-weight: 700;
+      background: rgba(148, 163, 184, 0.14); color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.24);
+    }
+    .badge.live { background: rgba(34, 197, 94, 0.16); color: #86efac; border-color: rgba(74, 222, 128, 0.45); }
+    .status { margin-top: 10px; font-size: 0.82rem; color: #86efac; min-height: 1.2em; }
+    .empty { font-size: 0.86rem; color: #94a3b8; }
+  </style>
+</head>
+<body>
+  <header class="top">
+    <div class="top-in">
+      <a class="brand" href="/"><span class="sq"></span><span>passki.xyz / partners</span></a>
+      <nav class="nav">
+        <a href="/u/brando">Live Demo</a>
+        <a href="/manifesto">Manifesto</a>
+        <a href="/llms.txt">llms.txt</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="kicker">Passki-as-a-Service &middot; Multi-Tenant ENSv2 Gateway</div>
+      <h1>Issue free <code>*.yourapp.eth</code> handles &amp; $0-gas Sui USDC to every user</h1>
+      <p class="lead">Point your <code>.eth</code> domain to Passki&rsquo;s Ethereum Mainnet OffchainResolver once. Every user and AI agent in your app gets post-quantum ML-DSA-65 passkeys, multichain ENSv2 identity (ETH, Base, SOL, BTC, SUI, TRON), and $0-gas USDC transfers in 5 lines of code.</p>
+    </section>
+
+    <div class="grid">
+      <section class="card">
+        <h2>1. Register Your Root Domain</h2>
+        <form id="partner-form">
+          <div class="field">
+            <label for="p-domain">Root .eth Domain</label>
+            <input id="p-domain" type="text" placeholder="yourapp.eth" required autocomplete="off" />
+          </div>
+          <div class="field">
+            <label for="p-brand">Brand / App Name</label>
+            <input id="p-brand" type="text" placeholder="YourApp" required />
+          </div>
+          <div class="field">
+            <label for="p-owner">Admin Sui or EVM Address</label>
+            <input id="p-owner" type="text" placeholder="0x..." required />
+          </div>
+          <div class="field">
+            <label for="p-chain">Default Settlement Rail</label>
+            <select id="p-chain">
+              <option value="sui">Sui USDC ($0 Gas Sponsored Transfers)</option>
+              <option value="base">Base USDC</option>
+            </select>
+          </div>
+          <button type="submit" class="btn primary">Activate on Passki Gateway &rarr;</button>
+          <div class="status" id="partner-status"></div>
+        </form>
+      </section>
+
+      <section class="card">
+        <h2>2. Bind Once on Ethereum Mainnet</h2>
+        <p style="font-size:0.86rem;color:#cbd5e1;margin-top:0">In <a href="https://app.ens.domains" target="_blank" rel="noopener" style="color:#93c5fd">app.ens.domains</a>, set your domain&rsquo;s resolver to Passki&rsquo;s live CCIP-Read <code>OffchainResolver</code>:</p>
+        <pre id="resolver-box">${resolverAddr}</pre>
+        <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">
+          <button type="button" class="btn sm" id="copy-resolver">Copy Resolver Address</button>
+          <button type="button" class="btn sm primary" id="verify-current">Verify L1 Binding</button>
+        </div>
+        <h2 style="margin-top:20px">3. Drop Into Any App or Agent</h2>
+        <pre id="snippet-box">&lt;script src="https://passki.xyz/embed.js" defer&gt;&lt;/script&gt;
+&lt;button data-passki="alice.yourapp.eth" data-usd="25"&gt;Pay $25&lt;/button&gt;
+
+# Web4 AI Agents (MCP)
+npx @passki/mcp</pre>
+      </section>
+    </div>
+
+    <section class="card">
+      <h2>Live Partner Domains</h2>
+      <div class="p-row">
+        <div>
+          <div class="p-domain">*.passki.eth</div>
+          <div class="p-meta">Passki Flagship &middot; default rail: SUI ($0 gas transfers)</div>
+        </div>
+        <div class="p-right"><span class="badge live">Mainnet Bound &#10003;</span></div>
+      </div>
+      ${partnerRows}
+    </section>
+  </main>
+
+  <script>
+    (function () {
+      var form = document.getElementById('partner-form');
+      var domIn = document.getElementById('p-domain');
+      var brandIn = document.getElementById('p-brand');
+      var ownerIn = document.getElementById('p-owner');
+      var chainIn = document.getElementById('p-chain');
+      var statusEl = document.getElementById('partner-status');
+      var snippetBox = document.getElementById('snippet-box');
+      var copyBtn = document.getElementById('copy-resolver');
+      var verifyBtn = document.getElementById('verify-current');
+
+      if (copyBtn) {
+        copyBtn.addEventListener('click', function () {
+          navigator.clipboard && navigator.clipboard.writeText('${resolverAddr}').then(function () {
+            copyBtn.textContent = 'Copied! \u2713';
+            setTimeout(function () { copyBtn.textContent = 'Copy Resolver Address'; }, 1400);
+          });
+        });
+      }
+
+      function verifyDomain(domain) {
+        if (!domain) return;
+        if (statusEl) statusEl.textContent = 'Checking Ethereum Mainnet resolver for ' + domain + '\u2026';
+        fetch('/api/partners/verify/' + encodeURIComponent(domain))
+          .then(function (r) { return r.json(); })
+          .then(function (j) {
+            if (!statusEl) return;
+            if (j && j.resolverBound) {
+              statusEl.textContent = '\u2713 ' + domain + ' is bound to Passki OffchainResolver on Ethereum Mainnet!';
+            } else {
+              statusEl.textContent = domain + ' currently points to ' + ((j && j.boundResolver) || 'none') + ' — set resolver to ${resolverAddr}.';
+            }
+          })
+          .catch(function () {
+            if (statusEl) statusEl.textContent = 'Could not verify L1 resolver right now.';
+          });
+      }
+
+      if (verifyBtn) {
+        verifyBtn.addEventListener('click', function () {
+          verifyDomain((domIn && domIn.value.trim()) || 'passki.eth');
+        });
+      }
+
+      document.querySelectorAll('[data-verify-domain]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          verifyDomain(b.getAttribute('data-verify-domain'));
+        });
+      });
+
+      if (form) {
+        form.addEventListener('submit', function (ev) {
+          ev.preventDefault();
+          var domain = (domIn.value || '').trim().toLowerCase();
+          if (statusEl) statusEl.textContent = 'Registering ' + domain + ' on Passki ENSv2 gateway\u2026';
+          fetch('/api/partners/register', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              domain: domain,
+              brandName: brandIn.value.trim(),
+              ownerAddress: ownerIn.value.trim(),
+              defaultChain: chainIn.value
+            })
+          })
+            .then(function (r) { return r.json(); })
+            .then(function (j) {
+              if (!j || !j.ok) {
+                if (statusEl) statusEl.textContent = (j && j.error) || 'Registration failed.';
+                return;
+              }
+              if (statusEl) statusEl.textContent = '\u2713 Registered *.' + j.partner.domain + ' on Passki gateway! Now set resolver to ${resolverAddr} on L1.';
+              if (snippetBox) {
+                snippetBox.textContent = '<script src="https://passki.xyz/embed.js" defer><\\/script>\\n<button data-passki="alice.' + j.partner.domain + '" data-usd="25">Pay $25</button>\\n\\n# Web4 AI Agents (MCP)\\nnpx @passki/mcp';
+              }
+            })
+            .catch(function () {
+              if (statusEl) statusEl.textContent = 'Network error registering partner domain.';
+            });
+        });
+      }
+    })();
+  </script>
+</body>
+</html>`;
 }

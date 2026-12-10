@@ -765,7 +765,19 @@ export async function handleEnsCcipRead(c: Context): Promise<Response> {
   }
   const activeParent = `${labels[labels.length - 2]}.${labels[labels.length - 1]}`;
   if (!ACCEPTED_PARENTS.has(activeParent)) {
-    return c.json({ error: `not a subname under an accepted parent (${activeParent})`, labels }, 400);
+    let partnerAllowed = false;
+    try {
+      const hubNs = (c.env as any).PASSKI_X402_HUB as
+        | { idFromName(name: string): unknown; get(id: unknown): { partnerGetDomain(d: string): Promise<unknown> } }
+        | undefined;
+      if (hubNs && /^[a-z0-9-]{2,63}\.eth$/.test(activeParent)) {
+        const partner = await hubNs.get(hubNs.idFromName('ens-registry')).partnerGetDomain(activeParent);
+        partnerAllowed = Boolean(partner);
+      }
+    } catch {}
+    if (!partnerAllowed) {
+      return c.json({ error: `not a subname under an accepted parent (${activeParent})`, labels }, 400);
+    }
   }
 
   const signAndReturn = (result: Uint8Array, extra?: Record<string, unknown>) => {

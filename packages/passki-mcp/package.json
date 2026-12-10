@@ -1,0 +1,33 @@
+{
+  "name": "@passki/mcp",
+  "version": "0.1.0",
+  "description": "Web4 MCP server for Passki — resolve any .passki.eth handle across 8 chains, create instant USD pay links, check unclaimed Sui USDC gifts, and launch Apple/Google Pay -> Sui USDC checkout.",
+  "type": "module",
+  "bin": {
+    "passki-mcp": "./index.mjs"
+  },
+  "main": "./index.mjs",
+  "files": [
+    "index.mjs",
+    "README.md"
+  ],
+  "keywords": [
+    "mcp",
+    "passki",
+    "ens",
+    "ensv2",
+    "sui",
+    "usdc",
+    "x402",
+    "post-quantum",
+    "ai-agents",
+    "web4"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/arbuthnot-eth/passki.git",
+    "directory": "packages/passki-mcp"
+  },
+  "homepage": "https://passki.xyz"
+}

@@ -826,6 +826,194 @@ function escapeProfileHtml(str: string): string {
     .replace(/'/g, '&#39;');
 }
 
+// ── Passki-as-a-Service B2B Partner Portal (`/partners`, `/api/partners/*`) ──
+const PASSKI_MAINNET_RESOLVER = '0x02cb45e7b49a97ec314ac45d66d8819c98a7e0c5';
+const ENS_MAINNET_REGISTRY = '0x00000000000C2E074eC69A0dFb2997BA6C7d2e1e';
+
+app.get('/partners', async (c) => {
+  const { renderPartnersPortalHtml } = await import('./handle-profile.js');
+  let partners: Array<{
+    domain: string;
+    brandName: string;
+    ownerAddress: string;
+    defaultChain: string;
+    resolverBound: boolean;
+    boundResolver: string | null;
+    createdAt: number;
+  }> = [];
+  if (c.env.PASSKI_X402_HUB) {
+    try {
+      const stub = c.env.PASSKI_X402_HUB.get(c.env.PASSKI_X402_HUB.idFromName('ens-registry'));
+      partners = await stub.partnerListDomains();
+    } catch {}
+  }
+  return new Response(renderPartnersPortalHtml(partners), {
+    status: 200,
+    headers: {
+      'content-type': 'text/html; charset=utf-8',
+      'cache-control': 'public, max-age=30, s-maxage=60',
+    },
+  });
+});
+
+app.get('/api/partners/list', async (c) => {
+  if (!c.env.PASSKI_X402_HUB) return c.json({ ok: true, partners: [] }, 200, { 'access-control-allow-origin': '*' });
+  const stub = c.env.PASSKI_X402_HUB.get(c.env.PASSKI_X402_HUB.idFromName('ens-registry'));
+  const partners = await stub.partnerListDomains();
+  return c.json({ ok: true, resolver: PASSKI_MAINNET_RESOLVER, partners }, 200, { 'access-control-allow-origin': '*' });
+});
+
+app.post('/api/partners/register', async (c) => {
+  if (!c.env.PASSKI_X402_HUB) return c.json({ ok: false, error: 'Hub unavailable' }, 503);
+  const body = await c.req.json().catch(() => ({})) as {
+    domain?: string;
+    brandName?: string;
+    ownerAddress?: string;
+    webhookUrl?: string | null;
+    defaultChain?: string;
+  };
+  const domain = String(body.domain || '').trim().toLowerCase();
+  if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.eth$/.test(domain)) {
+    return c.json({ ok: false, error: 'Enter a valid root .eth domain (e.g. yourapp.eth)' }, 400);
+  }
+  const brandName = String(body.brandName || '').trim();
+  const ownerAddress = String(body.ownerAddress || '').trim();
+  if (brandName.length < 2 || !/^0x[0-9a-fA-F]{40,64}$/.test(ownerAddress)) {
+    return c.json({ ok: false, error: 'Provide a brand name and valid 0x Sui or EVM owner address' }, 400);
+  }
+  const stub = c.env.PASSKI_X402_HUB.get(c.env.PASSKI_X402_HUB.idFromName('ens-registry'));
+  const partner = await stub.partnerRegisterDomain({
+    domain,
+    brandName,
+    ownerAddress,
+    webhookUrl: body.webhookUrl ?? null,
+    defaultChain: body.defaultChain === 'base' ? 'base' : 'sui',
+  });
+  return c.json({
+    ok: true,
+    partner,
+    nextStep: {
+      setResolverTo: PASSKI_MAINNET_RESOLVER,
+      verifyUrl: `https://passki.xyz/api/partners/verify/${encodeURIComponent(domain)}`,
+    },
+  });
+});
+
+app.get('/api/partners/verify/:domain', async (c) => {
+  const domain = String(c.req.param('domain') || '').trim().toLowerCase();
+  if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.eth$/.test(domain)) {
+    return c.json({ ok: false, error: 'Invalid .eth domain' }, 400);
+  }
+  const { namehash } = await import('viem');
+  const rpcUrl = c.env.ALCHEMY_ETH_URL || 'https://ethereum-rpc.publicnode.com';
+  const client = createPublicClient({ chain: mainnet, transport: http(rpcUrl) });
+  let boundResolver: string | null = null;
+  try {
+    const res = await client.readContract({
+      address: ENS_MAINNET_REGISTRY as Address,
+      abi: [{ name: 'resolver', type: 'function', stateMutability: 'view', inputs: [{ type: 'bytes32' }], outputs: [{ type: 'address' }] }] as const,
+      functionName: 'resolver',
+      args: [namehash(domain)],
+    });
+    boundResolver = typeof res === 'string' && res !== '0x0000000000000000000000000000000000000000' ? res.toLowerCase() : null;
+  } catch (err) {
+    return c.json({ ok: false, error: err instanceof Error ? err.message : 'L1 RPC check failed' }, 502);
+  }
+  const resolverBound = boundResolver === PASSKI_MAINNET_RESOLVER;
+  if (c.env.PASSKI_X402_HUB) {
+    try {
+      const stub = c.env.PASSKI_X402_HUB.get(c.env.PASSKI_X402_HUB.idFromName('ens-registry'));
+      await stub.partnerSetVerified({ domain, resolverBound, boundResolver });
+    } catch {}
+  }
+  return c.json({
+    ok: true,
+    domain,
+    resolverBound,
+    boundResolver,
+    expectedResolver: PASSKI_MAINNET_RESOLVER,
+  }, 200, { 'access-control-allow-origin': '*' });
+});
+
+// ── Unclaimed Handle USDC Escrow ("Pay Any @handle" PayPal Loop) ──
+const PASSKI_ESCROW_SUI_VAULT = '0x3db42086e9271787046859d60af7933fa7ea70148df37c9fd693195533eabb57';
+
+app.get('/api/escrow/handle/:handle', async (c) => {
+  const { normalizeHandleLabel } = await import('./handle-profile.js');
+  const label = normalizeHandleLabel(c.req.param('handle'));
+  if (!label) return c.json({ ok: false, error: 'Invalid handle' }, 400, { 'access-control-allow-origin': '*' });
+  if (!c.env.PASSKI_X402_HUB) return c.json({ ok: true, targetHandle: label, totalPendingUsd: 0, pendingCount: 0, escrows: [] });
+  const stub = c.env.PASSKI_X402_HUB.get(c.env.PASSKI_X402_HUB.idFromName('handle-escrow'));
+  const summary = await stub.escrowListForHandle(label);
+  return c.json({
+    ok: true,
+    ...summary,
+    escrowVaultSui: c.env.ULTRON_SUI_RECEIVER || PASSKI_ESCROW_SUI_VAULT,
+    claimUrl: `https://passki.xyz/u/${encodeURIComponent(label)}`,
+  }, 200, { 'access-control-allow-origin': '*', 'cache-control': 'no-store' });
+});
+
+app.post('/api/escrow/create', async (c) => {
+  const { normalizeHandleLabel, parsePaymentAmountUsd } = await import('./handle-profile.js');
+  if (!c.env.PASSKI_X402_HUB) return c.json({ ok: false, error: 'Hub unavailable' }, 503);
+  const body = await c.req.json().catch(() => ({})) as {
+    targetHandle?: string;
+    amountUsd?: string | number;
+    senderLabel?: string | null;
+    senderAddress?: string | null;
+    note?: string | null;
+    txDigest?: string | null;
+  };
+  const label = normalizeHandleLabel(String(body.targetHandle || ''));
+  if (!label) return c.json({ ok: false, error: 'Invalid target handle' }, 400);
+  const parsed = parsePaymentAmountUsd(String(body.amountUsd ?? ''));
+  if (!parsed || parsed.numeric > 10_000) {
+    return c.json({ ok: false, error: 'Amount must be between $0.01 and $10,000 USD' }, 400);
+  }
+  const escrowId = `gift-${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`;
+  const stub = c.env.PASSKI_X402_HUB.get(c.env.PASSKI_X402_HUB.idFromName('handle-escrow'));
+  const escrow = await stub.escrowCreate({
+    escrowId,
+    targetHandle: label,
+    amountUsd: parsed.numeric,
+    senderLabel: body.senderLabel ?? null,
+    senderAddress: body.senderAddress ?? null,
+    note: body.note ?? null,
+    txDigest: body.txDigest ?? null,
+  });
+  const escrowVaultSui = c.env.ULTRON_SUI_RECEIVER || PASSKI_ESCROW_SUI_VAULT;
+  return c.json({
+    ok: true,
+    escrow,
+    escrowVaultSui,
+    rail: 'sui:mainnet',
+    asset: 'USDC',
+    gasSponsored: true,
+    shareUrl: `https://passki.xyz/u/${encodeURIComponent(label)}?gift=${encodeURIComponent(escrowId)}`,
+  }, 200, { 'access-control-allow-origin': '*' });
+});
+
+app.post('/api/escrow/claim', async (c) => {
+  const { normalizeHandleLabel, resolveHandleProfile } = await import('./handle-profile.js');
+  if (!c.env.PASSKI_X402_HUB) return c.json({ ok: false, error: 'Hub unavailable' }, 503);
+  const body = await c.req.json().catch(() => ({})) as {
+    targetHandle?: string;
+    claimantAddress?: string;
+  };
+  const label = normalizeHandleLabel(String(body.targetHandle || ''));
+  const claimant = String(body.claimantAddress || '').trim().toLowerCase();
+  if (!label || !/^0x[0-9a-f]{64}$/.test(claimant)) {
+    return c.json({ ok: false, error: 'Valid handle and 64-hex Sui claimantAddress required' }, 400);
+  }
+  const profile = await resolveHandleProfile(label, c.env);
+  if (!profile || !profile.registered || profile.suiAddress?.toLowerCase() !== claimant) {
+    return c.json({ ok: false, error: `Claim ${label}.passki.eth with ${claimant.slice(0, 10)}… first before unlocking escrowed gifts` }, 403);
+  }
+  const stub = c.env.PASSKI_X402_HUB.get(c.env.PASSKI_X402_HUB.idFromName('handle-escrow'));
+  const claimed = await stub.escrowClaimHandle({ targetHandle: label, claimantAddress: claimant });
+  return c.json({ ok: true, targetHandle: label, claimantAddress: claimant, ...claimed });
+});
+
 // ── Passki Manifesto (`/manifesto`) & Web4 AI Agent Spec (`/llms.txt`) ──
 app.get('/manifesto', async () => {
   const { renderManifestoHtml } = await import('./handle-profile.js');
