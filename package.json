@@ -1,6 +1,6 @@
 {
   "name": "passki",
-  "version": "0.1.31",
+  "version": "0.1.32",
   "description": "Tokenless, transferable multi-chain wallets & identity: Post-Quantum Sui Passkeys (ML-DSA-65), aliasable IKA dWallets (ETH, Base, BTC, SOL, SUI), $0-gas .passki.eth ENS, and keyless x402.",
   "type": "module",
   "main": "public/dist/ski.js",
