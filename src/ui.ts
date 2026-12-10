@@ -12,7 +12,7 @@
 // @ts-ignore — bun resolves JSON imports at build time
 import { version as SKI_VERSION } from '../package.json';
 import { BRAVE_CREATORS_TIP_PATH } from './brave-creators-tip.js';
-import { BRAVE_LION_ICON_SVG, BRAVE_PASSKEY_WALLET_NAME } from './brave-passkey.js';
+import { BRAVE_LION_ICON_SVG, BRAVE_PASSKEY_WALLET_NAME, nextStormPasskeyName } from './brave-passkey.js';
 
 import {
   subscribe,
@@ -19028,22 +19028,40 @@ export function initUI() {
       return;
     }
 
+    const npBraveInput = (e.target as HTMLElement).closest<HTMLInputElement>('#ski-np-brave-label');
+    if (npBraveInput) {
+      e.stopPropagation();
+      return;
+    }
+
     const npBraveTile = (e.target as HTMLElement).closest<HTMLElement>('[data-new-passki-brave]');
     if (npBraveTile) {
       e.preventDefault();
       e.stopPropagation();
       const padHost = npBraveTile.closest<HTMLElement>('.ski-detail-qr-col--pad');
       const wName = npBraveTile.dataset.waapWallet || 'WaaP';
+      const suggested = nextStormPasskeyName();
       if (padHost) {
         padHost.innerHTML = `<div class="ski-new-passki-pad ski-np-subpanel">
           <div class="ski-np-subhead">
             <button type="button" class="ski-np-back" data-new-passki-back="true" data-waap-wallet="${esc(wName)}" aria-label="Back">&larr;</button>
-            <span>Brave</span>
+            <span>Brave PQ</span>
           </div>
+          <input type="text" class="ski-np-name-input" id="ski-np-brave-label" value="${esc(suggested)}" placeholder="Passkey name…" maxlength="48" spellcheck="false" autocomplete="off" aria-label="Passkey name">
           <button type="button" class="ski-np-action ski-np-action--primary" data-new-passki-brave-create="true">New Passkey</button>
-          <button type="button" class="ski-np-action" data-new-passki-brave-recover="true">Use Existing</button>
-          <a class="ski-np-action" href="/brave-pay" rel="noopener">Brave Pay &#8599;</a>
+          <div class="ski-np-row">
+            <button type="button" class="ski-np-action" data-new-passki-brave-recover="true">Existing</button>
+            <a class="ski-np-action" href="/brave-pay" rel="noopener">Pay &#8599;</a>
+          </div>
         </div>`;
+        const inp = padHost.querySelector<HTMLInputElement>('#ski-np-brave-label');
+        inp?.addEventListener('keydown', (ke) => {
+          ke.stopPropagation();
+          if (ke.key === 'Enter') {
+            ke.preventDefault();
+            padHost.querySelector<HTMLButtonElement>('[data-new-passki-brave-create]')?.click();
+          }
+        });
       }
       return;
     }
@@ -19052,11 +19070,13 @@ export function initUI() {
     if (npBraveCreate) {
       e.preventDefault();
       e.stopPropagation();
+      const labelInput = document.getElementById('ski-np-brave-label') as HTMLInputElement | null;
+      const customLabel = labelInput?.value || '';
       void (async () => {
         try {
           const { createBravePasskeyAccount } = await import('./brave-passkey.js');
-          const { wallet, address, scheme } = await createBravePasskeyAccount();
-          showToast(scheme === 'MLDSA65' ? 'Created PQ ML-DSA-65 Sui passkey!' : 'Created SIP-9 Sui passkey!');
+          const { wallet, address, scheme, label } = await createBravePasskeyAccount(customLabel);
+          showToast(scheme === 'MLDSA65' ? `Created ${label} (PQ ML-DSA-65)` : `Created ${label} (SIP-9)`);
           await lockInWallet(wallet, address);
         } catch (err) {
           showToast('Passkey failed: ' + _errMsg(err));

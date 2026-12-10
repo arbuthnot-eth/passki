@@ -3,10 +3,13 @@ import {
   BRAVE_LION_ICON_DATA_URI,
   BRAVE_LION_ICON_SVG,
   BRAVE_PASSKEY_WALLET_NAME,
+  STORM_PASSKEY_NAMES,
   derivePqSeedFromPrf,
   getPqPrfSalt,
   isBravePasskeyPQ,
   loadStoredBravePasskeys,
+  nextStormPasskeyName,
+  sanitizePasskeyLabel,
   saveStoredBravePasskey,
 } from './brave-passkey.js';
 import { deriveMlDsa65Keypair, MLDSA65_PUBLIC_KEY_SIZE } from './sui-pq.js';
@@ -17,6 +20,15 @@ describe('Brave Passkey (Sui Protocol 145 PQ ML-DSA-65)', () => {
     expect(BRAVE_LION_ICON_SVG).toContain('<svg');
     expect(BRAVE_LION_ICON_SVG).toContain('aria-label="Brave Passkey"');
     expect(BRAVE_LION_ICON_DATA_URI.startsWith('data:image/svg+xml;charset=utf-8,')).toBe(true);
+  });
+
+  test('picks alphabetical hurricane names and adapts to custom user labels', () => {
+    expect(STORM_PASSKEY_NAMES[0]).toBe('Andrea');
+    expect(nextStormPasskeyName([])).toBe('Andrea');
+    expect(nextStormPasskeyName(['andrea'])).toBe('Barry');
+    expect(nextStormPasskeyName(['Andrea', 'Barry'])).toBe('Chantal');
+    expect(sanitizePasskeyLabel('  brando.sui  ')).toBe('brando.sui');
+    expect(sanitizePasskeyLabel('   ')).toBe('');
   });
 
   test('derives deterministic 32-byte ML-DSA-65 seed & 0x07 Sui address from WebAuthn PRF output', async () => {

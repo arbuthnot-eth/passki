@@ -38,6 +38,50 @@ const CREDS_STORAGE_KEY = 'ski:brave-passkey-creds:v1';
 const WALLET_KEYS_STORAGE_KEY = `ski:wallet-keys:${BRAVE_PASSKEY_WALLET_NAME}`;
 const PQ_PRF_DOMAIN = 'passki/sui-mldsa65/v1';
 
+/**
+ * WMO alphabetical storm/hurricane naming sequence for human-memorable passkeys
+ * (1st passkey = Andrea, 2nd = Barry, 3rd = Chantal, … — users can override with
+ * any custom name or handle before saving).
+ */
+export const STORM_PASSKEY_NAMES = [
+  'Andrea', 'Barry', 'Chantal', 'Dexter', 'Erin', 'Fernand', 'Gabrielle',
+  'Humberto', 'Imelda', 'Jerry', 'Karen', 'Lorenzo', 'Melissa', 'Nestor',
+  'Olga', 'Pablo', 'Rebekah', 'Sebastien', 'Tanya', 'Van', 'Wendy',
+  'Alvin', 'Barbara', 'Cosme', 'Dalila', 'Erick', 'Flossie', 'Gil',
+  'Henriette', 'Ivo', 'Juliette', 'Kiko', 'Lorena', 'Mario', 'Narda',
+  'Octave', 'Priscilla', 'Raymond', 'Sonia', 'Tico', 'Velma', 'Wallis',
+  'Xina', 'York', 'Zelda',
+] as const;
+
+/** Sanitize a user-supplied passkey label, or return empty string if blank. */
+export function sanitizePasskeyLabel(raw?: string | null): string {
+  if (!raw) return '';
+  return raw
+    .trim()
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .slice(0, 48);
+}
+
+/** Pick the next unused alphabetical storm/hurricane name for a new Passki passkey. */
+export function nextStormPasskeyName(existingLabels?: string[]): string {
+  const used = new Set(
+    (existingLabels ?? loadStoredBravePasskeys().map((c) => c.label || ''))
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean),
+  );
+  for (const name of STORM_PASSKEY_NAMES) {
+    if (!used.has(name.toLowerCase())) return name;
+  }
+  for (let n = 2; n < 100; n++) {
+    for (const name of STORM_PASSKEY_NAMES) {
+      const candidate = `${name} ${n}`;
+      if (!used.has(candidate.toLowerCase())) return candidate;
+    }
+  }
+  return `Storm ${used.size + 1}`;
+}
+
 /** Iconic geometric Brave Lion emblem on a clean dark-ember rounded tile (38×38). */
 export const BRAVE_LION_ICON_SVG = `<svg width="38" height="38" viewBox="0 0 38 38" xmlns="http://www.w3.org/2000/svg" aria-label="Brave Passkey" style="forced-color-adjust:none;-webkit-forced-color-adjust:none"><defs><linearGradient id="brv-g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#ff5500"/><stop offset="58%" stop-color="#fb542b"/><stop offset="100%" stop-color="#e32444"/></linearGradient></defs><rect width="38" height="38" rx="8" fill="#181214"/><path d="M19 6.5L13.5 8.2L10 6.8L8.4 10.6L10.3 13.8L8.8 18.8L12.1 26.8L19 31.8L25.9 26.8L29.2 18.8L27.7 13.8L29.6 10.6L28 6.8L24.5 8.2L19 6.5Z" fill="url(#brv-g)"/><path d="M19 10.8L13.4 12.6L14.5 16.4L12.4 18.3L14.7 24.4L19 27.6L23.3 24.4L25.6 18.3L23.5 16.4L24.6 12.6L19 10.8Z" fill="#fff7ed"/><path d="M19 14.2L16.2 17.5L19 20.4L21.8 17.5L19 14.2Z" fill="#fb542b"/><path d="M16.2 22.1L19 24.4L21.8 22.1L19 20.9L16.2 22.1Z" fill="#fb542b"/></svg>`;
 
@@ -49,6 +93,8 @@ export type BravePasskeyScheme = 'MLDSA65' | 'Passkey';
 export interface StoredPasskeyCred {
   /** 'MLDSA65' = Sui Protocol 145 Post-Quantum (0x07); 'Passkey' = SIP-9 P-256 fallback (0x06). */
   scheme?: BravePasskeyScheme;
+  /** Human-readable passkey name (e.g. alphabetical hurricane name or custom user label). */
+  label?: string;
   address: string;
   publicKeyB64: string;
   credentialIdB64?: string;
@@ -173,16 +219,17 @@ async function assertPqKeypairFromPasskey(credentialId?: Uint8Array): Promise<{
   }
 }
 
-function makeSip9Provider(): BrowserPasskeyProvider {
+function makeSip9Provider(label?: string): BrowserPasskeyProvider {
   const hostname = getHostname();
+  const clean = sanitizePasskeyLabel(label) || nextStormPasskeyName();
   const opts: BrowserPasswordProviderOptions = {
     rp: {
-      name: 'Passki (Brave Passkey)',
+      name: 'Passki',
       id: hostname,
     },
     user: {
-      name: `passki@${hostname}`,
-      displayName: 'Passki Sui Account',
+      name: clean,
+      displayName: clean,
     },
     authenticatorSelection: {
       authenticatorAttachment: undefined,
@@ -197,6 +244,7 @@ function makeSip9Provider(): BrowserPasskeyProvider {
 function toWalletAccount(cred: StoredPasskeyCred): WalletAccount {
   const pubBytes = fromBase64(cred.publicKeyB64);
   const isPq = cred.scheme === 'MLDSA65';
+  const namePart = cred.label ? `${cred.label} · ` : '';
   return {
     address: cred.address,
     publicKey: pubBytes,
@@ -206,7 +254,7 @@ function toWalletAccount(cred: StoredPasskeyCred): WalletAccount {
       'sui:signTransaction',
       'sui:signAndExecuteTransaction',
     ],
-    label: isPq ? 'Brave Passkey (PQ ML-DSA-65)' : 'Brave Passkey (SIP-9)',
+    label: isPq ? `${namePart}PQ ML-DSA-65` : `${namePart}SIP-9 Passkey`,
   };
 }
 
@@ -249,10 +297,11 @@ export function getBravePasskeyWallet(): Wallet | null {
  * backed by a hardware WebAuthn PRF passkey. Falls back cleanly to SIP-9 P-256
  * (0x06) only if the authenticator does not expose WebAuthn PRF.
  */
-export async function createBravePasskeyAccount(): Promise<{
+export async function createBravePasskeyAccount(customLabel?: string): Promise<{
   wallet: Wallet;
   address: string;
   scheme: BravePasskeyScheme;
+  label: string;
 }> {
   if (typeof window === 'undefined' || !window.PublicKeyCredential || !navigator.credentials) {
     throw new Error('WebAuthn passkeys are not supported in this browser context');
@@ -261,6 +310,7 @@ export async function createBravePasskeyAccount(): Promise<{
   if (!wallet) throw new Error('Brave Passkey wallet unavailable');
 
   const hostname = getHostname();
+  const label = sanitizePasskeyLabel(customLabel) || nextStormPasskeyName();
   const salt = await getPqPrfSalt();
   const challenge = new Uint8Array(32);
   const userId = new Uint8Array(16);
@@ -269,11 +319,11 @@ export async function createBravePasskeyAccount(): Promise<{
 
   const created = (await navigator.credentials.create({
     publicKey: {
-      rp: { name: 'Passki (PQ ML-DSA-65)', id: hostname },
+      rp: { name: 'Passki', id: hostname },
       user: {
         id: userId as BufferSource,
-        name: `pq-${Date.now().toString(36)}@${hostname}`,
-        displayName: 'Passki PQ Sui Account',
+        name: label,
+        displayName: label,
       },
       challenge: challenge as BufferSource,
       pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
@@ -305,6 +355,7 @@ export async function createBravePasskeyAccount(): Promise<{
         try {
           const cred: StoredPasskeyCred = {
             scheme: 'MLDSA65',
+            label,
             address: keypair.address,
             publicKeyB64: toBase64(keypair.publicKey),
             credentialIdB64: toBase64(credId),
@@ -312,7 +363,7 @@ export async function createBravePasskeyAccount(): Promise<{
           };
           const all = saveStoredBravePasskey(cred);
           emitAccountsChange(all.map(toWalletAccount));
-          return { wallet, address: keypair.address, scheme: 'MLDSA65' };
+          return { wallet, address: keypair.address, scheme: 'MLDSA65', label };
         } finally {
           keypair.wipe();
         }
@@ -330,6 +381,7 @@ export async function createBravePasskeyAccount(): Promise<{
     try {
       const cred: StoredPasskeyCred = {
         scheme: 'MLDSA65',
+        label,
         address: keypair.address,
         publicKeyB64: toBase64(keypair.publicKey),
         credentialIdB64: toBase64(credId),
@@ -337,19 +389,20 @@ export async function createBravePasskeyAccount(): Promise<{
       };
       const all = saveStoredBravePasskey(cred);
       emitAccountsChange(all.map(toWalletAccount));
-      return { wallet, address: keypair.address, scheme: 'MLDSA65' };
+      return { wallet, address: keypair.address, scheme: 'MLDSA65', label };
     } finally {
       keypair.wipe();
     }
   }
 
   // Fallback for authenticators without WebAuthn PRF: native Sui SIP-9 P-256 (0x06)
-  const keypair = await PasskeyKeypair.getPasskeyInstance(makeSip9Provider());
+  const keypair = await PasskeyKeypair.getPasskeyInstance(makeSip9Provider(label));
   const pubkey = keypair.getPublicKey();
   const address = pubkey.toSuiAddress();
   const sip9CredId = keypair.getCredentialId();
   const cred: StoredPasskeyCred = {
     scheme: 'Passkey',
+    label,
     address,
     publicKeyB64: toBase64(pubkey.toRawBytes()),
     ...(sip9CredId ? { credentialIdB64: toBase64(sip9CredId) } : {}),
@@ -357,7 +410,7 @@ export async function createBravePasskeyAccount(): Promise<{
   };
   const all = saveStoredBravePasskey(cred);
   emitAccountsChange(all.map(toWalletAccount));
-  return { wallet, address, scheme: 'Passkey' };
+  return { wallet, address, scheme: 'Passkey', label };
 }
 
 /**
