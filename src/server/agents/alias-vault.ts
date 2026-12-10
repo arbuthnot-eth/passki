@@ -100,7 +100,7 @@ export function buildAliasActionMessage(params: {
   sweepDigest?: string;
 }): string {
   const lines = [
-    `Passki Alias Vault ${params.action}`,
+    `Passki Alias ${params.action}`,
     `Actor: ${params.actorAddress.toLowerCase()}`,
     `Target: ${params.targetAddress.toLowerCase()}`,
     `Timestamp: ${params.timestamp}`,
@@ -221,7 +221,7 @@ export class PasskiAliasVaultStore {
       return this.loadVaultById(existing.vaultId)!;
     }
 
-    const vaultId = `vault_${actor.slice(2, 18)}`;
+    const vaultId = `alias_${actor.slice(2, 18)}`;
     const ika: AliasVaultIkaAddresses = { sui: actor, ...ikaClean };
     this.sql.exec(
       `INSERT INTO passki_alias_vaults
@@ -276,7 +276,7 @@ export class PasskiAliasVaultStore {
     });
 
     if (targetExisting && targetExisting.vaultId !== vault.vaultId) {
-      throw new Error('Target address is already bound to another Passki alias vault');
+      throw new Error('Target address is already linked to another Passki Alias');
     }
 
     if (targetExisting && targetExisting.vaultId === vault.vaultId) {
@@ -314,9 +314,9 @@ export class PasskiAliasVaultStore {
     const actor = normalizeSuiAddr(params.actorAddress);
     const target = normalizeSuiAddr(params.targetAddress);
     const vault = this.resolveByAddress(actor);
-    if (!vault) throw new Error('No alias vault found for this address');
+    if (!vault) throw new Error('No Passki Alias found for this address');
     if (!vault.aliases.some((a) => a.address === target)) {
-      throw new Error('Target address is not an alias of this vault');
+      throw new Error('Target address is not linked to this Passki Alias');
     }
     if (vault.aliases.length <= 1) {
       throw new Error('Cannot revoke the last remaining alias — use relinquish instead');
@@ -359,7 +359,7 @@ export class PasskiAliasVaultStore {
       now,
     });
     if (newOwnerVault && newOwnerVault.vaultId !== vault.vaultId) {
-      throw new Error('New owner address already belongs to a different alias vault');
+      throw new Error('New owner address already belongs to a different Passki Alias');
     }
 
     // Atomically drop ALL prior aliases and install newOwner as sole controller

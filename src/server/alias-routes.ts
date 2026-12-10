@@ -61,8 +61,8 @@ export function createAliasRoutesApp() {
     if (!hub) return c.json({ ok: false, error: 'Alias hub unavailable' }, 503);
     try {
       const addr = normalizeSuiAddr(c.req.param('address'));
-      const vault = await hub.aliasResolveByAddress(addr);
-      return c.json({ ok: true, address: addr, vault });
+      const alias = await hub.aliasResolveByAddress(addr);
+      return c.json({ ok: true, address: addr, alias, vault: alias });
     } catch (err) {
       return c.json({ ok: false, error: err instanceof Error ? err.message : 'Invalid address' }, 400);
     }
@@ -103,7 +103,7 @@ export function createAliasRoutesApp() {
       if (pk.toSuiAddress().toLowerCase() !== actor) {
         return c.json({ ok: false, error: 'Signature does not match actor address' }, 403);
       }
-      const vault = await hub.aliasLink({
+      const alias = await hub.aliasLink({
         actorAddress: actor,
         newAliasAddress: target,
         provider: body.provider,
@@ -114,7 +114,7 @@ export function createAliasRoutesApp() {
         onChainVaultId: body.onChainVaultId,
         ikaAddresses: body.ikaAddresses,
       });
-      return c.json({ ok: true, vault });
+      return c.json({ ok: true, alias, vault: alias });
     } catch (err) {
       return c.json({ ok: false, error: err instanceof Error ? err.message : 'Link failed' }, 400);
     }
@@ -147,8 +147,8 @@ export function createAliasRoutesApp() {
       if (pk.toSuiAddress().toLowerCase() !== actor) {
         return c.json({ ok: false, error: 'Signature does not match actor address' }, 403);
       }
-      const vault = await hub.aliasRevoke({ actorAddress: actor, targetAddress: target });
-      return c.json({ ok: true, vault });
+      const alias = await hub.aliasRevoke({ actorAddress: actor, targetAddress: target });
+      return c.json({ ok: true, alias, vault: alias });
     } catch (err) {
       return c.json({ ok: false, error: err instanceof Error ? err.message : 'Revoke failed' }, 400);
     }
@@ -189,7 +189,7 @@ export function createAliasRoutesApp() {
       if (pk.toSuiAddress().toLowerCase() !== actor) {
         return c.json({ ok: false, error: 'Signature does not match actor address' }, 403);
       }
-      const vault = await hub.aliasRelinquish({
+      const alias = await hub.aliasRelinquish({
         actorAddress: actor,
         newOwnerAddress: target,
         newOwnerProvider: body.newOwnerProvider,
@@ -199,7 +199,7 @@ export function createAliasRoutesApp() {
         ikaAddresses: body.ikaAddresses,
         sweepDigest: body.sweepDigest,
       });
-      return c.json({ ok: true, vault });
+      return c.json({ ok: true, alias, vault: alias });
     } catch (err) {
       return c.json({ ok: false, error: err instanceof Error ? err.message : 'Relinquish failed' }, 400);
     }

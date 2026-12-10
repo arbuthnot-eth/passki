@@ -237,7 +237,7 @@ export function buildClientAliasActionMsg(params: {
   const actor = normalizeSuiAddress(params.actorAddress).toLowerCase();
   const target = normalizeSuiAddress(params.targetAddress).toLowerCase();
   const lines = [
-    `Passki Alias Vault ${params.action}`,
+    `Passki Alias ${params.action}`,
     `Actor: ${actor}`,
     `Target: ${target}`,
     `Timestamp: ${params.timestamp}`,
@@ -254,8 +254,8 @@ export async function fetchAliasVault(address: string): Promise<AliasVaultApiRec
   try {
     const res = await fetch(`/api/alias/resolve/${encodeURIComponent(address)}`);
     if (!res.ok) return null;
-    const j = (await res.json()) as { ok?: boolean; vault?: AliasVaultApiRecord | null };
-    return j.ok ? (j.vault ?? null) : null;
+    const j = (await res.json()) as { ok?: boolean; alias?: AliasVaultApiRecord | null; vault?: AliasVaultApiRecord | null };
+    return j.ok ? (j.alias ?? j.vault ?? null) : null;
   } catch {
     return null;
   }

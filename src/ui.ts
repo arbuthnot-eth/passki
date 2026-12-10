@@ -7268,10 +7268,10 @@ function _skiSettingsHtml(): string {
       </div>
       ${ws.address ? `
       <div class="wk-settings-group" id="wk-alias-group">
-        <span class="wk-settings-group-label">Key Aliasing &amp; Relinquish</span>
-        <p class="wk-alias-hint">Link multiple logins (WaaP, PQ Passkey, Slush) to one identity, or hand off all DWalletCaps, SuiNS NFTs &amp; coins to a fresh Sui key.</p>
+        <span class="wk-settings-group-label">Passki Alias &amp; Relinquish</span>
+        <p class="wk-alias-hint">Control one Passki Alias from several logins (WaaP, PQ Passkey, Slush), or relinquish all DWalletCaps, SuiNS NFTs &amp; coins to a fresh Sui key.</p>
         <div class="wk-alias-list" id="wk-alias-list">
-          <div class="wk-alias-hint">Open Settings to load linked logins\u2026</div>
+          <div class="wk-alias-hint">Open Settings to load linked aliases\u2026</div>
         </div>
         <div class="wk-alias-form">
           <div class="wk-alias-input-row">
@@ -8268,7 +8268,7 @@ function renderSkiMenu() {
       if (!res.ok || !j.ok) throw new Error(j.error || `HTTP ${res.status}`);
       if (addrInput) addrInput.value = '';
       if (labelInput) labelInput.value = '';
-      showToast(`Linked ${targetAddr.slice(0, 8)}\u2026${targetAddr.slice(-4)} to this Passki vault`);
+      showToast(`Linked ${targetAddr.slice(0, 8)}\u2026${targetAddr.slice(-4)} to this Passki Alias`);
       _renderAliasVaultList(j.vault ?? null, cur);
     } catch (err) {
       showToast(`Link failed: ${err instanceof Error ? err.message : String(err)}`, false, true);
@@ -8349,7 +8349,7 @@ function renderSkiMenu() {
         + `\u2022 ${inv.suinsNfts.length} SuiNS NFT(s) & ${inv.subnameCaps.length} SubnameCap(s)\n`
         + `\u2022 ${inv.otherCoins.length} non-SUI Coin object(s)\n`
         + (sweepSui ? `\u2022 Remaining SUI (${suiFmt} SUI minus gas)\n\n` : `\u2022 SUI stays on current wallet\n\n`)
-        + `All prior Passki aliases will be revoked and ${newOwner.slice(0, 10)}\u2026${newOwner.slice(-6)} will become the sole owner.\n\n`
+        + `All prior keys on this Passki Alias will be revoked and ${newOwner.slice(0, 10)}\u2026${newOwner.slice(-6)} will become the sole controller.\n\n`
         + `Proceed?`,
       );
       if (!confirmed) return;
@@ -8360,8 +8360,8 @@ function renderSkiMenu() {
       const execRes = await signAndExecuteTransaction(txBytes);
       const digest = execRes?.digest || '';
 
-      // Update Passki Alias Vault registry so old key loses alias privileges immediately
-      btn.textContent = 'Syncing Vault\u2026';
+      // Update Passki Alias registry so old key loses alias privileges immediately
+      btn.textContent = 'Syncing Alias\u2026';
       try {
         const ts = Date.now();
         const msg = buildClientAliasActionMsg({
