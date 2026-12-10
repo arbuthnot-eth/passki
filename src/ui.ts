@@ -3512,18 +3512,21 @@ let balView: 'sui' | 'usd' = (() => {
   try { return (localStorage.getItem('ski:bal-pref') as 'sui' | 'usd') || 'usd'; } catch { return 'usd'; }
 })();
 let _dwalletCheckInFlight = false;
-let networkView: 'sui' | 'btc' | 'sol' = (() => {
-  try { return (localStorage.getItem('ski:network-pref') as 'sui' | 'btc' | 'sol') || 'sui'; } catch { return 'sui'; }
+type NetworkKey = 'sui' | 'btc' | 'sol' | 'eth';
+let networkView: NetworkKey = (() => {
+  try { const v = localStorage.getItem('ski:network-pref'); return v === 'btc' || v === 'sol' || v === 'eth' ? v : 'sui'; } catch { return 'sui'; }
 })();
 
 let _networkSelectOpen = false;
 const _NETWORK_ICON_SUI = `<svg viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg"><circle cx="20" cy="20" r="17" fill="#4da2ff" stroke="white" stroke-width="3"/><g transform="translate(20,20) scale(0.065)" fill="white"><path d="M-85-85C-50-130 0-100 0-70C0-40-50-50-50-20C-50 10 0 0 40-30" stroke="white" stroke-width="30" fill="none" stroke-linecap="round"/></g></svg>`;
 const _NETWORK_ICON_BTC = BTC_ICON_SVG;
 const SOL_ICON_SVG = `<svg viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg"><circle cx="20" cy="20" r="17.5" fill="#0B1022" stroke="white" stroke-width="2.5"/><g transform="translate(-0.5,0.5) scale(0.85)"><path d="M32.437 21.745a.47.47 0 00-.577-.245H11.909c-.364 0-.546.45-.289.714l3.943 4.041a.47.47 0 00.577.245H36.091c.364 0 .546-.451.289-.714l-3.943-4.041z" fill="url(#sol1)"/><path d="M15.563 29.268a.47.47 0 01.576-.244h19.952c.364 0 .546.449.289.711l-3.943 4.022a.47.47 0 01-.576.243H11.909c-.364 0-.546-.449-.289-.711l3.943-4.021z" fill="url(#sol2)"/><path d="M15.563 14.244A.47.47 0 0116.139 14h19.952c.364 0 .546.449.289.711l-3.943 4.021a.47.47 0 01-.576.244H11.909c-.364 0-.546-.449-.289-.711l3.943-4.021z" fill="url(#sol3)"/></g><defs><linearGradient id="sol1" x1="28.4" y1="8.49" x2="14.03" y2="35.32" gradientUnits="userSpaceOnUse"><stop stop-color="#00FFA3"/><stop offset="1" stop-color="#DC1FFF"/></linearGradient><linearGradient id="sol2" x1="28.4" y1="8.51" x2="14.14" y2="35.27" gradientUnits="userSpaceOnUse"><stop stop-color="#00FFA3"/><stop offset="1" stop-color="#DC1FFF"/></linearGradient><linearGradient id="sol3" x1="28.4" y1="8.51" x2="14.14" y2="35.27" gradientUnits="userSpaceOnUse"><stop stop-color="#00FFA3"/><stop offset="1" stop-color="#DC1FFF"/></linearGradient></defs></svg>`;
-const _NETWORK_OPTIONS: Array<{ key: 'sui' | 'btc' | 'sol'; label: string; icon: string }> = [
+const ETH_ICON_SVG = `<svg viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg"><circle cx="20" cy="20" r="17.5" fill="#627eea" stroke="white" stroke-width="2.5"/><g transform="translate(10,3.5) scale(0.037)"><path d="M269.9 325.2L0 447.8l269.9 159.6 270-159.6z" fill="#fff" opacity="0.6"/><path d="M0.1 447.8l269.9 159.6V0z" fill="#fff" opacity="0.45"/><path d="M270 0v607.4l269.9-159.6z" fill="#fff" opacity="0.8"/><path d="M0 499l269.9 380.4V658.5z" fill="#fff" opacity="0.45"/><path d="M269.9 658.5v220.9L540 499z" fill="#fff" opacity="0.8"/></g></svg>`;
+const _NETWORK_OPTIONS: Array<{ key: NetworkKey; label: string; icon: string }> = [
   { key: 'sui', label: 'Sui', icon: `<img src="${SUI_DROP_URI}" class="wk-dd-address-network-icon" alt="Sui">` },
   { key: 'btc', label: 'Bitcoin', icon: `<img src="${BTC_ICON_URI}" class="wk-dd-address-network-icon" alt="BTC">` },
   { key: 'sol', label: 'Solana', icon: `<span class="wk-dd-address-network-icon">${SOL_ICON_SVG}</span>` },
+  { key: 'eth', label: 'Ethereum (+ Base & every EVM chain)', icon: `<span class="wk-dd-address-network-icon">${ETH_ICON_SVG}</span>` },
 ];
 
 function _renderNetworkSelect() {
@@ -3975,6 +3978,8 @@ function copyAddress() {
   // Copy the address for the currently selected network
   const addr = networkView === 'btc'
     ? (app.btcAddress || app.ethAddress || getState().address)
+    : networkView === 'sol' ? (app.solAddress || getState().address)
+    : networkView === 'eth' ? (app.ethAddress || getState().address)
     : getState().address;
   if (!addr) return;
   navigator.clipboard?.writeText(addr).then(() => {
@@ -7429,6 +7434,12 @@ function renderSkiMenu() {
       explorer: 'View on Etherscan',
       cls: 'wk-dd-address-banner--eth',
     };
+    if (networkView === 'eth' && app.ethAddress) return {
+      addr: app.ethAddress,
+      scan: `https://etherscan.io/address/${app.ethAddress}`,
+      explorer: 'View on Etherscan',
+      cls: 'wk-dd-address-banner--eth',
+    };
     if (networkView === 'sol' && app.solAddress) return {
       addr: app.solAddress,
       scan: `https://solscan.io/account/${app.solAddress}`,
@@ -7444,7 +7455,11 @@ function renderSkiMenu() {
   };
   const { addr: displayAddr, scan: scanUrl, explorer: explorerTitle, cls: addrBannerCls } = _netAddr();
   const needsDWallet = (networkView === 'btc' && !app.btcAddress && !app.ethAddress)
-    || (networkView === 'sol' && !app.solAddress);
+    || (networkView === 'sol' && !app.solAddress)
+    || (networkView === 'eth' && !app.ethAddress);
+  // Chain QR shown under the address (collapses with it)
+  const _chainQrMode: 'sui' | 'btc' | 'sol' | 'eth' = networkView === 'btc' ? (app.btcAddress ? 'btc' : 'eth') : networkView;
+  const chainQrHtml = needsDWallet || !displayAddr ? '' : `<div class="wk-dd-chain-qr" id="wk-dd-chain-qr" data-qr-addr="${esc(displayAddr)}" data-qr-mode="${_chainQrMode}" title="${esc(displayAddr)} \u2014 tap to copy"></div>`;
 
   const addrShort = truncAddr(displayAddr);
 
@@ -7714,13 +7729,9 @@ function renderSkiMenu() {
     const bare = app.suinsName.replace(/\.sui$/, '');
     return `<div class="wk-popout-name-badge">
           <svg viewBox="0 0 100 100" width="16" height="16" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" style="flex-shrink:0"><rect x="6" y="6" width="88" height="88" rx="10" fill="#4da2ff" stroke="#ffffff" stroke-width="6"/></svg>
-          <span class="wk-popout-name-text">${esc(bare)}<span class="wk-popout-name-tld">.sui</span></span>
+          <span class="wk-popout-name-text" title="${esc(bare)}.sui \u00b7 resolves in any ENS wallet">${esc(bare)}<span class="wk-popout-name-tld">.passki.eth</span></span>
           <a href="https://${esc(bare)}.passki.xyz" target="_blank" rel="noopener" class="wk-popout-name-link" title="View passki profile">\u2197</a>
-        </div>
-        <button type="button" class="wk-popout-eth-qr" id="wk-popout-eth-qr" data-eth-name="${esc(bare)}.passki.eth" title="Scan or tap to copy ${esc(bare)}.passki.eth (resolves ETH, Base, SOL, BTC, SUI in any ENS wallet)">
-          <span class="wk-popout-eth-qr-code" id="wk-popout-eth-qr-code" aria-hidden="true"></span>
-          <span class="wk-popout-eth-qr-name">${esc(bare)}<span class="wk-popout-eth-qr-tld">.passki.eth</span></span>
-        </button>`;
+        </div>`;
   })() : '';
 
   const settingsHtml = _skiSettingsHtml();
@@ -7748,6 +7759,7 @@ function renderSkiMenu() {
                       </button>
                       <a href="${esc(scanUrl)}" target="_blank" rel="noopener" class="wk-dd-explorer-btn" title="${esc(explorerTitle)}">\u2197</a>`}
                 </div>
+                ${chainQrHtml}
               </div>
             </div>
             ${balToggleHtml}
@@ -7869,7 +7881,7 @@ function renderSkiMenu() {
     const t = e.target as HTMLElement;
     const opt = t.closest<HTMLElement>('.wk-dd-network-opt');
     if (opt?.dataset.network) {
-      networkView = opt.dataset.network as 'sui' | 'btc' | 'sol';
+      networkView = opt.dataset.network as NetworkKey;
       try { localStorage.setItem('ski:network-pref', networkView); } catch {}
       _networkSelectOpen = false;
       _renderNetworkSelect();
@@ -9597,25 +9609,20 @@ function renderSkiMenu() {
     }).catch(() => {});
   }
 
-  // ─── Primary .passki.eth QR under the top name label ───────────────
+  // ─── Chain QR under the address (follows the network selector) ─────
   {
-    const ethQrBtn = document.getElementById('wk-popout-eth-qr') as HTMLElement | null;
-    const ethQrSlot = document.getElementById('wk-popout-eth-qr-code');
-    const ethName = ethQrBtn?.dataset.ethName || '';
-    if (ethQrBtn && ethQrSlot && ethName) {
-      // Dark navy modules on a pale-blue field: on-theme, standard polarity
-      // so every wallet scanner reads it.
-      getQrSvg(ethName, '#0a1f44', '#cfe3ff').then(svg => {
-        if (document.getElementById('wk-popout-eth-qr-code') === ethQrSlot) ethQrSlot.innerHTML = svg;
+    const chainQr = document.getElementById('wk-dd-chain-qr') as HTMLElement | null;
+    const qAddr = chainQr?.dataset.qrAddr || '';
+    const qMode = (chainQr?.dataset.qrMode || 'sui') as 'sui' | 'btc' | 'sol' | 'eth';
+    if (chainQr && qAddr) {
+      _getAddrQrSvg(qAddr, qMode).then(svg => {
+        if (document.getElementById('wk-dd-chain-qr') === chainQr) chainQr.innerHTML = svg;
       }).catch(() => {});
-      ethQrBtn.addEventListener('click', (e) => {
+      chainQr.addEventListener('click', (e) => {
         e.stopPropagation();
-        navigator.clipboard.writeText(ethName).catch(() => {});
-        const nameEl = ethQrBtn.querySelector('.wk-popout-eth-qr-name') as HTMLElement | null;
-        if (!nameEl) return;
-        const orig = nameEl.innerHTML;
-        nameEl.textContent = 'Copied! \u2713';
-        setTimeout(() => { nameEl.innerHTML = orig; }, 1400);
+        navigator.clipboard.writeText(qAddr).catch(() => {});
+        chainQr.classList.add('wk-dd-chain-qr--copied');
+        setTimeout(() => chainQr.classList.remove('wk-dd-chain-qr--copied'), 1200);
       });
     }
   }
@@ -20816,7 +20823,11 @@ export function initUI() {
   }
 
   // Auto-reconnect to last wallet (fills in real wallet object + icon)
-  autoReconnect().catch(() => {});
+  // Stay in the signed-in view until the restore settles (WaaP can take
+  // several seconds to boot), then render the real state.
+  autoReconnect().catch(() => false).then(() => {
+    if (_hydrating) { _hydrating = false; render(); }
+  });
 
   // Eagerly warm the 5+ char NS price cache so the menu never shows a spinner
   if (ns5CharPriceUsd == null) {
@@ -20830,8 +20841,8 @@ export function initUI() {
       }
     }).catch(() => {});
   }
-  // Safety: clear hydrating after 1.5 s in case subscribe never fires
-  setTimeout(() => { if (_hydrating) { _hydrating = false; render(); } }, 1500);
+  // Safety: clear hydrating if the restore never settles
+  setTimeout(() => { if (_hydrating) { _hydrating = false; render(); } }, 35000);
 }
 
 // ── One-off cleanup utility (console) ─────────────────────────────────

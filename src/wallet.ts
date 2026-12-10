@@ -146,7 +146,7 @@ export function onWalletsChanged(fn: () => void): () => void {
 
 // ─── Connect ─────────────────────────────────────────────────────────
 
-export async function connect(wallet: Wallet, opts?: { skipSilent?: boolean }): Promise<WalletAccount> {
+export async function connect(wallet: Wallet, opts?: { skipSilent?: boolean; fromRestore?: boolean }): Promise<WalletAccount> {
   setState({ status: 'connecting' });
 
   try {
@@ -270,8 +270,10 @@ export async function connect(wallet: Wallet, opts?: { skipSilent?: boolean }): 
 
     return account;
   } catch (err) {
-    // Tell the wallet to clean up its own UI (closes WaaP Lit overlay etc.)
-    if ('standard:disconnect' in wallet.features) {
+    // Tell the wallet to clean up its own UI (closes WaaP Lit overlay etc.).
+    // Not on a page-load restore: a transient failure there (iframe still
+    // booting) must not tear down the wallet's own session and log you out.
+    if (!opts?.fromRestore && 'standard:disconnect' in wallet.features) {
       try {
         (wallet.features['standard:disconnect'] as { disconnect: () => Promise<void> })
           .disconnect().catch(() => {});
@@ -794,8 +796,8 @@ export async function autoReconnect(): Promise<boolean> {
         const found = getSuiWallets().find((w) => w.name === savedWallet);
         if (found) { unsub(); clearTimeout(timeout); resolve(found); }
       });
-      // Give up after 3 seconds
-      const timeout = setTimeout(() => { unsub(); resolve(undefined); }, 3000);
+      // Give up after 8 seconds (extensions can inject late on a cold load)
+      const timeout = setTimeout(() => { unsub(); resolve(undefined); }, 8000);
     });
   }
 
@@ -810,7 +812,9 @@ export async function autoReconnect(): Promise<boolean> {
         );
         if (found) { unsub(); clearTimeout(t); resolve(found); }
       });
-      const t = setTimeout(() => { unsub(); resolve(undefined); }, 5000);
+      // WaaP registration = 3 s preflight + SDK import; 5 s was too tight and
+      // left returning users logged out after a refresh.
+      const t = setTimeout(() => { unsub(); resolve(undefined); }, 20000);
     });
     if (!real) return false;
     match = real;
@@ -829,10 +833,14 @@ export async function autoReconnect(): Promise<boolean> {
     } catch { /* non-fatal */ }
   }
 
-  try {
-    await connect(match);
-    return true;
-  } catch {
-    return false;
+  // One retry: the wallet iframe may not be ready on the first attempt.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      await connect(match, { fromRestore: true });
+      return true;
+    } catch {
+      if (attempt === 0) await new Promise(r => setTimeout(r, 1500));
+    }
   }
+  return false;
 }

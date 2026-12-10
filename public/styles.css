@@ -934,6 +934,7 @@ body {
 .wk-dd-network-opt--sui.wk-dd-network-opt--active { background: rgba(37, 99, 235, 0.2); box-shadow: 0 0 0 1px rgba(77, 162, 255, 0.4); }
 .wk-dd-network-opt--btc.wk-dd-network-opt--active { background: rgba(247, 147, 26, 0.2); box-shadow: 0 0 0 1px rgba(247, 147, 26, 0.5); }
 .wk-dd-network-opt--sol.wk-dd-network-opt--active { background: rgba(153, 69, 255, 0.2); box-shadow: 0 0 0 1px rgba(220, 31, 255, 0.5); }
+.wk-dd-network-opt--eth.wk-dd-network-opt--active { background: rgba(98, 126, 234, 0.2); box-shadow: 0 0 0 1px rgba(98, 126, 234, 0.55); }
 .wk-dd-network-opt svg, .wk-dd-network-opt img { display: block; }
 .wk-dd-address-network-icon {
   width: 28px;
@@ -10348,42 +10349,27 @@ a.mvr-addr:hover { color: #60a5fa; }
 }
 .wk-ns-roster-ctl--rev { min-width: 1.1em; text-align: center; }
 
-/* Primary identity QR — under the top .sui label, .passki.eth form */
-.wk-popout-eth-qr {
-  all: unset;
-  box-sizing: border-box;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  margin: 4px 0 2px;
-  padding: 8px 10px;
-  border-radius: 8px;
-  background: linear-gradient(135deg, rgba(10, 22, 48, 0.95), rgba(4, 10, 24, 0.95));
-  border: 1px solid rgba(77, 162, 255, 0.22);
-  cursor: pointer;
-  transition: border-color 0.15s, box-shadow 0.15s;
-}
-.wk-popout-eth-qr:hover {
-  border-color: rgba(77, 162, 255, 0.5);
-  box-shadow: 0 0 0 1px rgba(77, 162, 255, 0.12) inset;
-}
-.wk-popout-eth-qr-code {
-  flex-shrink: 0;
-  width: 64px;
-  height: 64px;
-  border-radius: 6px;
+
+/* Chain QR — under the hex address, follows the network selector,
+   collapses with the address section */
+.wk-dd-chain-qr {
+  width: 168px;
+  height: 168px;
+  margin: 8px auto 4px;
+  border-radius: 10px;
   overflow: hidden;
-  background: #cfe3ff;
-  box-shadow: 0 0 0 1px rgba(77, 162, 255, 0.35);
+  background: #ffffff;
+  box-shadow: 0 0 0 1px rgba(77, 162, 255, 0.35), 0 4px 14px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+  position: relative;
+  transition: transform 0.12s;
 }
-.wk-popout-eth-qr-code svg { display: block; width: 100%; height: 100%; }
-.wk-popout-eth-qr-name {
-  min-width: 0;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, Liberation Mono, monospace;
-  font-size: 0.85rem;
-  font-weight: 700;
-  color: #e6f0ff;
-  word-break: break-all;
+.wk-dd-chain-qr:active { transform: scale(0.98); }
+.wk-dd-chain-qr svg { display: block; width: 100%; height: 100%; }
+.wk-dd-chain-qr--copied::after {
+  content: 'Copied \2713';
+  position: absolute; inset: 0;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(4, 10, 24, 0.82);
+  color: #e6f0ff; font-weight: 700; font-size: 0.85rem;
 }
-.wk-popout-eth-qr-tld { color: rgba(98, 126, 234, 0.95); font-weight: 600; }
