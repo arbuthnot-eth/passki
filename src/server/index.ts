@@ -838,6 +838,31 @@ app.get('/privacy', async () => {
   });
 });
 
+// ── Live Brave Wallet vNext Executive Demo (`/brave`) & EIP-5564 Stealth Derivation API ──
+app.get('/brave', async () => {
+  const { renderBraveDemoHtml } = await import('./handle-profile.js');
+  return new Response(renderBraveDemoHtml(), {
+    status: 200,
+    headers: {
+      'content-type': 'text/html; charset=utf-8',
+      'cache-control': 'public, max-age=120, s-maxage=300',
+    },
+  });
+});
+
+app.get('/api/stealth/derive/:handle', async (c) => {
+  const { resolveHandleProfile, deriveEip5564StealthForHandle } = await import('./handle-profile.js');
+  const data = await resolveHandleProfile(c.req.param('handle'), c.env);
+  if (!data || (!data.ethAddress && !data.suiAddress)) {
+    return c.json({ ok: false, error: 'Handle not registered' }, 404, { 'access-control-allow-origin': '*' });
+  }
+  const derived = deriveEip5564StealthForHandle(data.label, (data.ethAddress || data.suiAddress)!);
+  return c.json({ ok: true, ...derived }, 200, {
+    'access-control-allow-origin': '*',
+    'cache-control': 'no-store',
+  });
+});
+
 // ── Passki-as-a-Service B2B Partner Portal (`/partners`, `/api/partners/*`) ──
 const PASSKI_MAINNET_RESOLVER = '0x02cb45e7b49a97ec314ac45d66d8819c98a7e0c5';
 const ENS_MAINNET_REGISTRY = '0x00000000000C2E074eC69A0dFb2997BA6C7d2e1e';

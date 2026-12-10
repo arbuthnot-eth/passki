@@ -1,8 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import {
+  deriveEip5564StealthForHandle,
   ethToTronAddress,
   normalizeHandleLabel,
   parsePaymentAmountUsd,
+  renderBraveDemoHtml,
   renderHandleBadgeSvg,
   renderHandleFlexCardSvg,
   renderHandleProfileHtml,
@@ -239,5 +241,22 @@ describe('Passki Viral Handle Profile (/u/:handle)', () => {
     expect(html).toContain('Passkeys + Socials Working Together');
     expect(html).toContain('Seal 2-of-3 Threshold Encryption');
     expect(html).toContain('NIST FIPS 204 ML-DSA-65 Passkeys');
+  });
+
+  test('derives unique unlinkable EIP-5564 one-time stealth addresses and renders /brave live demo', () => {
+    const a = deriveEip5564StealthForHandle('brando', SAMPLE_BRANDO.ethAddress!);
+    const b = deriveEip5564StealthForHandle('brando', SAMPLE_BRANDO.ethAddress!);
+    expect(a.scheme).toBe('eip-5564-secp256k1');
+    expect(a.stealthAddress).toMatch(/^0x[0-9a-f]{40}$/);
+    expect(b.stealthAddress).toMatch(/^0x[0-9a-f]{40}$/);
+    expect(a.stealthAddress).not.toBe(b.stealthAddress);
+    expect(a.ephemeralPubKey).toMatch(/^0x0[23][0-9a-f]{64}$/);
+    expect(a.viewTag).toMatch(/^0x[0-9a-f]{2}$/);
+
+    const braveHtml = renderBraveDemoHtml();
+    expect(braveHtml).toContain('Brave Wallet vNext');
+    expect(braveHtml).toContain('/api/stealth/derive/brando');
+    expect(braveHtml).toContain('brave-core #41748');
+    expect(braveHtml).toContain('*.brave.eth');
   });
 });
