@@ -10440,10 +10440,41 @@ a.mvr-addr:hover { color: #60a5fa; }
 .wk-ns-input-wrap .wk-ns-clear-btn { right: 24px; }
 .wk-ns-input-wrap .wk-ns-label-input { padding-right: 44px; }
 
-/* Deactivate = small × at the end of the .passki.eth name badge */
+/* Header badge inline actions (⚙ More + × Deactivate) — zero extra bottom row height */
+.wk-popout-name-badge--anon {
+  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(255, 255, 255, 0.12);
+}
+.wk-popout-name-text--mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.86rem;
+  color: rgba(226, 232, 240, 0.85);
+}
+.wk-popout-name-actions {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+.wk-popout-name-gear {
+  all: unset;
+  width: 22px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  font-size: 0.82rem;
+  color: rgba(203, 213, 225, 0.62);
+  cursor: pointer;
+  transition: color 0.15s, background 0.15s, transform 0.2s;
+}
+.wk-popout-name-gear:hover { color: #ffffff; background: rgba(77, 162, 255, 0.18); }
+.wk-popout-name-gear.wk-dd-corner-btn--open { color: #cfe5ff; background: rgba(77, 162, 255, 0.24); transform: rotate(60deg); }
+
 .wk-popout-name-x {
   all: unset;
-  margin-left: auto;
   width: 22px;
   height: 22px;
   display: flex;
@@ -10457,33 +10488,7 @@ a.mvr-addr:hover { color: #60a5fa; }
 }
 .wk-popout-name-x:hover { color: #fecaca; background: rgba(239, 68, 68, 0.22); }
 
-/* Bottom-corner ⚙ — opens Lockin / Settings / Treasury */
-.wk-dd-corner {
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  gap: 6px;
-  margin-top: 6px;
-}
-.wk-dd-corner-tray { display: flex; gap: 6px; flex: 1; }
+/* Expandable Lockin / Settings / Treasury tray right beneath top badge (0px when hidden) */
+.wk-dd-corner-tray { display: flex; gap: 6px; margin: 2px 0 6px; }
 .wk-dd-corner-tray[hidden] { display: none; }
-.wk-dd-corner-tray .wk-dd-item { width: auto; flex: 1; margin-top: 0; padding: 5px 8px; }
-.wk-dd-corner-btn {
-  all: unset;
-  flex-shrink: 0;
-  width: 28px;
-  height: 28px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  background: rgba(255, 255, 255, 0.03);
-  color: rgba(220, 230, 255, 0.6);
-  font-size: 0.95rem;
-  cursor: pointer;
-  transition: color 0.15s, background 0.15s, transform 0.2s;
-}
-.wk-dd-corner-btn:hover { color: #fff; background: rgba(77, 162, 255, 0.15); }
-.wk-dd-corner-btn--open { color: #cfe5ff; background: rgba(77, 162, 255, 0.22); transform: rotate(60deg); }
-.wk-dd-corner-tray .wk-dd-item { font-size: 0.74rem !important; line-height: 1.3; min-height: 0; height: 28px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; }
+.wk-dd-corner-tray .wk-dd-item { width: auto; flex: 1; margin-top: 0; padding: 5px 8px; font-size: 0.74rem !important; line-height: 1.3; min-height: 0; height: 28px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; }
