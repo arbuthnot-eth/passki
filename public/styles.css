@@ -3873,6 +3873,62 @@ body {
   display: inline-flex;
   align-items: center;
 }
+.ski-idle-card-ens-cta {
+  all: unset;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  color: rgba(241, 245, 249, 0.92);
+  font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 1;
+  transition: color 0.14s ease, transform 0.14s ease;
+}
+.ski-idle-card-ens-cta:hover {
+  color: #ffffff;
+  transform: translateY(-0.5px);
+}
+.ski-idle-card-ens-diamond {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+.ski-idle-card-ens-text strong {
+  color: #86efac;
+  font-weight: 700;
+}
+.ski-idle-card-ens-pill,
+.ski-idle-card-ens-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(96, 165, 250, 0.48);
+  background: rgba(37, 99, 235, 0.22);
+  color: #93c5fd;
+  font-family: inherit;
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+.ski-idle-card-ens-cta:hover .ski-idle-card-ens-pill,
+.ski-idle-card-ens-badge:hover {
+  background: rgba(59, 130, 246, 0.38);
+  border-color: rgba(147, 197, 253, 0.9);
+  color: #ffffff;
+}
+@keyframes skiNsRowPulse {
+  0% { box-shadow: 0 0 0 0 rgba(96, 165, 250, 0.65); border-radius: 8px; }
+  70% { box-shadow: 0 0 0 6px rgba(96, 165, 250, 0); border-radius: 8px; }
+  100% { box-shadow: 0 0 0 0 rgba(96, 165, 250, 0); border-radius: 8px; }
+}
+.ski-idle-ns-row--pulse {
+  animation: skiNsRowPulse 0.7s ease-out;
+}
 .ski-idle-card-expiry {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, Liberation Mono, monospace;
   font-size: 0.65rem;

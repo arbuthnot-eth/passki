@@ -3988,10 +3988,7 @@ function _renderSkiBtnEl(el: HTMLElement) {
     return;
   }
 
-  const drop = showDrop
-    ? `<img src="${SUI_DROP_URI}" class="ski-btn-session-drop" alt="" aria-hidden="true">`
-    : '';
-  el.innerHTML = getSkiBtnSvg('black-diamond') + drop;
+  el.innerHTML = getSkiBtnSvg('black-diamond');
 }
 
 function _shapeWithDropSvg(variant: SkiDotVariant, sizePx: number): string {
@@ -4011,7 +4008,7 @@ function _renderDotBtn() {
   if (!ws.address) { btn.style.display = 'none'; return; }
   btn.style.display = '';
   const variant: SkiDotVariant = app.suinsName ? 'blue-square' : 'black-diamond';
-  btn.innerHTML = modalOpen ? _shapeWithDropSvg(variant, 31) : _shapeOnlySvg(variant, 31);
+  btn.innerHTML = (modalOpen && variant === 'blue-square') ? _shapeWithDropSvg(variant, 31) : _shapeOnlySvg(variant, 31);
   btn.classList.toggle('ski-dot--modal-open', modalOpen);
   btn.title = modalOpen ? 'Close SKI modal' : 'Open SKI modal';
 }
@@ -4022,7 +4019,7 @@ function _renderDotBtnEl(el: HTMLElement) {
   if (_hydrating && el.innerHTML.length > 0) return;
   el.style.display = '';
   const variant: SkiDotVariant = app.suinsName ? 'blue-square' : 'black-diamond';
-  el.innerHTML = modalOpen ? _shapeWithDropSvg(variant, 31) : _shapeOnlySvg(variant, 31);
+  el.innerHTML = (modalOpen && variant === 'blue-square') ? _shapeWithDropSvg(variant, 31) : _shapeOnlySvg(variant, 31);
 }
 
 /**
@@ -11970,9 +11967,23 @@ function bindEvents() {
         try { localStorage.setItem(_CARD_BAL_KEY(label), JSON.stringify({ usd, addr, ts: Date.now() })); } catch {}
       };
 
+      const _renderIdleEnsCta = (card: HTMLElement) => {
+        const dismissBtn = _idleOverlay?.querySelector('#ski-idle-card-dismiss') as HTMLElement | null;
+        if (dismissBtn) dismissBtn.style.display = 'none';
+        if (_cardCacheKey === 'cta:onsui') return;
+        _cardCacheKey = 'cta:onsui';
+        _cardCurrentName = '';
+        card.innerHTML = `<button class="ski-idle-card-ens-cta" id="ski-idle-ens-cta" type="button" title="Claim a .sui name — auto-resolves as name.onsui.eth on ENS">
+          <span class="ski-idle-card-ens-diamond" aria-hidden="true">${_shapeOnlySvg('black-diamond', 18)}</span>
+          <span class="ski-idle-card-ens-text">Set <strong>name.sui</strong></span>
+          <span class="ski-idle-card-ens-pill">\u2192 .onsui.eth</span>
+        </button>`;
+      };
+
       const _updateIdleCard = (name: string) => {
         const card = _idleOverlay?.querySelector('#ski-idle-card') as HTMLElement | null;
         if (!card) return;
+        const dismissBtn = _idleOverlay?.querySelector('#ski-idle-card-dismiss') as HTMLElement | null;
         // Active storm override: when the user is in an open
         // conversation, the card ALWAYS shows the counterparty so
         // the SUIAMI balance / identity matches who they're
@@ -11982,7 +11993,10 @@ function bindEvents() {
         if (_activeStormCounterparty) {
           name = _activeStormCounterparty;
         }
-        if (!name && !app.suinsName) { if (_cardCacheKey !== '') { card.innerHTML = ''; _cardCacheKey = ''; _cardCurrentName = ''; } return; }
+        if (!name && !app.suinsName) {
+          _renderIdleEnsCta(card);
+          return;
+        }
         // Show primary name card when: name matches connected wallet's primary, or no active search
         const isOwnName = !_activeStormCounterparty && name.toLowerCase() === (app.suinsName?.replace(/\.sui$/, '') || '').toLowerCase();
         // Determine effective display name and collapse roster if it changed.
@@ -12007,7 +12021,11 @@ function bindEvents() {
         }
         if (!_activeStormCounterparty && (isOwnName || nsAvail === 'available' || (!nsAvail && !name))) {
           const primaryName = app.suinsName?.replace(/\.sui$/, '') || '';
-          if (!primaryName) { if (_cardCacheKey !== '') { card.innerHTML = ''; _cardCacheKey = ''; } return; }
+          if (!primaryName) {
+            _renderIdleEnsCta(card);
+            return;
+          }
+          if (dismissBtn) dismissBtn.style.display = '';
           const totalUsd = app.usd ?? 0;
           const primaryTotal = (_thunderCounts[primaryName.toLowerCase()] ?? 0);
           const hasExpiry = !!nsOwnedDomains.find(d => d.name.replace(/\.sui$/, '').toLowerCase() === primaryName.toLowerCase())?.expirationMs;
@@ -12025,11 +12043,13 @@ function bindEvents() {
           const _balLabel = _bal >= 1 ? Math.round(_bal).toLocaleString() : _bal.toFixed(2);
           const balHtml = `<span class="ski-idle-card-bal"><span class="ski-idle-card-bal-icon">$</span><span class="ski-idle-card-bal-whole">${_balLabel}</span></span> `;
           const iusdBadge = _suiamiVerifyHtml ? ' <img src="/assets/iusd-256.png" class="ski-idle-card-iusd" width="16" height="16" alt="iUSD">' : '';
+          const ensBadge = `<button class="ski-idle-card-ens-badge" data-copy-onsui="${esc(primaryName)}.onsui.eth" type="button" title="Copy ${esc(primaryName)}.onsui.eth (ENS mirror)">.onsui.eth</button>`;
           const _atBtn = `<button class="ski-idle-card-at" id="ski-idle-thunder-at" type="button" title=""><svg width="22" height="22" viewBox="0 0 20 20"><rect x="2" y="2" width="16" height="16" rx="3" fill="#4da2ff" stroke="white" stroke-width="1.8"/></svg></button>`;
           const _recallBtn = `<button class="ski-idle-card-recall" id="ski-idle-recall-vaults" type="button" title="Recall all unclaimed vaults">\u21A9</button>`;
-          card.innerHTML = `${_atBtn}<span class="ski-idle-card-name" title="Populate input">${esc(primaryName)}</span>${balHtml}${iusdBadge}${badgeHtml ? ` <span class="ski-idle-card-badges">${badgeHtml}</span>` : ''}${_recallBtn}`;
+          card.innerHTML = `${_atBtn}<span class="ski-idle-card-name" title="Populate input">${esc(primaryName)}</span>${ensBadge}${balHtml}${iusdBadge}${badgeHtml ? ` <span class="ski-idle-card-badges">${badgeHtml}</span>` : ''}${_recallBtn}`;
           return;
         }
+        if (dismissBtn) dismissBtn.style.display = '';
         // Persist as authoritative domain
         _lastNftCardDomain = name;
         try { sessionStorage.setItem('ski:nft-card-domain', name); } catch {}
@@ -12122,11 +12142,18 @@ function bindEvents() {
         })();
       };
 
-      // Dismiss button — clear everything
+      // Dismiss button — clear everything & reset to clickable name.sui → .onsui.eth prompt
       _idleOverlay.querySelector('#ski-idle-card-dismiss')?.addEventListener('click', (e) => {
         e.stopPropagation();
         if (_idleNsInput) { _idleNsInput.value = ''; _idleNsInput.dispatchEvent(new Event('input', { bubbles: true })); }
         nsLabel = '';
+        _lastNftCardDomain = '';
+        try {
+          sessionStorage.removeItem('ski:nft-card-domain');
+          sessionStorage.removeItem('ski:idle-convo');
+          localStorage.removeItem('ski:idle-convo');
+          localStorage.removeItem('ski:ns-label');
+        } catch {}
         const _clearBtn = _idleOverlay?.querySelector('#ski-idle-clear') as HTMLElement | null;
         if (_clearBtn) _clearBtn.style.display = 'none';
         const mainInput = document.getElementById('wk-ns-label-input') as HTMLInputElement | null;
@@ -12140,13 +12167,40 @@ function bindEvents() {
         nsNftOwner = null;
         _activeStormCounterparty = '';
         _activeStormCounterpartyAddr = '';
+        _cardCacheKey = '';
         _updateIdleStatus();
         _updateIdleCard('');
       });
 
-      // Click card → populate name input OR open roster (blue square) OR recall vaults
+      // Click card → set name.sui (onsui.eth) OR copy .onsui.eth OR populate name input OR open roster OR recall vaults
       _idleOverlay.querySelector('#ski-idle-card')?.addEventListener('click', async (e) => {
         e.stopPropagation();
+        // Clickable "Set name.sui → .onsui.eth" CTA → focus name input and guide ENS/SuiNS claim
+        if ((e.target as HTMLElement).closest('#ski-idle-ens-cta')) {
+          const nsRow = _idleOverlay?.querySelector('.ski-idle-ns-row') as HTMLElement | null;
+          if (nsRow) {
+            nsRow.classList.remove('ski-idle-ns-row--pulse');
+            void nsRow.offsetWidth;
+            nsRow.classList.add('ski-idle-ns-row--pulse');
+          }
+          if (_idleNsInput) {
+            _idleNsInput.focus();
+            _idleNsInput.select();
+          }
+          showToast('Type a name to claim .sui — auto-mirrors to <name>.onsui.eth on ENS');
+          return;
+        }
+        // Copy <name>.onsui.eth ENS mirror badge
+        const copyOnsuiBtn = (e.target as HTMLElement).closest<HTMLElement>('[data-copy-onsui]');
+        if (copyOnsuiBtn) {
+          const ensName = copyOnsuiBtn.dataset.copyOnsui || '';
+          if (ensName) {
+            navigator.clipboard?.writeText(ensName).then(() => {
+              showToast(`Copied ${ensName} (ENS mirror)`);
+            }).catch(() => showToast(ensName));
+          }
+          return;
+        }
         // Blue square → toggle roster
         if ((e.target as HTMLElement).closest('#ski-idle-thunder-at')) {
           _toggleRoster();
@@ -18171,12 +18225,17 @@ function bindEvents() {
         }
       } catch {}
 
-      // Restore convo if it was open — unconditional. Storm state persists
-      // across hard refresh so the convo pops back as soon as the overlay
-      // mounts, no click or signature required (session key is warmed above).
+      // Never resurrect a stale third-party name (e.g. from a prior session or
+      // another wallet) onto the idle card by default. Start clean so unnamed
+      // wallets see the clickable "Set name.sui → .onsui.eth" CTA and named
+      // wallets see their own primary name.
+      _lastNftCardDomain = '';
+      _activeStormCounterparty = '';
+      _activeStormCounterpartyAddr = '';
       try {
-        const _savedConvo = (localStorage.getItem('ski:idle-convo') || sessionStorage.getItem('ski:idle-convo') || '').toLowerCase();
-        if (_savedConvo) _expandIdleConvo(_savedConvo);
+        sessionStorage.removeItem('ski:nft-card-domain');
+        sessionStorage.removeItem('ski:idle-convo');
+        localStorage.removeItem('ski:idle-convo');
       } catch {}
 
       // Close the SKI menu so it doesn't show behind the overlay
@@ -18186,20 +18245,9 @@ function bindEvents() {
         render();
       }
 
-      // Populate card inside the media (above thunder row)
-      const _idleCardDomain2 = document.getElementById('ski-nft-inline')?.dataset.domain || _lastNftCardDomain || '';
-      const cardDiv = _idleOverlay.querySelector('#ski-idle-card') as HTMLElement | null;
-      if (_idleCardDomain2 && cardDiv) {
-        const ownedEntry = nsOwnedDomains.find(d => d.name.replace(/\.sui$/, '').toLowerCase() === _idleCardDomain2.toLowerCase());
-        let expiryText = '';
-        if (ownedEntry?.expirationMs) {
-          const daysLeft = Math.max(0, Math.ceil((ownedEntry.expirationMs - Date.now()) / 86_400_000));
-          expiryText = `${daysLeft}d`;
-        }
-        const thunderCount = _thunderCounts[_idleCardDomain2.toLowerCase()] ?? 0;
-        const badgeHtml = thunderCount > 0 ? `\u26a1${thunderCount}` : '';
-        cardDiv.innerHTML = `<span class="ski-idle-card-name" title="Populate input">${esc(_idleCardDomain2)}</span>${badgeHtml ? ` <span class="ski-idle-card-badges">${badgeHtml}</span>` : ''}${expiryText ? ` <span class="ski-idle-card-expiry">${expiryText}</span>` : ''}`;
-      }
+      // Render initial idle card: own primary SuiNS name if owned, otherwise clickable name.sui → .onsui.eth CTA
+      _cardCacheKey = '';
+      _updateIdleCard('');
 
       // Auto-clear the SKI menu name input
       const mainNsInput = document.getElementById('wk-ns-label-input') as HTMLInputElement | null;
