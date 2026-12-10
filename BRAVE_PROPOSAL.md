@@ -26,16 +26,16 @@ Brave already has **80M–100M+ privacy-first users**, yet legacy browser wallet
 | **Onboarding & Recovery** | 12-word seed phrase | **Hardware Passkey (Face ID / Brave / Samsung Pass) + Social Co-Recovery** via Move `PasskiAlias` + IKA 2PC-MPC. Lose a device or rotate keys **without changing public addresses**. |
 | **Privacy by Default** | Public static addresses | **Stealth Receive (`EIP-5564` + Sui stealth)** + **Seal 2-of-3 threshold encryption** on Walrus. Share one handle; every incoming payment lands on an unlinkable stealth address. Zero server-held keys. |
 | **Post-Quantum Security** | Classical ECDSA/Ed25519 only | **NIST FIPS 204 ML-DSA-65** (Sui Protocol 145 `0x07`) seeded deterministically from WebAuthn PRF. |
-| **Universal Usernames** | Manual `0x…` paste | **Free `$0`-gas `<name>.brave.eth` / `<name>.passki.eth`** via live Mainnet ENSv2 CCIP-Read `OffchainResolver` (`0x02cb…e0c5`) resolving ETH, Base, L2s, BTC, SOL, SUI, TRON. |
+| **Universal Usernames** | Manual `0x…` paste | **Free `$0`-gas `<name>.passki.eth` (or any domain Brave chooses to bind)** via live Mainnet ENSv2 CCIP-Read `OffchainResolver` (`0x02cb…e0c5`) resolving ETH, Base, L2s, BTC, SOL, SUI, TRON. |
 | **Payments, Creators & AI** | Gas-heavy manual tx | **`$0`-gas sponsored Sui USDC transfers (~400ms)**, **zero-KYC zkTLS Cash App / Venmo / Zelle ↔ USDC (Peer/ZKP2P)** built natively into Brave (no separate extension needed), x402 Brave Search & Brave Pay (`#62625`), and Web4 Leo/MCP agent wallets. |
 
 ---
 
 ## 3. How This Ships Inside Brave (3 Clean Phases)
 
-1. **Phase 1 — Brave Passkey & `*.brave.eth` Identity (30 Days):**
-   - Bind `brave.eth` to the verified CCIP-Read `OffchainResolver` architecture (pairs directly with `brave-core#41748/#41825/#41826/#42553`).
-   - Every Brave user claims `<name>.brave.eth` with 1 Passkey tap — `$0` ETH gas, zero seed phrase, immediately resolving across all major chains.
+1. **Phase 1 — Browser Passkey & ENSv2 Multichain Identity (30 Days):**
+   - Pair Passki's live CCIP-Read `OffchainResolver` (`0x02cb…e0c5` on `passki.eth`, or any root `.eth` domain Brave binds) directly with `brave-core#41748/#41825/#41826/#42553`.
+   - Every Brave user gets a free `$0`-gas multichain handle with 1 Passkey tap — zero seed phrase, immediately resolving across all major chains.
 2. **Phase 2 — Stealth Receive & Passkey+Social Co-Recovery (60 Days):**
    - Integrate `PasskiAlias` + IKA 2PC-MPC multi-chain control (BTC, ETH/Base, SOL, SUI, TRON) with default EIP-5564 + Sui Stealth Receive so Brave users never leak their balances.
 3. **Phase 3 — Native Brave Pay, Creators & Web4 Leo/Agent Commerce (90 Days):**

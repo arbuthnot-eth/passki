@@ -2702,8 +2702,9 @@ export function deriveEip5564StealthForHandle(label: string, seedAddress: string
 }
 
 /**
- * Render the Live Interactive Brave Wallet vNext Executive Demo at `/brave`.
- * Built for Brave Wallet / Web3 engineering leadership, Mysten Labs, and strategic partners.
+ * Render the Live Interactive Wallet vNext Engineering Workbench at `/brave`.
+ * Zero fake domain claims, zero static pitch fluff — real live Mainnet ENSv2 resolution,
+ * live EIP-5564 Stealth Address derivation, and an interactive PasskiAlias co-recovery simulator.
  */
 export function renderBraveDemoHtml(): string {
   return `<!doctype html>
@@ -2711,170 +2712,542 @@ export function renderBraveDemoHtml(): string {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Brave Wallet vNext × Passki — Live Mainnet Architecture Demo</title>
-  <meta name="description" content="Private, recoverable, post-quantum browser wallet architecture for 100M Brave users: Passkey + Social Co-Recovery, EIP-5564 Stealth Receive, *.brave.eth ENSv2, $0-gas Sui USDC, and x402 Brave Pay.">
+  <title>Passki × Brave Wallet vNext — Interactive Mainnet Workbench</title>
+  <meta name="description" content="Interactive mainnet workbench for a private, seedless, post-quantum browser wallet: live 8-chain ENSv2 resolution on passki.eth, real EIP-5564 secp256k1 stealth receive, PasskiAlias co-recovery, and zero-KYC zkTLS rails.">
   <link rel="canonical" href="https://passki.xyz/brave">
   <link rel="icon" href="https://passki.xyz/assets/ski-192.png" type="image/png">
   <style>
     * { box-sizing: border-box; }
+    :root {
+      --bg: #070a12;
+      --panel: #0d1323;
+      --panel-2: #080d1a;
+      --border: rgba(148, 163, 184, 0.18);
+      --border-hi: rgba(148, 163, 184, 0.36);
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --orange: #fb542b;
+      --blue: #4da2ff;
+      --green: #34d399;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
     body {
       margin: 0; min-height: 100vh;
       background:
-        radial-gradient(960px 540px at 14% 0%, rgba(251, 84, 43, 0.16), transparent 58%),
-        radial-gradient(760px 520px at 88% 92%, rgba(77, 162, 255, 0.16), transparent 58%),
-        #060913;
-      color: #f1f5f9;
+        radial-gradient(880px 480px at 12% 0%, rgba(251, 84, 43, 0.12), transparent 56%),
+        radial-gradient(820px 520px at 88% 96%, rgba(77, 162, 255, 0.14), transparent 58%),
+        var(--bg);
+      color: var(--text);
       font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
-      line-height: 1.58;
+      line-height: 1.5;
     }
     .top {
-      position: sticky; top: 0; backdrop-filter: blur(16px);
-      background: rgba(6, 9, 19, 0.85); border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+      position: sticky; top: 0; z-index: 20; backdrop-filter: blur(16px);
+      background: rgba(7, 10, 18, 0.86); border-bottom: 1px solid var(--border);
     }
     .top-in {
-      max-width: 960px; margin: 0 auto; padding: 12px 20px;
-      display: flex; align-items: center; justify-content: space-between;
+      max-width: 1040px; margin: 0 auto; padding: 11px 20px;
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
     }
-    .brand { display: inline-flex; align-items: center; gap: 8px; color: #fff; text-decoration: none; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 700; font-size: 0.88rem; }
-    .sq { width: 13px; height: 13px; border-radius: 3px; background: linear-gradient(135deg, #fb542b, #4da2ff); border: 1.5px solid #fff; }
-    .nav { display: flex; gap: 14px; font-size: 0.82rem; }
-    .nav a { color: #94a3b8; text-decoration: none; }
+    .brand { display: inline-flex; align-items: center; gap: 9px; color: #fff; text-decoration: none; font-family: var(--mono); font-weight: 700; font-size: 0.86rem; }
+    .sq { width: 13px; height: 13px; border-radius: 3px; background: linear-gradient(135deg, var(--orange), var(--blue)); border: 1.5px solid #fff; }
+    .nav { display: flex; gap: 14px; font-size: 0.8rem; align-items: center; }
+    .nav a { color: var(--muted); text-decoration: none; }
     .nav a:hover { color: #fff; }
-    main { max-width: 960px; margin: 0 auto; padding: 38px 20px 80px; display: flex; flex-direction: column; gap: 22px; }
-    .hero {
-      padding: 30px; border-radius: 22px;
-      background: linear-gradient(155deg, rgba(15, 23, 42, 0.92), rgba(15, 23, 42, 0.68));
-      border: 1px solid rgba(251, 84, 43, 0.34);
+    .nav .launch {
+      padding: 5px 12px; border-radius: 999px;
+      background: linear-gradient(135deg, #2563eb, #3b82f6); color: #fff; font-weight: 700;
     }
-    .kicker { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.74rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.11em; color: #fb923c; margin-bottom: 10px; }
-    h1 { margin: 0 0 12px; font-size: clamp(1.95rem, 4.8vw, 2.95rem); letter-spacing: -0.035em; line-height: 1.08; }
-    .lead { margin: 0 0 18px; color: #cbd5e1; font-size: 1.03rem; max-width: 740px; }
-    .pr-row { display: flex; flex-wrap: wrap; gap: 8px; }
-    .pr-pill {
-      display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 999px;
-      background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(148, 163, 184, 0.28);
-      color: #dbeafe; text-decoration: none; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.74rem; font-weight: 700;
-    }
-    .pr-pill:hover { border-color: #fb923c; color: #fff; }
-    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 16px; }
+
+    main { max-width: 1040px; margin: 0 auto; padding: 28px 20px 72px; display: flex; flex-direction: column; gap: 20px; }
+
+    .head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 14px; }
+    .kicker { font-family: var(--mono); font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.1em; color: #fb923c; margin-bottom: 6px; }
+    h1 { margin: 0; font-size: clamp(1.65rem, 3.8vw, 2.35rem); letter-spacing: -0.03em; line-height: 1.12; }
+    .sub { margin: 6px 0 0; color: var(--muted); font-size: 0.94rem; max-width: 660px; }
+
+    .bench { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 18px; align-items: start; }
+    @media (max-width: 860px) { .bench { grid-template-columns: 1fr; } }
+
     .card {
-      padding: 22px; border-radius: 18px;
-      background: rgba(12, 18, 36, 0.88);
-      border: 1px solid rgba(148, 163, 184, 0.2);
+      background: var(--panel); border: 1px solid var(--border); border-radius: 20px;
+      padding: 20px; box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35);
     }
-    .card h2 { margin: 0 0 8px; font-size: 1.12rem; letter-spacing: -0.02em; }
-    .card p { margin: 0 0 14px; font-size: 0.86rem; color: #cbd5e1; }
+    .card-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+      margin-bottom: 14px;
+    }
+    .card-title { font-size: 0.95rem; font-weight: 800; letter-spacing: -0.015em; display: flex; align-items: center; gap: 8px; }
+    .live-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); box-shadow: 0 0 8px var(--green); }
+    .badge {
+      padding: 3px 9px; border-radius: 999px; font-family: var(--mono); font-size: 0.7rem; font-weight: 700;
+      border: 1px solid var(--border); color: #cbd5e1; background: rgba(15, 23, 42, 0.8);
+    }
+    .badge.pq { border-color: rgba(77, 162, 255, 0.45); color: #93c5fd; background: rgba(77, 162, 255, 0.12); }
+    .badge.priv { border-color: rgba(52, 211, 153, 0.45); color: #6ee7b7; background: rgba(16, 185, 129, 0.12); }
+
+    /* Interactive Send / Resolve Wallet Panel */
+    .search-row { display: flex; gap: 8px; margin-bottom: 10px; }
+    .search-row input {
+      flex: 1; padding: 10px 13px; border-radius: 12px; border: 1px solid var(--border);
+      background: var(--panel-2); color: #fff; font-family: var(--mono); font-size: 0.88rem; outline: none;
+    }
+    .search-row input:focus { border-color: var(--blue); }
     .btn {
       display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-      padding: 10px 16px; border-radius: 11px; border: 1px solid rgba(148, 163, 184, 0.3);
-      background: rgba(30, 41, 59, 0.85); color: #fff; font-size: 0.84rem; font-weight: 700; cursor: pointer; text-decoration: none;
+      padding: 9px 14px; border-radius: 11px; border: 1px solid var(--border-hi);
+      background: rgba(30, 41, 59, 0.85); color: #fff; font-size: 0.8rem; font-weight: 700;
+      cursor: pointer; text-decoration: none; transition: all 0.14s;
     }
+    .btn:hover { background: rgba(51, 65, 85, 0.9); border-color: #93c5fd; }
+    .btn.primary { background: linear-gradient(135deg, #2563eb, #3b82f6); border-color: rgba(147, 197, 253, 0.5); }
     .btn.orange { background: linear-gradient(135deg, #ea580c, #fb542b); border-color: rgba(253, 186, 116, 0.5); }
-    .btn.blue { background: linear-gradient(135deg, #2563eb, #3b82f6); border-color: rgba(147, 197, 253, 0.5); }
-    pre {
-      margin: 12px 0 0; padding: 13px; border-radius: 12px; background: #070b18;
-      border: 1px solid rgba(148, 163, 184, 0.18); overflow-x: auto;
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.74rem; color: #86efac;
-      min-height: 92px;
+    .btn.danger { background: rgba(239, 68, 68, 0.15); border-color: rgba(248, 113, 113, 0.45); color: #fca5a5; }
+    .btn.sm { padding: 6px 10px; font-size: 0.74rem; border-radius: 9px; }
+
+    .quick-handles { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+    .chip {
+      padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border);
+      background: rgba(15, 23, 42, 0.65); color: #cbd5e1; font-family: var(--mono); font-size: 0.72rem; cursor: pointer;
     }
-    table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
-    th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid rgba(148, 163, 184, 0.14); }
-    th { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em; color: #94a3b8; }
-    td strong { color: #fff; }
-    footer { text-align: center; font-size: 0.78rem; color: #64748b; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-    footer a { color: #94a3b8; text-decoration: none; }
+    .chip:hover, .chip.active { border-color: var(--blue); color: #fff; background: rgba(77, 162, 255, 0.16); }
+
+    .stealth-bar {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+      padding: 11px 14px; border-radius: 13px; margin-bottom: 14px;
+      background: rgba(16, 185, 129, 0.08); border: 1px solid rgba(52, 211, 153, 0.34);
+    }
+    .stealth-left { display: flex; align-items: center; gap: 10px; font-size: 0.82rem; }
+    .switch { position: relative; width: 40px; height: 22px; flex-shrink: 0; }
+    .switch input { opacity: 0; width: 0; height: 0; }
+    .slider {
+      position: absolute; inset: 0; border-radius: 999px; background: #1e293b; border: 1px solid var(--border-hi);
+      cursor: pointer; transition: 0.18s;
+    }
+    .slider::before {
+      content: ""; position: absolute; width: 16px; height: 16px; left: 2px; top: 2px;
+      border-radius: 50%; background: #94a3b8; transition: 0.18s;
+    }
+    .switch input:checked + .slider { background: rgba(16, 185, 129, 0.35); border-color: #34d399; }
+    .switch input:checked + .slider::before { transform: translateX(18px); background: #34d399; }
+
+    .chain-list { display: flex; flex-direction: column; gap: 8px; }
+    .chain-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 10px 12px; border-radius: 12px; background: var(--panel-2); border: 1px solid var(--border);
+    }
+    .chain-row.stealth-active { border-color: rgba(52, 211, 153, 0.55); background: rgba(6, 36, 26, 0.55); }
+    .c-left { min-width: 0; flex: 1; }
+    .c-meta { display: flex; align-items: center; gap: 7px; margin-bottom: 3px; }
+    .c-name { font-family: var(--mono); font-size: 0.74rem; font-weight: 800; color: #fff; }
+    .c-coin { font-family: var(--mono); font-size: 0.68rem; color: var(--muted); }
+    .c-addr { font-family: var(--mono); font-size: 0.78rem; color: #dbeafe; word-break: break-all; }
+    .c-extra { font-family: var(--mono); font-size: 0.68rem; color: #6ee7b7; margin-top: 4px; word-break: break-all; }
+
+    .rails-strip {
+      display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; padding-top: 14px;
+      border-top: 1px solid var(--border);
+    }
+
+    /* Interactive PasskiAlias Co-Recovery Simulator */
+    .alias-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+    .alias-item {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 10px 12px; border-radius: 12px; background: var(--panel-2); border: 1px solid var(--border);
+    }
+    .alias-item.revoked { opacity: 0.45; border-style: dashed; }
+    .alias-name { font-size: 0.83rem; font-weight: 700; color: #fff; }
+    .alias-sub { font-family: var(--mono); font-size: 0.7rem; color: var(--muted); }
+    .custody-box {
+      padding: 13px 14px; border-radius: 13px;
+      background: linear-gradient(135deg, rgba(37, 99, 235, 0.14), rgba(16, 185, 129, 0.1));
+      border: 1px solid rgba(96, 165, 250, 0.35);
+      margin-top: 12px;
+    }
+    .custody-status { font-family: var(--mono); font-size: 0.75rem; font-weight: 800; color: #6ee7b7; margin-bottom: 6px; }
+    .custody-addrs { font-family: var(--mono); font-size: 0.72rem; color: #cbd5e1; line-height: 1.6; }
+
+    /* Engineering Proof Footer */
+    .proof-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+    .proof-card {
+      padding: 14px 16px; border-radius: 14px; background: var(--panel); border: 1px solid var(--border);
+    }
+    .proof-card h3 { margin: 0 0 5px; font-size: 0.86rem; color: #fff; }
+    .proof-card p { margin: 0; font-size: 0.78rem; color: var(--muted); }
+    .pr-links { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 10px; }
+    .pr-pill {
+      padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--panel-2);
+      color: #dbeafe; text-decoration: none; font-family: var(--mono); font-size: 0.71rem; font-weight: 700;
+    }
+    .pr-pill:hover { border-color: var(--orange); color: #fff; }
+    .l1-result { margin-top: 8px; font-family: var(--mono); font-size: 0.73rem; color: #6ee7b7; min-height: 1.1em; }
   </style>
 </head>
 <body>
   <header class="top">
     <div class="top-in">
-      <a class="brand" href="/"><span class="sq"></span><span>Brave Wallet vNext &times; Passki</span></a>
+      <a class="brand" href="/"><span class="sq"></span><span>Passki &times; Brave Wallet vNext</span></a>
       <nav class="nav">
         <a href="/privacy">Privacy</a>
-        <a href="/partners">*.brave.eth</a>
-        <a href="/u/brando">Live Profile</a>
+        <a href="/u/brando">brando.passki.eth</a>
         <a href="/manifesto">Manifesto</a>
+        <a class="launch" href="/">Open Full Wallet &rarr;</a>
       </nav>
     </div>
   </header>
 
   <main>
-    <section class="hero">
-      <div class="kicker">Live Mainnet Architecture Demo &middot; Zero Slideware</div>
-      <h1>Replacing Seed Phrases With Private, Recoverable Passkey Wallets for 100M Brave Users</h1>
-      <p class="lead">Passkeys will outnumber all other logins 10&times;. Passki pairs browser Passkeys + social co-recovery with <strong>EIP-5564 Stealth Receive</strong>, <strong>NIST ML-DSA-65 post-quantum signing</strong>, <strong>*.brave.eth ENSv2 multichain resolution</strong>, <strong>$0-gas Sui USDC</strong>, and <strong>x402 Brave Pay</strong> — already live on Ethereum &amp; Sui Mainnet.</p>
-      <div class="pr-row">
-        <a class="pr-pill" href="https://github.com/brave/brave-core/pull/41748" target="_blank" rel="noopener">brave-core #41748 &#8599;</a>
-        <a class="pr-pill" href="https://github.com/brave/brave-core/pull/41825" target="_blank" rel="noopener">brave-core #41825 &#8599;</a>
-        <a class="pr-pill" href="https://github.com/brave/brave-core/pull/41826" target="_blank" rel="noopener">brave-core #41826 &#8599;</a>
-        <a class="pr-pill" href="https://github.com/brave/brave-core/pull/42553" target="_blank" rel="noopener">brave-core #42553 &#8599;</a>
+    <div class="head">
+      <div>
+        <div class="kicker">Interactive Mainnet Workbench &middot; Zero Seed Phrases</div>
+        <h1>A Private, Recoverable, Post-Quantum Browser Wallet</h1>
+        <p class="sub">Test every layer live on Ethereum &amp; Sui Mainnet right here: ENSv2 8-chain resolution on <code>passki.eth</code>, real EIP-5564 secp256k1 stealth derivation, and key-decoupled Passkey + Social co-recovery.</p>
+      </div>
+    </div>
+
+    <div class="bench">
+      <!-- LEFT: LIVE MULTICHAIN SEND + STEALTH RESOLVER -->
+      <section class="card">
+        <div class="card-head">
+          <div class="card-title"><span class="live-dot"></span>Live Multichain Send &amp; Stealth Resolver</div>
+          <span class="badge priv">Mainnet Live</span>
+        </div>
+
+        <form class="search-row" id="resolve-form">
+          <input id="handle-input" type="text" value="brando.passki.eth" autocomplete="off" spellcheck="false" aria-label="Handle to resolve" />
+          <button type="submit" class="btn primary">Resolve</button>
+        </form>
+
+        <div class="quick-handles">
+          <button type="button" class="chip active" data-pick="brando.passki.eth">brando.passki.eth</button>
+          <button type="button" class="chip" data-pick="superteam.passki.eth">superteam.passki.eth</button>
+          <button type="button" class="chip" data-pick="usd1.passki.eth">usd1.passki.eth</button>
+          <button type="button" class="chip" data-pick="pilled.passki.eth">pilled.passki.eth</button>
+        </div>
+
+        <div class="stealth-bar">
+          <div class="stealth-left">
+            <label class="switch">
+              <input type="checkbox" id="stealth-toggle" />
+              <span class="slider"></span>
+            </label>
+            <div>
+              <strong style="color:#fff">Shielded Stealth Mode (EIP-5564)</strong>
+              <div style="font-size:0.74rem;color:#94a3b8" id="stealth-caption">Toggle on to derive a fresh, unlinkable one-time stealth address</div>
+            </div>
+          </div>
+          <button type="button" class="btn sm" id="stealth-reroll" style="display:none">New Stealth Address &#8635;</button>
+        </div>
+
+        <div class="chain-list" id="chain-list">
+          <div class="chain-row"><div class="c-left"><div class="c-addr" style="color:#94a3b8">Resolving brando.passki.eth from Mainnet…</div></div></div>
+        </div>
+
+        <div class="rails-strip" id="rails-strip">
+          <a class="btn sm primary" id="link-pay" href="/u/brando/25">Open $25 Pay Link &#8599;</a>
+          <button type="button" class="btn sm" id="btn-peer-test" style="border-color:rgba(250,204,21,0.45);color:#fef08a">Test Peer zkTLS (Cash App / Venmo)</button>
+          <button type="button" class="btn sm" id="btn-l1-verify">Verify Mainnet OffchainResolver</button>
+        </div>
+        <div class="l1-result" id="l1-result"></div>
+      </section>
+
+      <!-- RIGHT: INTERACTIVE PASSKIALIAS CO-RECOVERY SIMULATOR -->
+      <section class="card">
+        <div class="card-head">
+          <div class="card-title">Passkey + Social Co-Recovery</div>
+          <span class="badge pq">PasskiAlias &middot; ML-DSA-65</span>
+        </div>
+        <p style="margin:0 0 12px;font-size:0.82rem;color:#94a3b8">Revoke a lost device or link a new login below. Watch how <strong>every public address stays 100% unchanged</strong> because custody lives in a Sui Move capability + IKA 2PC-MPC — never welded to one fragile key.</p>
+
+        <div class="alias-list" id="alias-list"></div>
+
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button type="button" class="btn sm primary" id="btn-add-alias">+ Link Backup Passkey / Social</button>
+          <button type="button" class="btn sm" id="btn-reset-alias">Reset Devices</button>
+        </div>
+
+        <div class="custody-box">
+          <div class="custody-status" id="custody-status">&#10003; Custody Intact &middot; 0 Public Addresses Changed</div>
+          <div class="custody-addrs" id="custody-addrs">
+            ETH/Base: 0xc78c5f86…67adc327<br>
+            BTC: bc1qcp3h…usv2ett<br>
+            SOL: 8faqZQZf…u5P7yz7<br>
+            SUI: 0x2b3524eb…0a7ee28
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <section class="proof-grid">
+      <div class="proof-card">
+        <h3>Post-Quantum Native (ML-DSA-65)</h3>
+        <p>Sui Protocol 145 (<code>0x07</code>) deterministic 1,952B pubkeys &amp; 5,262B signatures derived from hardware WebAuthn PRF — works in Brave, Safari, and Samsung Pass.</p>
+      </div>
+      <div class="proof-card">
+        <h3>Zero-KYC Fiat via zkTLS (Peer)</h3>
+        <p>Native browser zkTLS removes separate Chrome extensions — letting users swap Cash App, Venmo, Zelle &amp; Wise directly with USDC + <code>$0</code>-gas Sui transfers.</p>
+      </div>
+      <div class="proof-card">
+        <h3>Open Multi-Tenant ENSv2 Gateway</h3>
+        <p>Live Mainnet <code>OffchainResolver</code> (<code>0x02cb…e0c5</code>) serves <code>passki.eth</code> today and supports any root <code>.eth</code> domain an organization binds at <a href="/partners" style="color:#93c5fd">/partners</a>.</p>
+      </div>
+    </section>
+
+    <section class="card" style="padding:16px 20px">
+      <div class="card-head" style="margin-bottom:6px">
+        <div class="card-title">Upstream Proof of Work (Brandon Arbuthnot · arbuthnot-eth)</div>
+        <a class="btn sm orange" href="https://github.com/arbuthnot-eth/passki/blob/master/BRAVE_PROPOSAL.md" target="_blank" rel="noopener">Read Technical Architecture &#8599;</a>
+      </div>
+      <div class="pr-links">
+        <a class="pr-pill" href="https://github.com/brave/brave-core/pull/41748" target="_blank" rel="noopener">brave-core #41748 (ENSIP-9/11/19/23) &#8599;</a>
+        <a class="pr-pill" href="https://github.com/brave/brave-core/pull/41825" target="_blank" rel="noopener">brave-core #41825 (Mojo EnsGetAddr) &#8599;</a>
+        <a class="pr-pill" href="https://github.com/brave/brave-core/pull/41826" target="_blank" rel="noopener">brave-core #41826 (Send UI) &#8599;</a>
+        <a class="pr-pill" href="https://github.com/brave/brave-core/pull/42553" target="_blank" rel="noopener">brave-core #42553 (CCIP-Read) &#8599;</a>
         <a class="pr-pill" href="https://github.com/brave/brave-browser/issues/62625" target="_blank" rel="noopener">Brave Pay RFC #62625 &#8599;</a>
-        <a class="pr-pill" href="https://github.com/ensdomains/ens-app-v3/pull/1045" target="_blank" rel="noopener">ENS App #1045 (Merged) &#8599;</a>
+        <a class="pr-pill" href="https://github.com/ensdomains/address-encoder/pull/409" target="_blank" rel="noopener">ENS address-encoder #409 (Merged) &#8599;</a>
+        <a class="pr-pill" href="https://github.com/ensdomains/ens-app-v3/pull/1045" target="_blank" rel="noopener">ENS app-v3 #1045 (Merged) &#8599;</a>
         <a class="pr-pill" href="https://github.com/MystenLabs/suins-contracts/pull/356" target="_blank" rel="noopener">SuiNS #356 (Merged) &#8599;</a>
       </div>
     </section>
-
-    <section class="grid">
-      <div class="card">
-        <h2>Live Test 1: EIP-5564 Stealth Receive</h2>
-        <p>Click to derive a brand-new, cryptographically unlinkable one-time stealth address for <code>brando.passki.eth</code> via real secp256k1 ECDH + keccak256 — zero balance surveillance.</p>
-        <button type="button" class="btn orange" id="btn-stealth">Generate One-Time Stealth Address &rarr;</button>
-        <pre id="out-stealth">Click above to call GET /api/stealth/derive/brando…</pre>
-      </div>
-
-      <div class="card">
-        <h2>Live Test 2: ENSv2 8-Chain Resolution</h2>
-        <p>Click to resolve <code>brando.passki.eth</code> live from Passki&rsquo;s Ethereum Mainnet CCIP-Read stack across ETH, Base, Optimism, Arbitrum, SOL, BTC, SUI &amp; TRON.</p>
-        <button type="button" class="btn blue" id="btn-resolve">Resolve brando.passki.eth Live &rarr;</button>
-        <pre id="out-resolve">Click above to call GET /api/agent/resolve/brando…</pre>
-      </div>
-    </section>
-
-    <section class="card">
-      <h2>What This Unlocks Inside Brave (30 / 60 / 90 Days)</h2>
-      <table>
-        <thead>
-          <tr><th>Brave Surface</th><th>Unlocked Capability</th></tr>
-        </thead>
-        <tbody>
-          <tr><td><strong>Brave Wallet vNext</strong></td><td>Zero seed phrases — Face ID / Brave Passkey + social co-recovery via <code>PasskiAlias</code> + IKA 2PC-MPC; rotate keys without changing public BTC/ETH/SOL/SUI addresses.</td></tr>
-          <tr><td><strong>Financial Privacy</strong></td><td>Default EIP-5564 + Sui Stealth Receive + Seal 2-of-3 encrypted messaging matching Brave Shields&rsquo; privacy promise.</td></tr>
-          <tr><td><strong>*.brave.eth Handles</strong></td><td>Free $0-gas multichain usernames via Mainnet ENSv2 <code>OffchainResolver</code> (<code>0x02cb&hellip;e0c5</code>), paired with <code>brave-core</code> multichain ENS PRs.</td></tr>
-          <tr><td><strong>Brave Creators &amp; Leo AI</strong></td><td>Zero-cut creator tips in $0-gas Sui USDC + x402 Brave Search &amp; Leo agent micro-payments with Passkey human-in-the-loop spend caps.</td></tr>
-          <tr><td><strong>Zero-KYC Fiat &harr; Crypto</strong></td><td>Native browser <strong>zkTLS (Peer / ZKP2P)</strong> eliminates separate Chrome extensions — 100M Brave users swap Cash App, Venmo, Zelle &amp; Wise &harr; Stealth USDC straight inside Brave.</td></tr>
-        </tbody>
-      </table>
-    </section>
-
-    <footer>
-      Built by <a href="/u/brando">brando.passki.eth</a> &middot; <a href="https://github.com/arbuthnot-eth/passki/blob/master/BRAVE_PROPOSAL.md" target="_blank" rel="noopener">Full Architecture Proposal &#8599;</a> &middot; <a href="/privacy">Privacy</a> &middot; <a href="/">Open Passki</a>
-    </footer>
   </main>
 
   <script>
     (function () {
-      var btnStealth = document.getElementById('btn-stealth');
-      var outStealth = document.getElementById('out-stealth');
-      if (btnStealth && outStealth) {
-        btnStealth.addEventListener('click', function () {
-          outStealth.textContent = 'Deriving fresh EIP-5564 secp256k1 stealth address…';
-          fetch('/api/stealth/derive/brando', { cache: 'no-store' })
-            .then(function (r) { return r.json(); })
-            .then(function (j) { outStealth.textContent = JSON.stringify(j, null, 2); })
-            .catch(function (e) { outStealth.textContent = String(e); });
+      var input = document.getElementById('handle-input');
+      var form = document.getElementById('resolve-form');
+      var listEl = document.getElementById('chain-list');
+      var stealthToggle = document.getElementById('stealth-toggle');
+      var stealthCaption = document.getElementById('stealth-caption');
+      var stealthReroll = document.getElementById('stealth-reroll');
+      var l1Result = document.getElementById('l1-result');
+      var linkPay = document.getElementById('link-pay');
+      var custodyAddrs = document.getElementById('custody-addrs');
+
+      var currentData = null;
+      var currentStealth = null;
+
+      function cleanLabel(raw) {
+        return (raw || '').trim().replace(/^@+/, '').replace(/\\.(passki\\.eth|passki\\.xyz|sui)$/i, '').toLowerCase().replace(/[^a-z0-9-]/g, '') || 'brando';
+      }
+
+      function shortAddr(a) {
+        if (!a) return '—';
+        return a.length > 20 ? a.slice(0, 10) + '…' + a.slice(-8) : a;
+      }
+
+      function renderChains() {
+        if (!currentData || !currentData.ok) {
+          listEl.innerHTML = '<div class="chain-row"><div class="c-left"><div class="c-addr" style="color:#fca5a5">Handle not registered yet — claim free on passki.xyz</div></div></div>';
+          return;
+        }
+        var ch = currentData.chains || {};
+        var stealthOn = Boolean(stealthToggle && stealthToggle.checked && currentStealth);
+        var rows = [
+          { id: 'sui', name: 'SUI · $0 Gas USDC', coin: 'SLIP-44 784', addr: ch.sui, stealth: false },
+          { id: 'eth', name: stealthOn ? 'ETH · Base · L2s (STEALTH 1-TIME)' : 'ETH · Base · Optimism · Arbitrum', coin: stealthOn ? 'EIP-5564 secp256k1' : 'SLIP-44 60 / ENSIP-11', addr: stealthOn ? currentStealth.stealthAddress : ch.eth, stealth: stealthOn, extra: stealthOn ? ('ephemeral: ' + currentStealth.ephemeralPubKey.slice(0, 22) + '… · viewTag: ' + currentStealth.viewTag + ' (public: ' + shortAddr(ch.eth) + ')') : '' },
+          { id: 'sol', name: 'Solana (IKA dWallet)', coin: 'SLIP-44 501', addr: ch.sol, stealth: false },
+          { id: 'btc', name: 'Bitcoin SegWit (IKA dWallet)', coin: 'SLIP-44 0', addr: ch.btc, stealth: false },
+          { id: 'tron', name: 'TRON (IKA secp256k1)', coin: 'SLIP-44 195', addr: ch.tron, stealth: false }
+        ].filter(function (r) { return Boolean(r.addr); });
+
+        listEl.innerHTML = rows.map(function (r) {
+          return '<div class="chain-row' + (r.stealth ? ' stealth-active' : '') + '">'
+            + '<div class="c-left">'
+            + '<div class="c-meta"><span class="c-name">' + r.name + '</span><span class="c-coin">' + r.coin + '</span></div>'
+            + '<div class="c-addr">' + r.addr + '</div>'
+            + (r.extra ? '<div class="c-extra">' + r.extra + '</div>' : '')
+            + '</div>'
+            + '<button type="button" class="btn sm" data-copy-addr="' + r.addr + '">Copy</button>'
+            + '</div>';
+        }).join('');
+
+        listEl.querySelectorAll('[data-copy-addr]').forEach(function (b) {
+          b.addEventListener('click', function () {
+            var v = b.getAttribute('data-copy-addr');
+            if (navigator.clipboard && v) {
+              navigator.clipboard.writeText(v).then(function () {
+                b.textContent = 'Copied ✓';
+                setTimeout(function () { b.textContent = 'Copy'; }, 1200);
+              });
+            }
+          });
+        });
+
+        if (custodyAddrs) {
+          custodyAddrs.innerHTML =
+            'ETH/Base: ' + shortAddr(ch.eth) + '<br>' +
+            'BTC: ' + shortAddr(ch.btc) + '<br>' +
+            'SOL: ' + shortAddr(ch.sol) + '<br>' +
+            'SUI: ' + shortAddr(ch.sui);
+        }
+      }
+
+      function fetchStealth(label) {
+        if (stealthCaption) stealthCaption.textContent = 'Deriving fresh EIP-5564 secp256k1 one-time address…';
+        return fetch('/api/stealth/derive/' + encodeURIComponent(label), { cache: 'no-store' })
+          .then(function (r) { return r.json(); })
+          .then(function (j) {
+            if (j && j.ok) {
+              currentStealth = j;
+              if (stealthCaption) stealthCaption.textContent = 'Active: unique unlinkable stealth address derived (viewTag ' + j.viewTag + ')';
+              renderChains();
+            }
+          });
+      }
+
+      function resolveHandle(raw) {
+        var label = cleanLabel(raw);
+        if (linkPay) linkPay.href = '/u/' + encodeURIComponent(label) + '/25';
+        listEl.innerHTML = '<div class="chain-row"><div class="c-left"><div class="c-addr" style="color:#94a3b8">Resolving ' + label + '.passki.eth…</div></div></div>';
+        fetch('/api/agent/resolve/' + encodeURIComponent(label), { cache: 'no-store' })
+          .then(function (r) { return r.json(); })
+          .then(function (j) {
+            currentData = j;
+            currentStealth = null;
+            if (stealthToggle && stealthToggle.checked) {
+              return fetchStealth(label);
+            }
+            renderChains();
+          })
+          .catch(function () {
+            listEl.innerHTML = '<div class="chain-row"><div class="c-left"><div class="c-addr" style="color:#fca5a5">Network error resolving handle</div></div></div>';
+          });
+      }
+
+      if (form) {
+        form.addEventListener('submit', function (ev) {
+          ev.preventDefault();
+          resolveHandle(input.value);
         });
       }
-      var btnResolve = document.getElementById('btn-resolve');
-      var outResolve = document.getElementById('out-resolve');
-      if (btnResolve && outResolve) {
-        btnResolve.addEventListener('click', function () {
-          outResolve.textContent = 'Resolving brando.passki.eth across 8 chains…';
-          fetch('/api/agent/resolve/brando', { cache: 'no-store' })
-            .then(function (r) { return r.json(); })
-            .then(function (j) { outResolve.textContent = JSON.stringify(j, null, 2); })
-            .catch(function (e) { outResolve.textContent = String(e); });
+      document.querySelectorAll('[data-pick]').forEach(function (c) {
+        c.addEventListener('click', function () {
+          document.querySelectorAll('[data-pick]').forEach(function (x) { x.classList.toggle('active', x === c); });
+          input.value = c.getAttribute('data-pick');
+          resolveHandle(input.value);
+        });
+      });
+      if (stealthToggle) {
+        stealthToggle.addEventListener('change', function () {
+          if (stealthReroll) stealthReroll.style.display = stealthToggle.checked ? 'inline-flex' : 'none';
+          if (stealthToggle.checked) {
+            fetchStealth(cleanLabel(input.value));
+          } else {
+            if (stealthCaption) stealthCaption.textContent = 'Toggle on to derive a fresh, unlinkable one-time stealth address';
+            renderChains();
+          }
         });
       }
+      if (stealthReroll) {
+        stealthReroll.addEventListener('click', function () {
+          fetchStealth(cleanLabel(input.value));
+        });
+      }
+
+      var btnPeer = document.getElementById('btn-peer-test');
+      if (btnPeer) {
+        btnPeer.addEventListener('click', function () {
+          var label = cleanLabel(input.value);
+          if (l1Result) l1Result.textContent = 'Building zero-KYC Peer zkTLS Base USDC intent for ' + label + '.passki.eth…';
+          fetch('/api/onramp/guest-order', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ handle: label, paymentMethod: 'peer_zktls', amountUsd: '25' })
+          })
+            .then(function (r) { return r.json(); })
+            .then(function (j) {
+              if (j && j.checkoutUrl) {
+                if (l1Result) l1Result.textContent = '✓ Peer zkTLS ready → ' + j.destinationAddress + ' (Base USDC, zero KYC)';
+                window.open(j.checkoutUrl, '_blank', 'noopener');
+              } else if (l1Result) {
+                l1Result.textContent = (j && j.error) || 'Could not create Peer zkTLS checkout';
+              }
+            });
+        });
+      }
+
+      var btnL1 = document.getElementById('btn-l1-verify');
+      if (btnL1) {
+        btnL1.addEventListener('click', function () {
+          if (l1Result) l1Result.textContent = 'Querying Ethereum Mainnet ENSRegistry for passki.eth…';
+          fetch('/api/partners/verify/passki.eth')
+            .then(function (r) { return r.json(); })
+            .then(function (j) {
+              if (l1Result) {
+                l1Result.textContent = j && j.resolverBound
+                  ? '✓ Verified live on Ethereum Mainnet: passki.eth → OffchainResolver ' + j.boundResolver
+                  : 'Mainnet resolver: ' + ((j && j.boundResolver) || 'unknown');
+              }
+            });
+        });
+      }
+
+      // ── Interactive PasskiAlias Co-Recovery Simulator ──
+      var aliasListEl = document.getElementById('alias-list');
+      var custodyStatus = document.getElementById('custody-status');
+      var defaultAliases = [
+        { id: 'brave-pq', name: 'Brave Browser Passkey (Desktop)', sub: 'ML-DSA-65 PQ (0x07) · WebAuthn PRF', revoked: false },
+        { id: 'phone-pq', name: 'iPhone / Samsung Passkey', sub: 'ML-DSA-65 PQ (0x07) · Biometric', revoked: false },
+        { id: 'x-social', name: 'X / Google Social Backup (WaaP)', sub: '2PC-MPC OPRF · Co-Recovery Alias', revoked: false }
+      ];
+      var extraPool = [
+        { id: 'yubikey', name: 'YubiKey 5C Hardware Passkey', sub: 'FIDO2 PRF · Cold Recovery Alias', revoked: false },
+        { id: 'github', name: 'GitHub OAuth Alias (WaaP)', sub: '2PC-MPC OPRF · Developer Alias', revoked: false }
+      ];
+      var aliases = defaultAliases.map(function (a) { return Object.assign({}, a); });
+      var rotationCount = 0;
+
+      function renderAliases() {
+        var activeCount = aliases.filter(function (a) { return !a.revoked; }).length;
+        aliasListEl.innerHTML = aliases.map(function (a) {
+          return '<div class="alias-item' + (a.revoked ? ' revoked' : '') + '">'
+            + '<div><div class="alias-name">' + a.name + (a.revoked ? ' (Revoked)' : '') + '</div><div class="alias-sub">' + a.sub + '</div></div>'
+            + (a.revoked
+              ? '<span class="badge">Removed</span>'
+              : '<button type="button" class="btn sm danger" data-revoke="' + a.id + '"' + (activeCount <= 1 ? ' disabled title="Keep at least 1 active recovery key"' : '') + '>Lose / Revoke</button>')
+            + '</div>';
+        }).join('');
+
+        aliasListEl.querySelectorAll('[data-revoke]').forEach(function (b) {
+          b.addEventListener('click', function () {
+            var id = b.getAttribute('data-revoke');
+            var active = aliases.filter(function (x) { return !x.revoked; }).length;
+            if (active <= 1) return;
+            aliases.forEach(function (x) { if (x.id === id) x.revoked = true; });
+            rotationCount += 1;
+            if (custodyStatus) {
+              custodyStatus.textContent = '✓ Key Revoked (' + rotationCount + ' rotation' + (rotationCount === 1 ? '' : 's') + ') · 0 Public Addresses Changed · Wallet Still Recoverable via ' + (active - 1) + ' Alias' + (active - 1 === 1 ? '' : 'es');
+            }
+            renderAliases();
+          });
+        });
+      }
+
+      var btnAdd = document.getElementById('btn-add-alias');
+      if (btnAdd) {
+        btnAdd.addEventListener('click', function () {
+          var next = extraPool.find(function (p) { return !aliases.some(function (a) { return a.id === p.id; }); });
+          if (next) {
+            aliases.push(Object.assign({}, next));
+          } else {
+            aliases.push({ id: 'passkey-' + Date.now(), name: 'New Hardware Passkey #' + (aliases.length + 1), sub: 'ML-DSA-65 PQ (0x07) · Linked via PasskiAlias', revoked: false });
+          }
+          if (custodyStatus) custodyStatus.textContent = '✓ Backup Alias Linked · Multi-Login Co-Recovery Active · 0 Addresses Changed';
+          renderAliases();
+        });
+      }
+      var btnReset = document.getElementById('btn-reset-alias');
+      if (btnReset) {
+        btnReset.addEventListener('click', function () {
+          aliases = defaultAliases.map(function (a) { return Object.assign({}, a); });
+          rotationCount = 0;
+          if (custodyStatus) custodyStatus.textContent = '✓ Custody Intact · 0 Public Addresses Changed';
+          renderAliases();
+        });
+      }
+
+      renderAliases();
+      resolveHandle('brando.passki.eth');
     })();
   </script>
 </body>

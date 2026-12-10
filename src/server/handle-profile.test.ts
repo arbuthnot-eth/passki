@@ -256,8 +256,10 @@ describe('Passki Viral Handle Profile (/u/:handle)', () => {
 
     const braveHtml = renderBraveDemoHtml();
     expect(braveHtml).toContain('Brave Wallet vNext');
-    expect(braveHtml).toContain('/api/stealth/derive/brando');
+    expect(braveHtml).toContain('Shielded Stealth Mode (EIP-5564)');
+    expect(braveHtml).toContain('Passkey + Social Co-Recovery');
     expect(braveHtml).toContain('brave-core #41748');
-    expect(braveHtml).toContain('*.brave.eth');
+    expect(braveHtml).not.toContain('brave.eth');
+    expect(braveHtml).not.toContain('alias.eth');
   });
 });

@@ -48,5 +48,5 @@ Passkeys will outnumber passwords and seed phrases by an order of magnitude, yet
 
 ## Track 3: Brave Wallet vNext Integration / Acquihire Pitch
 
-See [`BRAVE_PROPOSAL.md`](./BRAVE_PROPOSAL.md) — full technical architecture showing how Passki's live mainnet stack (Passkey + Social Co-Recovery, Stealth Receive, Seal 2-of-3 Encryption, ML-DSA-65 PQ signatures, `*.brave.eth` ENSv2 CCIP-Read, and x402 Brave Pay) can power next-generation Brave Wallet for 80M+ users without seed phrases.
+See [`BRAVE_PROPOSAL.md`](./BRAVE_PROPOSAL.md) — full technical architecture showing how Passki's live mainnet stack (Passkey + Social Co-Recovery, Stealth Receive, Seal 2-of-3 Encryption, ML-DSA-65 PQ signatures, ENSv2 CCIP-Read on `passki.eth` or any partner `.eth` domain, and x402 Brave Pay) can power next-generation Brave Wallet for 80M+ users without seed phrases.
 
