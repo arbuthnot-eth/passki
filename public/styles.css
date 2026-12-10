@@ -9704,6 +9704,38 @@ a.mvr-addr:hover { color: #60a5fa; }
 .ski-detail-header--create-waap {
   cursor: default;
 }
+.ski-detail-multi-bal:empty {
+  display: none;
+}
+.ski-detail-multi-bal-pill {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 4px 8px;
+  border-radius: 9px;
+  border: 1px solid rgba(134, 239, 172, 0.28);
+  background: rgba(15, 23, 42, 0.72);
+  line-height: 1.15;
+  min-width: 0;
+}
+.ski-detail-multi-bal-val {
+  font-size: 13px;
+  font-weight: 800;
+  color: #f8fafc;
+  white-space: nowrap;
+}
+.ski-detail-multi-bal-usd {
+  color: #4ade80;
+  margin-right: 1px;
+}
+.ski-detail-multi-bal-sub {
+  font-size: 8.5px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: rgba(187, 247, 208, 0.78);
+  white-space: nowrap;
+}
 .ski-np-import-btn {
   display: inline-flex;
   align-items: center;

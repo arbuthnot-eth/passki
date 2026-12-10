@@ -962,6 +962,53 @@ const suinsCache: Record<string, string> = {}; // address -> name
 let activeDetailAddr = ''; // currently shown addr in detail slot
 let activeDetailSui = 0; // SUI balance of that addr
 let activeDetailUsd: number | null = null; // USD balance of that addr
+interface DetailMultiBalEntry {
+  totalUsd: number;
+  stablesUsd: number;
+  ensName: string | null;
+  chainCount: number;
+  tooltip: string;
+  ts: number;
+}
+const _detailMultiBalCache = new Map<string, DetailMultiBalEntry>();
+
+function _buildMultiBalTooltip(j: {
+  ensName?: string | null;
+  stablesUsd?: number;
+  chains?: Record<string, { totalUsd?: number } | undefined>;
+}): string {
+  const parts: string[] = [];
+  if (j.ensName) parts.push(j.ensName);
+  for (const [k, label] of [['sui', 'SUI'], ['eth', 'ETH'], ['base', 'Base'], ['sol', 'SOL'], ['btc', 'BTC']] as const) {
+    const c = j.chains?.[k];
+    if (c && typeof c.totalUsd === 'number' && c.totalUsd > 0) {
+      parts.push(`${label} $${c.totalUsd.toFixed(2)}`);
+    }
+  }
+  if (typeof j.stablesUsd === 'number' && j.stablesUsd > 0) {
+    parts.push(`Stables $${j.stablesUsd.toFixed(2)}`);
+  }
+  return parts.join(' \u00b7 ') || 'Total across SUI, ETH, Base, SOL & BTC';
+}
+
+function _formatDetailMultiBalHtml(entry: DetailMultiBalEntry): string {
+  const total = Math.max(0, entry.totalUsd);
+  const formatted = total >= 1000
+    ? Math.round(total).toLocaleString()
+    : total >= 1
+      ? total.toFixed(2).replace(/\.00$/, '')
+      : total.toFixed(2);
+  const sub = entry.stablesUsd > 0
+    ? `$${entry.stablesUsd >= 10 ? Math.round(entry.stablesUsd) : entry.stablesUsd.toFixed(2)} stbl`
+    : entry.chainCount > 1
+      ? `${entry.chainCount} chains`
+      : 'all chains';
+  return `<div class="ski-detail-multi-bal-pill" title="${esc(entry.tooltip)}">
+    <span class="ski-detail-multi-bal-val"><span class="ski-detail-multi-bal-usd">$</span>${esc(formatted)}</span>
+    <span class="ski-detail-multi-bal-sub">${esc(sub)}</span>
+  </div>`;
+}
+
 // Per-element generation counter — ensures async DOM updates from showKeyDetail don't
 // stomp each other when multiple detail elements (legend top + right pane) are live.
 const elementGenerations = new WeakMap<HTMLElement, number>();
@@ -1345,11 +1392,13 @@ function showKeyDetail(w: Wallet, detailEl: HTMLElement, connectedAddr: string) 
     ? `<div class="ski-detail-header ski-detail-header--keyed" data-detail-wallet="${esc(w.name)}" hidden></div>`
     : newPasskiEmptyHtml;
 
-  // Render the shared split row (QR / diamond on the LEFT, .sui name + symbol + LOCKIN on the RIGHT)
+  // Render the shared split row (QR / diamond on the LEFT, .sui name + symbol/multi-chain balance + LOCKIN on the RIGHT)
   // just above the legend rows so the QR aligns over the shape column and name/symbol align over the row names.
   const qrSplitSlot = document.getElementById('ski-qr-split-slot');
   if (qrSplitSlot) {
-    const badgesHtml = `<div class="ski-qr-split-badges">${splitBadgesInnerHtml}</div>`;
+    const cachedBal = addr0 ? _detailMultiBalCache.get(addr0.toLowerCase()) : undefined;
+    const initBalHtml = cachedBal ? _formatDetailMultiBalHtml(cachedBal) : '';
+    const badgesHtml = `<div class="ski-qr-split-badges">${splitBadgesInnerHtml}<div class="ski-detail-multi-bal" id="ski-detail-multi-bal" data-bal-addr="${esc(addr0)}">${initBalHtml}</div></div>`;
     qrSplitSlot.innerHTML = activeQrHtml
       ? `<div class="ski-qr-split${bareName0 ? '' : ' ski-qr-split--black'}">${activeQrHtml}<div class="ski-qr-split-left">${bigNameHtml}${badgesHtml}${lockInBtnHtml}</div></div>`
       : '';
@@ -1358,6 +1407,48 @@ function showKeyDetail(w: Wallet, detailEl: HTMLElement, connectedAddr: string) 
       const fit = () => fitOneLine(nameEl, 11);
       requestAnimationFrame(fit);
       document.fonts?.ready.then(fit).catch(() => {});
+    }
+    if (addr0 && /^0x[0-9a-fA-F]{64}$/.test(addr0)) {
+      const targetAddrLc = addr0.toLowerCase();
+      const fresh = cachedBal && (Date.now() - cachedBal.ts) < 30_000;
+      if (!fresh) {
+        const qs = new URLSearchParams({ address: targetAddrLc });
+        if (bareName0) qs.set('name', bareName0.toLowerCase());
+        try {
+          const ikaRaw = localStorage.getItem(`ski:ika-addrs:${addr0}`) || localStorage.getItem(`ski:ika-addrs:${targetAddrLc}`);
+          if (ikaRaw) {
+            const ikaParsed = JSON.parse(ikaRaw) as { eth?: string; sol?: string; btc?: string };
+            if (ikaParsed.eth) qs.set('eth', ikaParsed.eth);
+            if (ikaParsed.sol) qs.set('sol', ikaParsed.sol);
+            if (ikaParsed.btc) qs.set('btc', ikaParsed.btc);
+          }
+        } catch {}
+        fetch(`/api/ens/balance?${qs.toString()}`)
+          .then((r) => (r.ok ? r.json() : null))
+          .then((j: {
+            ok?: boolean;
+            ensName?: string | null;
+            totalUsd?: number;
+            stablesUsd?: number;
+            chains?: Record<string, { totalUsd?: number } | undefined>;
+          } | null) => {
+            if (!j?.ok || typeof j.totalUsd !== 'number') return;
+            const entry: DetailMultiBalEntry = {
+              totalUsd: j.totalUsd,
+              stablesUsd: typeof j.stablesUsd === 'number' ? j.stablesUsd : 0,
+              ensName: j.ensName || null,
+              chainCount: Object.values(j.chains ?? {}).filter((c) => (c?.totalUsd ?? 0) > 0).length,
+              tooltip: _buildMultiBalTooltip(j),
+              ts: Date.now(),
+            };
+            _detailMultiBalCache.set(targetAddrLc, entry);
+            const slot = document.getElementById('ski-detail-multi-bal');
+            if (slot && slot.dataset.balAddr?.toLowerCase() === targetAddrLc) {
+              slot.innerHTML = _formatDetailMultiBalHtml(entry);
+            }
+          })
+          .catch(() => {});
+      }
     }
   }
 
