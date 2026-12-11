@@ -57,7 +57,8 @@ describe('payment header', () => {
     expect(lic.decodeLicensePayment(lic.encodeLicensePayment(DIGEST))).toEqual({ digest: DIGEST });
     expect(lic.decodeLicensePayment(null)).toBeNull();
     expect(lic.decodeLicensePayment('not base64 json')).toHaveProperty('error');
-    expect(lic.decodeLicensePayment(btoa(JSON.stringify({ scheme: 'exact', network: 'sui:mainnet', payload: { digest: DIGEST } })))).toHaveProperty('error');
+    expect(lic.decodeLicensePayment(btoa(JSON.stringify({ scheme: 'exact', network: 'sui:testnet', payload: { digest: DIGEST } })))).toHaveProperty('error');
+    expect(lic.decodeLicensePayment(lic.encodeLicensePayment(DIGEST, 'testnet'), 'testnet')).toEqual({ digest: DIGEST });
   });
 });
 
@@ -71,12 +72,17 @@ describe('handleLicenseRequest', () => {
     getLedger,
   });
 
+  test('LICENSE_SUI_NETWORK=testnet switches the challenge and explorer network', async () => {
+    const res = await lic.handleLicenseRequest(new Request(url), 'brando', 'ep-1-notes', { ...env, LICENSE_SUI_NETWORK: 'testnet' }, deps(null));
+    expect(((await res.json()) as { accepts: Array<{ network: string }> }).accepts[0].network).toBe('sui:testnet');
+  });
+
   test('no payment → 402 with the creator as payTo and a PAYMENT-REQUIRED header', async () => {
     const res = await lic.handleLicenseRequest(new Request(url), 'brando', 'ep-1-notes', env, deps(null));
     expect(res.status).toBe(402);
     expect(res.headers.get('payment-required')).toBeTruthy();
     const body = await res.json() as { accepts: Array<{ payTo: string; amount: string; network: string }> };
-    expect(body.accepts[0]).toMatchObject({ payTo: CREATOR, amount: '10000000', network: 'sui:testnet' });
+    expect(body.accepts[0]).toMatchObject({ payTo: CREATOR, amount: '10000000', network: 'sui:mainnet' });
   });
 
   test('unsigned valid payment → item + receipt, then the same digest is refused', async () => {

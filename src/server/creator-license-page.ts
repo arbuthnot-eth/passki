@@ -1,9 +1,11 @@
-/** GET /pay-per-use — demo page for agent-to-creator per-use licensing (Sui testnet). */
-import { LICENSE_CATALOG, formatSui } from './creator-license.js';
+/** GET /pay-per-use — demo page for agent-to-creator per-use licensing (Sui mainnet by default). */
+import { LICENSE_CATALOG, LICENSE_NETS, formatSui, type LicenseNet } from './creator-license.js';
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
-export function renderLicenseDemoHtml(): string {
+export function renderLicenseDemoHtml(net: LicenseNet = 'mainnet'): string {
+  const n = LICENSE_NETS[net];
+  const netUpper = n.label.toUpperCase();
   const cards = LICENSE_CATALOG.map((i) => `
         <div class="item">
           <div class="item-top"><span class="kind">${esc(i.kind)}</span><span class="price">${esc(formatSui(i.priceMist))} / use</span></div>
@@ -21,7 +23,7 @@ export function renderLicenseDemoHtml(): string {
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>Pay per use: AI agents pay creators directly · Passki</title>
-  <meta name="description" content="Demo on Sui testnet: a creator sets a price per use, an AI agent with a post-quantum key pays the creator directly over x402, and gets the item and a receipt." />
+  <meta name="description" content="Demo with real Sui payments: a creator sets a price per use, an AI agent with a post-quantum key pays the creator directly over x402, and gets the item and a receipt." />
   <link rel="canonical" href="https://passki.xyz/pay-per-use" />
   <meta property="og:title" content="AI agents pay creators per use" />
   <meta property="og:description" content="x402 on Sui: the agent pays the creator's own address, the server checks the transaction on chain, the agent gets the item and a receipt." />
@@ -76,7 +78,7 @@ export function renderLicenseDemoHtml(): string {
       <nav><a href="/ai">Open models</a><a href="/developers">Developers</a><a href="/api/license/catalog">Catalog JSON</a></nav>
     </header>
 
-    <div class="tag">DEMO &middot; SUI TESTNET &middot; SAMPLE CONTENT</div>
+    <div class="tag">DEMO &middot; ${esc(netUpper)} &middot; REAL PAYMENTS &middot; SAMPLE CONTENT</div>
     <h1>AI agents pay creators per use, directly.</h1>
     <p class="lede">A creator sets a price per use. An AI agent asks for the item, gets an HTTP 402 with the creator's own address, pays it on Sui, and gets the item plus a receipt. Every use is a sale the creator can see. Passki never holds the money and takes no cut.</p>
 
@@ -106,14 +108,14 @@ export function renderLicenseDemoHtml(): string {
       <h2>Run it as an agent</h2>
       <pre>curl -fsSLO https://passki.xyz/passki-agent.mjs
 node passki-agent.mjs create my-agent              # post-quantum Sui key + my-agent.passki.eth
-node passki-agent.mjs whoami my-agent              # fund this address with testnet SUI (faucet.sui.io)
+node passki-agent.mjs whoami my-agent              # send this address a little SUI (${esc(n.label)})
 node passki-agent.mjs pay my-agent https://passki.xyz/api/license/brando/ep-1-notes</pre>
     </section>
 
     <ul class="fine">
-      <li>This runs on Sui testnet with sample content written for the demo. Testnet SUI has no value.</li>
+      <li>Payments are real ${esc(n.label)} transactions, at a cent or two each; the content is sample content written for the demo.</li>
       <li>Any x402 client can pay; agents that also sign the payment with their name are shown by name, and the payment must come from their address. Unsigned payments are shown by address only.</li>
-      <li>Next steps for production: USDC on mainnet, prices and items set by creators themselves, and per-agent spending limits set by the agent's owner.</li>
+      <li>Next steps for production: USDC pricing, prices and items set by creators themselves, and per-agent spending limits set by the agent's owner.</li>
     </ul>
   </div>
   <script>

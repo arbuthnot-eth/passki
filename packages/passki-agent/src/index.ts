@@ -18,7 +18,10 @@ import { buildAiRequestMessage, sha256Hex } from '../../../src/passki-ai-message
 import { Transaction } from '@mysten/sui/transactions';
 import { SuiGraphQLClient } from '@mysten/sui/graphql';
 
-export const SUI_TESTNET_GRAPHQL = 'https://graphql.testnet.sui.io/graphql';
+export const SUI_GRAPHQL: Record<'sui:mainnet' | 'sui:testnet', string> = {
+  'sui:mainnet': 'https://graphql.mainnet.sui.io/graphql',
+  'sui:testnet': 'https://graphql.testnet.sui.io/graphql',
+};
 
 /** One x402 v2 payment option, as returned in a 402 body's `accepts`. */
 export interface X402Accept {
@@ -189,7 +192,7 @@ export class PasskiAgent {
   }
 
   /**
-   * Fetch an x402-priced resource, paying on Sui testnet if asked (the demo network):
+   * Fetch an x402-priced resource, paying in SUI on Sui (mainnet preferred, testnet accepted) if asked:
    * GET → 402 → send `amount` of `asset` to `payTo` signed with this agent's ML-DSA-65 key
    * → retry with PAYMENT-SIGNATURE and, if named, X-Passki-* headers that sign that header.
    * Refuses to pay more than `maxMist`.
@@ -199,14 +202,16 @@ export class PasskiAgent {
     const first = await f(url);
     if (first.status !== 402) return { status: first.status, data: (await first.json().catch(() => ({}))) as Record<string, unknown>, digest: null };
     const challenge = (await first.json()) as { accepts?: X402Accept[] };
-    const opt = (challenge.accepts ?? []).find((a) => a.scheme === 'exact' && a.network === 'sui:testnet');
-    if (!opt) throw new Error('No sui:testnet payment option offered');
+    const accepts = (challenge.accepts ?? []).filter((a) => a.scheme === 'exact' && (a.network === 'sui:mainnet' || a.network === 'sui:testnet'));
+    const opt = accepts.find((a) => a.network === 'sui:mainnet') ?? accepts[0];
+    if (!opt) throw new Error('No Sui payment option offered');
+    const network = opt.network as 'sui:mainnet' | 'sui:testnet';
     const amount = BigInt(opt.amount);
     const max = opts.maxMist ?? 100_000_000n; // 0.1 SUI
     if (amount > max) throw new Error(`Price ${amount} MIST is over this agent's limit of ${max}`);
-    if (opt.asset !== '0x2::sui::SUI') throw new Error(`Only testnet SUI payments are supported here, not ${opt.asset}`);
+    if (opt.asset !== '0x2::sui::SUI') throw new Error(`Only SUI payments are supported here, not ${opt.asset}`);
 
-    const client = new SuiGraphQLClient({ url: opts.graphqlUrl ?? SUI_TESTNET_GRAPHQL, network: 'testnet' });
+    const client = new SuiGraphQLClient({ url: opts.graphqlUrl ?? SUI_GRAPHQL[network], network: network === 'sui:mainnet' ? 'mainnet' : 'testnet' });
     const tx = new Transaction();
     tx.setSender(this.address);
     const [coin] = tx.splitCoins(tx.gas, [amount]);
@@ -220,7 +225,7 @@ export class PasskiAgent {
     const digest = exec.Transaction.digest;
     await client.waitForTransaction({ digest, timeout: 30_000 });
 
-    const payment = btoa(JSON.stringify({ x402Version: 2, scheme: 'exact', network: 'sui:testnet', payload: { digest } }));
+    const payment = btoa(JSON.stringify({ x402Version: 2, scheme: 'exact', network, payload: { digest } }));
     const headers: Record<string, string> = { 'payment-signature': payment };
     if (this.name) Object.assign(headers, await this.aiHeaders(payment));
     // The indexer can lag finality by a moment: retry briefly while it says "not found yet".

@@ -1,5 +1,5 @@
 /**
- * Pay-per-use licensing for creators (demo, Sui testnet).
+ * Pay-per-use licensing for creators (demo: real payments on Sui mainnet, sample content).
  *
  * A creator sets a price per use on an item. An AI agent asks for it, gets an
  * x402 v2 `402 Payment Required` naming the creator's own Sui address as payTo,
@@ -23,8 +23,15 @@ const defaultLedgerLookup: LedgerLookup = (ns, name) => agentsSdk.getAgentByName
 import type { PasskiLicenseLedger, LicenseReceipt } from './agents/passki-license-ledger.js';
 import { resolveWeb4Auth, type NameAddressResolver } from './web4-open-models.js';
 
-export const LICENSE_NETWORK = 'sui:testnet' as const;
-export const LICENSE_GRAPHQL_URL = 'https://graphql.testnet.sui.io/graphql';
+export type LicenseNet = 'mainnet' | 'testnet';
+export const LICENSE_NETS = {
+  mainnet: { caip: 'sui:mainnet', graphql: 'https://graphql.mainnet.sui.io/graphql', explorer: 'https://suiscan.xyz/mainnet/tx/', label: 'Sui mainnet' },
+  testnet: { caip: 'sui:testnet', graphql: 'https://graphql.testnet.sui.io/graphql', explorer: 'https://suiscan.xyz/testnet/tx/', label: 'Sui testnet' },
+} as const;
+/** Mainnet unless LICENSE_SUI_NETWORK=testnet. */
+export function licenseNet(env: { LICENSE_SUI_NETWORK?: string }): LicenseNet {
+  return env.LICENSE_SUI_NETWORK === 'testnet' ? 'testnet' : 'mainnet';
+}
 export const LICENSE_ASSET = '0x2::sui::SUI';
 export const LICENSE_MAX_TX_AGE_MS = 15 * 60_000;
 
@@ -100,7 +107,7 @@ export const formatSui = (mist: number) => `${(mist / 1e9).toFixed(mist % 1e7 ==
 
 export interface LicenseRequirement {
   scheme: 'exact';
-  network: typeof LICENSE_NETWORK;
+  network: 'sui:mainnet' | 'sui:testnet';
   amount: string;
   maxAmountRequired: string;
   asset: string;
@@ -109,10 +116,11 @@ export interface LicenseRequirement {
   extra: { creator: string; item: string; decimals: 9; howToPay: string };
 }
 
-export function buildLicenseChallenge(item: LicenseItem, payTo: string, resourceUrl: string) {
+export function buildLicenseChallenge(item: LicenseItem, payTo: string, resourceUrl: string, net: LicenseNet = 'mainnet') {
+  const n = LICENSE_NETS[net];
   const req: LicenseRequirement = {
     scheme: 'exact',
-    network: LICENSE_NETWORK,
+    network: n.caip,
     amount: String(item.priceMist),
     maxAmountRequired: String(item.priceMist),
     asset: LICENSE_ASSET,
@@ -122,7 +130,7 @@ export function buildLicenseChallenge(item: LicenseItem, payTo: string, resource
       creator: `${item.creator}.passki.eth`,
       item: item.id,
       decimals: 9,
-      howToPay: 'Send at least `amount` of `asset` to `payTo` on Sui testnet, then retry with header PAYMENT-SIGNATURE: base64(JSON {x402Version:2, scheme:"exact", network:"sui:testnet", payload:{digest}}).',
+      howToPay: `Send at least \`amount\` of \`asset\` to \`payTo\` on ${n.label}, then retry with header PAYMENT-SIGNATURE: base64(JSON {x402Version:2, scheme:"exact", network:"${n.caip}", payload:{digest}}).`,
     },
   };
   return {
@@ -136,16 +144,17 @@ export function buildLicenseChallenge(item: LicenseItem, payTo: string, resource
 const b64encode = (s: string) => btoa(String.fromCharCode(...new TextEncoder().encode(s)));
 const b64decode = (s: string) => new TextDecoder().decode(Uint8Array.from(atob(s), (c) => c.charCodeAt(0)));
 
-export function encodeLicensePayment(digest: string): string {
-  return b64encode(JSON.stringify({ x402Version: 2, scheme: 'exact', network: LICENSE_NETWORK, payload: { digest } }));
+export function encodeLicensePayment(digest: string, net: LicenseNet = 'mainnet'): string {
+  return b64encode(JSON.stringify({ x402Version: 2, scheme: 'exact', network: LICENSE_NETS[net].caip, payload: { digest } }));
 }
 
 /** Read PAYMENT-SIGNATURE (x402 v2) or X-PAYMENT. Returns the digest or an error. */
-export function decodeLicensePayment(header: string | null): { digest: string } | { error: string } | null {
+export function decodeLicensePayment(header: string | null, net: LicenseNet = 'mainnet'): { digest: string } | { error: string } | null {
+  const caip = LICENSE_NETS[net].caip;
   if (!header) return null;
   try {
     const p = JSON.parse(b64decode(header.trim())) as { scheme?: string; network?: string; payload?: { digest?: unknown } };
-    if (p.scheme !== 'exact' || p.network !== LICENSE_NETWORK) return { error: `Expected scheme "exact" on ${LICENSE_NETWORK}` };
+    if (p.scheme !== 'exact' || p.network !== caip) return { error: `Expected scheme "exact" on ${caip}` };
     const d = p.payload?.digest;
     if (typeof d !== 'string' || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(d)) return { error: 'payload.digest must be a Sui transaction digest' };
     return { digest: d };
@@ -187,7 +196,7 @@ export function checkLicensePayment(
   return { ok: true, paid };
 }
 
-export async function fetchSuiTxFacts(digest: string, f: typeof fetch = fetch, url = LICENSE_GRAPHQL_URL): Promise<SuiTxFacts | null> {
+export async function fetchSuiTxFacts(digest: string, f: typeof fetch = fetch, url: string = LICENSE_NETS.mainnet.graphql): Promise<SuiTxFacts | null> {
   const query = `query($d: String!) { transaction(digest: $d) { digest sender { address }
     effects { status timestamp balanceChanges(first: 50) { nodes { owner { address } amount coinType { repr } } } } } }`;
   const res = await f(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ query, variables: { d: digest } }) });
@@ -215,6 +224,8 @@ export async function fetchSuiTxFacts(digest: string, f: typeof fetch = fetch, u
 
 export interface LicenseEnv {
   PASSKI_LICENSE_LEDGER?: DurableObjectNamespace<PasskiLicenseLedger>;
+  /** "testnet" to run the demo on Sui testnet; mainnet otherwise. */
+  LICENSE_SUI_NETWORK?: string;
 }
 
 export interface LicenseDeps {
@@ -237,11 +248,12 @@ async function creatorPayTo(label: string, resolveName: NameAddressResolver): Pr
   return addrs[0] ? normalizeSuiAddress(addrs[0]) : null;
 }
 
-export function handleLicenseCatalog(origin: string): Response {
+export function handleLicenseCatalog(origin: string, env: LicenseEnv = {}): Response {
+  const n = LICENSE_NETS[licenseNet(env)];
   return json({
-    network: LICENSE_NETWORK,
+    network: n.caip,
     asset: LICENSE_ASSET,
-    note: 'Demo on Sui testnet with sample content. Payments go straight to the creator.',
+    note: `Demo with sample content; payments are real ${n.label} transactions and go straight to the creator.`,
     items: LICENSE_CATALOG.map((i) => ({
       creator: `${i.creator}.passki.eth`,
       id: i.id,
@@ -276,11 +288,13 @@ export async function handleLicenseRequest(request: Request, creator: string, it
   const payTo = await creatorPayTo(creator, deps.resolveName);
   if (!payTo) return json({ error: `${creator}.passki.eth has no payout address` }, 503);
 
+  const net = licenseNet(env);
+  const n = LICENSE_NETS[net];
   const url = new URL(request.url);
   const resource = `${url.origin}${url.pathname}`;
-  const challenge = buildLicenseChallenge(item, payTo, resource);
+  const challenge = buildLicenseChallenge(item, payTo, resource, net);
   const paymentHeader = request.headers.get('payment-signature') || request.headers.get('x-payment');
-  const payment = decodeLicensePayment(paymentHeader);
+  const payment = decodeLicensePayment(paymentHeader, net);
   if (!payment) {
     return json(challenge, 402, { 'PAYMENT-REQUIRED': b64encode(JSON.stringify(challenge)) });
   }
@@ -292,9 +306,9 @@ export async function handleLicenseRequest(request: Request, creator: string, it
 
   let tx: SuiTxFacts | null;
   try {
-    tx = await (deps.fetchTx ?? ((d) => fetchSuiTxFacts(d)))(payment.digest);
+    tx = await (deps.fetchTx ?? ((d) => fetchSuiTxFacts(d, fetch, n.graphql)))(payment.digest);
   } catch {
-    return json({ error: 'Could not reach Sui testnet to check the payment; retry' }, 503);
+    return json({ error: `Could not reach ${n.label} to check the payment; retry` }, 503);
   }
   if (!tx) return json({ ...challenge, error: 'Transaction not found yet; retry in a few seconds' }, 402);
   const check = checkLicensePayment(tx, {
@@ -318,14 +332,14 @@ export async function handleLicenseRequest(request: Request, creator: string, it
     agentName: auth.auth.verifiedHandle,
     postQuantum: auth.auth.postQuantum,
     digest: payment.digest,
-    network: LICENSE_NETWORK,
-    explorer: `https://suiscan.xyz/testnet/tx/${payment.digest}`,
+    network: n.caip,
+    explorer: `${n.explorer}${payment.digest}`,
   };
   const ledger = await (deps.getLedger ?? defaultLedgerLookup)(env.PASSKI_LICENSE_LEDGER, `creator:${creator}`);
   const claimed = await ledger.claim(receipt);
   if (!claimed.ok) return json({ error: 'This payment was already used for a license' }, 409);
 
   return json({ item: { creator: receipt.creator, id: item.id, title: item.title, kind: item.kind, content: item.content }, receipt }, 200, {
-    'PAYMENT-RESPONSE': b64encode(JSON.stringify({ success: true, network: LICENSE_NETWORK, transaction: payment.digest, payer: receipt.payer })),
+    'PAYMENT-RESPONSE': b64encode(JSON.stringify({ success: true, network: n.caip, transaction: payment.digest, payer: receipt.payer })),
   });
 }

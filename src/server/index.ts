@@ -75,6 +75,7 @@ interface Env {
   AI_DAILY_TOKENS_NAMED?: string;
   AI_DAILY_TOKENS_GLOBAL?: string;
   PASSKI_LICENSE_LEDGER?: DurableObjectNamespace<import('./agents/passki-license-ledger.js').PasskiLicenseLedger>;
+  LICENSE_SUI_NETWORK?: string;
   EMAIL?: { send(message: unknown): Promise<{ messageId?: string } | void> };
   ULTRON_STEALTH_META_ADDRESS?: string;
   ULTRON_SUI_RECEIVER?: string;
@@ -981,7 +982,7 @@ app.options('/api/license/*', () => new Response(null, { status: 204, headers: {
 } }));
 app.get('/api/license/catalog', async (c) => {
   const { handleLicenseCatalog } = await import('./creator-license.js');
-  return handleLicenseCatalog(new URL(c.req.url).origin);
+  return handleLicenseCatalog(new URL(c.req.url).origin, c.env);
 });
 app.get('/api/license/:creator/ledger', async (c) => {
   const { handleLicenseLedger } = await import('./creator-license.js');
@@ -997,7 +998,8 @@ app.get('/api/license/:creator/:item', async (c) => {
 });
 app.get('/pay-per-use', async (c) => {
   const { renderLicenseDemoHtml } = await import('./creator-license-page.js');
-  return c.html(renderLicenseDemoHtml());
+  const { licenseNet } = await import('./creator-license.js');
+  return c.html(renderLicenseDemoHtml(licenseNet(c.env)));
 });
 
 app.get('/api/pq/name/:name', async (c) => {
