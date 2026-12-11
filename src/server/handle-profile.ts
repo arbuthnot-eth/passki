@@ -2979,11 +2979,19 @@ export function renderBraveDemoHtml(): string {
     </section>
 
     <section class="card" style="padding:16px 20px">
-      <div class="card-head" style="margin-bottom:6px">
-        <div class="card-title">Upstream Proof of Work (Brandon Arbuthnot · arbuthnot-eth)</div>
-        <a class="btn sm orange" href="https://github.com/arbuthnot-eth/passki/blob/master/BRAVE_PROPOSAL.md" target="_blank" rel="noopener">Read Technical Architecture &#8599;</a>
+      <div class="card-head" style="margin-bottom:6px;gap:8px;flex-wrap:wrap">
+        <div class="card-title">Upstream &amp; Due-Diligence Proof of Work (Brandon Arbuthnot · arbuthnot-eth)</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <a class="btn sm orange" href="https://github.com/arbuthnot-eth/passki/blob/master/ARCHITECTURE.md" target="_blank" rel="noopener">ARCHITECTURE.md &#8599;</a>
+          <a class="btn sm" href="https://github.com/arbuthnot-eth/passki/blob/master/BRAVE_PROPOSAL.md" target="_blank" rel="noopener">Brave Integration Plan &#8599;</a>
+        </div>
       </div>
       <div class="pr-links">
+        <a class="pr-pill" href="https://github.com/arbuthnot-eth/passki/blob/master/ARCHITECTURE.md" target="_blank" rel="noopener">494 TS + 6 Move Tests &#8599;</a>
+        <a class="pr-pill" href="https://github.com/arbuthnot-eth/passki/blob/master/src/stealth-eip5564.ts" target="_blank" rel="noopener">passki/stealth (ERC-5564) &#8599;</a>
+        <a class="pr-pill" href="https://github.com/arbuthnot-eth/passki/blob/master/contracts/passki-alias/sources/alias.move" target="_blank" rel="noopener">PasskiAlias Move 2024 &#8599;</a>
+        <a class="pr-pill" href="/spend/brando">Live Spend (10,500 Brands) &#8599;</a>
+        <a class="pr-pill" href="/inbox/brando">Live x402 Anti-Spam Inbox &#8599;</a>
         <a class="pr-pill" href="https://github.com/brave/brave-core/pull/41748" target="_blank" rel="noopener">brave-core #41748 (ENSIP-9/11/19/23) &#8599;</a>
         <a class="pr-pill" href="https://github.com/brave/brave-core/pull/41825" target="_blank" rel="noopener">brave-core #41825 (Mojo EnsGetAddr) &#8599;</a>
         <a class="pr-pill" href="https://github.com/brave/brave-core/pull/41826" target="_blank" rel="noopener">brave-core #41826 (Send UI) &#8599;</a>

@@ -10,9 +10,10 @@ One Face ID / Passkey. One free `$0`-gas `<name>.passki.eth` handle resolving gl
 [![Manifesto](https://img.shields.io/badge/read-Manifesto-3b82f6)](https://passki.xyz/manifesto)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/arbuthnot-eth/passki/blob/master/LICENSE)
 
-- **Live Demo Profile:** [`passki.xyz/u/brando`](https://passki.xyz/u/brando) · **Instant Pay Link:** [`passki.xyz/u/brando/25`](https://passki.xyz/u/brando/25)
+- **Interactive Technical Workbench:** [`passki.xyz/brave`](https://passki.xyz/brave) · **Architecture & Security Spec:** [`ARCHITECTURE.md`](./ARCHITECTURE.md)
+- **Live Closed-Loop Demo:** [`passki.xyz/u/brando`](https://passki.xyz/u/brando) · **Spend (10,500+ Stores):** [`passki.xyz/spend/brando`](https://passki.xyz/spend/brando) · **Paid Inbox:** [`passki.xyz/inbox/brando`](https://passki.xyz/inbox/brando)
 - **Privacy & Co-Recovery:** [`passki.xyz/privacy`](https://passki.xyz/privacy) · **For Apps (`*.yourapp.eth`):** [`passki.xyz/partners`](https://passki.xyz/partners)
-- **Manifesto & Protocol Plan:** [`MANIFESTO.md`](./MANIFESTO.md) · [`STRATEGY.md`](./STRATEGY.md) · [`GRANTS.md`](./GRANTS.md)
+- **Manifesto & Protocol Plan:** [`MANIFESTO.md`](./MANIFESTO.md) · [`BRAVE_PROPOSAL.md`](./BRAVE_PROPOSAL.md) · [`GRANTS.md`](./GRANTS.md)
 - **AI Agent Spec (Web4):** [`passki.xyz/llms.txt`](https://passki.xyz/llms.txt) · **MCP Server:** `packages/passki-mcp` & `POST https://passki.xyz/mcp`
 
 ---
