@@ -16,11 +16,13 @@ import {
 import { buildPasskiLoginMessage } from '../../../src/passki-login-message.js';
 import { buildAiRequestMessage, sha256Hex } from '../../../src/passki-ai-message.js';
 import { Transaction } from '@mysten/sui/transactions';
-import { SuiGraphQLClient } from '@mysten/sui/graphql';
+import { SuiGrpcClient } from '@mysten/sui/grpc';
 
-export const SUI_GRAPHQL: Record<'sui:mainnet' | 'sui:testnet', string> = {
-  'sui:mainnet': 'https://graphql.mainnet.sui.io/graphql',
-  'sui:testnet': 'https://graphql.testnet.sui.io/graphql',
+/** Fullnode gRPC endpoints. Building goes through gRPC: mainnet GraphQL now returns a
+ *  TransactionExpiration variant the SDK's GraphQL resolver can't decode. */
+export const SUI_FULLNODE: Record<'sui:mainnet' | 'sui:testnet', string> = {
+  'sui:mainnet': 'https://fullnode.mainnet.sui.io:443',
+  'sui:testnet': 'https://fullnode.testnet.sui.io:443',
 };
 
 /** One x402 v2 payment option, as returned in a 402 body's `accepts`. */
@@ -197,7 +199,7 @@ export class PasskiAgent {
    * → retry with PAYMENT-SIGNATURE and, if named, X-Passki-* headers that sign that header.
    * Refuses to pay more than `maxMist`.
    */
-  async payPerUse(url: string, opts: { maxMist?: bigint; graphqlUrl?: string; fetch?: typeof fetch } = {}): Promise<PayPerUseResult> {
+  async payPerUse(url: string, opts: { maxMist?: bigint; fullnodeUrl?: string; fetch?: typeof fetch } = {}): Promise<PayPerUseResult> {
     const f = opts.fetch ?? fetch;
     const first = await f(url);
     if (first.status !== 402) return { status: first.status, data: (await first.json().catch(() => ({}))) as Record<string, unknown>, digest: null };
@@ -211,7 +213,7 @@ export class PasskiAgent {
     if (amount > max) throw new Error(`Price ${amount} MIST is over this agent's limit of ${max}`);
     if (opt.asset !== '0x2::sui::SUI') throw new Error(`Only SUI payments are supported here, not ${opt.asset}`);
 
-    const client = new SuiGraphQLClient({ url: opts.graphqlUrl ?? SUI_GRAPHQL[network], network: network === 'sui:mainnet' ? 'mainnet' : 'testnet' });
+    const client = new SuiGrpcClient({ baseUrl: opts.fullnodeUrl ?? SUI_FULLNODE[network], network: network === 'sui:mainnet' ? 'mainnet' : 'testnet' });
     const tx = new Transaction();
     tx.setSender(this.address);
     const [coin] = tx.splitCoins(tx.gas, [amount]);
