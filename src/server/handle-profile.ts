@@ -587,7 +587,7 @@ export function renderHandleProfileHtml(
         <div style="border-top:1px solid var(--border);padding-top:16px">
           <div style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:0.74rem;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:#86efac;margin-bottom:8px">Send Sui USDC Before They Join (14-Day Escrow)</div>
           <form id="escrow-gift-form" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
-            <div class="claim-input-wrap" style="padding:0 10px"><span style="color:#4ade80">$</span><input id="escrow-amt" type="text" inputmode="decimal" value="5" style="width:56px;padding:8px 0 8px 4px" aria-label="Gift USD amount" /></div>
+            <div class="claim-input-wrap" style="padding:0 10px"><span style="color:#4ade80">$</span><input id="escrow-amt" type="text" inputmode="decimal" value="${payment ? escapeHtml(payment.slug) : '5'}" style="width:56px;padding:8px 0 8px 4px" aria-label="Gift USD amount" /></div>
             <div class="claim-input-wrap" style="flex:1;min-width:160px"><input id="escrow-note" type="text" placeholder="Note (e.g. thanks for the PR!)" style="width:100%;padding:8px 0" maxlength="120" /></div>
             <button type="submit" class="btn primary">Create Gift Link &rarr;</button>
           </form>
@@ -1181,6 +1181,7 @@ export function renderHandleProfileHtml(
       <div class="hero-actions">
         <button type="button" class="btn flex" id="copy-profile-url" data-copy="${safeUrl}">${payment ? 'Copy Pay Link' : 'Copy Handle Link'}</button>
         <a class="btn" href="${escapeHtml(xShareUrl)}" target="_blank" rel="noopener">Flex on &#120143;</a>
+        <a class="btn" href="/check/${encodeURIComponent(data.ensName)}">ENS Audit</a>
         ${data.registered ? `<a class="btn" href="/spend/${encodeURIComponent(data.label)}">Spend at Stores</a>` : ''}
         ${data.registered ? `<a class="btn" href="${escapeHtml(tvUrl)}">TV Screen</a>` : ''}
         ${data.registered ? `<button type="button" class="btn" data-copy="${escapeHtml(badgeMd)}">README Badge</button>` : ''}

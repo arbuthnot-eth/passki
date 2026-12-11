@@ -1703,8 +1703,83 @@ app.get('/u/:handle', async (c) => {
   });
 });
 
-app.get('/@:handle', (c) => {
-  const clean = (c.req.param('handle') || '').trim().toLowerCase().replace(/[^a-z0-9-]/g, '');
+// ── Live Ethereum Mainnet ENS + Post-Quantum + Stealth Security Grader (`/check`, `/api/ens/audit/:name`) ──
+app.get('/api/ens/audit/:name', async (c) => {
+  const { auditEnsNameLive } = await import('./ens-audit-page.js');
+  const report = await auditEnsNameLive(c.req.param('name'), c.env);
+  if (!report) {
+    return c.json({ ok: false, error: 'Invalid .eth name (example: vitalik.eth or brando.passki.eth)' }, 400, {
+      'access-control-allow-origin': '*',
+    });
+  }
+  return c.json(report, 200, {
+    'access-control-allow-origin': '*',
+    'cache-control': 'public, max-age=60, s-maxage=180',
+  });
+});
+
+app.get('/check/:name/card.svg', async (c) => {
+  const { auditEnsNameLive, renderEnsAuditCardSvg } = await import('./ens-audit-page.js');
+  const report = await auditEnsNameLive(c.req.param('name'), c.env);
+  if (!report) return c.text('Invalid .eth name', 400);
+  return new Response(renderEnsAuditCardSvg(report), {
+    status: 200,
+    headers: {
+      'content-type': 'image/svg+xml; charset=utf-8',
+      'cache-control': 'public, max-age=120, s-maxage=300',
+    },
+  });
+});
+
+app.get('/check/:name', async (c) => {
+  const { auditEnsNameLive, renderEnsAuditHtml, normalizeAuditName } = await import('./ens-audit-page.js');
+  const raw = c.req.param('name');
+  const normalized = normalizeAuditName(raw);
+  if (!normalized) {
+    return new Response(renderEnsAuditHtml(null, raw), {
+      status: 400,
+      headers: { 'content-type': 'text/html; charset=utf-8' },
+    });
+  }
+  if (normalized !== raw.toLowerCase()) {
+    return c.redirect(`/check/${encodeURIComponent(normalized)}`, 302);
+  }
+  const report = await auditEnsNameLive(normalized, c.env);
+  return new Response(renderEnsAuditHtml(report, normalized), {
+    status: 200,
+    headers: {
+      'content-type': 'text/html; charset=utf-8',
+      'cache-control': 'public, max-age=60, s-maxage=180',
+    },
+  });
+});
+
+app.get('/check', async (c) => {
+  const { normalizeAuditName, renderEnsAuditHtml } = await import('./ens-audit-page.js');
+  const q = c.req.query('name') || c.req.query('q') || '';
+  if (q) {
+    const normalized = normalizeAuditName(q);
+    if (normalized) return c.redirect(`/check/${encodeURIComponent(normalized)}`, 302);
+  }
+  return new Response(renderEnsAuditHtml(null, q), {
+    status: 200,
+    headers: {
+      'content-type': 'text/html; charset=utf-8',
+      'cache-control': 'public, max-age=300',
+    },
+  });
+});
+
+app.get('/:atHandle{@[^/]+}/:amount', (c) => {
+  const clean = (c.req.param('atHandle') || '').replace(/^@+/, '').trim().toLowerCase().replace(/[^a-z0-9-]/g, '');
+  const amount = (c.req.param('amount') || '').trim();
+  if (!clean) return c.redirect('/', 302);
+  if (!amount) return c.redirect(`/u/${encodeURIComponent(clean)}`, 302);
+  return c.redirect(`/u/${encodeURIComponent(clean)}/${encodeURIComponent(amount)}`, 302);
+});
+
+app.get('/:atHandle{@[^/]+}', (c) => {
+  const clean = (c.req.param('atHandle') || '').replace(/^@+/, '').trim().toLowerCase().replace(/[^a-z0-9-]/g, '');
   if (!clean) return c.redirect('/', 302);
   return c.redirect(`/u/${encodeURIComponent(clean)}`, 302);
 });
