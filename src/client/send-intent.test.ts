@@ -1,10 +1,16 @@
 import { describe, expect, test } from 'bun:test';
-import { parseRecipient, parseSendIntent, resolveSendTarget, toBaseUnits } from './send-intent.js';
+import { SEND_COINS, parseRecipient, parseSendIntent, resolveSendTarget, toBaseUnits } from './send-intent.js';
 
 const AGENT = '0x8559d10ba082f5c8be0f146c1436aba5f39cd8c90b1a923ffd617e60eb8298fd';
 const q = (o: Record<string, string>) => new URLSearchParams(o);
 
 describe('send links', () => {
+  test('SUI uses the long type form buildSendTx matches for the gas-coin path', () => {
+    // Regression: '0x2::sui::SUI' made buildSendTx treat SUI as a token and pass the
+    // wallet's SUI coins as inputs, so gas selection found only dust.
+    expect(SEND_COINS.SUI.type).toBe('0x0000000000000000000000000000000000000000000000000000000000000002::sui::SUI');
+  });
+
   test('exact decimal amounts', () => {
     expect(toBaseUnits('0.2', 9)).toBe(200_000_000n);
     expect(toBaseUnits('1', 6)).toBe(1_000_000n);

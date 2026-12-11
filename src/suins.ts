@@ -11,7 +11,7 @@
 import { coinWithBalance, Transaction } from '@mysten/sui/transactions';
 import { SuiGrpcClient } from '@mysten/sui/grpc';
 import { SuiGraphQLClient } from '@mysten/sui/graphql';
-import { normalizeSuiAddress, fromHex } from '@mysten/sui/utils';
+import { normalizeSuiAddress, normalizeStructTag, fromHex } from '@mysten/sui/utils';
 import { SuinsClient, SuinsTransaction, mainPackage } from '@mysten/suins';
 import { keccak_256 } from '@noble/hashes/sha3.js';
 import { grpcClient, GQL_URL, gqlClient } from './rpc.js';
@@ -4737,7 +4737,9 @@ export async function buildSendTx(
   const tx = new Transaction();
   tx.setSender(sender);
 
-  if (coinType === SUI_TYPE) {
+  // Compare normalized: '0x2::sui::SUI' must take the gas-coin path too. Otherwise
+  // the SUI coins become explicit inputs and gas selection finds only dust.
+  if (normalizeStructTag(coinType) === SUI_TYPE) {
     // SUI: split from gas coin
     const [coin] = tx.splitCoins(tx.gas, [tx.pure.u64(amount)]);
     tx.transferObjects([coin], tx.pure.address(recipient));

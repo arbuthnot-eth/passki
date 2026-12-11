@@ -10,7 +10,7 @@
 export type SendCoin = 'SUI' | 'USDC';
 
 export const SEND_COINS: Record<SendCoin, { type: string; decimals: number }> = {
-  SUI: { type: '0x2::sui::SUI', decimals: 9 },
+  SUI: { type: '0x0000000000000000000000000000000000000000000000000000000000000002::sui::SUI', decimals: 9 },
   USDC: { type: '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC', decimals: 6 },
 };
 
