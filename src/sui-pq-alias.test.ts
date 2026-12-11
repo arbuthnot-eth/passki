@@ -73,3 +73,23 @@ describe('owner that removed its own key from the alias list', () => {
     }
   });
 });
+
+describe('classical key removed from its own alias list', () => {
+  afterEach(() => setAliasLookupForTesting(null));
+  test('an Ed25519 key that was removed can no longer sign as its address', async () => {
+    const { Ed25519Keypair } = await import('@mysten/sui/keypairs/ed25519');
+    const kp = new Ed25519Keypair();
+    const addr = kp.toSuiAddress();
+    const pq = deriveMlDsa65Keypair(new Uint8Array(32).fill(0x71));
+    try {
+      const m = enc('hello');
+      const { signature } = await kp.signPersonalMessage(m);
+      setAliasLookupForTesting(async () => null);
+      expect((await verifyPersonalMessageSignaturePQ(m, signature, { address: addr })).toSuiAddress()).toBe(addr);
+      setAliasLookupForTesting(async (o) => (o === addr ? [pq.address] : null));
+      await expect(verifyPersonalMessageSignaturePQ(m, signature, { address: addr })).rejects.toThrow(/removed/);
+    } finally {
+      pq.wipe();
+    }
+  });
+});

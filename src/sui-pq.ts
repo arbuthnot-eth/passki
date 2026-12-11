@@ -340,11 +340,14 @@ export async function verifyPersonalMessageSignaturePQ(
   }
   const { verifyPersonalMessageSignature } = await import('@mysten/sui/verify');
   try {
-    return (await verifyPersonalMessageSignature(
+    const pk = (await verifyPersonalMessageSignature(
       message,
       signature,
       options as Parameters<typeof verifyPersonalMessageSignature>[2],
     )) as VerifiedSigner;
+    // Signer is the address itself — still honour an alias list that removed this key.
+    if (options?.address || options?.aliasOf) return _applyAlias(normalizeSuiAddress(pk.toSuiAddress()), pk.flag(), options);
+    return pk;
   } catch (err) {
     if (!options?.address) throw err;
     // Signer may be a classical alias of `address`: verify without the address, then check the list.
@@ -368,11 +371,14 @@ export async function verifyTransactionSignaturePQ(
   }
   const { verifyTransactionSignature } = await import('@mysten/sui/verify');
   try {
-    return (await verifyTransactionSignature(
+    const pk = (await verifyTransactionSignature(
       txBytes,
       signature,
       options as Parameters<typeof verifyTransactionSignature>[2],
     )) as VerifiedSigner;
+    // Signer is the address itself — still honour an alias list that removed this key.
+    if (options?.address || options?.aliasOf) return _applyAlias(normalizeSuiAddress(pk.toSuiAddress()), pk.flag(), options);
+    return pk;
   } catch (err) {
     if (!options?.address) throw err;
     const pk = (await verifyTransactionSignature(txBytes, signature, { client: options.client } as Parameters<typeof verifyTransactionSignature>[2])) as VerifiedSigner;

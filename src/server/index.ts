@@ -866,6 +866,11 @@ app.get('/spend/:handle', async (c) => {
     headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'public, max-age=120, s-maxage=300' },
   });
 });
+app.get('/developers', async () => {
+  const { renderDevelopersPageHtml } = await import('./developers-page.js');
+  return new Response(renderDevelopersPageHtml(), { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'public, max-age=300' } });
+});
+
 app.get('/inbox', async () => {
   const { renderInboxPageHtml } = await import('./spend-inbox-pages.js');
   return new Response(renderInboxPageHtml('brando'), {
@@ -917,6 +922,25 @@ async function _pqLookupName(env: Env, raw: string) {
   const record = await hub.ensLookupSubname('passki.eth', label).catch(() => null);
   return { label, record, pq: parsePqRecord(record?.texts?.['passki.pq']) };
 }
+
+// ── Sign in with Passki: any site verifies a name.passki.eth login (classical, passkey or PQ alias) ──
+async function _loginNameAddresses(env: Env, label: string): Promise<string[]> {
+  const { lookupSuinsName } = await import('./suins-lookup.js');
+  const suins = await lookupSuinsName(label).catch(() => null);
+  if (suins) return [suins.owner, suins.target].filter((a): a is string => !!a); // SuiNS owner wins
+  const { record } = await _pqLookupName(env, label);
+  return record ? [record.ownerSui, record.chains?.sui].filter((a): a is string => !!a) : [];
+}
+
+app.options('/api/auth/verify', () => new Response(null, { status: 204, headers: {
+  'access-control-allow-origin': '*', 'access-control-allow-methods': 'POST, OPTIONS', 'access-control-allow-headers': 'content-type',
+} }));
+app.post('/api/auth/verify', async (c) => {
+  const { verifyPasskiLogin } = await import('./passki-login.js');
+  const body = await c.req.json().catch(() => ({})) as Record<string, unknown>;
+  const result = await verifyPasskiLogin(body, (label) => _loginNameAddresses(c.env, label));
+  return c.json(result, result.ok ? 200 : 401, { 'access-control-allow-origin': '*', 'cache-control': 'no-store' });
+});
 
 app.get('/api/pq/name/:name', async (c) => {
   const { SUI_MLDSA65_STATUS } = await import('./pq-names.js');

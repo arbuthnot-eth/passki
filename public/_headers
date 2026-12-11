@@ -27,3 +27,8 @@
 # Stable URL third-party sites embed; short cache so fixes reach them.
 /embed.js
   Cache-Control: public, max-age=600
+
+# Sign in with Passki SDK — stable URL, short cache so fixes reach integrators.
+/login.js
+  Cache-Control: public, max-age=600
+  Access-Control-Allow-Origin: *

@@ -3232,6 +3232,9 @@ window.addEventListener('ski:sign-and-execute-transaction', async (e) => {
 // ─── Boot ────────────────────────────────────────────────────────────
 
 initUI();
+if (new URLSearchParams(location.search).has('passki_login')) {
+  void import('./client/passki-login-popup.js').then((m) => m.startLoginPopup());
+}
 
 // Start WaaP loading immediately — don't wait for window.load.
 // The preflight fetch inside registerWaaP is non-blocking and the SDK init

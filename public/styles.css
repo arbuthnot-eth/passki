@@ -10721,3 +10721,20 @@ a.mvr-addr:hover { color: #60a5fa; }
 #wk-pqw-use { border-color: rgba(34, 211, 238, 0.5); background: rgba(8, 51, 68, 0.55); color: #a5f3fc; }
 /* Hero card: $0.01 quick-send and ↩ recall hidden (send from the menu instead) */
 #ski-idle-thunder-quick-amts { display: none !important; }
+
+/* ── Sign in with Passki consent popup ── */
+.pk-login { position: fixed; inset: 0; z-index: 2147483000; display: flex; align-items: center; justify-content: center; padding: 20px;
+  background: radial-gradient(60% 50% at 70% 0%, rgba(77, 162, 255, 0.18), transparent 70%), rgba(4, 6, 11, 0.94); backdrop-filter: blur(6px); }
+.pk-login-card { width: 100%; max-width: 360px; padding: 26px 22px 20px; border-radius: 18px; text-align: center;
+  background: linear-gradient(180deg, #0d1424, #080c16); border: 1px solid rgba(148, 180, 255, 0.16); box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6); color: #e6edf9; font-family: Inter, system-ui, sans-serif; }
+.pk-login-brand { font-weight: 800; letter-spacing: 0.04em; color: #60a5fa; font-size: 0.85rem; margin-bottom: 14px; }
+.pk-login-card h1 { font-size: 1.15rem; margin: 0 0 14px; font-weight: 700; }
+.pk-login-host { color: #a5f3fc; }
+.pk-login-who { display: flex; flex-direction: column; gap: 3px; padding: 12px; margin: 0 0 12px; border-radius: 12px; background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.07); }
+.pk-login-who b { font-size: 1.05rem; }
+.pk-login-who span { font: 0.78rem ui-monospace, monospace; color: #93a4c3; }
+.pk-login-sub { font-size: 0.82rem; color: #93a4c3; margin: 0 0 16px; line-height: 1.45; }
+.pk-login-err { font-size: 0.82rem; color: #fca5a5; margin: 10px 0; }
+.pk-login-go { display: block; width: 100%; box-sizing: border-box; padding: 11px; border-radius: 11px; border: 0; cursor: pointer; text-decoration: none;
+  background: linear-gradient(135deg, #3b82f6, #22d3ee); color: #04101f; font-weight: 700; font-size: 0.95rem; }
+.pk-login-cancel { display: block; width: 100%; margin-top: 8px; padding: 9px; border-radius: 11px; border: 1px solid rgba(255, 255, 255, 0.1); background: transparent; color: #93a4c3; cursor: pointer; }
