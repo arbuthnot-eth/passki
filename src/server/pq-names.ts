@@ -35,6 +35,6 @@ export function pqNameLabel(raw: string): string {
   return raw.trim().toLowerCase().replace(/^@+/, '').replace(/\.(passki\.eth|sui)$/, '');
 }
 
-/** Sui's ML-DSA-65 rollout, stated plainly so nobody funds a 0x07 address on mainnet too early. */
+/** Sui ML-DSA-65 status, checked against mainnet protocolConfigs (mldsa65_auth = true at protocol 145). */
 export const SUI_MLDSA65_STATUS =
-  'Sui signature flag 0x07 (ML-DSA-65): live on testnet; mainnet targeted for Q1 2027. Use the address as an identity key, not a mainnet deposit address, until then.';
+  'Sui signature flag 0x07 (ML-DSA-65) is enabled on mainnet (protocol 145, mldsa65_auth). The pqAddress is a real Sui account: it can hold funds and sign transactions. Not usable inside legacy multisig.';

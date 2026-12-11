@@ -7382,7 +7382,7 @@ function _skiSettingsHtml(): string {
           <button type="button" class="wk-settings-button" id="wk-pq-bind" hidden>Bind passkey key</button>
           <button type="button" class="wk-settings-button wk-settings-button--danger" id="wk-pq-unbind" hidden>Unbind</button>
         </div>
-        <p class="wk-alias-hint" id="wk-pq-hint">Ties an ML-DSA-65 (NIST FIPS 204) key from your passkey to your name, so any app can check a quantum-safe signature against <strong>${esc(getPrimaryHandleBare())}.passki.eth</strong>. Sui mainnet accepts this key type from Q1 2027 (target); until then it's an identity key, not a deposit address.</p>
+        <p class="wk-alias-hint" id="wk-pq-hint">Ties an ML-DSA-65 (NIST FIPS 204) key from your passkey to your name, so any app can check a quantum-safe signature against <strong>${esc(getPrimaryHandleBare())}.passki.eth</strong>. The key's 0x07 address is also a live Sui mainnet account that can sign transactions.</p>
       </div>` : ''}
       ${ws.address ? `
       <div class="wk-settings-group" id="wk-alias-group">
