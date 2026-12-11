@@ -3,6 +3,7 @@
 // always wins over a conflicting claim.
 
 import { SuiGraphQLClient } from '@mysten/sui/graphql';
+import { isBrandReserved } from './reserved-names.js';
 import { SuinsClient } from '@mysten/suins';
 
 const GQL_URL = 'https://graphql.mainnet.sui.io/graphql';
@@ -58,6 +59,8 @@ async function lookupUncached(label: string): Promise<SuinsName | null> {
 export async function lookupSuinsName(label: string): Promise<SuinsName | null> {
   const bare = label.toLowerCase();
   if (!/^[a-z0-9-]{3,63}$/.test(bare)) return null;
+  // Buying brave.sui doesn't make you Brave: brand labels never inherit a passki name from SuiNS.
+  if (isBrandReserved(bare)) return null;
   const cache = (globalThis as { caches?: { default?: Cache } }).caches?.default;
   const key = cache ? new Request(`https://cache.internal/suins-lookup/${bare}`) : null;
   if (cache && key) {

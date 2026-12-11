@@ -4,8 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, minimum-scale=0.5">
   <meta name="google" content="notranslate">
-  <title>Passki — Once, Everywhere</title>
-  <meta name="description" content="Tokenless, transferable multi-chain wallets &amp; identity. Post-Quantum Sui Passkeys (ML-DSA-65), aliasable IKA dWallets (ETH, Base, BTC, SOL, SUI), $0-gas .passki.eth ENS records, and keyless x402 payments.">
+  <title>Passki — One name, every chain, no seed phrase</title>
+  <meta name="description" content="A passkey wallet with one free name that works on Sui, Ethereum, Solana and Bitcoin. No seed phrase, post-quantum signatures on Sui mainnet, and Sign in with Passki for any website.">
 
   <!-- Canonical -->
   <link rel="canonical" href="https://passki.xyz/">
@@ -13,8 +13,8 @@
   <!-- Open Graph -->
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://passki.xyz/">
-  <meta property="og:title" content="Passki — Once, Everywhere">
-  <meta property="og:description" content="Tokenless, transferable multi-chain wallets &amp; identity. Shift signing keys under the hood on Sui without changing public ETH, Base, BTC, SOL, or SUI addresses. PQ Passkeys + $0-gas .passki.eth ENS + x402.">
+  <meta property="og:title" content="Passki — One name, every chain, no seed phrase">
+  <meta property="og:description" content="A passkey wallet with one free name that works on Sui, Ethereum, Solana and Bitcoin. No seed phrase, post-quantum signatures on Sui mainnet, and Sign in with Passki for any website.">
   <meta property="og:image" content="https://passki.xyz/assets/ski-512.png">
   <meta property="og:image:width" content="512">
   <meta property="og:image:height" content="512">
@@ -23,8 +23,8 @@
 
   <!-- Twitter / X Card -->
   <meta name="twitter:card" content="summary">
-  <meta name="twitter:title" content="Passki — Once, Everywhere">
-  <meta name="twitter:description" content="Tokenless, transferable multi-chain wallets &amp; identity. PQ Sui Passkeys (ML-DSA-65), aliasable IKA dWallets, $0-gas .passki.eth ENS, and keyless x402.">
+  <meta name="twitter:title" content="Passki — One name, every chain, no seed phrase">
+  <meta name="twitter:description" content="A passkey wallet with one free name that works on Sui, Ethereum, Solana and Bitcoin. No seed phrase, post-quantum signatures on Sui mainnet, and Sign in with Passki for any website.">
   <meta name="twitter:image" content="https://passki.xyz/assets/ski-512.png">
   <meta name="twitter:image:alt" content="Passki logo">
   <link rel="icon" id="ski-favicon" href="./assets/ski-192.png" type="image/png">
@@ -36,7 +36,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sora:wght@400;500;700;800&display=swap">
   <link rel="preload" href="/assets/waap-icon.svg" as="image" type="image/svg+xml">
-  <link rel="stylesheet" href="./styles.css?v=1796954357">
+  <link rel="stylesheet" href="./styles.css?v=1796956575">
 </head>
 <body>
   <main class="page">
@@ -59,17 +59,30 @@
       // Runs synchronously before the main bundle loads.
       // Security: sanitize cached HTML — strip <script>, onerror=, javascript:, and event handlers
       // to prevent XSS via localStorage poisoning on shared devices.
-      try{localStorage.removeItem('ski:shell');var w=localStorage.getItem('ski:last-wallet');if(w){var s=JSON.parse(localStorage.getItem('ski:shell:v2')||'{}');function san(h){if(!h||typeof h!=='string')return'';return h.replace(/<script[\s>][\s\S]*?<\/script>/gi,'').replace(/\bon\w+\s*=/gi,'').replace(/javascript\s*:/gi,'').replace(/data\s*:[^,]*base64[^"']*/gi,'')}var btn=document.getElementById('ski-btn');var dot=document.getElementById('ski-dot');var pro=document.getElementById('ski-profile');var menu=document.getElementById('ski-menu');if(btn&&s.btn){btn.innerHTML=san(s.btn);btn.style.display=''}if(dot&&s.dot!=null){dot.innerHTML=san(s.dot);dot.style.display=s.dotD||''}if(pro&&s.pro)pro.innerHTML=san(s.pro);if(menu&&s.menu)menu.innerHTML=san(s.menu)}}catch(e){}
+      try{localStorage.removeItem('ski:shell');var w=localStorage.getItem('ski:last-wallet');if(w)document.body.classList.add('ski-has-wallet');if(w){var s=JSON.parse(localStorage.getItem('ski:shell:v2')||'{}');function san(h){if(!h||typeof h!=='string')return'';return h.replace(/<script[\s>][\s\S]*?<\/script>/gi,'').replace(/\bon\w+\s*=/gi,'').replace(/javascript\s*:/gi,'').replace(/data\s*:[^,]*base64[^"']*/gi,'')}var btn=document.getElementById('ski-btn');var dot=document.getElementById('ski-dot');var pro=document.getElementById('ski-profile');var menu=document.getElementById('ski-menu');if(btn&&s.btn){btn.innerHTML=san(s.btn);btn.style.display=''}if(dot&&s.dot!=null){dot.innerHTML=san(s.dot);dot.style.display=s.dotD||''}if(pro&&s.pro)pro.innerHTML=san(s.pro);if(menu&&s.menu)menu.innerHTML=san(s.menu)}}catch(e){}
     </script>
 
     <div id="ski-sign" style="display:none"></div>
 
-    <nav class="passki-quick-dock" aria-label="Passki live pages">
-      <a class="passki-dock-link passki-dock-link--primary" href="/brave" title="Interactive Live Multichain, EIP-5564 Stealth &amp; ML-DSA-65 Workbench">Live Workbench &#8599;</a>
-      <a class="passki-dock-link" href="https://github.com/arbuthnot-eth/passki/blob/master/ARCHITECTURE.md" target="_blank" rel="noopener" title="Technical Architecture &amp; Due Diligence">Architecture &#8599;</a>
-      <a class="passki-dock-link" href="/spend/brando" title="Gift cards and eSIMs via CryptoRefills">Gift cards</a>
-      <a class="passki-dock-link" href="/privacy" title="Zero-Paywall Privacy &amp; Post-Quantum Security">Privacy</a>
-      <a class="passki-dock-link" href="/developers" title="Sign in with Passki — add username login to any site">Developers</a>
+    <section class="passki-pitch" id="passki-pitch" aria-labelledby="passki-pitch-h">
+      <p class="passki-pitch-kicker">Post-quantum signatures &middot; live on Sui mainnet</p>
+      <h1 id="passki-pitch-h">One name. Every chain.<br>No seed phrase.</h1>
+      <p class="passki-pitch-sub">Passki is a wallet that lives in your passkey. Your fingerprint or face signs, your account can use Sui&rsquo;s post-quantum signatures, and one free name &mdash; <strong>you.passki.eth</strong> &mdash; works on Sui, Ethereum, Solana and Bitcoin.</p>
+      <div class="passki-pitch-ctas">
+        <button type="button" class="passki-pitch-cta" id="passki-pitch-cta">Get your name</button>
+        <a class="passki-pitch-link" href="/developers">Add Sign in with Passki to your site &rarr;</a>
+      </div>
+      <ul class="passki-pitch-points">
+        <li><strong>No seed phrase.</strong> The key is a passkey on your device.</li>
+        <li><strong>Post-quantum.</strong> ML-DSA-65 accounts on Sui mainnet.</li>
+        <li><strong>One name everywhere.</strong> Free, and it resolves in ENS.</li>
+      </ul>
+    </section>
+
+    <nav class="passki-quick-dock" aria-label="Passki pages">
+      <a class="passki-dock-link passki-dock-link--primary" href="/developers" title="Sign in with Passki — add username login to any site">Developers</a>
+      <a class="passki-dock-link" href="https://github.com/arbuthnot-eth/passki/blob/master/ARCHITECTURE.md" target="_blank" rel="noopener" title="How Passki works">Architecture &#8599;</a>
+      <a class="passki-dock-link" href="/privacy" title="Privacy">Privacy</a>
       <a class="passki-dock-link" href="/manifesto" title="The Passki Manifesto">Manifesto</a>
     </nav>
 
@@ -77,6 +90,6 @@
 
   <div id="ski-modal"></div>
 
-  <script type="module" src="./dist/ski.js?v=1796954357"></script>
+  <script type="module" src="./dist/ski.js?v=1796956575"></script>
 </body>
 </html>

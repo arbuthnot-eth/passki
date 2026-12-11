@@ -10738,3 +10738,68 @@ a.mvr-addr:hover { color: #60a5fa; }
 .pk-login-go { display: block; width: 100%; box-sizing: border-box; padding: 11px; border-radius: 11px; border: 0; cursor: pointer; text-decoration: none;
   background: linear-gradient(135deg, #3b82f6, #22d3ee); color: #04101f; font-weight: 700; font-size: 0.95rem; }
 .pk-login-cancel { display: block; width: 100%; margin-top: 8px; padding: 9px; border-radius: 11px; border: 1px solid rgba(255, 255, 255, 0.1); background: transparent; color: #93a4c3; cursor: pointer; }
+
+/* ── Signed-out pitch (homepage) ── */
+.passki-pitch {
+  position: relative;
+  z-index: 1;
+  max-width: 640px;
+  padding: 11vh 32px 120px 40px;
+  color: var(--text);
+}
+body.ski-has-wallet .passki-pitch { display: none; }
+/* Signed out, the sign-in menu is a modal (#ski-modal-overlay, z 13000) whose
+   blurred backdrop would cover the pitch: lift the pitch and dock above it.
+   Only the pitch's own content takes clicks, never its empty padding. */
+body:not(.ski-has-wallet) .passki-pitch { z-index: 13001; pointer-events: none; }
+body:not(.ski-has-wallet) .passki-pitch > * { pointer-events: auto; }
+body:not(.ski-has-wallet) .passki-quick-dock { z-index: 13001; }
+.passki-pitch-kicker {
+  margin: 0 0 14px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #4ade80;
+}
+.passki-pitch h1 {
+  margin: 0 0 18px;
+  font-size: clamp(34px, 4.4vw, 50px);
+  line-height: 1.05;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+.passki-pitch-sub {
+  margin: 0 0 26px;
+  max-width: 540px;
+  font-size: 17px;
+  line-height: 1.55;
+  color: rgba(226, 232, 240, 0.78);
+}
+.passki-pitch-sub strong { color: #e2e8f0; font-weight: 600; }
+.passki-pitch-ctas { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 20px; margin-bottom: 30px; }
+.passki-pitch-cta {
+  font: inherit;
+  font-size: 16px;
+  font-weight: 700;
+  padding: 12px 22px;
+  border-radius: 12px;
+  border: 1px solid rgba(74, 222, 128, 0.55);
+  background: linear-gradient(180deg, #22c55e, #16a34a);
+  color: #04130a;
+  cursor: pointer;
+}
+.passki-pitch-cta:hover { filter: brightness(1.08); }
+.passki-pitch-cta:focus-visible, .passki-pitch-link:focus-visible { outline: 2px solid #86efac; outline-offset: 3px; }
+.passki-pitch-link { color: #93c5fd; font-size: 15px; text-decoration: none; }
+.passki-pitch-link:hover { text-decoration: underline; }
+.passki-pitch-points { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; font-size: 14px; color: rgba(226, 232, 240, 0.7); }
+.passki-pitch-points strong { color: #e2e8f0; }
+@media (max-width: 900px) {
+  /* The sign-in menu sits at the top; the pitch follows below it. */
+  .passki-pitch { padding: 440px 22px 110px; max-width: none; }
+  /* Once someone starts using the menu it can grow past the pitch: step aside. */
+  body.ski-pitch-dismissed .passki-pitch { display: none; }
+  .passki-pitch h1 { font-size: 34px; }
+  .passki-pitch-sub { font-size: 16px; }
+}

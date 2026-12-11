@@ -27,6 +27,7 @@ import {
 import type { PasskiX402Hub } from './agents/passki-x402-hub.js';
 import { aggregateMultiChainBalances } from './ens-balance.js';
 import { lookupSuinsName, isSuinsHolder } from './suins-lookup.js';
+import { isBrandReserved } from './reserved-names.js';
 
 /** SuiNS owner wins: a live `{label}.sui` can only be claimed under
  *  passki.eth by its owner or target address. Returns an error or null. */
@@ -108,7 +109,8 @@ export function createEnsSubnameApp() {
       const suins = parent === 'passki.eth' ? await lookupSuinsName(label).catch(() => null) : null;
       return c.json({
         ok: true,
-        available: !record && !suins,
+        available: !record && !suins && !isBrandReserved(label),
+        ...(isBrandReserved(label) && !record ? { reserved: 'brand' } : {}),
         fullName: `${label}.${parent}`,
         record,
         suins: suins ? { name: `${label}.sui`, target: suins.target, owner: suins.owner } : null,
@@ -229,12 +231,18 @@ export function createEnsSubnameApp() {
       }
       const conflict = await suinsClaimConflict(parent, label, ownerSui);
       if (conflict) return c.json({ error: conflict }, 409);
+      const ip = c.req.header('cf-connecting-ip') || '';
+      const clientKey = ip
+        ? Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`passki-claim:${ip}`))))
+            .slice(0, 16).map((b) => b.toString(16).padStart(2, '0')).join('')
+        : undefined;
       const record = await hub.ensClaimViaPasski({
         parent,
         label,
         ownerSui,
         chains,
         texts,
+        clientKey,
       });
       return c.json({ ok: true, record });
     } catch (err) {

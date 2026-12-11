@@ -11,6 +11,8 @@
  *     `description`, `email`) served via EIP-3668 CCIP-Read at zero L1 gas.
  */
 
+import { ROLE_RESERVED_LABELS, isBrandReserved } from '../reserved-names.js';
+
 export interface SqlStorageCursorLike {
   toArray(): Record<string, unknown>[];
 }
@@ -91,7 +93,13 @@ const RESERVED_LABELS = new Set<string>([
   'mcp',
   'ens',
   'rpc',
+  ...ROLE_RESERVED_LABELS,
 ]);
+
+/** New free Passki-signature claims allowed per wallet / per client per day (re-claims are free). */
+export const CLAIMS_PER_OWNER_PER_DAY = 3;
+export const CLAIMS_PER_CLIENT_PER_DAY = 10;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
  * Normalize an X handle (e.g. `@brando_sui`) or requested label into a valid
@@ -279,6 +287,18 @@ export class PasskiEnsSubnameStore {
       CREATE INDEX IF NOT EXISTS idx_ens_subnames_owner
       ON ens_subnames (owner_sui)
     `);
+    // One row per NEW free Passki claim, for the daily limits. client_key is a
+    // hash of the caller's network address, never the address itself.
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS ens_claim_log (
+        owner_sui TEXT NOT NULL,
+        client_key TEXT,
+        label TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      )
+    `);
+    this.sql.exec(`CREATE INDEX IF NOT EXISTS idx_ens_claim_log_owner ON ens_claim_log (owner_sui, created_at)`);
+    this.sql.exec(`CREATE INDEX IF NOT EXISTS idx_ens_claim_log_client ON ens_claim_log (client_key, created_at)`);
     this.sql.exec(`
       CREATE INDEX IF NOT EXISTS idx_ens_subnames_x_user
       ON ens_subnames (parent, x_user_id)
@@ -414,7 +434,8 @@ export class PasskiEnsSubnameStore {
 
   /**
    * Claim a free `.passki.eth` subname directly via Passki wallet signature
-   * (1 free unverified Passki claim per owner address unless upgrading via X OAuth).
+   * (limited to CLAIMS_PER_OWNER_PER_DAY new names per wallet and CLAIMS_PER_CLIENT_PER_DAY
+   * per caller network per day; brand labels need the brand's own X sign-in).
    */
   claimViaPasski(params: {
     parent?: string;
@@ -422,11 +443,16 @@ export class PasskiEnsSubnameStore {
     ownerSui: string;
     chains?: Partial<EnsSubnameChains>;
     texts?: Partial<EnsSubnameTexts>;
+    /** Hashed caller network address, for the per-client daily limit. */
+    clientKey?: string;
     now?: number;
   }): EnsSubnameRecord {
     this.ensureSchema();
     const parent = normalizeParent(params.parent);
     const label = normalizeEnsSubnameLabel(params.label);
+    if (isBrandReserved(label)) {
+      throw new Error(`${label}.${parent} is reserved for that brand. The brand can claim it by signing in with its own X account.`);
+    }
     const ownerSui = params.ownerSui.trim().toLowerCase();
     if (!/^0x[0-9a-f]{64}$/.test(ownerSui)) {
       throw new Error('Valid 64-hex Sui address required');
@@ -436,6 +462,23 @@ export class PasskiEnsSubnameStore {
     const existing = this.lookup(parent, label);
     if (existing && existing.ownerSui !== ownerSui) {
       throw new Error(`${label}.${parent} is already claimed`);
+    }
+    if (!existing) {
+      const since = now - DAY_MS;
+      const byOwner = Number(this.sql.exec(
+        `SELECT COUNT(*) AS n FROM ens_claim_log WHERE owner_sui = ? AND created_at > ?`, ownerSui, since,
+      ).toArray()[0]?.n ?? 0);
+      if (byOwner >= CLAIMS_PER_OWNER_PER_DAY) {
+        throw new Error(`Limit reached: ${CLAIMS_PER_OWNER_PER_DAY} new names per wallet per day. Try again tomorrow.`);
+      }
+      if (params.clientKey) {
+        const byClient = Number(this.sql.exec(
+          `SELECT COUNT(*) AS n FROM ens_claim_log WHERE client_key = ? AND created_at > ?`, params.clientKey, since,
+        ).toArray()[0]?.n ?? 0);
+        if (byClient >= CLAIMS_PER_CLIENT_PER_DAY) {
+          throw new Error('Limit reached: too many new names from this network today. Try again tomorrow.');
+        }
+      }
     }
 
     const mergedChains: EnsSubnameChains = {
@@ -467,6 +510,12 @@ export class PasskiEnsSubnameStore {
       now,
     );
 
+    if (!existing) {
+      this.sql.exec(
+        `INSERT INTO ens_claim_log (owner_sui, client_key, label, created_at) VALUES (?, ?, ?, ?)`,
+        ownerSui, params.clientKey ?? null, label, now,
+      );
+    }
     return this.lookup(parent, label)!;
   }
 

@@ -9,7 +9,7 @@
  */
 
 import { Transaction } from '@mysten/sui/transactions';
-import { getState, signPersonalMessage, signAndExecuteTransaction, signTransaction, getSuiWallets, connect, disconnect } from './wallet.js';
+import { getState, signPersonalMessage, signAndExecuteTransaction, signTransaction, getSuiWallets, connect, disconnect, subscribe as subscribeWallet } from './wallet.js';
 import { initUI, showToast, showToastWithRetry, showBackpackLockedToast, updateAppState, grpcClient, enrollAllKnownAddresses, SUI_DROP_URI, getAppState } from './ui.js';
 
 // Trim an error for toast display: truncate on a whitespace boundary
@@ -3232,6 +3232,29 @@ window.addEventListener('ski:sign-and-execute-transaction', async (e) => {
 // ─── Boot ────────────────────────────────────────────────────────────
 
 initUI();
+
+// Signed-out pitch: hidden while a wallet is connected (index.html pre-sets the
+// class for returning users, so it never flashes for them).
+subscribeWallet((st) => {
+  if (st.status === 'connected') document.body.classList.add('ski-has-wallet');
+  else if (st.status === 'disconnected') document.body.classList.remove('ski-has-wallet');
+});
+document.addEventListener('click', (e) => {
+  const t = e.target as Element | null;
+  if (t?.closest?.('#ski-modal, #ski-modal-overlay, #ski-menu')) document.body.classList.add('ski-pitch-dismissed');
+}, true);
+document.getElementById('passki-pitch-cta')?.addEventListener('click', () => {
+  document.body.classList.add('ski-pitch-dismissed');
+  const openManual = () => {
+    const row = document.querySelector<HTMLElement>('[data-new-passki-cat="manual"]');
+    if (row && row.offsetParent !== null) { row.click(); row.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); return true; }
+    return false;
+  };
+  if (openManual()) return;
+  document.getElementById('ski-btn')?.click();
+  setTimeout(() => { if (!openManual()) window.scrollTo({ top: 0, behavior: 'smooth' }); }, 250);
+});
+
 if (new URLSearchParams(location.search).has('passki_login')) {
   void import('./client/passki-login-popup.js').then((m) => m.startLoginPopup());
 }
