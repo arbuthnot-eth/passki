@@ -24,6 +24,7 @@ import { keccak_256 } from '@noble/hashes/sha3.js';
 import { deriveHandleStealthKeys } from '../stealth-eip5564.js';
 import { senderDeriveSuiStealth } from './agents/weavile-stealth-derive.js';
 import { lookupSuinsName, isSuinsHolder, type SuinsName } from './suins-lookup.js';
+import { IMBIBED_PARENT, resolveImbibed, doClient } from './imbibed-subnames.js';
 
 // Inlined meta-address parser — mirrors `parseMetaAddress` in
 // `src/client/weavile-meta.ts` but avoids the transitive `@noble/curves`
@@ -761,6 +762,25 @@ export async function handleEnsCcipRead(c: Context): Promise<Response> {
   ) as [`0x${string}`, `0x${string}`];
 
   const labels = decodeDnsName(hexToBytes(dnsName));
+
+  // imbibed.eth universal usernames — served from the ImbibedSubnames
+  // Durable Object (claims made in the passki UI), not the SUIAMI roster.
+  // Handles the bare parent too, since imbibed.eth's own resolver is this
+  // gateway once bound (see docs/imbibed-subnames.md).
+  if (labels.length >= 2 && labels.slice(-2).join('.') === IMBIBED_PARENT) {
+    const ns = (c.env as any).ImbibedSubnames;
+    if (!ns) return c.json({ error: 'ImbibedSubnames not bound' }, 500);
+    const out = await resolveImbibed(labels, hexToBytes(innerCall), doClient(ns));
+    if ('error' in out) return c.json({ error: out.error }, out.status as 400);
+    const expires = BigInt(Math.floor(Date.now() / 1000)) + SIG_TTL_SEC;
+    const signature = signResolverMessage(privateKeyBytes(signerHex), sender, expires, extraData, out.result);
+    return c.json({
+      data: encodeAbiParameters(
+        [{ type: 'bytes' }, { type: 'uint64' }, { type: 'bytes' }],
+        [bytesToHex(out.result), expires, bytesToHex(signature)],
+      ),
+    });
+  }
   if (labels.length < 2) {
     return c.json({ error: 'name too short', labels }, 400);
   }

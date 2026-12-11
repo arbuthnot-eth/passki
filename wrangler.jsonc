@@ -120,6 +120,10 @@
       {
         "name": "PASSKI_X402_HUB",
         "class_name": "PasskiX402Hub"
+      },
+      {
+        "name": "ImbibedSubnames",
+        "class_name": "ImbibedSubnames"
       }
     ]
   },
@@ -204,6 +208,10 @@
     {
       "tag": "v20",
       "new_sqlite_classes": ["PasskiX402Hub"]
+    },
+    {
+      "tag": "v21",
+      "new_sqlite_classes": ["ImbibedSubnames"]
     }
   ],
 
