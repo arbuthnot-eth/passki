@@ -313,10 +313,23 @@ export interface AppState {
   splashSponsor: boolean;
 }
 
+// Last known totals for this wallet, so the panel matches the (cached) pill on first paint.
+// Display only — sends wait for live balances (_balancesLive).
+const _cachedTotals: { sui?: number; usd?: number | null; stableUsd?: number } = (() => {
+  try {
+    const a = getState().address || localStorage.getItem('ski:last-address') || '';
+    const raw = a ? localStorage.getItem(`ski:balances:${a}`) : null;
+    return raw ? JSON.parse(raw) : {};
+  } catch { return {}; }
+})();
+/** Which address live balances last arrived for ('' = still showing cached totals). */
+let _liveBalancesFor = '';
+const _balancesLive = () => !!_liveBalancesFor && _liveBalancesFor === (getState().address || '');
+
 const app: AppState = {
-  sui: 0,
-  usd: null,
-  stableUsd: 0,
+  sui: typeof _cachedTotals.sui === 'number' ? _cachedTotals.sui : 0,
+  usd: typeof _cachedTotals.usd === 'number' ? _cachedTotals.usd : null,
+  stableUsd: typeof _cachedTotals.stableUsd === 'number' ? _cachedTotals.stableUsd : 0,
   nsBalance: 0,
   suinsName: (() => { try { const a = getState().address || localStorage.getItem('ski:last-address') || ''; return a ? (localStorage.getItem(`ski:suins:${a}`) || '') : ''; } catch { return ''; } })(),
   passkiEthName: (() => { try { const a = getState().address || localStorage.getItem('ski:last-address') || ''; return a ? (localStorage.getItem(`ski:passki-eth:${a}`) || localStorage.getItem(`ski:passki-eth:${a.toLowerCase()}`) || '') : ''; } catch { return ''; } })(),
@@ -4017,6 +4030,7 @@ export async function refreshPortfolio(force = false) {
         t: Date.now(),
       }));
     } catch {}
+    _liveBalancesFor = fetchedFor;
   } catch { /* keep existing */ }
   finally {
     portfolioInFlight = false;
@@ -9701,6 +9715,7 @@ function renderSkiMenu() {
       showToast('That\u2019s your own address \u2014 type a name to send to');
       return;
     }
+    if (!_balancesLive()) { showToast('Balance still loading \u2014 one moment'); return; }
     const plan = _planLiquidSend(usdAmount);
     if (!plan || !plan.length) {
       showToast(`Not enough \u2014 $${_liquidUsd().toFixed(2)} available to send`);
@@ -9766,8 +9781,9 @@ function renderSkiMenu() {
     const amountInput = document.getElementById('wk-send-amount') as HTMLInputElement | null;
     if (!amountInput) return;
     // All = every liquid dollar (USDC + SUI less the gas reserve)
+    if (!_balancesLive() || !(suiPriceCache?.price)) { showToast('Balance still loading \u2014 one moment'); return; }
     const rawVal = _liquidUsd();
-    if (rawVal <= 0) return;
+    if (rawVal <= 0) { showToast('Nothing available to send'); return; }
     // Floor to nearest cent
     const floored = Math.floor(rawVal * 100) / 100;
     pendingSendAmount = floored.toFixed(2);
@@ -20496,6 +20512,7 @@ export function initUI() {
       app.sui = 0;
       app.usd = null;
       app.stableUsd = 0;
+      _liveBalancesFor = '';
       app.nsBalance = 0;
       app.suinsName = '';
       app.ikaWalletId = '';
