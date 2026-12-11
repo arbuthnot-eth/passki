@@ -7,8 +7,10 @@
     "passki-mcp": "./index.mjs"
   },
   "main": "./index.mjs",
+  "types": "./index.d.mts",
   "files": [
     "index.mjs",
+    "index.d.mts",
     "README.md"
   ],
   "keywords": [

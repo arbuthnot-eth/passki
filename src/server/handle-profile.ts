@@ -16,6 +16,7 @@ import {
   type Eip5564RoundTripProof,
 } from '../stealth-eip5564.js';
 import { lookupSuinsName } from './suins-lookup.js';
+import type { PasskiX402Hub } from './agents/passki-x402-hub.js';
 
 const GQL_URL = 'https://graphql.mainnet.sui.io/graphql';
 const SUINS_REG_TYPE = '0xd22b24490e0bae52676651b4f56660a5ff8022a2576e0089f79b3c88d44e08f0::suins_registration::SuinsRegistration';
@@ -53,28 +54,8 @@ export interface HandleProfileData {
 }
 
 export interface HandleProfileEnv {
-  PASSKI_X402_HUB?: {
-    idFromName(name: string): unknown;
-    get(id: unknown): {
-      ensLookupSubname(parent: string, label: string): Promise<{
-        ownerSui?: string;
-        xHandle?: string | null;
-        chains?: Record<string, string | undefined>;
-        texts?: Record<string, string | undefined>;
-      } | null>;
-      ensListByAddress(ownerSui: string): Promise<Array<{
-        label?: string;
-        parent?: string;
-        xHandle?: string | null;
-        chains?: Record<string, string | undefined>;
-        texts?: Record<string, string | undefined>;
-      }>>;
-      escrowListForHandle?: (targetHandle: string) => Promise<{
-        totalPendingUsd: number;
-        pendingCount: number;
-      }>;
-    };
-  };
+  /** The real hub namespace (was a hand-written shape that drifted from PasskiX402Hub). */
+  PASSKI_X402_HUB?: DurableObjectNamespace<PasskiX402Hub>;
 }
 
 export function normalizeHandleLabel(raw: string): string | null {
@@ -258,7 +239,7 @@ export async function resolveHandleProfile(
   if (suiAddress && env.PASSKI_X402_HUB && (!hubDirect?.chains?.eth || !hubDirect?.chains?.sol || !hubDirect?.chains?.btc)) {
     try {
       const stub = env.PASSKI_X402_HUB.get(env.PASSKI_X402_HUB.idFromName('ens-registry'));
-      const list = await stub.ensListByAddress(suiAddress);
+      const list = await stub.ensListByOwner(suiAddress);
       const rich = list.find((r) => r.chains?.eth || r.chains?.sol || r.chains?.btc) || list[0];
       if (rich?.chains) siblingChains = rich.chains;
       if (rich?.xHandle) siblingXHandle = rich.xHandle;
