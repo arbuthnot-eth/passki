@@ -10,6 +10,16 @@ export function renderDevelopersPageHtml(): string {
     await fetch('/auth/passki', { method: 'POST', body: JSON.stringify(login) });
   };
 </script>`;
+  const agentCli = `curl -fsSLO https://passki.xyz/passki-agent.mjs
+
+# new post-quantum key + scout.passki.eth (key saved to ~/.passki/agents/scout.json)
+node passki-agent.mjs create scout --description "Research agent"
+
+# log in to a site that uses Sign in with Passki (the site gives the nonce)
+node passki-agent.mjs sign-in scout --domain example.com --nonce 8f3k2m9q1z
+
+# sign any message with the agent's post-quantum key
+node passki-agent.mjs sign scout "hello"`;
   const server = `// your server — check the nonce you issued, then:
 const r = await fetch('https://passki.xyz/api/auth/verify', {
   method: 'POST',
@@ -66,6 +76,10 @@ footer{margin-top:60px;color:#64748b;font-size:.85rem}
 <pre>${code(client)}</pre>
 <h2>2 · Verify on your server</h2>
 <pre>${code(server)}</pre>
+<h2>3 · Give an AI agent a Passki</h2>
+<p class="lede" style="font-size:1rem">One command gives an agent a post-quantum Sui wallet (ML-DSA-65), a free <code>name.passki.eth</code>, and Sign in with Passki logins. The key is made and kept on the agent's machine; passki.xyz only sees signatures. Needs Node 20+.</p>
+<pre>${code(agentCli)}</pre>
+<p class="lede" style="font-size:1rem">Free names are limited to 3 new names per wallet and 10 per network per day. Brand names (Brave, Coinbase, Sui and others) are reserved for the brand's own X account. Source: <a href="https://github.com/arbuthnot-eth/passki/tree/master/packages/passki-agent">packages/passki-agent</a>.</p>
 <h2>What gets checked</h2>
 <p class="lede" style="font-size:1rem">The message names your domain and nonce and expires after 10 minutes. The signature has to be valid for the address, either from the address's own key or from a key on its Sui alias list. The name must currently belong to that address: the SuiNS owner wins, otherwise the .passki.eth record. The popup only sends the result to the site that opened it.</p>
 <footer>passki.xyz · <a href="/api/pq/name/brando">PQ name lookup API</a> · <a href="/">Get a name</a></footer>

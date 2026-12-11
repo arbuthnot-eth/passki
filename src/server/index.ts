@@ -50,6 +50,8 @@ import { mainnet } from 'viem/chains';
 
 interface Env {
   ASSETS: Fetcher;
+  /** Agent kit operator secret: skips daily .passki.eth claim limits only. */
+  PASSKI_OPERATOR_TOKEN?: string;
   ShadeExecutorAgent: DurableObjectNamespace;
   TreasuryAgents: DurableObjectNamespace;
   Chronicom: DurableObjectNamespace;

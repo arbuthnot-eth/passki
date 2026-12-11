@@ -4,6 +4,11 @@
   Content-Type: text/plain
   Cache-Control: public, max-age=86400
 
+/passki-agent.mjs
+  Content-Type: text/javascript; charset=utf-8
+  Cache-Control: public, max-age=300
+  Access-Control-Allow-Origin: *
+
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
 

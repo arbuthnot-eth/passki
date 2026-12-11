@@ -38,3 +38,6 @@ public/embed.js
 
 # Claude Code agent worktrees (local only; a committed gitlink broke CI checkouts)
 .claude/worktrees/
+# agent kit build output (built by `bun run build`)
+public/passki-agent.mjs
+packages/passki-agent/dist/

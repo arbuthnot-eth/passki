@@ -46,6 +46,17 @@ export interface EnsSubnameRoutesEnv {
   PASSKI_BASE_URL?: string;
   HELIUS_API_KEY?: string;
   ALCHEMY_ETH_URL?: string;
+  /** Operator secret for the agent kit: lets the operator skip daily claim limits. Nothing else. */
+  PASSKI_OPERATOR_TOKEN?: string;
+}
+
+/** True when the request carries the operator token (x-passki-operator header). */
+function isOperatorRequest(header: string | undefined, expected: string | undefined): boolean {
+  if (!expected || expected.length < 32 || !header) return false;
+  const a = new TextEncoder().encode(header), b = new TextEncoder().encode(expected);
+  let diff = a.length ^ b.length;
+  for (let i = 0; i < b.length; i++) diff |= (a[i] ?? 0) ^ b[i];
+  return diff === 0;
 }
 
 const CLAIM_SIG_MAX_AGE_MS = 5 * 60 * 1000;
@@ -243,6 +254,7 @@ export function createEnsSubnameApp() {
         chains,
         texts,
         clientKey,
+        bypassLimits: isOperatorRequest(c.req.header('x-passki-operator'), c.env.PASSKI_OPERATOR_TOKEN),
       });
       return c.json({ ok: true, record });
     } catch (err) {

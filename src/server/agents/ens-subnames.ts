@@ -445,6 +445,8 @@ export class PasskiEnsSubnameStore {
     texts?: Partial<EnsSubnameTexts>;
     /** Hashed caller network address, for the per-client daily limit. */
     clientKey?: string;
+    /** Operator-authorized claim (PASSKI_OPERATOR_TOKEN): skips the daily limits, not brand protection. */
+    bypassLimits?: boolean;
     now?: number;
   }): EnsSubnameRecord {
     this.ensureSchema();
@@ -463,7 +465,7 @@ export class PasskiEnsSubnameStore {
     if (existing && existing.ownerSui !== ownerSui) {
       throw new Error(`${label}.${parent} is already claimed`);
     }
-    if (!existing) {
+    if (!existing && !params.bypassLimits) {
       const since = now - DAY_MS;
       const byOwner = Number(this.sql.exec(
         `SELECT COUNT(*) AS n FROM ens_claim_log WHERE owner_sui = ? AND created_at > ?`, ownerSui, since,
@@ -513,7 +515,7 @@ export class PasskiEnsSubnameStore {
     if (!existing) {
       this.sql.exec(
         `INSERT INTO ens_claim_log (owner_sui, client_key, label, created_at) VALUES (?, ?, ?, ?)`,
-        ownerSui, params.clientKey ?? null, label, now,
+        ownerSui, params.bypassLimits ? null : (params.clientKey ?? null), label, now,
       );
     }
     return this.lookup(parent, label)!;
