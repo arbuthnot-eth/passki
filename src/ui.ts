@@ -13,7 +13,6 @@
 import { version as SKI_VERSION } from '../package.json';
 import { BRAVE_CREATORS_TIP_PATH } from './brave-creators-tip.js';
 import {
-  BRAVE_LION_ICON_SVG,
   BRAVE_PASSKEY_WALLET_NAME,
   IMPORTED_LOCAL_WALLET_NAME,
   canExtractImportedLocalSecret,
@@ -2354,12 +2353,10 @@ function buildNewPasskiPadHtml(waapWalletName: string, activeCategory?: NewPassk
       tile(`data-new-passki-waap="github" data-waap-wallet="${esc(waapWalletName)}"`, 'Continue with GitHub', 'GitHub', SOCIAL_ICON_GITHUB),
     ];
   } else if (activeCategory === 'manual') {
-    heading = env.isBraveMobile ? 'Brave · Manual' : 'Manual';
+    heading = 'Manual';
     badgeHtml = '<span class="ski-np-subbadge">PQ ML-DSA-65</span>';
-    const braveTileCls = env.isBrave ? ' ski-np-tile--detected' : '';
     tiles = [
       tile(`data-new-passki-brave="true" data-waap-wallet="${esc(waapWalletName)}"`, 'Passkey / Samsung Pass (PQ ML-DSA-65)', 'Passkey', SOCIAL_ICON_PASSKEY),
-      tile(`data-new-passki-brave="true" data-waap-wallet="${esc(waapWalletName)}"`, env.isBraveMobile ? 'Brave Mobile Passkey (PQ ML-DSA-65)' : 'Brave Passkey & Brave Pay', 'Brave', BRAVE_LION_ICON_SVG, braveTileCls),
       tile(`data-new-passki-waap="email" data-waap-wallet="${esc(waapWalletName)}"`, 'Continue with Email', 'Email', SOCIAL_ICON_EMAIL),
       tile(`data-new-passki-waap="phone" data-waap-wallet="${esc(waapWalletName)}"`, 'Continue with Phone Number', 'Phone', SOCIAL_ICON_PHONE),
     ];

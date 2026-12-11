@@ -2678,7 +2678,7 @@ export function deriveEip5564StealthForHandle(label: string, seedAddress: string
 }
 
 /**
- * Render the Live Interactive Wallet vNext Engineering Workbench at `/brave`.
+ * Render the Passki wallet workbench at `/brave` (independent project; not a Brave product).
  * Zero fake domain claims, zero static pitch fluff — real live Mainnet ENSv2 resolution,
  * live EIP-5564 Stealth Address derivation, and an interactive PasskiAlias co-recovery simulator.
  */
@@ -2688,8 +2688,8 @@ export function renderBraveDemoHtml(): string {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Passki × Brave Wallet vNext — Interactive Mainnet Workbench</title>
-  <meta name="description" content="Interactive mainnet workbench for a private, seedless, post-quantum browser wallet: live 8-chain ENSv2 resolution on passki.eth, real EIP-5564 secp256k1 stealth receive, PasskiAlias co-recovery, and zero-KYC zkTLS rails.">
+  <title>Passki — Wallet Workbench</title>
+  <meta name="description" content="Workbench for Passki, an independent post-quantum browser wallet: 8-chain ENS resolution on passki.eth, EIP-5564 stealth receive, ML-DSA-65 keys and PasskiAlias co-recovery.">
   <link rel="canonical" href="https://passki.xyz/brave">
   <link rel="icon" href="https://passki.xyz/assets/ski-192.png" type="image/png">
   <style>
@@ -2862,10 +2862,10 @@ export function renderBraveDemoHtml(): string {
 <body>
   <header class="top">
     <div class="top-in">
-      <a class="brand" href="/"><span class="sq"></span><span>Passki &times; Brave Wallet vNext</span></a>
+      <a class="brand" href="/"><span class="sq"></span><span>Passki Workbench</span></a>
       <nav class="nav">
-        <a href="/spend/brando">Spend (10,500+ Stores)</a>
-        <a href="/inbox/brando">Paid Inbox</a>
+        <a href="/spend/brando">Gift cards</a>
+        <a href="/developers">Developers</a>
         <a href="/privacy">Privacy</a>
         <a class="launch" href="/">Open Full Wallet &rarr;</a>
       </nav>
@@ -2875,8 +2875,9 @@ export function renderBraveDemoHtml(): string {
   <main>
     <div class="head">
       <div>
-        <div class="kicker">Interactive Mainnet Workbench &middot; Zero Seed Phrases</div>
+        <div class="kicker">Wallet workbench &middot; No seed phrases</div>
         <h1>A Private, Recoverable, Post-Quantum Browser Wallet</h1>
+        <p class="sub" style="font-size:0.8rem;opacity:0.75">An independent project by Brandon Arbuthnot. Not affiliated with or endorsed by Brave Software.</p>
         <p class="sub">Test every layer live on Ethereum &amp; Sui Mainnet right here: ENSv2 8-chain resolution on <code>passki.eth</code>, real EIP-5564 secp256k1 stealth derivation, and key-decoupled Passkey + Social co-recovery.</p>
       </div>
     </div>
@@ -2930,10 +2931,10 @@ export function renderBraveDemoHtml(): string {
       <!-- RIGHT: LIVE ML-DSA-65 POST-QUANTUM PASSKEY + REAL PASSKIALIAS DO -->
       <section class="card">
         <div class="card-head">
-          <div class="card-title"><span class="live-dot"></span>Live ML-DSA-65 PQ &amp; PasskiAlias (Real DO)</div>
+          <div class="card-title"><span class="live-dot"></span>ML-DSA-65 Post-Quantum Keys &amp; PasskiAlias</div>
           <span class="badge pq">NIST FIPS 204 &middot; 0x07</span>
         </div>
-        <p style="margin:0 0 12px;font-size:0.82rem;color:#94a3b8">Zero simulation: generate a <strong>real 1,952B ML-DSA-65 pubkey &amp; 5,262B post-quantum signature</strong> (seeded from your device&rsquo;s WebAuthn Passkey PRF or fresh CSPRNG), verify it via <code>POST /api/pq/verify</code>, and persist real multi-login alias links/revocations in Cloudflare Durable Object SQLite.</p>
+        <p style="margin:0 0 12px;font-size:0.82rem;color:#94a3b8">Generate a 1,952-byte ML-DSA-65 public key and a 5,262-byte Sui post-quantum signature (seeded from your device&rsquo;s WebAuthn Passkey PRF or fresh CSPRNG), verify it via <code>POST /api/pq/verify</code>, and store multi-login alias links and revocations in a Cloudflare Durable Object.</p>
 
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
           <button type="button" class="btn sm orange" id="btn-pq-passkey">Use Hardware Passkey (PRF &rarr; PQ)</button>
@@ -2948,11 +2949,11 @@ export function renderBraveDemoHtml(): string {
         <div class="alias-list" id="alias-list"></div>
 
         <div style="display:flex;gap:8px;flex-wrap:wrap">
-          <button type="button" class="btn sm primary" id="btn-add-alias">+ Link Real Backup Alias (PQ-Signed &rarr; DO)</button>
+          <button type="button" class="btn sm primary" id="btn-add-alias">+ Link Backup Alias (PQ-signed)</button>
         </div>
 
         <div class="custody-box">
-          <div class="custody-status" id="custody-status">&#10003; Real Durable Object Vault &middot; 0 Public Addresses Changed</div>
+          <div class="custody-status" id="custody-status">&#10003; Alias vault &middot; public addresses unchanged</div>
           <div class="custody-addrs" id="custody-addrs">
             ETH/Base: 0xc78c5f86…67adc327<br>
             BTC: bc1qcp3h…usv2ett<br>
@@ -2966,11 +2967,11 @@ export function renderBraveDemoHtml(): string {
     <section class="proof-grid">
       <div class="proof-card">
         <h3>Post-Quantum Native (ML-DSA-65)</h3>
-        <p>Sui Protocol 145 (<code>0x07</code>) deterministic 1,952B pubkeys &amp; 5,262B signatures derived from hardware WebAuthn PRF — works in Brave, Safari, and Samsung Pass.</p>
+        <p>Sui Protocol 145 (<code>0x07</code>) deterministic 1,952B pubkeys &amp; 5,262B signatures derived from the WebAuthn PRF extension, in any browser and authenticator that supports PRF.</p>
       </div>
       <div class="proof-card">
-        <h3>Zero-KYC Fiat via zkTLS (Peer)</h3>
-        <p>Native browser zkTLS removes separate Chrome extensions — letting users swap Cash App, Venmo, Zelle &amp; Wise directly with USDC + <code>$0</code>-gas Sui transfers.</p>
+        <h3>Fiat via Peer (zkTLS)</h3>
+        <p>Peer, a third-party peer-to-peer service, uses zkTLS proofs of Cash App, Venmo, Zelle and Wise payments to trade them for USDC. Today that needs Peer's browser extension; built-in zkTLS in a browser could remove that step.</p>
       </div>
       <div class="proof-card">
         <h3>Open Multi-Tenant ENSv2 Gateway</h3>
@@ -2980,18 +2981,17 @@ export function renderBraveDemoHtml(): string {
 
     <section class="card" style="padding:16px 20px">
       <div class="card-head" style="margin-bottom:6px;gap:8px;flex-wrap:wrap">
-        <div class="card-title">Upstream &amp; Due-Diligence Proof of Work (Brandon Arbuthnot · arbuthnot-eth)</div>
+        <div class="card-title">Upstream contributions (Brandon Arbuthnot · arbuthnot-eth)</div>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           <a class="btn sm orange" href="https://github.com/arbuthnot-eth/passki/blob/master/ARCHITECTURE.md" target="_blank" rel="noopener">ARCHITECTURE.md &#8599;</a>
           <a class="btn sm" href="https://github.com/arbuthnot-eth/passki/blob/master/BRAVE_PROPOSAL.md" target="_blank" rel="noopener">Brave Integration Plan &#8599;</a>
         </div>
       </div>
       <div class="pr-links">
-        <a class="pr-pill" href="https://github.com/arbuthnot-eth/passki/blob/master/ARCHITECTURE.md" target="_blank" rel="noopener">494 TS + 6 Move Tests &#8599;</a>
+        <a class="pr-pill" href="https://github.com/arbuthnot-eth/passki/blob/master/ARCHITECTURE.md" target="_blank" rel="noopener">Test suite &#8599;</a>
         <a class="pr-pill" href="https://github.com/arbuthnot-eth/passki/blob/master/src/stealth-eip5564.ts" target="_blank" rel="noopener">passki/stealth (ERC-5564) &#8599;</a>
         <a class="pr-pill" href="https://github.com/arbuthnot-eth/passki/blob/master/contracts/passki-alias/sources/alias.move" target="_blank" rel="noopener">PasskiAlias Move 2024 &#8599;</a>
-        <a class="pr-pill" href="/spend/brando">Live Spend (10,500 Brands) &#8599;</a>
-        <a class="pr-pill" href="/inbox/brando">Live x402 Anti-Spam Inbox &#8599;</a>
+        <a class="pr-pill" href="/developers">Sign in with Passki &#8599;</a>
         <a class="pr-pill" href="https://github.com/brave/brave-core/pull/41748" target="_blank" rel="noopener">brave-core #41748 (ENSIP-9/11/19/23) &#8599;</a>
         <a class="pr-pill" href="https://github.com/brave/brave-core/pull/41825" target="_blank" rel="noopener">brave-core #41825 (Mojo EnsGetAddr) &#8599;</a>
         <a class="pr-pill" href="https://github.com/brave/brave-core/pull/41826" target="_blank" rel="noopener">brave-core #41826 (Send UI) &#8599;</a>
@@ -3143,7 +3143,7 @@ export function renderBraveDemoHtml(): string {
       if (btnPeer) {
         btnPeer.addEventListener('click', function () {
           var label = cleanLabel(input.value);
-          if (l1Result) l1Result.textContent = 'Building zero-KYC Peer zkTLS Base USDC intent for ' + label + '.passki.eth…';
+          if (l1Result) l1Result.textContent = 'Opening Peer (third-party) for a Base USDC order to ' + label + '.passki.eth…';
           fetch('/api/onramp/guest-order', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
@@ -3198,7 +3198,7 @@ export function renderBraveDemoHtml(): string {
       function renderLiveVault() {
         if (!aliasListEl) return;
         if (!activeVault || !Array.isArray(activeVault.aliases) || activeVault.aliases.length === 0) {
-          aliasListEl.innerHTML = '<div class="alias-item"><div><div class="alias-name">No backup aliases linked yet</div><div class="alias-sub">Click "+ Link Real Backup Alias" to write a PQ-verified alias into Cloudflare DO SQLite</div></div></div>';
+          aliasListEl.innerHTML = '<div class="alias-item"><div><div class="alias-name">No backup aliases linked yet</div><div class="alias-sub">Click "+ Link Backup Alias" to write a PQ-verified alias into Cloudflare DO SQLite</div></div></div>';
           return;
         }
         var activeCount = activeVault.aliases.filter(function (a) { return !a.revokedAt; }).length;
@@ -3338,7 +3338,7 @@ export function renderBraveDemoHtml(): string {
           btnAdd.textContent = 'Signing PQ + Writing DO…';
           runPqProof({ aliasAction: 'link', targetAliasAddress: backupAddr, targetAliasLabel: label }).finally(function () {
             btnAdd.disabled = false;
-            btnAdd.textContent = '+ Link Real Backup Alias (PQ-Signed → DO)';
+            btnAdd.textContent = '+ Link Backup Alias (PQ-signed)';
           });
         });
       }

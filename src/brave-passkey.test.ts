@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import {
-  BRAVE_LION_ICON_DATA_URI,
-  BRAVE_LION_ICON_SVG,
+  PASSKEY_WALLET_ICON_DATA_URI,
+  PASSKEY_WALLET_ICON_SVG,
   BRAVE_PASSKEY_WALLET_NAME,
   STORM_PASSKEY_NAMES,
   derivePqSeedFromPrf,
@@ -14,12 +14,12 @@ import {
 } from './brave-passkey.js';
 import { deriveMlDsa65Keypair, MLDSA65_PUBLIC_KEY_SIZE } from './sui-pq.js';
 
-describe('Brave Passkey (Sui Protocol 145 PQ ML-DSA-65)', () => {
+describe('Passki PQ wallet (Sui Protocol 145 PQ ML-DSA-65)', () => {
   test('exposes crisp Brave Lion SVG icon and Wallet Standard data URI', () => {
-    expect(BRAVE_PASSKEY_WALLET_NAME).toBe('Brave Passkey');
-    expect(BRAVE_LION_ICON_SVG).toContain('<svg');
-    expect(BRAVE_LION_ICON_SVG).toContain('aria-label="Brave Passkey"');
-    expect(BRAVE_LION_ICON_DATA_URI.startsWith('data:image/svg+xml;charset=utf-8,')).toBe(true);
+    expect(BRAVE_PASSKEY_WALLET_NAME).toBe('Passki PQ');
+    expect(PASSKEY_WALLET_ICON_SVG).toContain('<svg');
+    expect(PASSKEY_WALLET_ICON_SVG).toContain('aria-label="Passki PQ"');
+    expect(PASSKEY_WALLET_ICON_DATA_URI.startsWith('data:image/svg+xml;charset=utf-8,')).toBe(true);
   });
 
   test('picks alphabetical hurricane names and adapts to custom user labels', () => {

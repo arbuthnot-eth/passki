@@ -41,9 +41,27 @@ import {
   type MlDsa65KeypairMaterial,
 } from './sui-pq.js';
 
-export const BRAVE_PASSKEY_WALLET_NAME = 'Brave Passkey';
+/** Passki's own passkey wallet, "Passki PQ". (Was "Brave Passkey" — renamed: this is not a Brave product.) */
+export const BRAVE_PASSKEY_WALLET_NAME = 'Passki PQ';
+export const LEGACY_PASSKEY_WALLET_NAME = 'Brave Passkey';
 const CREDS_STORAGE_KEY = 'ski:brave-passkey-creds:v1';
 const WALLET_KEYS_STORAGE_KEY = `ski:wallet-keys:${BRAVE_PASSKEY_WALLET_NAME}`;
+
+// One-time migration so saved sessions under the old wallet name keep restoring.
+(() => {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    if (localStorage.getItem('ski:last-wallet') === LEGACY_PASSKEY_WALLET_NAME) {
+      localStorage.setItem('ski:last-wallet', BRAVE_PASSKEY_WALLET_NAME);
+    }
+    const oldKey = `ski:wallet-keys:${LEGACY_PASSKEY_WALLET_NAME}`;
+    const old = localStorage.getItem(oldKey);
+    if (old !== null) {
+      if (localStorage.getItem(WALLET_KEYS_STORAGE_KEY) === null) localStorage.setItem(WALLET_KEYS_STORAGE_KEY, old);
+      localStorage.removeItem(oldKey);
+    }
+  } catch {}
+})();
 const PQ_PRF_DOMAIN = 'passki/sui-mldsa65/v1';
 
 /**
@@ -91,10 +109,10 @@ export function nextStormPasskeyName(existingLabels?: string[]): string {
 }
 
 /** Official Brave Software Lion emblem (orange-red mane gradient + white lion face + crown accent) on a dark tile (38×38). */
-export const BRAVE_LION_ICON_SVG = `<svg width="38" height="38" viewBox="0 0 38 38" xmlns="http://www.w3.org/2000/svg" aria-label="Brave Passkey" style="forced-color-adjust:none;-webkit-forced-color-adjust:none"><defs><linearGradient id="brv-o" x1="0%" y1="51%" x2="100%" y2="51%"><stop offset="40%" stop-color="#FF5500"/><stop offset="60%" stop-color="#FF2000"/></linearGradient><linearGradient id="brv-r" x1="2%" y1="51%" x2="100%" y2="51%"><stop offset="0%" stop-color="#FF452A"/><stop offset="100%" stop-color="#FF2000"/></linearGradient></defs><rect width="38" height="38" rx="8" fill="#181214"/><svg x="4" y="4" width="30" height="30" viewBox="0 0 2770 2770"><path fill="url(#brv-o)" d="M2395 723l60-147-170-176c-92-92-288-38-288-38l-222-252H992L769 363s-196-53-288 37L311 575l60 147-75 218 250 953c52 204 87 283 234 387l457 310c44 27 98 74 147 74s103-47 147-74l457-310c147-104 182-183 234-387l250-953z"/><path fill="#FFFFFF" d="M1935 524s287 347 287 420c0 75-36 94-72 133l-215 230c-20 20-63 54-38 113 25 60 60 134 20 210-40 77-110 128-155 120a820 820 0 01-190-90c-38-25-160-126-160-165s126-110 150-124c23-16 130-78 132-102s2-30-30-90-88-140-80-192c10-52 100-80 167-105l207-78c16-8 12-15-36-20-48-4-183-22-244-5s-163 43-173 57c-8 14-16 14-7 62l58 315c4 40 12 67-30 77-44 10-117 27-142 27s-99-17-142-27-35-37-30-77c4-40 48-268 57-315 10-48 1-48-7-62-10-14-113-40-174-57-60-17-196 1-244 6-48 4-52 10-36 20l207 77c66 25 158 53 167 105 10 53-47 132-80 192s-32 66-30 90 110 86 132 102c24 15 150 85 150 124s-119 140-159 165a820 820 0 01-190 90c-45 8-115-43-156-120-40-76-4-150 20-210 25-60-17-92-38-113l-215-230c-35-37-71-57-71-131s287-420 287-420l273 44c32 0 103-27 168-50 65-20 110-22 110-22s44 0 110 22 136 50 168 50c33 0 275-47 275-47zm-215 1328c18 10 7 32-10 44l-254 198c-20 20-52 50-73 50s-52-30-73-50a13200 13200 0 00-255-198c-16-12-27-33-10-44l150-80a870 870 0 01188-73c15 0 110 34 187 73l150 80z"/><path fill="url(#brv-r)" d="M1999 363l-224-253H992L769 363s-196-53-288 37c0 0 260-23 350 123l276 47c32 0 103-27 168-50 65-20 110-22 110-22s44 0 110 22 136 50 168 50c33 0 275-47 275-47 90-146 350-123 350-123-92-92-288-38-288-38"/></svg></svg>`;
+export const PASSKEY_WALLET_ICON_SVG = `<svg width="38" height="38" viewBox="0 0 38 38" xmlns="http://www.w3.org/2000/svg" aria-label="Passki PQ" style="forced-color-adjust:none;-webkit-forced-color-adjust:none"><defs><linearGradient id="pkp-g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3b82f6"/><stop offset="1" stop-color="#22d3ee"/></linearGradient></defs><rect width="38" height="38" rx="9" fill="#0b1222"/><rect x="1" y="1" width="36" height="36" rx="8" fill="none" stroke="url(#pkp-g)" stroke-width="2"/><circle cx="15" cy="16" r="5.5" fill="none" stroke="url(#pkp-g)" stroke-width="2.6"/><path d="M19 19.5l8.5 8.5M24 24.5l2.5-2.5M26.5 27l2-2" stroke="url(#pkp-g)" stroke-width="2.6" stroke-linecap="round"/></svg>`;
 
-export const BRAVE_LION_ICON_DATA_URI =
-  `data:image/svg+xml;charset=utf-8,${encodeURIComponent(BRAVE_LION_ICON_SVG)}` as `data:image/svg+xml;charset=utf-8,${string}`;
+export const PASSKEY_WALLET_ICON_DATA_URI =
+  `data:image/svg+xml;charset=utf-8,${encodeURIComponent(PASSKEY_WALLET_ICON_SVG)}` as `data:image/svg+xml;charset=utf-8,${string}`;
 
 export type BravePasskeyScheme = 'MLDSA65' | 'Passkey';
 
@@ -542,7 +560,7 @@ export function registerBravePasskeyWallet(): Wallet | null {
   const wallet: Wallet = {
     version: '1.0.0',
     name: BRAVE_PASSKEY_WALLET_NAME,
-    icon: BRAVE_LION_ICON_DATA_URI,
+    icon: PASSKEY_WALLET_ICON_DATA_URI,
     chains: ['sui:mainnet'],
     get accounts() {
       return activeAccounts;

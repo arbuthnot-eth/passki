@@ -2,9 +2,9 @@
  * Mobile-first Real-World Spend (`/spend`, `/spend/:handle`) & Paid-to-Delete-Spam Inbox (`/inbox`, `/inbox/:handle`).
  *
  * Connects the closed-loop Passki economy directly to live production endpoints:
- *   - `GET /api/cryptorefills/catalog` (10,500+ real-world brands across 180+ countries)
+ *   - `GET /api/cryptorefills/catalog` (CryptoRefills gift card / eSIM catalog + quotes; checkout happens on CryptoRefills)
  *   - `GET /api/cryptorefills/resolve` (live ENSv2 `.passki.eth` & `.eth` resolution + BAT/USDC balances)
- *   - `POST /api/onramp/guest-order` (Peer zkTLS Cash App/Venmo -> Samsung/Google/Apple Wallet tap-to-pay)
+ *   - `POST /api/onramp/guest-order` (opens Peer, a third-party zkTLS USDC <-> Cash App/Venmo service)
  *   - `GET /api/email/inbox/:handle/summary` (live PasskiX402Hub anti-spam bond & allowlist telemetry)
  */
 
@@ -21,8 +21,8 @@ export function renderSpendPageHtml(rawHandle?: string | null): string {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <title>Spend ${safeEns} — 10,500+ Real-World Stores &amp; Samsung Wallet Tap-to-Pay</title>
-  <meta name="description" content="Spend your Passki USDC or BAT instantly at 10,500+ real-world stores (Target, Walmart, Amazon, Starbucks, Uber, eSIMs) with Seal-encrypted barcode delivery to ${safeEmail} or tap-to-pay via Samsung Wallet + Peer zkTLS.">
+  <title>Gift cards &amp; cash-out — ${safeEns}</title>
+  <meta name="description" content="Browse CryptoRefills' live gift card and eSIM catalog with quotes in USDC or BAT, then check out on CryptoRefills. Or open Peer to trade USDC for a Cash App or Venmo balance.">
   <link rel="canonical" href="https://passki.xyz/spend/${encodeURIComponent(handle)}">
   <link rel="icon" href="https://passki.xyz/assets/ski-192.png" type="image/png">
   <style>
@@ -160,7 +160,6 @@ export function renderSpendPageHtml(rawHandle?: string | null): string {
     <div class="top-in">
       <a class="brand" href="/"><span class="sq"></span><span>passki.xyz / spend</span></a>
       <nav class="nav">
-        <a href="/inbox/${encodeURIComponent(handle)}">Paid Inbox</a>
         <a href="/u/${encodeURIComponent(handle)}">${safeEns}</a>
         <a href="/brave">Workbench</a>
       </nav>
@@ -169,12 +168,11 @@ export function renderSpendPageHtml(rawHandle?: string | null): string {
 
   <main>
     <section class="hero">
-      <div class="kicker">Samsung &amp; Phone Checkout &middot; 10,500+ Brands &middot; 180+ Countries</div>
-      <h1>Spend straight from your handle at real-world checkouts</h1>
-      <p class="lead">Pull up an instant store barcode in 10 seconds using USDC or BAT (PINs delivered Seal-encrypted to <strong>${safeEmail}</strong> &mdash; ready to scan at checkout or save to Samsung Wallet), or cash out to your Cash App card in Samsung Wallet via zero-KYC Peer zkTLS.</p>
+      <div class="kicker">Gift cards &middot; eSIMs &middot; via CryptoRefills</div>
+      <h1>Turn crypto into gift cards and everyday spending</h1>
+      <p class="lead">Browse CryptoRefills' live catalog of gift cards and eSIMs with quotes in USDC or BAT, then check out on CryptoRefills. Passki shows the catalog; the purchase and delivery happen on CryptoRefills.</p>
       <form class="identity-bar" id="ident-form">
         <input id="ident-input" type="text" value="${safeEns}" autocomplete="off" spellcheck="false" aria-label="Your Passki or ENS handle" />
-        <span class="pill" id="ident-delivery">Delivery: ${safeEmail}</span>
         <button type="submit" class="btn sm blue">Load Handle</button>
       </form>
       <div class="status" id="ident-status">Resolving ${safeEns} live balances &amp; encrypted inbox…</div>
@@ -213,21 +211,21 @@ export function renderSpendPageHtml(rawHandle?: string | null): string {
       <div class="status" id="catalog-status">Querying live CryptoRefills MCP catalog…</div>
       <div class="results-grid" id="brands-grid"></div>
       <div class="quotes-box" id="quotes-box" style="display:none">
-        <div style="font-family:var(--mono);font-size:0.74rem;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:#86efac" id="quotes-title">Live Quotes</div>
+        <div style="font-family:var(--mono);font-size:0.74rem;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:#86efac" id="quotes-title">Quotes</div>
         <div id="quotes-list"></div>
       </div>
     </section>
 
     <section class="samsung-card">
       <div>
-        <h2>Tap ANY Physical Terminal With Samsung Wallet Today</h2>
-        <p>Swipe up Samsung Wallet &rarr; tap your Cash App Visa card at any grocery store or coffee shop. Use zero-KYC <strong>Peer zkTLS</strong> to move Passki USDC straight to your <code>$cashtag</code> in minutes — zero bank wait.</p>
+        <h2>Cash out with Peer</h2>
+        <p><strong>Peer</strong> is a third-party, peer-to-peer service that trades USDC for a Cash App or Venmo balance using zkTLS payment proofs. This opens Peer; you complete the trade there, then spend that balance however you normally would.</p>
       </div>
-      <button type="button" class="btn primary" id="btn-samsung-peer">Cash Out to Cash App / Samsung Wallet &rarr;</button>
+      <button type="button" class="btn primary" id="btn-samsung-peer">Open Peer &rarr;</button>
     </section>
 
     <footer>
-      <a href="/">passki.xyz</a> &middot; <a href="/inbox/${encodeURIComponent(handle)}">Paid-to-Delete-Spam Inbox</a> &middot; <a href="/privacy">Privacy</a> &middot; <a href="/brave">Workbench</a>
+      <a href="/">passki.xyz</a> &middot; <a href="/developers">Developers</a> &middot; <a href="/privacy">Privacy</a> &middot; <a href="/brave">Workbench</a>
     </footer>
   </main>
 
@@ -275,16 +273,16 @@ export function renderSpendPageHtml(rawHandle?: string | null): string {
             if (identStatus) identStatus.textContent = '✓ Resolved ' + j.name + (parts.length ? ' · ' + parts.join(' · ') : '') + ' · Voucher PINs encrypted to ' + currentEmail;
           })
           .catch(function () {
-            if (identStatus) identStatus.textContent = 'Ready with ' + currentName + ' · Delivery: ' + currentEmail;
+            if (identStatus) identStatus.textContent = 'Ready with ' + currentName;
           });
       }
 
       function renderQuotes(brandName, quotes, coin) {
         if (!quotesBox || !quotesList || !quotesTitle) return;
         quotesBox.style.display = 'block';
-        quotesTitle.textContent = brandName + ' · Live ' + coin + ' Quotes → ' + currentEmail;
+        quotesTitle.textContent = brandName + ' · ' + coin + ' quotes';
         if (!Array.isArray(quotes) || quotes.length === 0) {
-          quotesList.innerHTML = '<div class="quote-row"><div><div class="q-title">Open ' + brandName + ' directly on CryptoRefills</div><div class="q-sub">Use ' + currentEmail + ' for Seal-encrypted barcode delivery</div></div><a class="btn sm primary" href="https://www.cryptorefills.com/buy?q=' + encodeURIComponent(brandName) + '" target="_blank" rel="noopener">Open Store &#8599;</a></div>';
+          quotesList.innerHTML = '<div class="quote-row"><div><div class="q-title">Open ' + brandName + ' directly on CryptoRefills</div><div class="q-sub">Checkout and delivery on CryptoRefills</div></div><a class="btn sm primary" href="https://www.cryptorefills.com/buy?q=' + encodeURIComponent(brandName) + '" target="_blank" rel="noopener">Open Store &#8599;</a></div>';
           return;
         }
         quotesList.innerHTML = quotes.slice(0, 8).map(function (q) {
@@ -292,8 +290,8 @@ export function renderSpendPageHtml(rawHandle?: string | null): string {
           var price = q.price ? (q.price + ' ' + (q.coin || coin)) : (q.value ? '$' + q.value : 'Live rate');
           var buyUrl = 'https://www.cryptorefills.com/buy?q=' + encodeURIComponent(brandName);
           return '<div class="quote-row">'
-            + '<div><div class="q-title">' + title + '</div><div class="q-sub">' + price + ' · PIN delivered to ' + currentEmail + '</div></div>'
-            + '<a class="btn sm primary" href="' + buyUrl + '" target="_blank" rel="noopener">Get Barcode &#8599;</a>'
+            + '<div><div class="q-title">' + title + '</div><div class="q-sub">' + price + ' · checkout on CryptoRefills</div></div>'
+            + '<a class="btn sm primary" href="' + buyUrl + '" target="_blank" rel="noopener">Buy on CryptoRefills &#8599;</a>'
             + '</div>';
         }).join('');
       }
@@ -469,7 +467,7 @@ export function renderInboxPageHtml(rawHandle?: string | null): string {
     <div class="top-in">
       <a class="brand" href="/"><span class="sq"></span><span>${safeEmail}</span></a>
       <nav class="nav">
-        <a href="/spend/${encodeURIComponent(handle)}">Spend at 10,500+ Stores</a>
+        <a href="/spend/${encodeURIComponent(handle)}">Gift cards</a>
         <a href="/u/${encodeURIComponent(handle)}">Profile</a>
         <a href="/brave">Workbench</a>
       </nav>
@@ -495,7 +493,7 @@ export function renderInboxPageHtml(rawHandle?: string | null): string {
       <div class="mail-list" id="mail-list"></div>
       <div class="loop-bar">
         <div><strong id="loop-msg">Delete a spammer above to earn USDC, or reply to refund a real human ($0 cost).</strong></div>
-        <a class="btn pocket" href="/spend/${encodeURIComponent(handle)}">Spend Earnings at 10,500+ Stores &rarr;</a>
+        <a class="btn pocket" href="/spend/${encodeURIComponent(handle)}">Gift cards &rarr;</a>
       </div>
     </section>
 
@@ -555,7 +553,7 @@ export function renderInboxPageHtml(rawHandle?: string | null): string {
                 m.state = 'pocketed';
                 earnedCents += m.bondCents;
                 if (stEarned) stEarned.textContent = '$' + (earnedCents / 100).toFixed(2);
-                if (loopMsg) loopMsg.textContent = 'You pocketed $' + (earnedCents / 100).toFixed(2) + ' USDC deleting spam — ready to spend at 10,500+ stores.';
+                if (loopMsg) loopMsg.textContent = 'You pocketed $' + (earnedCents / 100).toFixed(2) + ' USDC (demo).';
               } else {
                 m.state = 'refunded';
                 if (loopMsg) loopMsg.textContent = 'Refunded ' + m.from + ' and allowlisted them — future emails are free ($0.00).';

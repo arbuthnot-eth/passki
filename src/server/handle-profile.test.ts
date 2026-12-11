@@ -262,7 +262,10 @@ describe('Passki Viral Handle Profile (/u/:handle)', () => {
     expect(proof.metaAddress).toMatch(/^st:eth:0x[0-9a-f]{132}$/);
 
     const braveHtml = renderBraveDemoHtml();
-    expect(braveHtml).toContain('Brave Wallet vNext');
+    expect(braveHtml).toContain('Not affiliated with or endorsed by Brave Software');
+    for (const banned of ['Brave Wallet vNext', 'Zero simulation', 'zero-KYC', '10,500', 'Due-Diligence']) {
+      expect(braveHtml).not.toContain(banned);
+    }
     expect(braveHtml).toContain('Shielded Stealth Mode (EIP-5564)');
     expect(braveHtml).toContain('/api/pq/live-proof');
     expect(braveHtml).toContain('/api/pq/verify');
