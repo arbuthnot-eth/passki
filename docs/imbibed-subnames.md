@@ -92,6 +92,8 @@ passki.xyz, which is harmless because whelm.eth is expired and sui.ski is dead.
 
 ## Bugs fixed on the way (the gateway had never produced a valid proof)
 
+> Update 2026-12-10: master independently landed the same extraData and noble-v2 signing fixes (commit 11777b6), so this branch now only adds the imbibed.eth routing on top of master's `signResolverMessage(…, extraData, …)`. The notes below are kept for the record.
+
 1. **Wrong digest.** The worker hashed the full `resolve` calldata, including the selector, but the
    contract hashes `abi.encode(name, data)`. Every answer would have
    failed with "signer not allowed". The fix is `resolverExtraData()`.

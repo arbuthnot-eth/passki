@@ -744,9 +744,9 @@ export class WeavileScannerAgent extends Agent<Env, WeavileScannerState> {
       return `message must be exactly "${expected}"`;
     }
     try {
-      const { verifyPersonalMessageSignature } = await import('@mysten/sui/verify');
+      const { verifyPersonalMessageSignaturePQ } = await import('../../sui-pq.js');
       const messageBytes = new TextEncoder().encode(auth.message);
-      await verifyPersonalMessageSignature(messageBytes, auth.signature, { address: normalized });
+      await verifyPersonalMessageSignaturePQ(messageBytes, auth.signature, { address: normalized });
     } catch (err) {
       return `Invalid signature: ${err instanceof Error ? err.message : String(err)}`;
     }

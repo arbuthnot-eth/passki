@@ -18,6 +18,7 @@
 
 import { Transaction } from '@mysten/sui/transactions';
 import { SuiGraphQLClient } from '@mysten/sui/graphql';
+import { grpcClient } from '../rpc.js';
 import { normalizeSuiAddress } from '@mysten/sui/utils';
 
 import { encodeTag, deriveNonceFromAddress, ROUTES } from '../server/subcent-tag.js';
@@ -64,9 +65,12 @@ async function buildWithTx(
   tx: Transaction,
   client: SuiGraphQLClient,
 ): Promise<Uint8Array> {
-  const bytes = (await tx.build({ client: client as never })) as Uint8Array & {
-    tx?: unknown;
-  };
+  let bytes: Uint8Array & { tx?: unknown };
+  try {
+    bytes = (await tx.build({ client: grpcClient as never })) as Uint8Array & { tx?: unknown };
+  } catch {
+    bytes = (await tx.build({ client: client as never })) as Uint8Array & { tx?: unknown };
+  }
   bytes.tx = tx;
   return bytes;
 }

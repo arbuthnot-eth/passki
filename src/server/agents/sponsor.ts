@@ -14,7 +14,7 @@
 import { Agent, callable } from 'agents';
 // Namespace import: resolved at call time (keeps test stubs of 'agents' linkable).
 import * as agentsSdk from 'agents';
-import { verifyPersonalMessageSignature, verifyTransactionSignature } from '@mysten/sui/verify';
+import { verifyPersonalMessageSignaturePQ, verifyTransactionSignaturePQ } from '../../sui-pq.js';
 import { TransactionDataBuilder } from '@mysten/sui/transactions';
 import { normalizeSuiAddress, fromBase64 } from '@mysten/sui/utils';
 import { SuiGraphQLClient } from '@mysten/sui/graphql';
@@ -128,7 +128,7 @@ export class SponsorAgent extends Agent<Env, SponsorState> {
 
     try {
       const messageBytes = new TextEncoder().encode(authMessage);
-      await verifyPersonalMessageSignature(messageBytes, authSignature, { address: sponsorAddress, client: verifierClient() });
+      await verifyPersonalMessageSignaturePQ(messageBytes, authSignature, { address: sponsorAddress, client: verifierClient() });
     } catch {
       return { success: false, error: 'Invalid signature' };
     }
@@ -496,8 +496,8 @@ const verifierClient = () => (_verifier ??= new SuiGraphQLClient({ url: 'https:/
 /** True if `signature` is a valid signature by `address` over the base64 tx bytes. */
 async function signs(txBytesB64: string, signature: string, address: string): Promise<boolean> {
   try {
-    // The client is only consulted for zkLogin signatures.
-    await verifyTransactionSignature(fromBase64(txBytesB64), signature, { address, client: verifierClient() });
+    // Supports Sui Protocol 145 ML-DSA-65 (0x07) PQ + classical/zkLogin/SIP-9.
+    await verifyTransactionSignaturePQ(fromBase64(txBytesB64), signature, { address, client: verifierClient() });
     return true;
   } catch {
     return false;

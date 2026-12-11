@@ -21,6 +21,7 @@ import { SuiGraphQLClient } from '@mysten/sui/graphql';
 import { Transaction } from '@mysten/sui/transactions';
 import { normalizeSuiAddress } from '@mysten/sui/utils';
 import { DappKitSigner, type SignPersonalMessageFn } from './dapp-kit-signer.js';
+import { grpcClient } from '../rpc.js';
 
 // ─── Constants ──────────────────────────────────────────────────────
 const GQL_URL = 'https://graphql.mainnet.sui.io/graphql';
@@ -931,8 +932,7 @@ export async function sendThunder(opts: {
     // build path crashes with "Cannot read properties of undefined (reading
     // 'price')". Pre-building on our side with a v2 client bypasses WaaP's
     // broken resolver entirely; the iframe just signs the exact bytes.
-    const _buildClient = new SuiGraphQLClient({ url: GQL_URL, network: 'mainnet' });
-    const _txBytes = await tx.build({ client: _buildClient as never });
+    const _txBytes = await tx.build({ client: grpcClient as never });
 
     // One signature for transfer + Storm + SUIAMI
     const _execResult = await opts.signAndExecute(_txBytes);
@@ -1464,8 +1464,7 @@ export async function buildClaimIouTx(
       tx.object('0x6'),
     ],
   });
-  const buildClient = new SuiGraphQLClient({ url: GQL_URL, network: 'mainnet' });
-  return await tx.build({ client: buildClient as never });
+  return await tx.build({ client: grpcClient as never });
 }
 
 /** Build a recall PTB. Permissionless after TTL expiry — balance goes to sender. */
@@ -1484,8 +1483,7 @@ export async function buildRecallIouTx(
       tx.object('0x6'),
     ],
   });
-  const buildClient = new SuiGraphQLClient({ url: GQL_URL, network: 'mainnet' });
-  return await tx.build({ client: buildClient as never });
+  return await tx.build({ client: grpcClient as never });
 }
 
 // ─── Real-time thunder subscribe (Jolteon Lv. 25) ───────────────────
@@ -1691,8 +1689,7 @@ export async function rotateStormKey(opts: {
   const tx = new Transaction();
   tx.setSender(normalizeSuiAddress(_address));
   client.messaging.tx.rotateEncryptionKey({ uuid: opts.uuid, transaction: tx });
-  const buildClient = new SuiGraphQLClient({ url: GQL_URL, network: 'mainnet' });
-  const txBytes = await tx.build({ client: buildClient as never });
+  const txBytes = await tx.build({ client: grpcClient as never });
   const result = await opts.signAndExecute(txBytes);
   const digest: string = (result && typeof result === 'object' && 'digest' in result)
     ? String((result as { digest: unknown }).digest || '')
@@ -1750,8 +1747,7 @@ export async function removeMemberFromStorm(opts: {
     members: opts.members.map(m => normalizeSuiAddress(m)),
     transaction: tx,
   });
-  const buildClient = new SuiGraphQLClient({ url: GQL_URL, network: 'mainnet' });
-  const txBytes = await tx.build({ client: buildClient as never });
+  const txBytes = await tx.build({ client: grpcClient as never });
   const result = await opts.signAndExecute(txBytes);
   const digest: string = (result && typeof result === 'object' && 'digest' in result)
     ? String((result as { digest: unknown }).digest || '')

@@ -111,11 +111,25 @@ body {
   font-family: Inter, system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif;
   color: var(--text);
   background:
-    radial-gradient(80% 60% at 50% -10%, rgba(59, 130, 246, 0.18), transparent 65%),
-    radial-gradient(55% 45% at 10% 100%, rgba(14, 165, 233, 0.08), transparent 70%),
-    var(--bg);
+    radial-gradient(60% 50% at 85% -5%, rgba(77, 162, 255, 0.20), transparent 70%),
+    radial-gradient(45% 40% at 5% 105%, rgba(99, 102, 241, 0.14), transparent 70%),
+    radial-gradient(35% 30% at 55% 60%, rgba(14, 165, 233, 0.05), transparent 75%),
+    linear-gradient(180deg, #060a14 0%, var(--bg) 55%, #04060b 100%);
+  background-attachment: fixed;
   min-height: 100dvh;
   padding: 60px 24px 24px;
+}
+/* Faint dot grid that fades out toward the edges */
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image: radial-gradient(rgba(148, 180, 255, 0.11) 1px, transparent 1.2px);
+  background-size: 26px 26px;
+  -webkit-mask-image: radial-gradient(70% 60% at 60% 35%, #000 0%, transparent 85%);
+  mask-image: radial-gradient(70% 60% at 60% 35%, #000 0%, transparent 85%);
 }
 
 .page {
@@ -934,6 +948,8 @@ body {
 .wk-dd-network-opt--sui.wk-dd-network-opt--active { background: rgba(37, 99, 235, 0.2); box-shadow: 0 0 0 1px rgba(77, 162, 255, 0.4); }
 .wk-dd-network-opt--btc.wk-dd-network-opt--active { background: rgba(247, 147, 26, 0.2); box-shadow: 0 0 0 1px rgba(247, 147, 26, 0.5); }
 .wk-dd-network-opt--sol.wk-dd-network-opt--active { background: rgba(153, 69, 255, 0.2); box-shadow: 0 0 0 1px rgba(220, 31, 255, 0.5); }
+.wk-dd-network-opt--eth.wk-dd-network-opt--active { background: rgba(98, 126, 234, 0.2); box-shadow: 0 0 0 1px rgba(98, 126, 234, 0.55); }
+.wk-dd-network-opt--usd.wk-dd-network-opt--active { background: rgba(34, 197, 94, 0.18); box-shadow: 0 0 0 1px rgba(74, 222, 128, 0.5); }
 .wk-dd-network-opt svg, .wk-dd-network-opt img { display: block; }
 .wk-dd-address-network-icon {
   width: 28px;
@@ -2312,28 +2328,91 @@ body {
   color: #ffffff;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, Liberation Mono, monospace;
 }
+.wk-ns-owned-wordmark {
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: #ffffff;
+  font-family: 'Sora', ui-sans-serif, system-ui, sans-serif;
+  letter-spacing: 0.06em;
+}
+.wk-ns-roster-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+.wk-ns-roster-ctl {
+  all: unset;
+  font-size: 0.54rem;
+  font-weight: 700;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, Liberation Mono, monospace;
+  color: rgba(255, 255, 255, 0.65);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 5px;
+  padding: 2px 5px;
+  cursor: pointer;
+  transition: all 0.15s;
+  line-height: 1.3;
+}
+.wk-ns-roster-ctl:hover {
+  color: #ffffff;
+  border-color: rgba(77, 162, 255, 0.55);
+  background: rgba(77, 162, 255, 0.1);
+}
+.wk-ns-roster-ctl--active {
+  color: #ffffff;
+  border-color: rgba(77, 162, 255, 0.85);
+  background: rgba(77, 162, 255, 0.18);
+}
+.wk-ns-roster-ctl--exp {
+  border-color: rgba(239, 68, 68, 0.45);
+  color: rgba(252, 165, 165, 0.92);
+}
+.wk-ns-roster-ctl--exp.wk-ns-roster-ctl--active {
+  border-color: rgba(239, 68, 68, 0.9);
+  background: rgba(239, 68, 68, 0.2);
+  color: #fecaca;
+}
+.wk-ns-roster-sep {
+  width: 1px;
+  height: 12px;
+  background: rgba(255, 255, 255, 0.14);
+  margin: 0 2px;
+}
+.wk-ns-roster-empty {
+  width: 100%;
+  text-align: center;
+  padding: 12px 6px;
+  font-size: 0.62rem;
+  color: rgba(255, 255, 255, 0.45);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, Liberation Mono, monospace;
+}
 .wk-ns-owned-grid {
   display: flex;
-  flex-flow: column wrap;
-  gap: 4px;
-  max-height: 162px; /* ~6 rows */
-  overflow-x: auto;
-  overflow-y: hidden;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 5px;
+  max-height: 224px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 2px 3px 2px 0;
   scrollbar-width: thin;
-  scrollbar-color: #ffffff transparent;
+  scrollbar-color: rgba(255, 255, 255, 0.25) transparent;
 }
 .wk-ns-owned-grid::-webkit-scrollbar {
-  height: 6px;
+  width: 4px;
 }
 .wk-ns-owned-grid::-webkit-scrollbar-track {
   background: transparent;
 }
 .wk-ns-owned-grid::-webkit-scrollbar-thumb {
-  background: #ffffff;
+  background: rgba(255, 255, 255, 0.25);
   border-radius: 3px;
 }
 .wk-ns-owned-grid::-webkit-scrollbar-thumb:hover {
-  background: #ffffff;
+  background: rgba(255, 255, 255, 0.45);
 }
 #wk-roster-qr {
   height: 104px;
@@ -2354,22 +2433,27 @@ body {
 .wk-ns-owned-chip {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  /* Square off all 4 sides — full opacity 1px border so each chip
-   * reads as a clear rectangle. Rounded corners stay at 5px so it's
-   * not a literal box. */
-  border: 1px solid rgba(77, 162, 255, 0.7);
-  border-radius: 5px;
-  background: rgba(77, 162, 255, 0.06);
-  padding: 4px 7px;
+  gap: 5px;
+  width: auto;
+  max-width: 100%;
+  border: 1px solid rgba(77, 162, 255, 0.72);
+  border-radius: 6px;
+  background: rgba(77, 162, 255, 0.08);
+  padding: 5px 8px;
   cursor: pointer;
   transition: all 0.15s;
-  font-size: 0.62rem;
+  font-size: 0.65rem;
   font-weight: 600;
-  color: rgba(255, 255, 255, 0.85);
+  color: rgba(255, 255, 255, 0.94);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, Liberation Mono, monospace;
   white-space: nowrap;
-  flex-shrink: 0;
+  flex: 0 0 auto;
+}
+.wk-ns-owned-chip-name {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+  line-height: 1.15;
 }
 @media (hover: hover) {
   .wk-ns-owned-chip:hover {
@@ -2383,8 +2467,9 @@ body {
 .wk-ns-owned-primary-row {
   display: flex;
   flex-flow: row wrap;
-  gap: 4px;
-  margin-bottom: 4px;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 6px;
 }
 .wk-ns-owned-chip--primary {
   border-color: rgba(251, 191, 36, 0.85);
@@ -2399,7 +2484,40 @@ body {
   }
 }
 .wk-ns-owned-chip--dim {
-  opacity: 0.25;
+  opacity: 0.48;
+}
+.wk-ns-owned-chip--expired {
+  border-color: rgba(239, 68, 68, 0.6);
+  background: rgba(239, 68, 68, 0.08);
+  color: rgba(254, 202, 202, 0.92);
+}
+.wk-ns-owned-expiry--expired {
+  color: #fca5a5;
+  background: rgba(239, 68, 68, 0.16);
+  border-color: rgba(239, 68, 68, 0.38);
+}
+.wk-ns-expired-burn,
+.wk-ns-expired-rm {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  font-size: 0.58rem;
+  padding: 1px 3px;
+  border-radius: 4px;
+  margin-left: 1px;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+.wk-ns-expired-burn:hover {
+  background: rgba(239, 68, 68, 0.3);
+}
+.wk-ns-expired-rm {
+  color: rgba(255, 255, 255, 0.45);
+}
+.wk-ns-expired-rm:hover {
+  color: #fca5a5;
+  background: rgba(239, 68, 68, 0.25);
 }
 /* Kiosk / Tradeport listed — orange #FF794B */
 .wk-ns-owned-chip--kiosk {
@@ -3872,6 +3990,174 @@ body {
   flex-shrink: 0;
   display: inline-flex;
   align-items: center;
+}
+.ski-idle-card-ens-cta {
+  all: unset;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  color: rgba(241, 245, 249, 0.92);
+  font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 1;
+  transition: color 0.14s ease, transform 0.14s ease;
+}
+.ski-idle-card-ens-cta:hover {
+  color: #ffffff;
+  transform: translateY(-0.5px);
+}
+.ski-idle-card-ens-diamond {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+.ski-idle-card-ens-text strong {
+  color: #86efac;
+  font-weight: 700;
+}
+.ski-idle-card-ens-pill,
+.ski-idle-card-ens-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(96, 165, 250, 0.48);
+  background: rgba(37, 99, 235, 0.22);
+  color: #93c5fd;
+  font-family: inherit;
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+.ski-idle-card-ens-cta:hover .ski-idle-card-ens-pill,
+.ski-idle-card-ens-badge:hover {
+  background: rgba(59, 130, 246, 0.38);
+  border-color: rgba(147, 197, 253, 0.9);
+  color: #ffffff;
+}
+@keyframes skiNsRowPulse {
+  0% { box-shadow: 0 0 0 0 rgba(96, 165, 250, 0.72); border-radius: 8px; }
+  70% { box-shadow: 0 0 0 6px rgba(96, 165, 250, 0); border-radius: 8px; }
+  100% { box-shadow: 0 0 0 0 rgba(96, 165, 250, 0); border-radius: 8px; }
+}
+@keyframes skiNeedsNameBreath {
+  0%, 100% {
+    border-color: rgba(134, 239, 172, 0.42);
+    box-shadow: 0 0 0 0 rgba(74, 222, 128, 0.0), inset 0 0 8px rgba(74, 222, 128, 0.08);
+  }
+  50% {
+    border-color: rgba(96, 165, 250, 0.92);
+    box-shadow: 0 0 10px rgba(74, 222, 128, 0.36), inset 0 0 10px rgba(96, 165, 250, 0.22);
+  }
+}
+.ski-idle-ns-input-wrap--needs-name {
+  overflow: visible;
+}
+.ski-idle-ns-input-wrap--needs-name .ski-idle-ns-input {
+  border-color: rgba(134, 239, 172, 0.55);
+  animation: skiNeedsNameBreath 2.2s ease-in-out infinite;
+}
+.ski-idle-ns-input-wrap--needs-name .ski-idle-ns-input::placeholder {
+  color: rgba(187, 247, 208, 0.78);
+}
+.ski-idle-card-ens-cta--pulse .ski-idle-card-ens-pill {
+  animation: skiNeedsNameBreath 2.2s ease-in-out infinite;
+}
+.ski-idle-ns-row--pulse {
+  animation: skiNsRowPulse 0.7s ease-out;
+}
+.ski-eth-sheet-panel {
+  gap: 8px;
+}
+.ski-eth-sheet-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ski-eth-sheet-x {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  background: rgba(15, 23, 42, 0.7);
+  color: #cbd5e1;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.ski-eth-x-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  height: 36px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: #09090b;
+  color: #f8fafc;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+.ski-eth-x-btn:hover {
+  background: #18181b;
+  border-color: rgba(147, 197, 253, 0.7);
+}
+.ski-eth-label-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ski-eth-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.ski-eth-suffix {
+  font-size: 11px;
+  font-weight: 700;
+  color: #93c5fd;
+  white-space: nowrap;
+}
+.ski-eth-claim-btn {
+  flex: 0 0 auto;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(134, 239, 172, 0.65);
+  background: rgba(22, 101, 52, 0.6);
+  color: #f0fdf4;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ski-eth-claim-btn:hover {
+  background: rgba(21, 128, 61, 0.85);
+}
+.ski-eth-records-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.ski-eth-rec-input {
+  font-size: 11px;
+  padding: 6px 8px;
+}
+.ski-eth-status {
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: rgba(203, 213, 225, 0.85);
 }
 .ski-idle-card-expiry {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, Liberation Mono, monospace;
@@ -5868,6 +6154,170 @@ a.wk-settings-tip:hover {
 .wk-settings-button:disabled {
   opacity: 0.6;
   cursor: not-allowed;
+}
+
+.wk-settings-button--primary {
+  background: rgba(34, 197, 94, 0.16);
+  color: #86efac;
+  border: 1px solid rgba(34, 197, 94, 0.42);
+}
+.wk-settings-button--primary:hover {
+  background: rgba(34, 197, 94, 0.28);
+  color: #dcfce7;
+}
+.wk-settings-button--subtle {
+  background: rgba(59, 130, 246, 0.14);
+  color: #93c5fd;
+  border: 1px solid rgba(59, 130, 246, 0.35);
+}
+.wk-settings-button--subtle:hover {
+  background: rgba(59, 130, 246, 0.26);
+  color: #dbeafe;
+}
+.wk-settings-button--danger {
+  background: rgba(185, 28, 28, 0.35);
+  color: #fca5a5;
+  border: 1px solid rgba(239, 68, 68, 0.52);
+}
+.wk-settings-button--danger:hover {
+  background: rgba(220, 38, 38, 0.55);
+  color: #fff;
+}
+
+.wk-alias-hint {
+  font-size: 0.68rem;
+  line-height: 1.35;
+  color: rgba(219, 226, 240, 0.56);
+  margin: 0 0 6px;
+}
+
+.wk-alias-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+
+.wk-alias-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 7px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  font-size: 0.7rem;
+}
+
+.wk-alias-row-info {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.wk-alias-badge {
+  font-size: 0.6rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(59, 130, 246, 0.16);
+  color: #93c5fd;
+  flex-shrink: 0;
+}
+
+.wk-alias-badge--primary {
+  background: rgba(34, 197, 94, 0.16);
+  color: #86efac;
+}
+
+.wk-alias-addr {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.68rem;
+  color: #dbe2f0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wk-alias-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.wk-alias-input-row {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+}
+
+.wk-alias-input,
+.wk-alias-select {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 7px;
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  color: #e2e8f0;
+  font-size: 0.72rem;
+  font-family: inherit;
+  outline: none;
+}
+
+.wk-alias-input--mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.69rem;
+}
+
+.wk-alias-input:focus,
+.wk-alias-select:focus {
+  border-color: rgba(59, 130, 246, 0.65);
+}
+
+.wk-alias-select {
+  flex: 0 0 92px;
+}
+
+.wk-alias-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.wk-alias-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.69rem;
+  color: rgba(219, 226, 240, 0.75);
+  cursor: pointer;
+}
+
+.wk-relinquish-preview {
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.55);
+  border: 1px dashed rgba(148, 163, 184, 0.24);
+  font-size: 0.69rem;
+  line-height: 1.45;
+  color: #cbd5e1;
+}
+
+.wk-relinquish-preview strong {
+  color: #f8fafc;
+}
+
+.wk-relinquish-divider {
+  border: 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  margin: 8px 0;
 }
 
 .wk-popout-name-badge {
@@ -9257,3 +9707,975 @@ a.mvr-addr:hover { color: #60a5fa; }
   }
   .mvr-chain { grid-column: 1 / -1; }
 }
+
+/* ─── Unified Modal Split Card + Color-Matched Legend Alignment ─────── */
+
+/* QR row left column: wallet logo + provider badge, LOCKIN underneath */
+.ski-qr-split-left {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+.ski-qr-split-badges .ski-detail-icon-wrap {
+  width: 48px; height: 48px; flex: 0 0 48px;
+  border-radius: 12px; overflow: hidden;
+}
+.ski-qr-split-badges .ski-detail-icon {
+  width: 100%; height: 100%; border-radius: 12px; object-fit: cover;
+}
+.ski-qr-split-badges .ski-detail-provider-badge { width: 48px; height: 48px; flex: 0 0 48px; }
+.ski-qr-split-left .ski-detail-lockin-btn { width: 100%; }
+
+/* Name card holds only the name now — keep it short */
+#ski-modal-detail .ski-detail-header--keyed { padding: 8px 12px; gap: 0; }
+#ski-modal-detail .ski-detail-left-col { gap: 2px; }
+#ski-modal-detail .ski-detail-whelm-slot:empty { display: none; }
+
+/* Name card is empty once the name lives in the QR row — hide it */
+.ski-detail-header[hidden] { display: none; }
+#ski-modal-detail:has(> .ski-detail-header[hidden]) { display: none; }
+
+/* QR row: equal height across Blue Square, Black Diamond, and Green New Passki
+   so switching selected rows never shifts the modal or legend vertically/horizontally. */
+.ski-qr-split,
+#ski-modal-detail .ski-detail-header--split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: stretch;
+  gap: 12px;
+  padding: 10px 12px;
+  margin: 0 0 8px;
+  height: 184px;
+  box-sizing: border-box;
+  border-radius: 8px;
+}
+#ski-modal-detail .ski-detail-header--create-waap.ski-detail-header--split {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 10px;
+  margin: 0 0 8px;
+  height: 184px;
+  box-sizing: border-box;
+  border-radius: 8px;
+}
+/* Edge to edge, in the blue highlight the name card used to have */
+.ski-qr-split {
+  border: 1px solid rgba(59, 130, 246, 0.86);
+  background: linear-gradient(135deg, rgba(13, 38, 94, 0.66), rgba(10, 24, 56, 0.75));
+  box-shadow: 0 0 0 1px rgba(59, 130, 246, 0.2) inset;
+}
+.ski-qr-split-left {
+  min-width: 0;
+  width: 100%;
+  height: 100%;
+  justify-content: space-between;
+  gap: 6px;
+}
+.ski-qr-split-left .ski-detail-name-block { gap: 2px; width: 100%; }
+.ski-qr-split-left .ski-detail-whelm-slot { min-height: 0; }
+.ski-qr-split-left .ski-detail-whelm-slot:empty { display: none; }
+.ski-qr-split-left .ski-detail-name-big {
+  display: block; width: 100%; padding: 0;
+  font-size: 22px; text-overflow: ellipsis;
+  line-height: 1.2; padding-bottom: 1px;
+}
+.ski-qr-split-left .ski-detail-name-shape { margin-right: 5px; }
+.ski-qr-split-left .ski-detail-name-shape svg { width: 0.75em; height: 0.75em; }
+.ski-qr-split-left .ski-detail-name-big-input {
+  width: 100%;
+  max-width: 100%;
+  justify-content: center;
+}
+.ski-qr-split-left .ski-detail-name-big-input .ski-create-waap-name-input {
+  flex: 1 1 56px;
+  min-width: 0;
+  max-width: 78px;
+  font-size: 0.95rem;
+  height: 30px;
+}
+.ski-qr-split-left .ski-detail-name-big-input .ski-create-waap-tld {
+  font-size: 0.95rem;
+}
+
+/* LOCKED IN state */
+.ski-detail-lockin-btn--locked {
+  border-color: rgba(134, 239, 172, 0.95);
+  background: rgba(34, 197, 94, 0.55);
+  cursor: default;
+}
+
+/* Selected wallet in the legend: outlined in the same blue as the QR card.
+   Keyed off aria-selected (the real selection), not .active (moves on hover). */
+.ski-legend-row[aria-selected="true"],
+.ski-legend-row[aria-selected="true"]:focus-visible {
+  box-shadow: inset 0 0 0 1.5px rgba(59, 130, 246, 0.86), 0 0 10px rgba(59, 130, 246, 0.18);
+}
+/* Rows grow to fit their logos so the selection outline wraps them */
+.ski-legend-row {
+  height: auto;
+  min-height: 36px;
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+.ski-legend-group-head > .ski-legend-row { padding-left: 4px; }
+/* Align standalone rows with collapsible group rows (16px arrow gutter + 4px pad = 20px)
+   whenever a group is present in the legend, so every diamond/square/circle and icon
+   forms a crisp vertical column. */
+.ski-legend-scroll:has(.ski-legend-group) > .ski-legend-row { padding-left: 20px; }
+/* Line the dropdown rows up with the New Passki head row: the head row
+   starts after the 16px arrow + 4px padding, and has no spacer column
+   before its label, so the sub-rows match both. */
+.ski-legend-group-body .ski-legend-row { padding-left: 20px; }
+.ski-legend-group-body .ski-legend-name--empty { display: none; }
+/* Half the gap between the QR card and the legend */
+.ski-splash-legend { padding-top: 4px; }
+
+/* Green-circle rows get a green selection outline */
+.ski-legend-row[aria-selected="true"]:has(.ski-legend-shape circle[fill="#22c55e"]) {
+  box-shadow: inset 0 0 0 1.5px rgba(34, 197, 94, 0.85), 0 0 10px rgba(34, 197, 94, 0.18);
+}
+/* New Passki card: same layout as an external wallet's card */
+.ski-detail-header--create-waap .ski-detail-name-big--create { font-size: clamp(22px, 9cqw, 30px); margin: 2px 0 8px; }
+.ski-detail-header--create-waap .ski-detail-logo-stack .ski-detail-icon-wrap svg { width: 100%; height: 100%; display: block; }
+
+/* Card colour follows the selected row's shape:
+   blue square → blue (default), green circle → green, black diamond → black */
+.ski-detail-header--keyed.ski-detail-header--green,
+#ski-modal-detail .ski-detail-header--keyed.ski-detail-header--green {
+  border-color: rgba(134, 239, 172, 0.85);
+  background: linear-gradient(135deg, rgba(8, 64, 36, 0.66), rgba(5, 40, 24, 0.78));
+  box-shadow: 0 0 0 1px rgba(34, 197, 94, 0.22) inset;
+}
+#ski-modal-detail .ski-detail-header--keyed.ski-detail-header--green:hover {
+  border-color: rgba(187, 247, 208, 1);
+  box-shadow: 0 0 0 1px rgba(34, 197, 94, 0.4) inset, 0 0 12px rgba(34, 197, 94, 0.22);
+}
+.ski-qr-split.ski-qr-split--black {
+  border-color: rgba(255, 255, 255, 0.4);
+  background: linear-gradient(135deg, rgba(0, 0, 0, 0.88), rgba(12, 12, 16, 0.92));
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.06) inset;
+}
+.ski-qr-split.ski-qr-split--black .ski-detail-qr {
+  background: transparent;
+}
+/* Diamond rows: white outline when selected, to match the black card */
+.ski-legend-row[aria-selected="true"]:has(.ski-legend-shape polygon) {
+  box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.6), 0 0 10px rgba(255, 255, 255, 0.08);
+}
+
+/* Green (no address yet) & QR cards share the exact same 50/50 split & 164px height */
+.ski-qr-split .ski-detail-qr-col,
+.ski-detail-header--split .ski-detail-qr-col {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 0;
+}
+.ski-qr-split .ski-detail-qr,
+.ski-detail-header--split .ski-detail-qr {
+  width: 100%;
+  max-width: 126px;
+  aspect-ratio: 1;
+  margin: 0 auto;
+}
+.ski-detail-qr--placeholder {
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(34, 197, 94, 0.05);
+  border: 1.5px dashed rgba(134, 239, 172, 0.4);
+  color: rgba(187, 247, 208, 0.55);
+  font-size: 11px; font-weight: 700; letter-spacing: 0.08em;
+  text-align: center; line-height: 1.4;
+  cursor: default;
+}
+.ski-detail-header--split .ski-detail-name-big--create { margin: 0; font-size: 20px; }
+.ski-detail-header--split .ski-qr-split-badges .ski-detail-icon-wrap svg { width: 100%; height: 100%; display: block; }
+.ski-detail-header--split .ski-detail-name-shape svg { width: 18px; height: 18px; }
+
+/* New Passki: 3 large 2×2 square cards (Socials, Manual, Wallets) + bottom bar (● New Passki + Key/Seed) */
+.ski-detail-qr-col--pad {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  min-width: 0;
+  justify-content: center;
+}
+.ski-new-passki-pad {
+  width: 100%;
+  height: 100%;
+  background: rgba(5, 28, 18, 0.56);
+  border: 1px solid rgba(134, 239, 172, 0.28);
+  border-radius: 10px;
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 4px;
+  box-sizing: border-box;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.ski-new-passki-pad::-webkit-scrollbar { display: none; }
+.ski-new-passki-pad--stack {
+  background: transparent;
+  border: none;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 6px;
+  overflow: visible;
+}
+.ski-np-cat-row {
+  flex: 1;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 11px;
+  border-radius: 9px;
+  border: 1px solid rgba(134, 239, 172, 0.28);
+  background: rgba(5, 28, 18, 0.62);
+  color: #f0fdf4;
+  cursor: pointer;
+  text-align: left;
+  font-family: inherit;
+  transition: background 0.14s ease, border-color 0.14s ease, transform 0.1s ease;
+}
+.ski-np-cat-row:hover {
+  background: rgba(10, 48, 30, 0.85);
+  border-color: rgba(134, 239, 172, 0.62);
+}
+.ski-np-cat-row:active { transform: scale(0.99); }
+.ski-np-cat-row--pq {
+  border-color: rgba(74, 222, 128, 0.44);
+}
+.ski-np-cat-main {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.ski-np-cat-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #ffffff;
+  line-height: 1.15;
+}
+.ski-np-cat-sub {
+  font-size: 0.62rem;
+  color: rgba(187, 247, 208, 0.68);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ski-np-pq-pill {
+  font-size: 0.54rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(34, 197, 94, 0.22);
+  border: 1px solid rgba(74, 222, 128, 0.55);
+  color: #86efac;
+}
+.ski-np-cat-chev {
+  font-size: 1.1rem;
+  line-height: 1;
+  color: rgba(187, 247, 208, 0.65);
+  flex-shrink: 0;
+}
+.ski-np-cat-panel {
+  justify-content: flex-start;
+  gap: 10px;
+  padding: 8px 10px;
+}
+.ski-np-cat-grid {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.ski-np-tile--labeled {
+  width: 60px;
+  max-width: 64px;
+  height: auto;
+  aspect-ratio: auto;
+  padding: 6px 4px 5px;
+  flex-direction: column;
+  gap: 4px;
+  background: rgba(15, 23, 42, 0.82);
+  border-color: rgba(255, 255, 255, 0.18);
+}
+.ski-np-tile--labeled:hover {
+  border-color: rgba(134, 239, 172, 0.75);
+  transform: translateY(-1px);
+}
+.ski-np-tile-ico {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.ski-np-tile-ico svg,
+.ski-np-tile-ico img {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.ski-np-tile-lbl {
+  font-size: 0.58rem;
+  font-weight: 600;
+  color: #e2e8f0;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+.ski-new-passki-pad--squares {
+  background: transparent;
+  border: none;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+  align-items: stretch;
+  overflow: visible;
+}
+.ski-np-square-card {
+  background: rgba(5, 28, 18, 0.62);
+  border: 1px solid rgba(134, 239, 172, 0.28);
+  border-radius: 10px;
+  padding: 5px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+  box-sizing: border-box;
+  min-width: 0;
+}
+.ski-np-sec-label {
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgba(187, 247, 208, 0.72);
+  text-align: center;
+  line-height: 1;
+}
+.ski-np-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+}
+.ski-np-grid--2x2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+.ski-np-tile {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1;
+  max-width: 44px;
+  margin: 0 auto;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 9px;
+  background: rgba(15, 23, 42, 0.75);
+  cursor: pointer;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
+}
+.ski-np-footer-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 7px;
+  align-items: center;
+  width: 100%;
+  flex: 0 0 auto;
+}
+.ski-np-title-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 7px;
+  width: 100%;
+  height: 36px;
+  padding: 0 6px;
+  color: #dcfce7;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  user-select: none;
+  cursor: default;
+  box-sizing: border-box;
+}
+.ski-np-title-badge .ski-detail-name-shape {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+.ski-np-title-badge .ski-detail-name-shape svg {
+  width: 16px;
+  height: 16px;
+  display: block;
+}
+.ski-np-tile--detected {
+  border-color: rgba(251, 84, 43, 0.85);
+  box-shadow: 0 0 0 1px rgba(251, 84, 43, 0.35), 0 0 10px rgba(251, 84, 43, 0.32);
+}
+.ski-detail-header--create-waap {
+  cursor: default;
+}
+.ski-detail-multi-bal:empty {
+  display: none;
+}
+.ski-detail-multi-bal-pill {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 4px 8px;
+  border-radius: 9px;
+  border: 1px solid rgba(134, 239, 172, 0.28);
+  background: rgba(15, 23, 42, 0.72);
+  line-height: 1.15;
+  min-width: 0;
+}
+.ski-detail-multi-bal-val {
+  font-size: 13px;
+  font-weight: 800;
+  color: #f8fafc;
+  white-space: nowrap;
+}
+.ski-detail-multi-bal-usd {
+  color: #4ade80;
+  margin-right: 1px;
+}
+.ski-detail-multi-bal-sub {
+  font-size: 8.5px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: rgba(187, 247, 208, 0.78);
+  white-space: nowrap;
+}
+.ski-np-import-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(134, 239, 172, 0.36);
+  background: rgba(15, 23, 42, 0.78);
+  color: #dcfce7;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  box-sizing: border-box;
+  transition: transform 0.12s ease, border-color 0.12s ease, background 0.12s ease;
+}
+.ski-np-import-btn svg {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  border-radius: 4px;
+}
+.ski-np-import-btn:hover {
+  transform: translateY(-1px);
+  border-color: rgba(187, 247, 208, 0.9);
+  background: rgba(20, 83, 45, 0.58);
+}
+.ski-detail-lockin-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+.ski-detail-lockin-row .ski-detail-lockin-btn {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.ski-detail-extract-btn {
+  flex: 0 0 36px;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border-radius: 10px;
+  border: 1px solid rgba(251, 191, 36, 0.44);
+  background: rgba(69, 26, 3, 0.55);
+  color: #fde68a;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  overflow: hidden;
+  transition: transform 0.12s ease, border-color 0.12s ease, background 0.12s ease;
+}
+.ski-detail-extract-btn svg {
+  width: 24px;
+  height: 24px;
+  display: block;
+}
+.ski-detail-extract-btn:hover {
+  transform: translateY(-1px);
+  border-color: rgba(251, 191, 36, 0.95);
+  background: rgba(120, 53, 15, 0.72);
+}
+.ski-detail-extract-panel {
+  grid-column: 1 / -1;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+  box-sizing: border-box;
+}
+.ski-detail-extract-body {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+  min-height: 0;
+}
+.ski-detail-extract-foot {
+  flex: 0 0 auto;
+}
+.ski-np-pq-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+  font-weight: 600;
+  color: #bbf7d0;
+  cursor: pointer;
+  user-select: none;
+}
+.ski-np-pq-toggle input {
+  margin: 0;
+  accent-color: #22c55e;
+}
+.ski-np-extract-out {
+  font-size: 10px;
+  line-height: 1.3;
+  color: rgba(226, 232, 240, 0.8);
+}
+.ski-np-tile:hover,
+.ski-np-tile:focus-visible {
+  transform: translateY(-1px) scale(1.06);
+  border-color: rgba(187, 247, 208, 0.92);
+  box-shadow: 0 0 10px rgba(34, 197, 94, 0.35);
+  outline: none;
+}
+.ski-np-tile:active {
+  transform: scale(0.96);
+}
+.ski-np-tile svg,
+.ski-np-ext-img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+  border-radius: 8px;
+}
+.ski-np-ext-fallback {
+  color: #e2e8f0;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+.ski-np-subpanel {
+  gap: 5px;
+}
+.ski-np-subhead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #bbf7d0;
+  text-transform: uppercase;
+}
+.ski-np-subtitle {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ski-np-subbadge {
+  margin-left: auto;
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #86efac;
+  background: rgba(34, 197, 94, 0.16);
+  border: 1px solid rgba(134, 239, 172, 0.35);
+  border-radius: 5px;
+  padding: 2px 5px;
+  text-transform: none;
+}
+.ski-np-back {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid rgba(134, 239, 172, 0.35);
+  background: rgba(34, 197, 94, 0.14);
+  color: #dcfce7;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.ski-np-back:hover {
+  background: rgba(34, 197, 94, 0.32);
+}
+.ski-np-action {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  padding: 5px 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(134, 239, 172, 0.25);
+  background: rgba(15, 23, 42, 0.65);
+  color: #e2e8f0;
+  font-size: 11px;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+  box-sizing: border-box;
+  transition: background 0.12s, border-color 0.12s;
+}
+.ski-np-action:hover {
+  background: rgba(34, 197, 94, 0.22);
+  border-color: rgba(187, 247, 208, 0.75);
+  color: #ffffff;
+}
+.ski-np-action--primary {
+  background: rgba(34, 197, 94, 0.28);
+  border-color: rgba(134, 239, 172, 0.65);
+  color: #f0fdf4;
+}
+.ski-np-name-input {
+  width: 100%;
+  padding: 4px 7px;
+  border-radius: 7px;
+  border: 1px solid rgba(134, 239, 172, 0.32);
+  background: rgba(8, 15, 28, 0.78);
+  color: #f8fafc;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  box-sizing: border-box;
+  outline: none;
+}
+.ski-np-name-input:focus {
+  border-color: rgba(187, 247, 208, 0.85);
+}
+.ski-np-name-input::placeholder {
+  color: rgba(148, 163, 184, 0.7);
+  font-weight: 400;
+}
+.ski-np-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 5px;
+  width: 100%;
+}
+.ski-np-row--2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.ski-np-row--3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.ski-np-row--brave {
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr) auto;
+}
+
+/* Settings gear drawer (houses Splash toggle + wallet details) */
+.ski-settings-drawer {
+  padding: 8px 12px 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ski-settings-drawer[hidden] {
+  display: none;
+}
+.ski-settings-drawer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.ski-settings-drawer-label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: rgba(226, 232, 240, 0.78);
+}
+
+/* SKI menu balance row: it's the expand control for the QR / coins section */
+.wk-popout-balance {
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s;
+}
+.wk-popout-balance:hover {
+  background: rgba(59, 130, 246, 0.1);
+  border-color: rgba(96, 165, 250, 0.45);
+}
+.wk-popout-bal-arrow {
+  margin-left: auto;
+  color: rgba(226, 232, 240, 0.75);
+  font-size: 0.9rem;
+  line-height: 1;
+  transition: transform 0.2s ease, color 0.12s;
+}
+.wk-popout-balance:hover .wk-popout-bal-arrow { color: #ffffff; }
+.wk-popout-balance:has(+ #wk-coins-collapse:not(.wk-qr-collapse--hidden)) .wk-popout-bal-arrow {
+  transform: rotate(90deg);
+}
+
+/* Roster show/hide — sits right of the target address; on someone else's
+   name it peeks THEIR roster (falls back to yours when the input clears). */
+.wk-ns-roster-peek-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.04);
+  color: rgba(255, 255, 255, 0.7);
+  font: inherit;
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+.wk-ns-roster-peek-btn:hover {
+  background: rgba(77, 162, 255, 0.14);
+  border-color: rgba(77, 162, 255, 0.4);
+  color: #fff;
+}
+.wk-ns-roster-peek-btn--open {
+  background: rgba(77, 162, 255, 0.18);
+  border-color: rgba(77, 162, 255, 0.5);
+  color: #cfe5ff;
+}
+.wk-ns-owned-peek-tag {
+  margin-left: 6px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.3);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, Liberation Mono, monospace;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+.wk-ns-owned-header--peek .wk-ns-owned-label {
+  text-transform: none;
+  letter-spacing: 0.02em;
+  color: rgba(77, 162, 255, 0.9);
+}
+.wk-ns-owned-tally--static { cursor: default; }
+/* Fit sort/filter pills beside the primary chip in the 240px roster */
+.wk-ns-owned-primary-row .wk-ns-roster-controls { gap: 2px; flex-wrap: nowrap; }
+.wk-ns-owned-primary-row .wk-ns-roster-ctl { padding: 2px 3px; }
+.wk-ns-roster-ctl--sort {
+  color: rgba(207, 229, 255, 0.95);
+  border-color: rgba(77, 162, 255, 0.45);
+  background: rgba(77, 162, 255, 0.12);
+  min-width: 2.6em;
+  text-align: center;
+}
+.wk-ns-roster-ctl--rev { min-width: 1.1em; text-align: center; }
+
+
+/* Chain panel — vertical chain tabs on the left, QR filling to the right
+   edge, public address below the QR. Collapses with the address section. */
+.wk-dd-chain-panel {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+.wk-dd-chain-tabs {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 2px;
+}
+.wk-dd-chain-tabs .wk-dd-network-opt {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  opacity: 1;
+  transition: border-color 0.12s, background 0.12s, box-shadow 0.12s, transform 0.12s;
+}
+.wk-dd-chain-tabs .wk-dd-network-opt:hover {
+  border-color: rgba(255, 255, 255, 0.34);
+  background: rgba(255, 255, 255, 0.12);
+}
+.wk-dd-chain-tabs .wk-dd-network-opt--active {
+  border-color: transparent;
+}
+.wk-dd-chain-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.wk-dd-chain-qr {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #070b18;
+  box-shadow: 0 0 0 1px rgba(77, 162, 255, 0.28), 0 4px 14px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+  position: relative;
+  transition: transform 0.12s;
+}
+.wk-dd-chain-qr:active { transform: scale(0.99); }
+.wk-dd-chain-qr svg { display: block; width: 100%; height: 100%; }
+.wk-dd-chain-qr--copied::after {
+  content: 'Copied \2713';
+  position: absolute; inset: 0;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(4, 10, 24, 0.82);
+  color: #e6f0ff; font-weight: 700; font-size: 0.9rem;
+}
+.wk-dd-chain-main .wk-dd-address-row .wk-dd-address-banner { flex: 1; min-width: 0; }
+.wk-dd-address-row--hidden { display: none; }
+
+/* Simple send — coin picker, $ amount, All on one row (no QR, no swap) */
+.wk-send-simple { display: block; }
+.wk-send-simple-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.wk-send-simple-row .wk-coin-breakdown-wrap { flex-shrink: 0; position: relative; }
+.wk-send-simple-row .wk-coin-arrow { display: none; }
+.wk-send-simple-row .wk-send-row { flex: 1; min-width: 0; margin: 0; }
+.wk-send-simple-row .wk-send-all { flex-shrink: 0; }
+
+.wk-ns-pin-btn--open { color: #cfe5ff; background: rgba(77, 162, 255, 0.22); }
+/* ▾ is now the only way to reveal the target row — always visible */
+.wk-ns-pin-btn { display: flex; background: rgba(255, 255, 255, 0.08); color: rgba(220, 230, 255, 0.75); }
+.wk-dd-ns-section--owned .wk-ns-pin-btn,
+.wk-dd-ns-section--self-target .wk-ns-pin-btn { background: rgba(168, 85, 247, 0.35); color: rgba(192, 132, 252, 0.9); }
+.wk-ns-pin-btn.wk-ns-pin-btn--open { color: #cfe5ff; background: rgba(77, 162, 255, 0.28); }
+.wk-ns-input-wrap .wk-ns-clear-btn { right: 24px; }
+.wk-ns-input-wrap .wk-ns-label-input { padding-right: 44px; }
+
+/* Header badge inline actions (⚙ More + × Deactivate) — zero extra bottom row height */
+.wk-popout-name-badge--anon {
+  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(255, 255, 255, 0.12);
+}
+.wk-popout-name-badge--claim-free {
+  background: rgba(34, 197, 94, 0.12);
+  border-color: rgba(74, 222, 128, 0.42);
+}
+.wk-popout-name-badge--claim-free:hover {
+  background: rgba(34, 197, 94, 0.2);
+  border-color: rgba(74, 222, 128, 0.72);
+}
+.wk-popout-name-text--claim {
+  font-size: 0.88rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.wk-popout-free-pill {
+  font-size: 0.56rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: rgba(34, 197, 94, 0.24);
+  border: 1px solid rgba(74, 222, 128, 0.55);
+  color: #86efac;
+}
+.wk-popout-name-text--mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.86rem;
+  color: rgba(226, 232, 240, 0.85);
+}
+.wk-popout-name-actions {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+.wk-popout-name-gear {
+  all: unset;
+  width: 22px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  font-size: 0.82rem;
+  color: rgba(203, 213, 225, 0.62);
+  cursor: pointer;
+  transition: color 0.15s, background 0.15s, transform 0.2s;
+}
+.wk-popout-name-gear:hover { color: #ffffff; background: rgba(77, 162, 255, 0.18); }
+.wk-popout-name-gear.wk-dd-corner-btn--open { color: #cfe5ff; background: rgba(77, 162, 255, 0.24); transform: rotate(60deg); }
+
+.wk-popout-name-x {
+  all: unset;
+  width: 22px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  font-size: 0.75rem;
+  color: rgba(252, 165, 165, 0.55);
+  cursor: pointer;
+  transition: color 0.15s, background 0.15s;
+}
+.wk-popout-name-x:hover { color: #fecaca; background: rgba(239, 68, 68, 0.22); }
+
+/* Expandable Lockin / Settings / Treasury tray right beneath top badge (0px when hidden) */
+.wk-dd-corner-tray { display: flex; gap: 6px; margin: 2px 0 6px; }
+.wk-dd-corner-tray[hidden] { display: none; }
+.wk-dd-corner-tray .wk-dd-item { width: auto; flex: 1; margin-top: 0; padding: 5px 8px; font-size: 0.74rem !important; line-height: 1.3; min-height: 0; height: 28px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; }

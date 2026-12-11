@@ -1267,7 +1267,7 @@ export class TreasuryAgents extends Agent<Env, TreasuryAgentsState> {
         const usdcTagged = formatAmount(usdcRaw, 6);
 
         // Prism URI — opens sui.ski, auto-builds USDC transfer with tagged amount
-        const prismUri = `https://sui.ski/?prism=usdc:${usdcTagged}`;
+        const prismUri = `https://passki.xyz/?prism=usdc:${usdcTagged}`;
 
         // Solana Pay URI (secondary — for SOL deposits)
         const solPayAmount = (taggedLamports / 1e9).toFixed(9);
@@ -3735,10 +3735,10 @@ export class TreasuryAgents extends Agent<Env, TreasuryAgentsState> {
   }): Promise<{ digest?: string; error?: string }> {
     if (!this.env.SHADE_KEEPER_PRIVATE_KEY) return { error: 'No ultron key' };
     try {
-      // Verify the user's signPersonalMessage signature server-side
-      const { verifyPersonalMessageSignature } = await import('@mysten/sui/verify');
+      // Verify the user's signPersonalMessage signature server-side (classical + Protocol 145 ML-DSA-65 PQ)
+      const { verifyPersonalMessageSignaturePQ } = await import('../../sui-pq.js');
       const authMsgBytes = Uint8Array.from(atob(params.authMsg), c => c.charCodeAt(0));
-      await verifyPersonalMessageSignature(authMsgBytes, params.authSig, { address: params.senderAddress });
+      await verifyPersonalMessageSignaturePQ(authMsgBytes, params.authSig, { address: params.senderAddress });
 
       const keypair = ultronKeypair(this.env);
       const ultronAddr = normalizeSuiAddress(keypair.getPublicKey().toSuiAddress());
@@ -4755,7 +4755,7 @@ export class TreasuryAgents extends Agent<Env, TreasuryAgentsState> {
                     const _a = this.getUltronAddress().toLowerCase().replace(/^0x/, '').slice(0, 14);
                     const _b = normalizeSuiAddress(kaminoMatch.suiAddress).toLowerCase().replace(/^0x/, '').slice(0, 14);
                     const groupId = `t-${[_a, _b].sort().join('')}`;
-                    await fetch(`https://sui.ski/api/timestream/${encodeURIComponent(groupId)}/send`, {
+                    await fetch(`https://passki.xyz/api/timestream/${encodeURIComponent(groupId)}/send`, {
                       method: 'POST',
                       headers: { 'content-type': 'application/json' },
                       body: JSON.stringify({
@@ -7181,7 +7181,7 @@ export class TreasuryAgents extends Agent<Env, TreasuryAgentsState> {
         const _a = ultronAddr.toLowerCase().replace(/^0x/, '').slice(0, 14);
         const _b = normalizeSuiAddress(userAddress).toLowerCase().replace(/^0x/, '').slice(0, 14);
         const groupId = `t-${[_a, _b].sort().join('')}`;
-        await fetch(`https://sui.ski/api/timestream/${encodeURIComponent(groupId)}/send`, {
+        await fetch(`https://passki.xyz/api/timestream/${encodeURIComponent(groupId)}/send`, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({

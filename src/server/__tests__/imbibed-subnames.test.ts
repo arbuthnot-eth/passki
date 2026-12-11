@@ -19,7 +19,7 @@ import {
   handleWrite, isSafeHttpsUrl, normalizeLabel, resolveImbibed, setupPlan, validateRecords,
   type KvStorage,
 } from '../imbibed-subnames.js';
-import { handleEnsCcipRead, resolverExtraData } from '../ens-resolver.js';
+import { handleEnsCcipRead } from '../ens-resolver.js';
 import { verifyOwnerProof, ownerProofFromHeader } from '../owner-proof.js';
 
 // ─── fixtures ───────────────────────────────────────────────────────
@@ -259,9 +259,11 @@ function ctx(env: Record<string, unknown>, callData: string) {
   return {
     env,
     req: {
+      method: 'GET',
       param: (k: string) => (k === 'sender' ? RESOLVER : `${callData}.json`),
       header: () => undefined,
     },
+    header: () => undefined,
     json: (b: unknown, s = 200) => Response.json(b, { status: s }),
   } as any;
 }
@@ -313,12 +315,6 @@ describe('CCIP-Read gateway for imbibed.eth', () => {
     expect(asBytes(none.result)).toBe('0x');
     const deep = await query(env, 'a.alice.imbibed.eth', addrCall(60n));
     expect(asBytes(deep.result)).toBe('0x');
-  });
-
-  test('resolverExtraData strips the resolve() selector only', () => {
-    const { extra, callData } = gatewayCall('alice.imbibed.eth', addrCall(60n));
-    expect(bytesToHex(resolverExtraData(hexToBytes(callData)))).toBe(extra);
-    expect(bytesToHex(resolverExtraData(hexToBytes(extra)))).toBe(extra);
   });
 
   test('resolveImbibed refuses other parents', async () => {

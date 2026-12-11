@@ -18,10 +18,30 @@ import { normalizeSuiAddress } from '@mysten/sui/utils';
 import { raceJsonRpc } from './rpc.js';
 import { createZkLoginApp } from './zklogin-proxy.js';
 import { BRAVE_REWARDS_VERIFICATION_BODY, BRAVE_REWARDS_VERIFICATION_PATH } from './brave-rewards-verification.js';
-import { BRAVE_CREATORS_TIP_PATH, BRAVE_CREATORS_TIP_URL } from '../brave-creators-tip.js';
+import { BRAVE_CREATORS_TIP_PATH, PASSKI_TIP_LANDING_PATH } from '../brave-creators-tip.js';
 import { ROBOTS_HEADERS, SITEMAP_HEADERS, robotsTxt, sitemapXml } from './sitemap.js';
 import { encryptProxy } from './encrypt-proxy.js';
 import mintRoutes from './mint/routes.js';
+import { createPasskiMcpApp, PASSKI_MCP_PROTOCOL_VERSION, PASSKI_MCP_TOOLS } from './mcp.js';
+import {
+  resolveEnsCommerceTarget,
+  searchCryptorefillsCatalog,
+  quoteCryptorefillsBrand,
+} from './agents/cryptorefills-ens.js';
+import { createBraveSearchRouteApp } from './brave-search-route.js';
+import { createEnsSubnameApp, createXOAuthSubnameApp } from './ens-subname-routes.js';
+import { createAliasRoutesApp } from './alias-routes.js';
+import {
+  extractSimpleMimeEmail,
+  parsePasskiEmailHandle,
+  BASE_MAINNET_NETWORK,
+  SUI_MAINNET_NETWORK,
+  type EmailMessageStatus,
+  type PasskeyApprovalProof,
+  type X402PaymentProof,
+} from './agents/email-paywall.js';
+import { planBravePaySweep } from './agents/brave-search-x402.js';
+import type { PasskiX402Hub } from './agents/passki-x402-hub.js';
 import { verifyVectorIntent } from './vector-intent.js';
 import { createPublicClient, http, erc20Abi, type Address } from 'viem';
 import { mainnet } from 'viem/chains';
@@ -29,6 +49,7 @@ import { mainnet } from 'viem/chains';
 // but DKG WASM must run client-side (browser) — Workers can't run it.
 
 interface Env {
+  ASSETS: Fetcher;
   ShadeExecutorAgent: DurableObjectNamespace;
   TreasuryAgents: DurableObjectNamespace;
   Chronicom: DurableObjectNamespace;
@@ -45,6 +66,11 @@ interface Env {
   SuiInboundWatcher: DurableObjectNamespace;
   UltronPostal: DurableObjectNamespace;
   IntentRegistry: DurableObjectNamespace;
+  PASSKI_X402_HUB?: DurableObjectNamespace<PasskiX402Hub>;
+  EMAIL?: { send(message: unknown): Promise<{ messageId?: string } | void> };
+  ULTRON_STEALTH_META_ADDRESS?: string;
+  ULTRON_SUI_RECEIVER?: string;
+  BRAVE_SEARCH_API_KEY?: string; // Optional standard Brave Search subscription token (zero wallet private key)
   TRADEPORT_API_KEY: string;
   TRADEPORT_API_USER: string;
   SHADE_KEEPER_PRIVATE_KEY?: string; // ultron.sui signing key (legacy name — consume via ultronKeypair(env))
@@ -57,6 +83,11 @@ interface Env {
   ENCRYPT_GRPC_URL?: string; // dWallet Encrypt upstream (pre-alpha devnet)
   CF_HMAC_SECRET?: string; // HMAC-SHA256 key for /api/cf-context signed envelopes
   CF_IP_SALT?: string; // SHA-256 salt for ipHash in CF edge context
+  X_CLIENT_ID?: string; // X OAuth 2.0 PKCE client ID for free <handle>.passki.eth claims
+  X_CLIENT_SECRET?: string; // Optional X OAuth 2.0 confidential client secret
+  CDP_ACCESS_TOKEN?: string; // Optional Coinbase CDP v2 Onramp Bearer token for headless Apple Pay / Google Pay
+  CDP_PROJECT_ID?: string; // Optional Coinbase CDP project ID for prefilled Onramp checkout URLs
+  PEER_API_KEY?: string; // Optional Peer (peer.xyz / ZKP2P) Pay API key for zero-KYC Cash App/Venmo/Zelle zkTLS orders
 }
 
 const app = new Hono<{ Bindings: Env }>();
@@ -67,8 +98,16 @@ const app = new Hono<{ Bindings: Env }>();
 // Encrypt: stub mode until pre-alpha exposes gRPC-Web or grpc-gateway.
 app.route('/api/zklogin', createZkLoginApp());
 app.route('/api/encrypt', encryptProxy);
-// Gholdengo Make It Rain — Mint v1 live SuiNS pricing
+// Gholdengo Make It Rain + Gold Rush — Mint x402 v2 dual-rail paywall
 app.route('/api/mint', mintRoutes);
+// Keyless Brave Search API over x402 gateway (search.agent.s.brave.app)
+app.route('/api/search/brave', createBraveSearchRouteApp());
+// Free `.passki.eth` ENS subnames (X OAuth 2.0 PKCE + Passki-signed multi-chain records)
+app.route('/api/ens', createEnsSubnameApp());
+app.route('/api/x', createXOAuthSubnameApp());
+app.route('/api/alias', createAliasRoutesApp());
+// Passki Streamable HTTP MCP endpoint (Brave Search x402, SuiNS, Mint, Brave Pay, MVR)
+app.route('/mcp', createPasskiMcpApp());
 
 // ── CF edge context for SUIAMI CF-history enrichment ────────────────
 // Returns HMAC-signed CF metadata the client encrypts + uploads to
@@ -400,22 +439,111 @@ app.get(BRAVE_REWARDS_VERIFICATION_PATH, (c) => {
   return c.text(BRAVE_REWARDS_VERIFICATION_BODY);
 });
 
+// Agent & wallet auto-discovery for Passki's x402 v2 rails and MCP server.
+app.get('/.well-known/x402.json', (c) => {
+  const origin = new URL(c.req.url).origin;
+  c.header('Cache-Control', 'public, max-age=300');
+  c.header('Access-Control-Allow-Origin', '*');
+  return c.json({
+    x402Version: 2,
+    provider: 'passki',
+    homepage: origin,
+    bravePayHub: `${origin}/brave-pay`,
+    mcpEndpoint: `${origin}/mcp`,
+    networks: ['eip155:8453', 'sui:mainnet'],
+    keylessServer: true,
+    endpoints: [
+      {
+        id: 'brave-search-x402',
+        method: 'POST',
+        url: `${origin}/api/search/brave`,
+        upstream: 'https://search.agent.s.brave.app/res/v1/llm/context',
+        description:
+          'Keyless Brave Search API over x402 gateway (LLM Context & Web Search, ~$0.005 Base USDC/query via EIP-3009).',
+        networks: ['eip155:8453'],
+      },
+      {
+        id: 'suins-mint-x402',
+        method: 'POST',
+        url: `${origin}/api/mint/register/:name`,
+        specUrl: `${origin}/api/mint/x402-spec`,
+        description:
+          'Dual-rail x402 v2 SuiNS name minting (Base EIP-3009 USDC with optional EIP-5564 stealth payTo + gas-sponsored Sui USDC).',
+        networks: ['eip155:8453', 'sui:mainnet'],
+      },
+      {
+        id: 'paid-inbox-x402',
+        method: 'GET',
+        url: `${origin}/api/email/inbox/:handle/summary`,
+        description:
+          'Anti-spam x402 v2 paid inbox for <handle>@passki.xyz identities with Seal-to-Walrus encryption & 1-click refund.',
+        networks: ['eip155:8453', 'sui:mainnet'],
+      },
+      {
+        id: 'brave-pay-stealth-sweep',
+        method: 'POST',
+        url: `${origin}/api/brave-pay/sweep-plan`,
+        description:
+          'Non-custodial EIP-5564 stealth / gas-sponsored Sui USDC sweep planner for Brave Pay & Rewards Card.',
+        networks: ['eip155:8453', 'sui:mainnet'],
+      },
+      {
+        id: 'cryptorefills-ens-commerce',
+        method: 'GET',
+        url: `${origin}/api/cryptorefills/resolve?name=arbuthnot.eth`,
+        catalogUrl: `${origin}/api/cryptorefills/catalog?q=eSIM&country=US&coin=BAT`,
+        upstream: 'https://api.cryptorefills.com/mcp/http',
+        description:
+          'Resolve any .eth name or $0-gas .passki.eth subname into multi-chain addresses, live BAT/Base USDC/Solana USDC balances, Seal voucher inbox, and live Cryptorefills BAT/x402 gift card & eSIM quotes.',
+        networks: ['eip155:8453', 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp', 'eip155:1'],
+      },
+    ],
+  });
+});
+
+app.get('/.well-known/mcp.json', (c) => {
+  const origin = new URL(c.req.url).origin;
+  c.header('Cache-Control', 'public, max-age=300');
+  c.header('Access-Control-Allow-Origin', '*');
+  return c.json({
+    name: 'passki-x402-mcp',
+    version: '2.0.0',
+    protocolVersion: PASSKI_MCP_PROTOCOL_VERSION,
+    transport: 'streamable-http-jsonrpc',
+    endpoint: `${origin}/mcp`,
+    x402Discovery: `${origin}/.well-known/x402.json`,
+    tools: PASSKI_MCP_TOOLS.map((t) => ({ name: t.name, description: t.description })),
+  });
+});
+
 // Public sitemap + robots. These must be Worker-first: the SPA asset
 // fallback would otherwise serve index.html for /sitemap.xml and
 // /robots.txt (as it did before these routes existed).
 app.get('/sitemap.xml', (c) => c.body(sitemapXml(), 200, SITEMAP_HEADERS));
 app.get('/robots.txt', (c) => c.body(robotsTxt(), 200, ROBOTS_HEADERS));
 
-// Brave Creators public tip page. Worker-first on /tip so the SPA
-// asset fallback does not serve index.html. 302 (not 301) so the
-// destination slug can be updated later.
-app.get(BRAVE_CREATORS_TIP_PATH, (c) => c.redirect(BRAVE_CREATORS_TIP_URL, 302));
+// Passki Tip & Brave Pay landing. Worker-first on /tip so the SPA
+// asset fallback does not serve index.html. Routes to /brave-pay#tip
+// (live working Base USDC / Sui / Brave Rewards tip experience — zero 404).
+app.get(BRAVE_CREATORS_TIP_PATH, (c) => c.redirect(PASSKI_TIP_LANDING_PATH, 302));
 
 
 // ENS CCIP-read gateway — Beldum Iron Defense (#167). Serves
 // wildcard `*.waap.eth` resolver callbacks from the on-chain
 // OffchainResolver (EIP-3668 redirect target). See
 // src/server/ens-resolver.ts.
+app.options('/ens-resolver/*', (c) => {
+  c.header('Access-Control-Allow-Origin', '*');
+  c.header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  c.header('Access-Control-Allow-Headers', 'Content-Type');
+  return c.body(null, 204);
+});
+app.options('/ens-resolver', (c) => {
+  c.header('Access-Control-Allow-Origin', '*');
+  c.header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  c.header('Access-Control-Allow-Headers', 'Content-Type');
+  return c.body(null, 204);
+});
 app.get('/ens-resolver/:sender/:data', async (c) => {
   const { handleEnsCcipRead } = await import('./ens-resolver.js');
   return handleEnsCcipRead(c);
@@ -453,6 +581,10 @@ for (const kind of ['claim', 'release'] as const) {
     );
   });
 }
+app.post('/ens-resolver', async (c) => {
+  const { handleEnsCcipRead } = await import('./ens-resolver.js');
+  return handleEnsCcipRead(c);
+});
 app.get('/api/ens-signer-address', async (c) => {
   const { handleEnsSignerAddress } = await import('./ens-resolver.js');
   return handleEnsSignerAddress(c);
@@ -475,12 +607,1104 @@ app.get('/api/test-ika-wasm', async (c) => {
   return c.json(result);
 });
 
+// ── Passki Paid Inbox (`<handle>@passki.xyz`) & Brave Pay Sweep API ──
+
+function isAdminRequest(c: Context<{ Bindings: Env }>): boolean {
+  const auth =
+    c.req.header('x-treasury-auth') ||
+    c.req.header('authorization')?.replace(/^Bearer\s+/i, '');
+  const expected = getTreasuryAuth(c.env);
+  return Boolean(expected && constantTimeEqual(auth, expected));
+}
+
+function getEmailHubStub(env: Env, handle: string) {
+  if (!env.PASSKI_X402_HUB) return null;
+  return env.PASSKI_X402_HUB.get(env.PASSKI_X402_HUB.idFromName(`inbox:${handle.toLowerCase()}`));
+}
+
+app.get('/api/email/identity/:address', (c) => {
+  const raw = decodeURIComponent(c.req.param('address') || '');
+  const identity = parsePasskiEmailHandle(raw);
+  if (!identity) {
+    return c.json({ ok: false, error: 'Invalid Passki email identity (expected <handle>@passki.xyz)' }, 400);
+  }
+  return c.json({ ok: true, identity });
+});
+
+app.get('/api/email/inbox/:handle/summary', async (c) => {
+  const handle = (c.req.param('handle') || '').trim().toLowerCase();
+  const identity = parsePasskiEmailHandle(`${handle}@passki.xyz`);
+  if (!identity) return c.json({ error: 'Invalid Passki handle' }, 400);
+  const stub = getEmailHubStub(c.env, identity.handle);
+  if (!stub) return c.json({ error: 'Email hub unavailable' }, 503);
+  const summary = await stub.getInboxSummary(identity.handle);
+  return c.json({ ok: true, identity, summary });
+});
+
+app.get('/api/email/inbox/:handle/messages', async (c) => {
+  if (!isAdminRequest(c)) return c.json({ error: 'Unauthorized' }, 403);
+  const handle = (c.req.param('handle') || '').trim().toLowerCase();
+  const identity = parsePasskiEmailHandle(`${handle}@passki.xyz`);
+  if (!identity) return c.json({ error: 'Invalid Passki handle' }, 400);
+  const stub = getEmailHubStub(c.env, identity.handle);
+  if (!stub) return c.json({ error: 'Email hub unavailable' }, 503);
+  const statusParam = c.req.query('status');
+  const status =
+    statusParam === 'held' || statusParam === 'delivered' || statusParam === 'rejected'
+      ? (statusParam as EmailMessageStatus)
+      : undefined;
+  const messages = (await stub.listMessages(identity.handle, status)) as unknown[];
+  return c.json({ ok: true, handle: identity.handle, count: messages.length, messages });
+});
+
+app.post('/api/email/bond/release', async (c) => {
+  let body: { handle?: string; bondId?: string; proof?: X402PaymentProof; autoAllowlist?: boolean };
+  try {
+    body = (await c.req.json()) as typeof body;
+  } catch {
+    return c.json({ error: 'Invalid JSON body' }, 400);
+  }
+  const identity = body.handle ? parsePasskiEmailHandle(`${body.handle}@passki.xyz`) : null;
+  if (!identity || !body.bondId || !body.proof) {
+    return c.json({ error: 'handle, bondId, and proof are required' }, 400);
+  }
+  const stub = getEmailHubStub(c.env, identity.handle);
+  if (!stub) return c.json({ error: 'Email hub unavailable' }, 503);
+  const paymentSig = c.req.header('PAYMENT-SIGNATURE');
+  const proof: X402PaymentProof = {
+    ...body.proof,
+    ...(paymentSig && !body.proof.signature ? { signature: paymentSig } : {}),
+  };
+  const result = await stub.releaseHeldEmail(body.bondId, proof, body.autoAllowlist !== false);
+  return c.json(result, result.ok ? 200 : 402);
+});
+
+app.post('/api/email/bond/refund', async (c) => {
+  if (!isAdminRequest(c)) return c.json({ error: 'Unauthorized' }, 403);
+  let body: { handle?: string; bondId?: string };
+  try {
+    body = (await c.req.json()) as typeof body;
+  } catch {
+    return c.json({ error: 'Invalid JSON body' }, 400);
+  }
+  const identity = body.handle ? parsePasskiEmailHandle(`${body.handle}@passki.xyz`) : null;
+  if (!identity || !body.bondId) {
+    return c.json({ error: 'handle and bondId are required' }, 400);
+  }
+  const stub = getEmailHubStub(c.env, identity.handle);
+  if (!stub) return c.json({ error: 'Email hub unavailable' }, 503);
+  const result = await stub.refundBond(body.bondId);
+  return c.json(result, result.ok ? 200 : 400);
+});
+
+app.get('/api/email/allowlist/:handle', async (c) => {
+  if (!isAdminRequest(c)) return c.json({ error: 'Unauthorized' }, 403);
+  const identity = parsePasskiEmailHandle(`${c.req.param('handle') || ''}@passki.xyz`);
+  if (!identity) return c.json({ error: 'Invalid Passki handle' }, 400);
+  const stub = getEmailHubStub(c.env, identity.handle);
+  if (!stub) return c.json({ error: 'Email hub unavailable' }, 503);
+  const entries = await stub.listAllowlist(identity.handle);
+  return c.json({ ok: true, handle: identity.handle, entries });
+});
+
+app.post('/api/email/allowlist/:handle', async (c) => {
+  if (!isAdminRequest(c)) return c.json({ error: 'Unauthorized' }, 403);
+  const identity = parsePasskiEmailHandle(`${c.req.param('handle') || ''}@passki.xyz`);
+  if (!identity) return c.json({ error: 'Invalid Passki handle' }, 400);
+  let body: { senderEmail?: string };
+  try {
+    body = (await c.req.json()) as typeof body;
+  } catch {
+    return c.json({ error: 'Invalid JSON body' }, 400);
+  }
+  if (!body.senderEmail) return c.json({ error: 'senderEmail required' }, 400);
+  const stub = getEmailHubStub(c.env, identity.handle);
+  if (!stub) return c.json({ error: 'Email hub unavailable' }, 503);
+  const entries = await stub.addAllowlistSender(identity.handle, body.senderEmail);
+  return c.json({ ok: true, handle: identity.handle, entries });
+});
+
+app.delete('/api/email/allowlist/:handle', async (c) => {
+  if (!isAdminRequest(c)) return c.json({ error: 'Unauthorized' }, 403);
+  const identity = parsePasskiEmailHandle(`${c.req.param('handle') || ''}@passki.xyz`);
+  if (!identity) return c.json({ error: 'Invalid Passki handle' }, 400);
+  const senderEmail = c.req.query('senderEmail') || '';
+  if (!senderEmail) return c.json({ error: 'senderEmail query param required' }, 400);
+  const stub = getEmailHubStub(c.env, identity.handle);
+  if (!stub) return c.json({ error: 'Email hub unavailable' }, 503);
+  const entries = await stub.removeAllowlistSender(identity.handle, senderEmail);
+  return c.json({ ok: true, handle: identity.handle, entries });
+});
+
+app.get('/api/email/approval/:handle/:intentId', async (c) => {
+  const identity = parsePasskiEmailHandle(`${c.req.param('handle') || ''}@passki.xyz`);
+  const intentId = (c.req.param('intentId') || '').trim();
+  if (!identity || !intentId) return c.json({ error: 'Invalid handle or intentId' }, 400);
+  const stub = getEmailHubStub(c.env, identity.handle);
+  if (!stub) return c.json({ error: 'Email hub unavailable' }, 503);
+  const approval = await stub.getSpendApproval(intentId);
+  if (!approval) return c.json({ error: 'Approval intent not found' }, 404);
+  return c.json({ ok: true, approval });
+});
+
+app.post('/api/email/approval/:handle/:intentId/approve', async (c) => {
+  const identity = parsePasskiEmailHandle(`${c.req.param('handle') || ''}@passki.xyz`);
+  const intentId = (c.req.param('intentId') || '').trim();
+  if (!identity || !intentId) return c.json({ error: 'Invalid handle or intentId' }, 400);
+  let proof: PasskeyApprovalProof;
+  try {
+    proof = (await c.req.json()) as PasskeyApprovalProof;
+  } catch {
+    return c.json({ error: 'Invalid JSON body' }, 400);
+  }
+  const stub = getEmailHubStub(c.env, identity.handle);
+  if (!stub) return c.json({ error: 'Email hub unavailable' }, 503);
+  const result = await stub.approveAgentSpend(intentId, proof);
+  return c.json(result, result.ok ? 200 : 400);
+});
+
+app.get('/api/cryptorefills/resolve', async (c) => {
+  const name = (c.req.query('name') || '').trim();
+  if (!name) return c.json({ ok: false, error: 'Provide ?name=<name.eth|label.passki.eth>' }, 400);
+  const hub = c.env.PASSKI_X402_HUB
+    ? c.env.PASSKI_X402_HUB.get(c.env.PASSKI_X402_HUB.idFromName('ens-registry'))
+    : null;
+  try {
+    const target = await resolveEnsCommerceTarget(name, {
+      hub,
+      ethRpcUrl: c.env.ALCHEMY_ETH_URL,
+      heliusApiKey: c.env.HELIUS_API_KEY,
+    });
+    return c.json(target, 200, { 'cache-control': 'public, max-age=15' });
+  } catch (err) {
+    return c.json({ ok: false, error: err instanceof Error ? err.message : 'ENS resolution failed' }, 400);
+  }
+});
+
+app.get('/api/cryptorefills/catalog', async (c) => {
+  const q = (c.req.query('q') || 'eSIM').trim();
+  const country = (c.req.query('country') || 'US').trim().toUpperCase();
+  const coin = (c.req.query('coin') || 'BAT').trim().toUpperCase() === 'USDC' ? 'USDC' : 'BAT';
+  const brandOverride = (c.req.query('brand') || '').trim();
+  try {
+    const brands = await searchCryptorefillsCatalog(q, country);
+    const selectedBrand = brandOverride || brands[0]?.brand || q;
+    const quotes = await quoteCryptorefillsBrand(selectedBrand, country, coin).catch(() => []);
+    return c.json(
+      {
+        ok: true,
+        query: q,
+        countryCode: country,
+        coin,
+        selectedBrand,
+        brands,
+        quotes,
+      },
+      200,
+      { 'cache-control': 'public, max-age=30' },
+    );
+  } catch (err) {
+    return c.json({ ok: false, error: err instanceof Error ? err.message : 'Cryptorefills catalog error' }, 502);
+  }
+});
+
+app.post('/api/brave-pay/sweep-plan', async (c) => {
+  let body: {
+    availableUsdc?: string | number;
+    minSweepUsdc?: string | number;
+    network?: string;
+    destination?: string;
+    resolvedFromName?: string;
+  };
+  try {
+    body = (await c.req.json()) as typeof body;
+  } catch {
+    return c.json({ error: 'Invalid JSON body' }, 400);
+  }
+  try {
+    const plan = planBravePaySweep({
+      availableUsdc: BigInt(String(body.availableUsdc ?? '0')),
+      ...(body.minSweepUsdc !== undefined ? { minSweepUsdc: BigInt(String(body.minSweepUsdc)) } : {}),
+      network: body.network === SUI_MAINNET_NETWORK ? SUI_MAINNET_NETWORK : BASE_MAINNET_NETWORK,
+      destination: String(body.destination ?? ''),
+      ...(body.resolvedFromName ? { resolvedFromName: body.resolvedFromName } : {}),
+    });
+    return c.json({ ok: true, plan: { ...plan, amountUsdc: plan.amountUsdc.toString() } });
+  } catch (err) {
+    return c.json({ ok: false, error: err instanceof Error ? err.message : String(err) }, 400);
+  }
+});
+
+// ── Wildcard SuiNS profile pages (<name>.passki.xyz) ──
+const RESERVED_PASSKI_SUBDOMAINS = new Set(['www', 'api', 'hb', 't', 'd', 'dev', 'staging']);
+const SUINS_LABEL_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/;
+
+function extractPasskiProfileLabel(hostname: string): string | null {
+  const host = hostname.toLowerCase();
+  if (!host.endsWith('.passki.xyz')) return null;
+  const label = host.slice(0, -'.passki.xyz'.length);
+  if (!label || RESERVED_PASSKI_SUBDOMAINS.has(label)) return null;
+  if (!SUINS_LABEL_RE.test(label)) return null;
+  return label;
+}
+
+function escapeProfileHtml(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+// ── Privacy & Passkey Co-Recovery Architecture (`/privacy`) ──
+app.get('/privacy', async () => {
+  const { renderPrivacyHtml } = await import('./handle-profile.js');
+  return new Response(renderPrivacyHtml(), {
+    status: 200,
+    headers: {
+      'content-type': 'text/html; charset=utf-8',
+      'cache-control': 'public, max-age=120, s-maxage=300',
+    },
+  });
+});
+
+// ── Live Brave Wallet vNext Executive Demo (`/brave`) & EIP-5564 Stealth Derivation API ──
+app.get('/brave', async () => {
+  const { renderBraveDemoHtml } = await import('./handle-profile.js');
+  return new Response(renderBraveDemoHtml(), {
+    status: 200,
+    headers: {
+      'content-type': 'text/html; charset=utf-8',
+      'cache-control': 'public, max-age=120, s-maxage=300',
+    },
+  });
+});
+
+// ── Mobile Real-World Store Spend (`/spend`, `/spend/:handle`) & Paid-to-Delete-Spam Inbox (`/inbox`, `/inbox/:handle`) ──
+app.get('/spend', async () => {
+  const { renderSpendPageHtml } = await import('./spend-inbox-pages.js');
+  return new Response(renderSpendPageHtml('brando'), {
+    status: 200,
+    headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'public, max-age=120, s-maxage=300' },
+  });
+});
+app.get('/spend/:handle', async (c) => {
+  const { renderSpendPageHtml } = await import('./spend-inbox-pages.js');
+  return new Response(renderSpendPageHtml(c.req.param('handle')), {
+    status: 200,
+    headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'public, max-age=120, s-maxage=300' },
+  });
+});
+app.get('/inbox', async () => {
+  const { renderInboxPageHtml } = await import('./spend-inbox-pages.js');
+  return new Response(renderInboxPageHtml('brando'), {
+    status: 200,
+    headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'public, max-age=60, s-maxage=180' },
+  });
+});
+app.get('/inbox/:handle', async (c) => {
+  const { renderInboxPageHtml } = await import('./spend-inbox-pages.js');
+  return new Response(renderInboxPageHtml(c.req.param('handle')), {
+    status: 200,
+    headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'public, max-age=60, s-maxage=180' },
+  });
+});
+
+app.get('/api/stealth/derive/:handle', async (c) => {
+  const { resolveHandleProfile, deriveEip5564StealthForHandle } = await import('./handle-profile.js');
+  const data = await resolveHandleProfile(c.req.param('handle'), c.env);
+  if (!data || (!data.ethAddress && !data.suiAddress)) {
+    return c.json({ ok: false, error: 'Handle not registered' }, 404, { 'access-control-allow-origin': '*' });
+  }
+  const derived = deriveEip5564StealthForHandle(data.label, (data.ethAddress || data.suiAddress)!);
+  return c.json({ ok: true, ...derived }, 200, {
+    'access-control-allow-origin': '*',
+    'cache-control': 'no-store',
+  });
+});
+
+app.get('/api/stealth/roundtrip/:handle', async (c) => {
+  const { resolveHandleProfile, runEip5564RoundTripProof } = await import('./handle-profile.js');
+  const data = await resolveHandleProfile(c.req.param('handle'), c.env);
+  if (!data || (!data.ethAddress && !data.suiAddress)) {
+    return c.json({ ok: false, error: 'Handle not registered' }, 404, { 'access-control-allow-origin': '*' });
+  }
+  const proof = runEip5564RoundTripProof(data.label, (data.ethAddress || data.suiAddress)!);
+  return c.json({ ok: true, ...proof }, 200, {
+    'access-control-allow-origin': '*',
+    'cache-control': 'no-store',
+  });
+});
+
+// ── Live NIST FIPS 204 ML-DSA-65 (Sui Protocol 145, 0x07) Cryptographic Verifier & Proof Engine ──
+app.post('/api/pq/verify', async (c) => {
+  const { verifySuiPersonalMessageMlDsa65, MLDSA65_PUBLIC_KEY_SIZE, MLDSA65_SIGNATURE_SIZE, MLDSA65_SERIALIZED_SIGNATURE_SIZE } = await import('../sui-pq.js');
+  const body = await c.req.json().catch(() => ({})) as {
+    message?: string;
+    signature?: string;
+    expectedAddress?: string;
+  };
+  if (!body.message || !body.signature) {
+    return c.json({ ok: false, error: 'message and signature are required' }, 400, { 'access-control-allow-origin': '*' });
+  }
+  const t0 = performance.now();
+  try {
+    const verified = verifySuiPersonalMessageMlDsa65(
+      new TextEncoder().encode(body.message),
+      body.signature,
+      body.expectedAddress,
+    );
+    const verifyMs = Math.round((performance.now() - t0) * 100) / 100;
+    return c.json({
+      ok: true,
+      standard: 'NIST FIPS 204 ML-DSA-65 (Sui Protocol 145)',
+      scheme: verified.scheme,
+      flag: '0x07',
+      address: verified.address,
+      publicKeyBytes: MLDSA65_PUBLIC_KEY_SIZE,
+      signatureBytes: MLDSA65_SIGNATURE_SIZE,
+      serializedSignatureBytes: MLDSA65_SERIALIZED_SIGNATURE_SIZE,
+      verifyMs,
+    }, 200, { 'access-control-allow-origin': '*', 'cache-control': 'no-store' });
+  } catch (err) {
+    return c.json({
+      ok: false,
+      error: err instanceof Error ? err.message : 'ML-DSA-65 verification failed',
+    }, 400, { 'access-control-allow-origin': '*' });
+  }
+});
+
+app.post('/api/pq/live-proof', async (c) => {
+  const {
+    deriveMlDsa65Keypair,
+    signSuiPersonalMessageMlDsa65,
+    verifySuiPersonalMessageMlDsa65,
+    MLDSA65_PUBLIC_KEY_SIZE,
+    MLDSA65_SIGNATURE_SIZE,
+    MLDSA65_SERIALIZED_SIGNATURE_SIZE,
+  } = await import('../sui-pq.js');
+  const { sha256 } = await import('@noble/hashes/sha2.js');
+  const body = await c.req.json().catch(() => ({})) as {
+    prfSeedHex?: string;
+    message?: string;
+    aliasAction?: 'link' | 'revoke' | null;
+    targetAliasAddress?: string;
+    targetAliasLabel?: string;
+  };
+  // Use client-supplied WebAuthn PRF output (hashed to 32B) or fresh CSPRNG seed — wiped immediately after signing
+  let seed32: Uint8Array;
+  let seedSource: 'webauthn-prf' | 'ephemeral-csprng';
+  if (typeof body.prfSeedHex === 'string' && /^[0-9a-fA-F]{64}$/.test(body.prfSeedHex.trim())) {
+    seed32 = sha256(new TextEncoder().encode(`passki:mldsa65:prf:${body.prfSeedHex.trim().toLowerCase()}`));
+    seedSource = 'webauthn-prf';
+  } else {
+    seed32 = crypto.getRandomValues(new Uint8Array(32));
+    seedSource = 'ephemeral-csprng';
+  }
+  const tKey = performance.now();
+  const kp = deriveMlDsa65Keypair(seed32);
+  const keygenMs = Math.round((performance.now() - tKey) * 100) / 100;
+  try {
+    const message = (body.message && String(body.message).slice(0, 240)) || `Passki PQ Proof · ${kp.address} · ${new Date().toISOString()}`;
+    const msgBytes = new TextEncoder().encode(message);
+    const tSign = performance.now();
+    const signed = signSuiPersonalMessageMlDsa65(msgBytes, kp.secretKey, kp.publicKey);
+    const signMs = Math.round((performance.now() - tSign) * 100) / 100;
+    const tVer = performance.now();
+    const verified = verifySuiPersonalMessageMlDsa65(msgBytes, signed.signature, kp.address);
+    const verifyMs = Math.round((performance.now() - tVer) * 100) / 100;
+    const pubKeyHash = Array.from(sha256(kp.publicKey), (b) => b.toString(16).padStart(2, '0')).join('');
+
+    // Optional: execute a REAL PasskiAlias Durable Object link/revoke authenticated by this PQ signature
+    let aliasResult: unknown = null;
+    if (c.env.PASSKI_X402_HUB && (body.aliasAction === 'link' || body.aliasAction === 'revoke') && body.targetAliasAddress) {
+      const targetAddr = String(body.targetAliasAddress).trim().toLowerCase();
+      if (/^0x[0-9a-f]{64}$/.test(targetAddr)) {
+        const stub = c.env.PASSKI_X402_HUB.get(c.env.PASSKI_X402_HUB.idFromName('alias-vaults'));
+        if (body.aliasAction === 'link') {
+          aliasResult = await stub.aliasLink({
+            actorAddress: kp.address,
+            newAliasAddress: targetAddr,
+            provider: 'passkey-mldsa65',
+            label: body.targetAliasLabel || 'Backup PQ Passkey',
+            actorProvider: seedSource === 'webauthn-prf' ? 'webauthn-prf-mldsa65' : 'mldsa65-live',
+            actorLabel: seedSource === 'webauthn-prf' ? 'Hardware WebAuthn Passkey (PQ)' : 'Live ML-DSA-65 Passkey',
+          });
+        } else {
+          aliasResult = await stub.aliasRevoke({
+            actorAddress: kp.address,
+            targetAddress: targetAddr,
+          });
+        }
+      }
+    }
+
+    return c.json({
+      ok: true,
+      standard: 'NIST FIPS 204 ML-DSA-65 (Sui Protocol 145)',
+      scheme: verified.scheme,
+      flag: '0x07',
+      seedSource,
+      address: kp.address,
+      publicKeySha256: pubKeyHash,
+      publicKeyBytes: MLDSA65_PUBLIC_KEY_SIZE,
+      signatureBytes: MLDSA65_SIGNATURE_SIZE,
+      serializedSignatureBytes: MLDSA65_SERIALIZED_SIGNATURE_SIZE,
+      signaturePreview: `${signed.signature.slice(0, 44)}…${signed.signature.slice(-16)}`,
+      signature: signed.signature,
+      message,
+      verified: true,
+      timingsMs: { keygenMs, signMs, verifyMs },
+      alias: aliasResult,
+    }, 200, { 'access-control-allow-origin': '*', 'cache-control': 'no-store' });
+  } finally {
+    kp.wipe();
+    seed32.fill(0);
+  }
+});
+
+// ── Passki-as-a-Service B2B Partner Portal (`/partners`, `/api/partners/*`) ──
+const PASSKI_MAINNET_RESOLVER = '0x02cb45e7b49a97ec314ac45d66d8819c98a7e0c5';
+const ENS_MAINNET_REGISTRY = '0x00000000000C2E074eC69A0dFb2997BA6C7d2e1e';
+
+app.get('/partners', async (c) => {
+  const { renderPartnersPortalHtml } = await import('./handle-profile.js');
+  let partners: Array<{
+    domain: string;
+    brandName: string;
+    ownerAddress: string;
+    defaultChain: string;
+    resolverBound: boolean;
+    boundResolver: string | null;
+    createdAt: number;
+  }> = [];
+  if (c.env.PASSKI_X402_HUB) {
+    try {
+      const stub = c.env.PASSKI_X402_HUB.get(c.env.PASSKI_X402_HUB.idFromName('ens-registry'));
+      partners = await stub.partnerListDomains();
+    } catch {}
+  }
+  return new Response(renderPartnersPortalHtml(partners), {
+    status: 200,
+    headers: {
+      'content-type': 'text/html; charset=utf-8',
+      'cache-control': 'public, max-age=30, s-maxage=60',
+    },
+  });
+});
+
+app.get('/api/partners/list', async (c) => {
+  if (!c.env.PASSKI_X402_HUB) return c.json({ ok: true, partners: [] }, 200, { 'access-control-allow-origin': '*' });
+  const stub = c.env.PASSKI_X402_HUB.get(c.env.PASSKI_X402_HUB.idFromName('ens-registry'));
+  const partners = await stub.partnerListDomains();
+  return c.json({ ok: true, resolver: PASSKI_MAINNET_RESOLVER, partners }, 200, { 'access-control-allow-origin': '*' });
+});
+
+app.post('/api/partners/register', async (c) => {
+  if (!c.env.PASSKI_X402_HUB) return c.json({ ok: false, error: 'Hub unavailable' }, 503);
+  const body = await c.req.json().catch(() => ({})) as {
+    domain?: string;
+    brandName?: string;
+    ownerAddress?: string;
+    webhookUrl?: string | null;
+    defaultChain?: string;
+  };
+  const domain = String(body.domain || '').trim().toLowerCase();
+  if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.eth$/.test(domain)) {
+    return c.json({ ok: false, error: 'Enter a valid root .eth domain (e.g. yourapp.eth)' }, 400);
+  }
+  const brandName = String(body.brandName || '').trim();
+  const ownerAddress = String(body.ownerAddress || '').trim();
+  if (brandName.length < 2 || !/^0x[0-9a-fA-F]{40,64}$/.test(ownerAddress)) {
+    return c.json({ ok: false, error: 'Provide a brand name and valid 0x Sui or EVM owner address' }, 400);
+  }
+  const stub = c.env.PASSKI_X402_HUB.get(c.env.PASSKI_X402_HUB.idFromName('ens-registry'));
+  const partner = await stub.partnerRegisterDomain({
+    domain,
+    brandName,
+    ownerAddress,
+    webhookUrl: body.webhookUrl ?? null,
+    defaultChain: body.defaultChain === 'base' ? 'base' : 'sui',
+  });
+  return c.json({
+    ok: true,
+    partner,
+    nextStep: {
+      setResolverTo: PASSKI_MAINNET_RESOLVER,
+      verifyUrl: `https://passki.xyz/api/partners/verify/${encodeURIComponent(domain)}`,
+    },
+  });
+});
+
+app.get('/api/partners/verify/:domain', async (c) => {
+  const domain = String(c.req.param('domain') || '').trim().toLowerCase();
+  if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.eth$/.test(domain)) {
+    return c.json({ ok: false, error: 'Invalid .eth domain' }, 400);
+  }
+  const { namehash } = await import('viem');
+  const rpcUrl = c.env.ALCHEMY_ETH_URL || 'https://ethereum-rpc.publicnode.com';
+  const client = createPublicClient({ chain: mainnet, transport: http(rpcUrl) });
+  let boundResolver: string | null = null;
+  try {
+    const res = await client.readContract({
+      address: ENS_MAINNET_REGISTRY as Address,
+      abi: [{ name: 'resolver', type: 'function', stateMutability: 'view', inputs: [{ type: 'bytes32' }], outputs: [{ type: 'address' }] }] as const,
+      functionName: 'resolver',
+      args: [namehash(domain)],
+    });
+    boundResolver = typeof res === 'string' && res !== '0x0000000000000000000000000000000000000000' ? res.toLowerCase() : null;
+  } catch (err) {
+    return c.json({ ok: false, error: err instanceof Error ? err.message : 'L1 RPC check failed' }, 502);
+  }
+  const resolverBound = boundResolver === PASSKI_MAINNET_RESOLVER;
+  if (c.env.PASSKI_X402_HUB) {
+    try {
+      const stub = c.env.PASSKI_X402_HUB.get(c.env.PASSKI_X402_HUB.idFromName('ens-registry'));
+      await stub.partnerSetVerified({ domain, resolverBound, boundResolver });
+    } catch {}
+  }
+  return c.json({
+    ok: true,
+    domain,
+    resolverBound,
+    boundResolver,
+    expectedResolver: PASSKI_MAINNET_RESOLVER,
+  }, 200, { 'access-control-allow-origin': '*' });
+});
+
+// ── Unclaimed Handle USDC Escrow ("Pay Any @handle" PayPal Loop) ──
+const PASSKI_ESCROW_SUI_VAULT = '0x3db42086e9271787046859d60af7933fa7ea70148df37c9fd693195533eabb57';
+
+app.get('/api/escrow/handle/:handle', async (c) => {
+  const { normalizeHandleLabel } = await import('./handle-profile.js');
+  const label = normalizeHandleLabel(c.req.param('handle'));
+  if (!label) return c.json({ ok: false, error: 'Invalid handle' }, 400, { 'access-control-allow-origin': '*' });
+  if (!c.env.PASSKI_X402_HUB) return c.json({ ok: true, targetHandle: label, totalPendingUsd: 0, pendingCount: 0, escrows: [] });
+  const stub = c.env.PASSKI_X402_HUB.get(c.env.PASSKI_X402_HUB.idFromName('handle-escrow'));
+  const summary = await stub.escrowListForHandle(label);
+  return c.json({
+    ok: true,
+    ...summary,
+    escrowVaultSui: c.env.ULTRON_SUI_RECEIVER || PASSKI_ESCROW_SUI_VAULT,
+    claimUrl: `https://passki.xyz/u/${encodeURIComponent(label)}`,
+  }, 200, { 'access-control-allow-origin': '*', 'cache-control': 'no-store' });
+});
+
+app.post('/api/escrow/create', async (c) => {
+  const { normalizeHandleLabel, parsePaymentAmountUsd } = await import('./handle-profile.js');
+  if (!c.env.PASSKI_X402_HUB) return c.json({ ok: false, error: 'Hub unavailable' }, 503);
+  const body = await c.req.json().catch(() => ({})) as {
+    targetHandle?: string;
+    amountUsd?: string | number;
+    senderLabel?: string | null;
+    senderAddress?: string | null;
+    note?: string | null;
+    txDigest?: string | null;
+  };
+  const label = normalizeHandleLabel(String(body.targetHandle || ''));
+  if (!label) return c.json({ ok: false, error: 'Invalid target handle' }, 400);
+  const parsed = parsePaymentAmountUsd(String(body.amountUsd ?? ''));
+  if (!parsed || parsed.numeric > 10_000) {
+    return c.json({ ok: false, error: 'Amount must be between $0.01 and $10,000 USD' }, 400);
+  }
+  const escrowId = `gift-${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`;
+  const stub = c.env.PASSKI_X402_HUB.get(c.env.PASSKI_X402_HUB.idFromName('handle-escrow'));
+  const escrow = await stub.escrowCreate({
+    escrowId,
+    targetHandle: label,
+    amountUsd: parsed.numeric,
+    senderLabel: body.senderLabel ?? null,
+    senderAddress: body.senderAddress ?? null,
+    note: body.note ?? null,
+    txDigest: body.txDigest ?? null,
+  });
+  const escrowVaultSui = c.env.ULTRON_SUI_RECEIVER || PASSKI_ESCROW_SUI_VAULT;
+  return c.json({
+    ok: true,
+    escrow,
+    escrowVaultSui,
+    rail: 'sui:mainnet',
+    asset: 'USDC',
+    gasSponsored: true,
+    shareUrl: `https://passki.xyz/u/${encodeURIComponent(label)}?gift=${encodeURIComponent(escrowId)}`,
+  }, 200, { 'access-control-allow-origin': '*' });
+});
+
+app.post('/api/escrow/claim', async (c) => {
+  const { normalizeHandleLabel, resolveHandleProfile } = await import('./handle-profile.js');
+  if (!c.env.PASSKI_X402_HUB) return c.json({ ok: false, error: 'Hub unavailable' }, 503);
+  const body = await c.req.json().catch(() => ({})) as {
+    targetHandle?: string;
+    claimantAddress?: string;
+  };
+  const label = normalizeHandleLabel(String(body.targetHandle || ''));
+  const claimant = String(body.claimantAddress || '').trim().toLowerCase();
+  if (!label || !/^0x[0-9a-f]{64}$/.test(claimant)) {
+    return c.json({ ok: false, error: 'Valid handle and 64-hex Sui claimantAddress required' }, 400);
+  }
+  const profile = await resolveHandleProfile(label, c.env);
+  if (!profile || !profile.registered || profile.suiAddress?.toLowerCase() !== claimant) {
+    return c.json({ ok: false, error: `Claim ${label}.passki.eth with ${claimant.slice(0, 10)}… first before unlocking escrowed gifts` }, 403);
+  }
+  const stub = c.env.PASSKI_X402_HUB.get(c.env.PASSKI_X402_HUB.idFromName('handle-escrow'));
+  const claimed = await stub.escrowClaimHandle({ targetHandle: label, claimantAddress: claimant });
+  return c.json({ ok: true, targetHandle: label, claimantAddress: claimant, ...claimed });
+});
+
+// ── Passki Manifesto (`/manifesto`) & Web4 AI Agent Spec (`/llms.txt`) ──
+app.get('/manifesto', async () => {
+  const { renderManifestoHtml } = await import('./handle-profile.js');
+  return new Response(renderManifestoHtml(), {
+    status: 200,
+    headers: {
+      'content-type': 'text/html; charset=utf-8',
+      'cache-control': 'public, max-age=300, s-maxage=900',
+    },
+  });
+});
+
+app.get('/llms.txt', async () => {
+  const { renderLlmsTxt } = await import('./handle-profile.js');
+  return new Response(renderLlmsTxt(), {
+    status: 200,
+    headers: {
+      'content-type': 'text/plain; charset=utf-8',
+      'cache-control': 'public, max-age=300, s-maxage=900',
+      'access-control-allow-origin': '*',
+    },
+  });
+});
+
+app.get('/.well-known/llms.txt', async () => {
+  const { renderLlmsTxt } = await import('./handle-profile.js');
+  return new Response(renderLlmsTxt(), {
+    status: 200,
+    headers: {
+      'content-type': 'text/plain; charset=utf-8',
+      'cache-control': 'public, max-age=300, s-maxage=900',
+      'access-control-allow-origin': '*',
+    },
+  });
+});
+
+// ── Web4 AI Agent Multichain Handle Resolution JSON (`/api/agent/resolve/:handle`) ──
+app.get('/api/agent/resolve/:handle', async (c) => {
+  const { resolveHandleProfile } = await import('./handle-profile.js');
+  const data = await resolveHandleProfile(c.req.param('handle'), c.env);
+  if (!data) {
+    return c.json({ ok: false, error: 'Invalid handle' }, 400, { 'access-control-allow-origin': '*' });
+  }
+  return c.json({
+    ok: true,
+    handle: data.label,
+    ensName: data.ensName,
+    suinsName: data.suinsName,
+    registered: data.registered,
+    xHandle: data.xHandle,
+    paidInbox: data.paidInbox,
+    chains: {
+      sui: data.suiAddress,
+      eth: data.ethAddress,
+      base: data.ethAddress,
+      optimism: data.ethAddress,
+      arbitrum: data.ethAddress,
+      sol: data.solAddress,
+      btc: data.btcAddress,
+      tron: data.tronAddress,
+    },
+    roster: data.roster,
+    urls: {
+      profile: data.url,
+      payLinkTemplate: `${data.url}/{amountUsd}`,
+      tvScreen: `https://passki.xyz/tv/${encodeURIComponent(data.label)}`,
+      obsOverlay: `https://passki.xyz/tv/${encodeURIComponent(data.label)}?obs=1`,
+      cardSvg: `${data.url}/card.svg`,
+      badgeSvg: `${data.url}/badge.svg`,
+    },
+    resolver: {
+      standard: 'ERC-3668 / ENSIP-10 / ENSIP-11 / ENSIP-19',
+      network: 'ethereum-mainnet',
+      contract: '0x02cb45e7b49a97ec314ac45d66d8819c98a7e0c5',
+      gateway: 'https://passki.xyz/ens-resolver/{sender}/{data}.json',
+    },
+  }, 200, {
+    'access-control-allow-origin': '*',
+    'cache-control': 'public, max-age=60, s-maxage=180',
+  });
+});
+
+// ── Express Apple Pay / Google Pay -> Sui USDC Onramp (`POST /api/onramp/guest-order`) ──
+// Sui is the default settlement rail (native gas-sponsored $0 transfers + instant day-1
+// availability for every Passki handle); callers may pass `network: "base"` to override.
+app.post('/api/onramp/guest-order', async (c) => {
+  const { resolveHandleProfile, parsePaymentAmountUsd } = await import('./handle-profile.js');
+  const body = await c.req.json().catch(() => ({})) as {
+    handle?: string;
+    paymentMethod?: string;
+    amountUsd?: string | number;
+    network?: string;
+    email?: string;
+    phoneNumber?: string;
+    tvSessionId?: string | null;
+  };
+  const data = await resolveHandleProfile(String(body.handle || ''), c.env);
+  if (!data || (!data.suiAddress && !data.ethAddress)) {
+    return c.json({ ok: false, error: 'Handle has no Sui or EVM address registered yet' }, 404);
+  }
+  const methodRaw = String(body.paymentMethod || 'apple_pay').toLowerCase();
+
+  // Zero-KYC Peer (ZKP2P) zkTLS Cash App / Venmo / Zelle / Wise -> Base USDC rail
+  if (methodRaw === 'peer_zktls') {
+    if (!data.ethAddress) {
+      return c.json({ ok: false, error: 'Handle needs an EVM/Base address for Peer zkTLS USDC settlement' }, 404);
+    }
+    const parsedPeerAmt = parsePaymentAmountUsd(String(body.amountUsd ?? '25')) ?? { slug: '25', display: '$25', numeric: 25 };
+    const peerFallback = `https://peer.xyz/?recipientAddress=${encodeURIComponent(data.ethAddress)}&inputAmount=${encodeURIComponent(parsedPeerAmt.slug)}&toToken=8453:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913`;
+    if (c.env.PEER_API_KEY) {
+      try {
+        const peerRes = await fetch('https://api.pay.peer.xyz/api/v1/orders', {
+          method: 'POST',
+          headers: {
+            authorization: `Bearer ${c.env.PEER_API_KEY}`,
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify({
+            requestedUsdcAmount: parsedPeerAmt.numeric.toFixed(2),
+            destinationChainId: 8453,
+            destinationToken: 'USDC',
+            destinationAddress: data.ethAddress,
+          }),
+        });
+        const peerJson = await peerRes.json().catch(() => null) as Record<string, unknown> | null;
+        if (peerRes.ok && peerJson) {
+          const checkoutUrl = String(peerJson.checkoutUrl || peerJson.url || peerFallback);
+          return c.json({
+            ok: true,
+            mode: 'peer_api',
+            handle: data.ensName,
+            destinationAddress: data.ethAddress,
+            destinationNetwork: 'base',
+            asset: 'USDC',
+            zeroKycZkTls: true,
+            amountUsd: parsedPeerAmt.slug,
+            paymentMethod: 'PEER_ZKTLS',
+            checkoutUrl,
+            fallbackUrl: peerFallback,
+            order: peerJson,
+          });
+        }
+      } catch {}
+    }
+    return c.json({
+      ok: true,
+      mode: 'redirect',
+      handle: data.ensName,
+      destinationAddress: data.ethAddress,
+      destinationNetwork: 'base',
+      asset: 'USDC',
+      zeroKycZkTls: true,
+      amountUsd: parsedPeerAmt.slug,
+      paymentMethod: 'PEER_ZKTLS',
+      checkoutUrl: peerFallback,
+      fallbackUrl: peerFallback,
+    });
+  }
+
+  const reqNet = String(body.network || 'sui').toLowerCase();
+  const useBase = (reqNet === 'base' && Boolean(data.ethAddress)) || !data.suiAddress;
+  const destinationNetwork = useBase ? 'base' : 'sui';
+  const destinationAddress = (useBase ? data.ethAddress : data.suiAddress)!;
+  const parsedAmt = parsePaymentAmountUsd(String(body.amountUsd ?? '25')) ?? { slug: '25', display: '$25', numeric: 25 };
+  const cdpMethod = methodRaw === 'google_pay' ? 'GUEST_CHECKOUT_GOOGLE_PAY' : 'GUEST_CHECKOUT_APPLE_PAY';
+  const partnerOrderRef = `passki-${data.label}-${Date.now()}`;
+
+  // Build prefilled Coinbase Pay Sui USDC (or Base override) redirect URL (works immediately with zero secrets)
+  const fallbackParams = new URLSearchParams({
+    addresses: JSON.stringify({ [destinationAddress]: [destinationNetwork] }),
+    assets: JSON.stringify(['USDC']),
+    defaultAsset: 'USDC',
+    defaultNetwork: destinationNetwork,
+    presetFiatAmount: parsedAmt.slug,
+    fiatCurrency: 'USD',
+    defaultPaymentMethod: methodRaw === 'google_pay' ? 'CARD' : 'APPLE_PAY',
+  });
+  if (c.env.CDP_PROJECT_ID) {
+    fallbackParams.set('appId', c.env.CDP_PROJECT_ID);
+  }
+  const fallbackUrl = `https://pay.coinbase.com/buy/select-asset?${fallbackParams.toString()}`;
+
+  // When CDP v2 Access Token + user email/phone are available, initiate native Headless Guest Checkout
+  if (c.env.CDP_ACCESS_TOKEN && body.email && body.phoneNumber) {
+    try {
+      const cdpRes = await fetch('https://api.cdp.coinbase.com/platform/v2/onramp/orders', {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${c.env.CDP_ACCESS_TOKEN}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          destinationAddress,
+          destinationNetwork,
+          partnerUserRef: `passki:${data.label}`,
+          partnerOrderRef,
+          paymentCurrency: 'USD',
+          paymentMethod: cdpMethod,
+          purchaseCurrency: 'USDC',
+          paymentAmount: parsedAmt.numeric.toFixed(2),
+          email: body.email,
+          phoneNumber: body.phoneNumber,
+          agreementAcceptedAt: new Date().toISOString(),
+          isQuote: false,
+        }),
+      });
+      const cdpJson = await cdpRes.json().catch(() => null) as Record<string, unknown> | null;
+      if (cdpRes.ok && cdpJson) {
+        const paymentLink = (cdpJson.paymentLink as { url?: string } | undefined)?.url || null;
+        return c.json({
+          ok: true,
+          mode: 'headless',
+          handle: data.ensName,
+          destinationAddress,
+          destinationNetwork,
+          asset: 'USDC',
+          gasSponsoredTransfers: destinationNetwork === 'sui',
+          amountUsd: parsedAmt.slug,
+          paymentMethod: cdpMethod,
+          paymentLinkUrl: paymentLink,
+          fallbackUrl,
+          order: cdpJson,
+        });
+      }
+    } catch {}
+  }
+
+  return c.json({
+    ok: true,
+    mode: 'redirect',
+    handle: data.ensName,
+    destinationAddress,
+    destinationNetwork,
+    asset: 'USDC',
+    gasSponsoredTransfers: destinationNetwork === 'sui',
+    amountUsd: parsedAmt.slug,
+    paymentMethod: cdpMethod,
+    checkoutUrl: fallbackUrl,
+    fallbackUrl,
+  });
+});
+
+// ── Live Screen / TV / OBS Payment Handoff (`/tv/:handle`, `/api/tv/:sessionId/*`) ──
+app.get('/api/tv/:sessionId/status', async (c) => {
+  const { sanitizeTvSessionId } = await import('./handle-profile.js');
+  const sid = sanitizeTvSessionId(c.req.param('sessionId'));
+  if (!sid) return c.json({ ok: false, error: 'Invalid sessionId' }, 400);
+  if (!c.env.PASSKI_X402_HUB) return c.json({ ok: true, session: null }, 200, { 'cache-control': 'no-store' });
+  const stub = c.env.PASSKI_X402_HUB.get(c.env.PASSKI_X402_HUB.idFromName('tv-sessions'));
+  const session = await stub.tvGetSession(sid);
+  return c.json({ ok: true, session }, 200, { 'cache-control': 'no-store' });
+});
+
+app.post('/api/tv/:sessionId/event', async (c) => {
+  const { sanitizeTvSessionId, normalizeHandleLabel } = await import('./handle-profile.js');
+  const sid = sanitizeTvSessionId(c.req.param('sessionId'));
+  if (!sid) return c.json({ ok: false, error: 'Invalid sessionId' }, 400);
+  if (!c.env.PASSKI_X402_HUB) return c.json({ ok: false, error: 'Hub unavailable' }, 503);
+  const body = await c.req.json().catch(() => ({})) as {
+    handle?: string;
+    amountUsd?: string | null;
+    status?: string;
+    method?: string | null;
+    txHash?: string | null;
+    payerNote?: string | null;
+  };
+  const allowed = new Set(['waiting', 'scanning', 'checkout', 'paid']);
+  const status = allowed.has(String(body.status || '')) ? (body.status as 'waiting' | 'scanning' | 'checkout' | 'paid') : 'scanning';
+  const stub = c.env.PASSKI_X402_HUB.get(c.env.PASSKI_X402_HUB.idFromName('tv-sessions'));
+  const session = await stub.tvUpdateSession({
+    sessionId: sid,
+    handle: normalizeHandleLabel(String(body.handle || '')) || undefined,
+    amountUsd: body.amountUsd ?? undefined,
+    status,
+    method: body.method ?? undefined,
+    txHash: body.txHash ?? undefined,
+    payerNote: body.payerNote ?? undefined,
+  });
+  return c.json({ ok: true, session }, 200, { 'cache-control': 'no-store' });
+});
+
+app.get('/tv/:handle/:amount', async (c) => {
+  const { resolveHandleProfile, renderTvPayScreenHtml, parsePaymentAmountUsd } = await import('./handle-profile.js');
+  const payment = parsePaymentAmountUsd(c.req.param('amount'));
+  if (!payment) return c.redirect(`/tv/${encodeURIComponent(c.req.param('handle'))}`, 302);
+  const data = await resolveHandleProfile(c.req.param('handle'), c.env);
+  if (!data) return c.redirect('/', 302);
+  const sessionId = `tv-${crypto.randomUUID().replace(/-/g, '').slice(0, 14)}`;
+  if (c.env.PASSKI_X402_HUB) {
+    const stub = c.env.PASSKI_X402_HUB.get(c.env.PASSKI_X402_HUB.idFromName('tv-sessions'));
+    await stub.tvCreateSession({ sessionId, handle: data.label, amountUsd: payment.slug }).catch(() => {});
+  }
+  const html = await renderTvPayScreenHtml(data, {
+    payment,
+    sessionId,
+    obs: c.req.query('obs') === '1',
+  });
+  return new Response(html, {
+    status: 200,
+    headers: {
+      'content-type': 'text/html; charset=utf-8',
+      'cache-control': 'no-store',
+    },
+  });
+});
+
+app.get('/tv/:handle', async (c) => {
+  const { resolveHandleProfile, renderTvPayScreenHtml } = await import('./handle-profile.js');
+  const data = await resolveHandleProfile(c.req.param('handle'), c.env);
+  if (!data) return c.redirect('/', 302);
+  const sessionId = `tv-${crypto.randomUUID().replace(/-/g, '').slice(0, 14)}`;
+  if (c.env.PASSKI_X402_HUB) {
+    const stub = c.env.PASSKI_X402_HUB.get(c.env.PASSKI_X402_HUB.idFromName('tv-sessions'));
+    await stub.tvCreateSession({ sessionId, handle: data.label, amountUsd: null }).catch(() => {});
+  }
+  const html = await renderTvPayScreenHtml(data, {
+    payment: null,
+    sessionId,
+    obs: c.req.query('obs') === '1',
+  });
+  return new Response(html, {
+    status: 200,
+    headers: {
+      'content-type': 'text/html; charset=utf-8',
+      'cache-control': 'no-store',
+    },
+  });
+});
+
+// ── Public Handle Flex Profiles (`/u/:handle`, `/u/:handle/:amount`, `/@:handle`, `<handle>.passki.xyz`) ──
+// Dynamic shields-style GitHub README SVG badges (`/u/:handle/badge.svg`, `/u/:handle/:amount/badge.svg`)
+app.get('/u/:handle/:amount/badge.svg', async (c) => {
+  const { resolveHandleProfile, renderHandleBadgeSvg, parsePaymentAmountUsd } = await import('./handle-profile.js');
+  const payment = parsePaymentAmountUsd(c.req.param('amount'));
+  if (!payment) return c.text('Invalid amount', 400);
+  const data = await resolveHandleProfile(c.req.param('handle'), c.env);
+  if (!data) return c.text('Invalid handle', 400);
+  return new Response(renderHandleBadgeSvg(data, payment), {
+    status: 200,
+    headers: {
+      'content-type': 'image/svg+xml; charset=utf-8',
+      'cache-control': 'public, max-age=120, s-maxage=600',
+    },
+  });
+});
+
+app.get('/u/:handle/badge.svg', async (c) => {
+  const { resolveHandleProfile, renderHandleBadgeSvg } = await import('./handle-profile.js');
+  const data = await resolveHandleProfile(c.req.param('handle'), c.env);
+  if (!data) return c.text('Invalid handle', 400);
+  return new Response(renderHandleBadgeSvg(data), {
+    status: 200,
+    headers: {
+      'content-type': 'image/svg+xml; charset=utf-8',
+      'cache-control': 'public, max-age=120, s-maxage=600',
+    },
+  });
+});
+
+// Dynamic 1200×630 SVG Payment Request Card (`/u/:handle/:amount/card.svg`)
+app.get('/u/:handle/:amount/card.svg', async (c) => {
+  const { resolveHandleProfile, renderHandleFlexCardSvg, parsePaymentAmountUsd } = await import('./handle-profile.js');
+  const payment = parsePaymentAmountUsd(c.req.param('amount'));
+  if (!payment) return c.text('Invalid amount', 400);
+  const data = await resolveHandleProfile(c.req.param('handle'), c.env);
+  if (!data) return c.text('Invalid handle', 400);
+  return new Response(renderHandleFlexCardSvg(data, payment), {
+    status: 200,
+    headers: {
+      'content-type': 'image/svg+xml; charset=utf-8',
+      'cache-control': 'public, max-age=60, s-maxage=300',
+    },
+  });
+});
+
+// Dynamic 1200×630 SVG Flex Card for X/Twitter/OpenGraph embeds
+app.get('/u/:handle/card.svg', async (c) => {
+  const { resolveHandleProfile, renderHandleFlexCardSvg } = await import('./handle-profile.js');
+  const data = await resolveHandleProfile(c.req.param('handle'), c.env);
+  if (!data) return c.text('Invalid handle', 400);
+  const svg = renderHandleFlexCardSvg(data);
+  return new Response(svg, {
+    status: 200,
+    headers: {
+      'content-type': 'image/svg+xml; charset=utf-8',
+      'cache-control': 'public, max-age=60, s-maxage=300',
+    },
+  });
+});
+
+// Instant Payment Request Page (`/u/:handle/:amount`, e.g. `/u/brando/25`)
+app.get('/u/:handle/:amount', async (c) => {
+  const { resolveHandleProfile, renderHandleProfileHtml, parsePaymentAmountUsd } = await import('./handle-profile.js');
+  const payment = parsePaymentAmountUsd(c.req.param('amount'));
+  if (!payment) return c.redirect(`/u/${encodeURIComponent(c.req.param('handle'))}`, 302);
+  const data = await resolveHandleProfile(c.req.param('handle'), c.env);
+  if (!data) return c.redirect('/', 302);
+  const tvSessionId = c.req.query('tv') || null;
+  return new Response(renderHandleProfileHtml(data, payment, { tvSessionId }), {
+    status: 200,
+    headers: {
+      'content-type': 'text/html; charset=utf-8',
+      'cache-control': tvSessionId ? 'no-store' : 'public, max-age=60, s-maxage=180',
+    },
+  });
+});
+
+app.get('/u/:handle', async (c) => {
+  const { resolveHandleProfile, renderHandleProfileHtml } = await import('./handle-profile.js');
+  const data = await resolveHandleProfile(c.req.param('handle'), c.env);
+  if (!data) return c.redirect('/', 302);
+  const tvSessionId = c.req.query('tv') || null;
+  return new Response(renderHandleProfileHtml(data, null, { tvSessionId }), {
+    status: 200,
+    headers: {
+      'content-type': 'text/html; charset=utf-8',
+      'cache-control': tvSessionId ? 'no-store' : 'public, max-age=60, s-maxage=180',
+    },
+  });
+});
+
+app.get('/@:handle', (c) => {
+  const clean = (c.req.param('handle') || '').trim().toLowerCase().replace(/[^a-z0-9-]/g, '');
+  if (!clean) return c.redirect('/', 302);
+  return c.redirect(`/u/${encodeURIComponent(clean)}`, 302);
+});
+
+app.get('/', async (c) => {
+  const url = new URL(c.req.url);
+  const label = extractPasskiProfileLabel(url.hostname);
+  if (!label) {
+    return c.env.ASSETS.fetch(c.req.raw);
+  }
+  const { resolveHandleProfile, renderHandleProfileHtml } = await import('./handle-profile.js');
+  const data = await resolveHandleProfile(label, c.env);
+  if (!data) {
+    return c.env.ASSETS.fetch(c.req.raw);
+  }
+  return new Response(renderHandleProfileHtml(data), {
+    status: 200,
+    headers: {
+      'content-type': 'text/html; charset=utf-8',
+      'cache-control': 'public, max-age=60, s-maxage=180',
+    },
+  });
+});
+
 // ── Squids spec (Walrus-hosted markdown, edge-cached) ──
 const SQUIDS_BLOB = 'Cplsr0QVx14gd7bkdBW2zSyCCdz0TmXKlMfTDOm9L50';
 app.get('/squids', async (c) => {
   // Serve from CF edge cache — Walrus fetch only on cache miss
   // Version in cache key — bump to bust cache on content changes
-  const cacheKey = new Request('https://sui.ski/squids?v=2');
+  const cacheKey = new Request('https://passki.xyz/squids?v=3');
   const cache = caches.default;
   const cached = await cache.match(cacheKey);
   if (cached) return cached;
@@ -492,8 +1716,8 @@ app.get('/squids', async (c) => {
 <title>Rumble Your Squids — Keyless IKA-Native Agents</title>
 <meta property="og:title" content="Rumble Your Squids — Keyless IKA-Native Agents">
 <meta property="og:description" content="Zero private keys on Cloudflare Workers. Agents sign via IKA 2PC-MPC. Cross-chain DeFi from the edge.">
-<meta property="og:url" content="https://sui.ski/squids">
-<meta property="og:site_name" content="sui.ski">
+<meta property="og:url" content="https://passki.xyz/squids">
+<meta property="og:site_name" content="passki.xyz">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/github-markdown-css/5.5.1/github-markdown-dark.min.css">
 <style>body{background:#0d1117;padding:2rem;display:flex;justify-content:center}.markdown-body{max-width:900px;width:100%;padding:2rem}</style>
 <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"><\/script>
@@ -5363,7 +6587,44 @@ app.post('/api/iou/sweep', async (c) => {
 // the Thunder IOU sweeper so expired escrows get recalled without
 // requiring either the sender or the recipient to be online.
 export default {
-  fetch: app.fetch,
+  async fetch(request: Request, env: Env, ctx: ExecutionContext) {
+    const url = new URL(request.url);
+    // Keep apex passki.xyz / www.passki.xyz / devnet root HTML served directly
+    // from Cloudflare Assets so static _headers & CSP stay untouched.
+    if ((request.method === 'GET' || request.method === 'HEAD') && url.pathname === '/' && !extractPasskiProfileLabel(url.hostname)) {
+      return env.ASSETS.fetch(request);
+    }
+    return app.fetch(request, env, ctx);
+  },
+  async email(message: ForwardableEmailMessage, env: Env, _ctx: ExecutionContext) {
+    const identity = parsePasskiEmailHandle(message.to);
+    if (!identity) {
+      message.setReject(`Unknown recipient domain or invalid Passki handle: ${message.to}`);
+      return;
+    }
+    const stub = getEmailHubStub(env, identity.handle);
+    if (!stub) {
+      message.setReject('Passki email hub unavailable');
+      return;
+    }
+    const rawBuf = await new Response(message.raw).arrayBuffer();
+    const extracted = extractSimpleMimeEmail(new Uint8Array(rawBuf));
+    const headers: Record<string, string> = {};
+    message.headers.forEach((v, k) => {
+      headers[k] = v;
+    });
+    const result = await stub.handleInboundEmail({
+      from: message.from,
+      to: message.to,
+      subject: extracted.subject,
+      text: extracted.text,
+      messageId: extracted.messageId,
+      headers,
+    });
+    if (result.action === 'rejected') {
+      message.setReject(`Passki inbox rejected message: ${result.reason}`);
+    }
+  },
   async scheduled(_event: ScheduledEvent, env: Env, ctx: ExecutionContext) {
     ctx.waitUntil((async () => {
       try {
@@ -5398,3 +6659,4 @@ export { AggronBatcher } from './agents/aggron-batcher.js';
 export { SuiInboundWatcher } from './agents/sui-inbound-watcher.js';
 export { UltronPostal } from './agents/ultron-postal.js';
 export { IntentRegistry } from './agents/intent-registry.js';
+export { PasskiX402Hub } from './agents/passki-x402-hub.js';

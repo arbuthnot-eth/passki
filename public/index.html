@@ -4,8 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, minimum-scale=0.5">
   <meta name="google" content="notranslate">
-  <title>Passki</title>
-  <meta name="description" content="passki — Sui Key-In. Native Bitcoin, Solana, and Ethereum addresses from one Sui account. Keyless IKA-native agents.">
+  <title>Passki — Once, Everywhere</title>
+  <meta name="description" content="Tokenless, transferable multi-chain wallets &amp; identity. Post-Quantum Sui Passkeys (ML-DSA-65), aliasable IKA dWallets (ETH, Base, BTC, SOL, SUI), $0-gas .passki.eth ENS records, and keyless x402 payments.">
 
   <!-- Canonical -->
   <link rel="canonical" href="https://passki.xyz/">
@@ -13,33 +13,35 @@
   <!-- Open Graph -->
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://passki.xyz/">
-  <meta property="og:title" content="passki — key in once, everywhere">
-  <meta property="og:description" content="Sui Key-In. Native Bitcoin, Solana, and Ethereum addresses from one Sui account. Keyless IKA-native agents — no private keys on servers.">
+  <meta property="og:title" content="Passki — Once, Everywhere">
+  <meta property="og:description" content="Tokenless, transferable multi-chain wallets &amp; identity. Shift signing keys under the hood on Sui without changing public ETH, Base, BTC, SOL, or SUI addresses. PQ Passkeys + $0-gas .passki.eth ENS + x402.">
   <meta property="og:image" content="https://passki.xyz/assets/ski-512.png">
   <meta property="og:image:width" content="512">
   <meta property="og:image:height" content="512">
-  <meta property="og:image:alt" content="passki logo">
-  <meta property="og:site_name" content="passki">
+  <meta property="og:image:alt" content="Passki logo">
+  <meta property="og:site_name" content="Passki">
 
   <!-- Twitter / X Card -->
   <meta name="twitter:card" content="summary">
-  <meta name="twitter:title" content="passki — key in once, everywhere">
-  <meta name="twitter:description" content="Sui Key-In. Native BTC, SOL, ETH from one Sui account. Keyless IKA-native agents.">
+  <meta name="twitter:title" content="Passki — Once, Everywhere">
+  <meta name="twitter:description" content="Tokenless, transferable multi-chain wallets &amp; identity. PQ Sui Passkeys (ML-DSA-65), aliasable IKA dWallets, $0-gas .passki.eth ENS, and keyless x402.">
   <meta name="twitter:image" content="https://passki.xyz/assets/ski-512.png">
-  <meta name="twitter:image:alt" content="passki logo">
+  <meta name="twitter:image:alt" content="Passki logo">
   <link rel="icon" id="ski-favicon" href="./assets/ski-192.png" type="image/png">
   <link rel="apple-touch-icon" href="./assets/ski-192.png">
   <link rel="manifest" href="./manifest.json">
+  <link rel="alternate" type="application/json" href="https://passki.xyz/.well-known/mcp.json" title="Passki MCP Server">
+  <link rel="alternate" type="application/json" href="https://passki.xyz/.well-known/x402.json" title="Passki x402 Discovery">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sora:wght@400;500;700;800&display=swap">
-  <link rel="stylesheet" href="./styles.css">
+  <link rel="preload" href="/assets/waap-icon.svg" as="image" type="image/svg+xml">
+  <link rel="stylesheet" href="./styles.css?v=1796923291">
 </head>
 <body>
   <main class="page">
     <div class="ski-header">
       <div class="ski-header-left">
-        <button class="ski-mvr-toggle" id="ski-mvr-toggle" type="button" title="Contract Registry (MVR + ENS)" aria-label="Contract Registry" aria-expanded="false">MVR</button>
         <button class="ski-tools-toggle" id="ski-tools-toggle" type="button" title="Toggle tools" aria-label="Toggle tools" style="display:none">&#9881;</button>
       </div>
       <div class="ski-wallet has-black-diamond" id="ski-wallet">
@@ -66,6 +68,6 @@
 
   <div id="ski-modal"></div>
 
-  <script type="module" src="./dist/ski.js?v=0d67653"></script>
+  <script type="module" src="./dist/ski.js?v=1796923291"></script>
 </body>
 </html>

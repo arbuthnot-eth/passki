@@ -146,7 +146,7 @@ export function onWalletsChanged(fn: () => void): () => void {
 
 // ─── Connect ─────────────────────────────────────────────────────────
 
-export async function connect(wallet: Wallet, opts?: { skipSilent?: boolean }): Promise<WalletAccount> {
+export async function connect(wallet: Wallet, opts?: { skipSilent?: boolean; fromRestore?: boolean }): Promise<WalletAccount> {
   setState({ status: 'connecting' });
 
   try {
@@ -169,19 +169,45 @@ export async function connect(wallet: Wallet, opts?: { skipSilent?: boolean }): 
       accounts = await new Promise<readonly WalletAccount[]>((resolve, reject) => {
         let settled = false;
         let changeUnsub: (() => void) | null = null;
+        let waapCloseTimer: ReturnType<typeof setTimeout> | null = null;
+        let safetyTimer: ReturnType<typeof setTimeout> | null = null;
+        const isWaap = /waap/i.test(wallet.name);
 
+        const cleanup = () => {
+          if (changeUnsub) { changeUnsub(); changeUnsub = null; }
+          if (waapCloseTimer) { clearTimeout(waapCloseTimer); waapCloseTimer = null; }
+          if (safetyTimer) { clearTimeout(safetyTimer); safetyTimer = null; }
+          if (isWaap && typeof window !== 'undefined') {
+            window.removeEventListener('ski:waap-modal-closed', onWaapModalClosed);
+          }
+        };
         const done = (accs: readonly WalletAccount[]) => {
           if (settled) return;
           settled = true;
-          if (changeUnsub) { changeUnsub(); changeUnsub = null; }
+          cleanup();
           resolve(accs);
         };
         const fail = (err: unknown) => {
           if (settled) return;
           settled = true;
-          if (changeUnsub) { changeUnsub(); changeUnsub = null; }
+          cleanup();
           reject(err);
         };
+        const onWaapModalClosed = () => {
+          if (settled) return;
+          if (waapCloseTimer) clearTimeout(waapCloseTimer);
+          // Give WaaP a short grace tick in case hide_modal fires just before
+          // connect() resolves with freshly authenticated accounts.
+          waapCloseTimer = setTimeout(() => {
+            if (settled) return;
+            const live = wallet.accounts;
+            if (live && live.length > 0) done(live);
+            else fail(new Error('WaaP sign-in cancelled'));
+          }, 250);
+        };
+        if (isWaap && typeof window !== 'undefined') {
+          window.addEventListener('ski:waap-modal-closed', onWaapModalClosed);
+        }
 
         // Watch for accounts via change event (async OAuth flows)
         if ('standard:events' in wallet.features) {
@@ -194,11 +220,14 @@ export async function connect(wallet: Wallet, opts?: { skipSilent?: boolean }): 
         }
 
         connectFeature.connect()
-          .then(({ accounts: a }) => { if (a.length > 0) done(a); })
+          .then(({ accounts: a }) => {
+            if (a.length > 0) done(a);
+            else if (isWaap) onWaapModalClosed();
+          })
           .catch(fail);
 
         // 5-minute safety timeout — prevents permanent overlay lock
-        setTimeout(() => fail(new Error('No accounts authorized')), 5 * 60 * 1000);
+        safetyTimer = setTimeout(() => fail(new Error('No accounts authorized')), 5 * 60 * 1000);
       });
     }
 
@@ -241,8 +270,10 @@ export async function connect(wallet: Wallet, opts?: { skipSilent?: boolean }): 
 
     return account;
   } catch (err) {
-    // Tell the wallet to clean up its own UI (closes WaaP Lit overlay etc.)
-    if ('standard:disconnect' in wallet.features) {
+    // Tell the wallet to clean up its own UI (closes WaaP Lit overlay etc.).
+    // Not on a page-load restore: a transient failure there (iframe still
+    // booting) must not tear down the wallet's own session and log you out.
+    if (!opts?.fromRestore && 'standard:disconnect' in wallet.features) {
       try {
         (wallet.features['standard:disconnect'] as { disconnect: () => Promise<void> })
           .disconnect().catch(() => {});
@@ -765,8 +796,8 @@ export async function autoReconnect(): Promise<boolean> {
         const found = getSuiWallets().find((w) => w.name === savedWallet);
         if (found) { unsub(); clearTimeout(timeout); resolve(found); }
       });
-      // Give up after 3 seconds
-      const timeout = setTimeout(() => { unsub(); resolve(undefined); }, 3000);
+      // Give up after 8 seconds (extensions can inject late on a cold load)
+      const timeout = setTimeout(() => { unsub(); resolve(undefined); }, 8000);
     });
   }
 
@@ -781,7 +812,9 @@ export async function autoReconnect(): Promise<boolean> {
         );
         if (found) { unsub(); clearTimeout(t); resolve(found); }
       });
-      const t = setTimeout(() => { unsub(); resolve(undefined); }, 5000);
+      // WaaP registration = 3 s preflight + SDK import; 5 s was too tight and
+      // left returning users logged out after a refresh.
+      const t = setTimeout(() => { unsub(); resolve(undefined); }, 20000);
     });
     if (!real) return false;
     match = real;
@@ -800,10 +833,14 @@ export async function autoReconnect(): Promise<boolean> {
     } catch { /* non-fatal */ }
   }
 
-  try {
-    await connect(match);
-    return true;
-  } catch {
-    return false;
+  // One retry: the wallet iframe may not be ready on the first attempt.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      await connect(match, { fromRestore: true });
+      return true;
+    } catch {
+      if (attempt === 0) await new Promise(r => setTimeout(r, 1500));
+    }
   }
+  return false;
 }

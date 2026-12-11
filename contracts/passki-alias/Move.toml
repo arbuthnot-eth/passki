@@ -1,0 +1,6 @@
+[package]
+name = "passki_alias"
+edition = "2024.beta"
+
+[addresses]
+passki_alias = "0x0"

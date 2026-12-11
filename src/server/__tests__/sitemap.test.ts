@@ -21,9 +21,8 @@ describe('passki.xyz sitemap and robots.txt', () => {
     const xml = sitemapXml();
     expect(SITEMAP_PATHS).toEqual([
       '/',
+      '/brave-pay',
       '/squids',
-      '/suiami-identity',
-      '/portfolio',
       '/embed',
     ]);
     for (const path of SITEMAP_PATHS) {

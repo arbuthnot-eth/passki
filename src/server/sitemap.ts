@@ -12,9 +12,8 @@ export const SITEMAP_ORIGIN = 'https://passki.xyz';
 
 export const SITEMAP_PATHS = [
   '/',
+  '/brave-pay',
   '/squids',
-  '/suiami-identity',
-  '/portfolio',
   '/embed',
 ] as const;
 

@@ -257,3 +257,34 @@ const applyMobile = (matches: boolean) => {
 };
 mq.addEventListener('change', (e) => applyMobile(e.matches));
 applyMobile(mq.matches);
+
+// ── Declarative 1-line Pay / Handle buttons (`<button data-passki="brando.passki.eth" data-usd="25">`) ──
+function openPasskiCheckout(rawHandle: string, rawUsd?: string | null): void {
+  const clean = (rawHandle || '')
+    .trim()
+    .replace(/^@+/, '')
+    .replace(/\.(passki\.eth|passki\.xyz|sui)$/i, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9-]/g, '');
+  if (clean.length < 2) return;
+  const usd = (rawUsd || '').trim().replace(/^\$/, '');
+  const validUsd = /^\d{1,7}(?:\.\d{1,2})?$/.test(usd) && Number(usd) > 0 ? usd : '';
+  const target = validUsd
+    ? `${SKI_ORIGIN}/u/${encodeURIComponent(clean)}/${encodeURIComponent(validUsd)}`
+    : `${SKI_ORIGIN}/u/${encodeURIComponent(clean)}`;
+  const popup = window.open(target, 'passki-pay', 'width=460,height=760,noopener,noreferrer');
+  if (!popup) window.open(target, '_blank', 'noopener,noreferrer');
+}
+
+document.addEventListener('click', (ev) => {
+  const el = (ev.target as HTMLElement | null)?.closest?.('[data-passki]') as HTMLElement | null;
+  if (!el) return;
+  const handle = el.getAttribute('data-passki') || '';
+  if (!handle) return;
+  ev.preventDefault();
+  openPasskiCheckout(handle, el.getAttribute('data-usd') || el.getAttribute('data-amount'));
+});
+
+(window as any).Passki = Object.assign((window as any).Passki || {}, {
+  pay: openPasskiCheckout,
+});

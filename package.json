@@ -1,13 +1,15 @@
 {
   "name": "passki",
-  "version": "0.1.29",
-  "description": "passki \u2014 Sui-native sign-in, once, everywhere.",
+  "version": "0.1.32",
+  "description": "Tokenless, transferable multi-chain wallets & identity: Post-Quantum Sui Passkeys (ML-DSA-65), aliasable IKA dWallets (ETH, Base, BTC, SOL, SUI), $0-gas .passki.eth ENS, and keyless x402.",
   "type": "module",
   "main": "public/dist/ski.js",
   "module": "public/dist/ski.js",
   "exports": {
     ".": "./public/dist/ski.js",
     "./embed": "./public/dist/embed.js",
+    "./stealth": "./src/stealth-eip5564.ts",
+    "./pq": "./src/sui-pq.ts",
     "./styles": "./public/styles.css",
     "./assets/*": "./public/assets/*"
   },
@@ -15,19 +17,26 @@
     "public/dist",
     "public/styles.css",
     "public/assets",
+    "!public/assets/*.mp4",
+    "!public/assets/*.webm",
+    "!public/assets/*.gif",
     "public/index.html",
     "src",
     "README.md"
   ],
   "keywords": [
     "sui",
-    "wallet",
-    "web3",
-    "sign-in",
-    "suins",
+    "passkey",
+    "post-quantum",
+    "ml-dsa",
+    "ika",
+    "dwallet",
+    "ens",
+    "ccip-read",
+    "waap",
     "wallet-standard",
-    "dapp",
-    "cloudflare-workers"
+    "suins",
+    "x402"
   ],
   "license": "MIT",
   "homepage": "https://passki.xyz",
@@ -37,7 +46,7 @@
   },
   "scripts": {
     "check-no-private-keys": "node scripts/check-no-private-keys.mjs",
-    "build": "node scripts/check-no-private-keys.mjs && rm -rf public/dist && bun build src/ski.ts --outdir public/dist --target browser --minify --format esm --loader .svg:text && bun build src/embed.ts --outfile public/dist/embed.js --target browser --minify --format iife && cp public/dist/embed.js public/embed.js && bun build src/encrypt-demo.ts --outfile public/dist/encrypt-demo.js --target browser --minify --format esm && cp node_modules/@ika.xyz/ika-wasm/dist/web/dwallet_mpc_wasm_bg.wasm public/dist/ && cp node_modules/@mysten/walrus-wasm/web/walrus_wasm_bg.wasm public/dist/ && node scripts/bump-cache-buster.mjs",
+    "build": "node scripts/check-no-private-keys.mjs && rm -rf public/dist && bun build src/ski.ts --outdir public/dist --target browser --minify --format esm --loader .svg:text && bun build src/embed.ts --outfile public/dist/embed.js --target browser --minify --format iife && cp public/dist/embed.js public/embed.js && cp node_modules/@ika.xyz/ika-wasm/dist/web/dwallet_mpc_wasm_bg.wasm public/dist/ && cp node_modules/@mysten/walrus-wasm/web/walrus_wasm_bg.wasm public/dist/ && node scripts/bump-cache-buster.mjs",
     "dev": "bun build src/ski.ts --outdir public/dist --target browser --watch --splitting --format esm --loader .svg:text",
     "dev:wrangler": "wrangler dev",
     "dev:devnet": "wrangler dev --config wrangler.devnet.jsonc",
@@ -72,6 +81,7 @@
     "@mysten/walrus": "^1.1.2",
     "@noble/curves": "^2.2.0",
     "@noble/hashes": "^2.2.0",
+    "@noble/post-quantum": "0.8.0",
     "@scure/base": "^2.0.0",
     "@wallet-standard/app": "^1.1.0",
     "aftermath-ts-sdk": "^2.0.0",
@@ -89,6 +99,7 @@
     "proxy-addr": "^2.0.8",
     "body-parser": "^2.3.0",
     "form-data": "^4.0.6",
-    "ip-address": "^10.2.0"
+    "ip-address": "^10.2.0",
+    "cross-spawn": "^7.1.0"
   }
 }

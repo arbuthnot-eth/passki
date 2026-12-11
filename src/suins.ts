@@ -72,7 +72,19 @@ async function buildWithTx(tx: InstanceType<typeof Transaction>, client: unknown
       console.warn('[cf-history] buildWithTx attach skipped:', cfErr instanceof Error ? cfErr.message : cfErr);
     }
   }
-  const bytes = await tx.build({ client: client as never }) as Uint8Array & { tx?: unknown };
+  let bytes: Uint8Array & { tx?: unknown };
+  try {
+    // Prefer gRPC for tx.build(): Sui mainnet GraphQL resolveTransaction now emits
+    // TransactionExpiration variant 3 (ValidDuring) which older @mysten/sui BCS
+    // decoders reject when resolving via SuiGraphQLClient.
+    bytes = await tx.build({ client: grpcClient as never }) as Uint8Array & { tx?: unknown };
+  } catch (grpcErr) {
+    if (client && client !== grpcClient) {
+      bytes = await tx.build({ client: client as never }) as Uint8Array & { tx?: unknown };
+    } else {
+      throw grpcErr;
+    }
+  }
   bytes.tx = tx;
   return bytes;
 }
@@ -460,6 +472,8 @@ export interface OwnedDomain {
   allowNode: boolean;
   /** Expiration timestamp in ms (undefined = no expiry, e.g. caps) */
   expirationMs?: number;
+  /** True if expirationMs is in the past (expired SuinsRegistration NFT still in wallet or history) */
+  expired?: boolean;
   /** True if the NFT is held inside a user-owned kiosk (marketplace listing) */
   inKiosk?: boolean;
 }
@@ -476,6 +490,22 @@ export async function fetchOwnedDomains(address: string): Promise<OwnedDomain[]>
   const kioskIds = new Set(kioskDomains.map(d => d.objectId));
   const dedupedNfts = nfts.filter(d => !kioskIds.has(d.objectId));
   return [...dedupedNfts, ...caps, ...kioskDomains];
+}
+
+/** Burn an expired SuinsRegistration NFT on-chain to reclaim its SUI storage rebate. */
+export async function buildBurnExpiredDomainTx(
+  rawAddress: string,
+  nftObjectId: string,
+  isSubname = false,
+): Promise<Uint8Array> {
+  const walletAddress = normalizeSuiAddress(rawAddress);
+  const transport = gqlClient;
+  const suinsClient = new SuinsClient({ client: transport as never, network: getSuinsNetwork() });
+  const tx = new Transaction();
+  tx.setSender(walletAddress);
+  const suinsTx = new SuinsTransaction(suinsClient, tx);
+  suinsTx.burnExpired({ nft: nftObjectId, isSubname });
+  return buildWithTx(tx, transport);
 }
 
 /** Fetch SuinsRegistration NFTs (top-level domains + node subdomains owned). */
@@ -520,7 +550,7 @@ async function fetchNftDomains(address: string): Promise<OwnedDomain[]> {
         const data = node.contents?.json;
         if (!data) continue;
         const expiry = Number(data['expiration_timestamp_ms'] ?? 0);
-        if (expiry > 0 && expiry < now) continue;
+        const isExpired = expiry > 0 && expiry < now;
         const domainName = data['domain_name'] as string | undefined;
         if (!domainName) continue;
         domains.push({
@@ -530,6 +560,7 @@ async function fetchNftDomains(address: string): Promise<OwnedDomain[]> {
           allowLeaf: true,
           allowNode: true,
           expirationMs: expiry > 0 ? expiry : undefined,
+          expired: isExpired,
         });
       }
       cursor = objects?.pageInfo?.hasNextPage ? (objects.pageInfo.endCursor ?? null) : null;
@@ -1020,7 +1051,7 @@ export async function buildSetDefaultNsTx(rawAddress: string, domain: string): P
   });
   maybeAppendRoster(tx);
   appendWaapDeterministicEcdsaJitter(tx, walletAddress);
-  const bytes = await tx.build({ client: transport as never });
+  const bytes = await buildWithTx(tx, transport);
   return { bytes, tx };
 }
 
@@ -1587,33 +1618,109 @@ export async function buildRegisterSplashNsTx(rawAddress: string, domain = 'spla
     return buildWithTx(tx, transport);
   };
 
+  // ── Zero-Pyth USDC Base Direct (SUI → USDC on DeepBook if needed, then register in USDC) ──
+  // Pyth Hermes (`hermes.pyth.network`) requires an API key and returns 401/Network Error
+  // in browsers, breaking NS and SUI oracle-priced registration paths. USDC is SuiNS's
+  // base denomination (`coinConfig.feed === ""` → `handleBasePayment`), which executes
+  // 100% on-chain with ZERO Pyth / Hermes dependency.
+  const buildUsdcBaseDirect = async (): Promise<Uint8Array | null> => {
+    const baseUsdcNeeded = BigInt(rawPrice); // 6-decimal USDC base price (e.g. $10 = 10_000_000n)
+    if (baseUsdcNeeded <= 0n) return null;
+
+    const tx = new Transaction();
+    tx.setSender(walletAddress);
+
+    let usdcCoinArg: any = null;
+    let swappedSuiChange: any = null;
+    let swappedDeepChange: any = null;
+
+    if (usdcCoins.length > 0 && totalUsdc >= baseUsdcNeeded) {
+      // User already holds enough USDC — register directly with zero Pyth & zero swap
+      usdcCoinArg = tx.objectRef(usdcCoins[0]);
+      if (usdcCoins.length > 1) {
+        tx.mergeCoins(usdcCoinArg, usdcCoins.slice(1).map(c => tx.objectRef(c)));
+      }
+    } else {
+      if (!suiPrice || suiPrice <= 0) return null;
+      const suiCoins = await listCoinsOfType(transport, walletAddress, '0x2::sui::SUI').catch(() => []);
+      const suiBalanceMist = suiCoins.reduce((sum, c) => sum + c.balance, 0n);
+      const suiValueUsd = (Number(suiBalanceMist) / 1e9) * suiPrice;
+      const usdcValueUsd = Number(totalUsdc) / 1e6;
+      const usdcGapUsd = Math.max(0, basePriceUsd - usdcValueUsd);
+      if (suiValueUsd < usdcGapUsd * 1.05 + 0.08) return null;
+
+      // Swap SUI → USDC on DeepBook (8% slippage buffer; leftover USDC & SUI return to sender)
+      const suiNeededMist = BigInt(Math.ceil(((usdcGapUsd * 1.08) / suiPrice) * 1e9));
+      if (suiNeededMist + 30_000_000n > suiBalanceMist) return null;
+
+      const [suiPayment] = tx.splitCoins(tx.gas, [tx.pure.u64(suiNeededMist)]);
+      const [zeroDEEP] = tx.moveCall({ target: '0x2::coin::zero', typeArguments: [DB_DEEP_TYPE] });
+      const [suiChange, usdcFromSui, deepChange] = tx.moveCall({
+        target: `${DB_PACKAGE}::pool::swap_exact_base_for_quote`,
+        typeArguments: ['0x0000000000000000000000000000000000000000000000000000000000000002::sui::SUI', suinsCfg().coins.USDC.type],
+        arguments: [
+          tx.sharedObjectRef({ objectId: DB_SUI_USDC_POOL, initialSharedVersion: DB_SUI_USDC_POOL_INITIAL_SHARED_VERSION, mutable: true }),
+          suiPayment, zeroDEEP, tx.pure.u64(1), tx.object.clock(),
+        ],
+      });
+      if (usdcCoins.length > 0 && totalUsdc > 0n) {
+        const existingUsdc = tx.objectRef(usdcCoins[0]);
+        if (usdcCoins.length > 1) {
+          tx.mergeCoins(existingUsdc, usdcCoins.slice(1).map(c => tx.objectRef(c)));
+        }
+        tx.mergeCoins(usdcFromSui, [existingUsdc]);
+      }
+      usdcCoinArg = usdcFromSui;
+      swappedSuiChange = suiChange;
+      swappedDeepChange = deepChange;
+    }
+
+    const suinsTx = new SuinsTransaction(suinsClient, tx);
+    const nft = suinsTx.register({
+      domain,
+      years: 1,
+      coinConfig: suinsCfg().coins.USDC,
+      coin: usdcCoinArg,
+    });
+    suinsTx.setTargetAddress({ nft, address: walletAddress });
+    if (setAsDefault) suinsTx.setDefault(domain);
+
+    const returns = [nft, usdcCoinArg];
+    if (swappedSuiChange) returns.push(swappedSuiChange);
+    if (swappedDeepChange) returns.push(swappedDeepChange);
+    tx.transferObjects(returns, tx.pure.address(walletAddress));
+
+    return buildWithTx(tx, transport);
+  };
+
   // ── Try paths in preferred order ──
-  // Priority: NS direct → USDC full → USDC+SUI combo → SUI direct
+  // Priority: NS direct → USDC full → AutoRoute → Zero-Pyth USDC base direct → Combo → SUI direct
   type PathEntry = { fn: () => Promise<Uint8Array | null>; canSponsor: boolean };
   let paths: PathEntry[];
   const nsPath: PathEntry = { fn: buildNsDirect, canSponsor: true };
   const usdcPath: PathEntry = { fn: buildUsdcSwap, canSponsor: true };
   const iusdPath: PathEntry = { fn: buildIusdSwap, canSponsor: true };
   const autoPath: PathEntry = { fn: buildAutoRoute, canSponsor: false };
+  const usdcBasePath: PathEntry = { fn: buildUsdcBaseDirect, canSponsor: false };
   const comboPath: PathEntry = { fn: buildUsdcSuiCombo, canSponsor: false };
   const suiPath: PathEntry = { fn: buildSuiDirect, canSponsor: false };
 
-  // Always route through NS for the 25% discount. SUI direct is last resort only.
-  // NS direct → USDC→NS swap → iUSD→USDC→NS → Rumble → USDC+SUI combo → SUI direct
+  // Always prefer NS-discounted paths when Pyth Hermes is reachable, with Zero-Pyth
+  // USDC base direct (`usdcBasePath`) as a guaranteed on-chain fallback whenever Pyth fails.
   if (pref === 'SUI') {
-    paths = [nsPath, autoPath, usdcPath, iusdPath, comboPath, suiPath];
+    paths = [nsPath, autoPath, usdcBasePath, usdcPath, iusdPath, comboPath, suiPath];
   } else if (pref === 'USDC' || pref === 'USD') {
-    paths = [usdcPath, nsPath, iusdPath, autoPath, comboPath, suiPath];
+    paths = [usdcPath, usdcBasePath, nsPath, iusdPath, autoPath, comboPath, suiPath];
   } else if (pref === 'IUSD' || pref === 'iUSD') {
     // Explicit iUSD preference — try it before NS-direct (still
     // cheaper because iUSD swap lands at the NS-discounted path).
-    paths = [iusdPath, nsPath, usdcPath, autoPath, comboPath, suiPath];
+    paths = [iusdPath, nsPath, usdcPath, usdcBasePath, autoPath, comboPath, suiPath];
   } else {
-    // Default priority: NS direct → USDC swap → iUSD swap → rest.
-    paths = [nsPath, usdcPath, iusdPath, autoPath, comboPath, suiPath];
+    // Default priority: NS direct → USDC swap → iUSD swap → AutoRoute → Zero-Pyth USDC base → rest.
+    paths = [nsPath, usdcPath, iusdPath, autoPath, usdcBasePath, comboPath, suiPath];
   }
 
-  const pathNames = paths.map(p => p === nsPath ? 'NS' : p === usdcPath ? 'USDC' : p === iusdPath ? 'iUSD' : p === autoPath ? 'AutoRoute' : p === comboPath ? 'Combo' : p === suiPath ? 'SUI' : '?');
+  const pathNames = paths.map(p => p === nsPath ? 'NS' : p === usdcPath ? 'USDC' : p === iusdPath ? 'iUSD' : p === autoPath ? 'AutoRoute' : p === usdcBasePath ? 'USDCBase' : p === comboPath ? 'Combo' : p === suiPath ? 'SUI' : '?');
   for (let i = 0; i < paths.length; i++) {
     const { fn, canSponsor } = paths[i];
     try {
@@ -2822,7 +2929,7 @@ export async function buildCreateShadeOrderTx(
     ],
   });
 
-  const txBytes = await tx.build({ client: transport as never });
+  const txBytes = await buildWithTx(tx, transport);
 
   const orderInfo: Omit<ShadeOrderInfo, 'objectId'> = {
     domain,
@@ -3872,7 +3979,7 @@ export async function buildConsolidateToUsdcTx(
     swaps.push({ symbol: 'IKA', amount: Number(totalIka) / 1e9 });
   }
 
-  const txBytes = await tx.build({ client: transport as never });
+  const txBytes = await buildWithTx(tx, transport);
   return {
     txBytes,
     swaps,
@@ -4649,9 +4756,45 @@ export async function buildSendTx(
     tx.transferObjects([sendCoin], tx.pure.address(recipient));
   }
 
-  const bytes = await tx.build({ client: transport as never }) as Uint8Array & { tx?: InstanceType<typeof Transaction> };
-  bytes.tx = tx;
+  const bytes = await buildWithTx(tx, transport);
   return bytes;
+}
+
+/**
+ * Send several coins to one recipient in a single transaction — used by the
+ * menu's single-balance send (USDC first, then SUI) so liquid funds aren't
+ * split into per-coin pots. SUI parts come from the gas coin.
+ */
+export async function buildSendMultiTx(
+  senderAddress: string,
+  recipientAddress: string,
+  parts: Array<{ coinType: string; amount: bigint }>,
+): Promise<Uint8Array & { tx?: InstanceType<typeof Transaction> }> {
+  const sender = normalizeSuiAddress(senderAddress);
+  const recipient = normalizeSuiAddress(recipientAddress);
+  if (sender === recipient) throw new Error('Recipient matches sender');
+  const live = parts.filter(p => p.amount > 0n);
+  if (!live.length) throw new Error('Nothing to send');
+  const transport = gqlClient;
+  const tx = new Transaction();
+  tx.setSender(sender);
+  const out: ReturnType<typeof tx.splitCoins>[number][] = [];
+  for (const part of live) {
+    if (part.coinType === SUI_TYPE) {
+      const [coin] = tx.splitCoins(tx.gas, [tx.pure.u64(part.amount)]);
+      out.push(coin);
+      continue;
+    }
+    const coins = await listCoinsOfType(transport, sender, part.coinType);
+    const total = coins.reduce((s, c) => s + c.balance, 0n);
+    if (!coins.length || total < part.amount) throw new Error('Insufficient token balance');
+    const primary = tx.objectRef(coins[0]);
+    if (coins.length > 1) tx.mergeCoins(primary, coins.slice(1).map(c => tx.objectRef(c)));
+    const [coin] = tx.splitCoins(primary, [tx.pure.u64(part.amount)]);
+    out.push(coin);
+  }
+  tx.transferObjects(out, tx.pure.address(recipient));
+  return buildWithTx(tx, transport);
 }
 
 /**
@@ -4682,6 +4825,6 @@ export async function buildTransferNftTx(
   );
 
   maybeAppendRoster(tx);
-  const bytes = await tx.build({ client: gqlClient as never });
+  const bytes = await tx.build({ client: grpcClient as never });
   return { bytes, tx };
 }

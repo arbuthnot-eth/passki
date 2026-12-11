@@ -1,6 +1,6 @@
 import { Agent, callable } from 'agents';
 import { rejectClientStateWrites } from './state-guard.js';
-import { verifyPersonalMessageSignature } from '@mysten/sui/verify';
+import { verifyPersonalMessageSignaturePQ } from '../../sui-pq.js';
 
 export interface SessionState {
   authenticated: boolean;
@@ -58,7 +58,7 @@ export class SessionAgent extends Agent<Env, SessionState> {
     // Verify the personal message signature
     try {
       const messageBytes = new TextEncoder().encode(message);
-      await verifyPersonalMessageSignature(messageBytes, signature, {
+      await verifyPersonalMessageSignaturePQ(messageBytes, signature, {
         address: walletAddress,
       });
     } catch {
