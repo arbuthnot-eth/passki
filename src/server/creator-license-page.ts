@@ -113,7 +113,7 @@ node passki-agent.mjs pay my-agent https://passki.xyz/api/license/brando/ep-1-no
     </section>
 
     <ul class="fine">
-      <li>Payments are real ${esc(n.label)} transactions, at a cent or two each; the content is sample content written for the demo.</li>
+      <li>Payments are real ${esc(n.label)} transactions of 0.005 to 0.02 SUI each; the content is sample content written for the demo.</li>
       <li>Any x402 client can pay; agents that also sign the payment with their name are shown by name, and the payment must come from their address. Unsigned payments are shown by address only.</li>
       <li>Next steps for production: USDC pricing, prices and items set by creators themselves, and per-agent spending limits set by the agent's owner.</li>
     </ul>
