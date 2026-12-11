@@ -68,6 +68,12 @@ interface Env {
   UltronPostal: DurableObjectNamespace;
   IntentRegistry: DurableObjectNamespace;
   PASSKI_X402_HUB?: DurableObjectNamespace<PasskiX402Hub>;
+  /** Open-model gateway: Workers AI + per-caller metering (Agents SDK DO). */
+  AI?: import('./web4-open-models.js').WorkersAiBinding;
+  PASSKI_AI_AGENT?: DurableObjectNamespace<import('./agents/passki-ai-agent.js').PasskiAiAgent>;
+  AI_DAILY_TOKENS_ANON?: string;
+  AI_DAILY_TOKENS_NAMED?: string;
+  AI_DAILY_TOKENS_GLOBAL?: string;
   EMAIL?: { send(message: unknown): Promise<{ messageId?: string } | void> };
   ULTRON_STEALTH_META_ADDRESS?: string;
   ULTRON_SUI_RECEIVER?: string;
@@ -934,6 +940,36 @@ app.post('/api/auth/verify', async (c) => {
   const body = await c.req.json().catch(() => ({})) as Record<string, unknown>;
   const result = await verifyPasskiLogin(body, (label) => _loginNameAddresses(c.env, label));
   return c.json(result, result.ok ? 200 : 401, { 'access-control-allow-origin': '*', 'cache-control': 'no-store' });
+});
+
+// ── Open-model gateway (/ai, /api/ai/v1) — metered per caller by PasskiAiAgent ──
+const AI_CORS = {
+  'access-control-allow-origin': '*',
+  'access-control-allow-methods': 'GET, POST, OPTIONS',
+  'access-control-allow-headers': 'content-type, authorization, x-passki-name, x-passki-address, x-passki-timestamp, x-passki-signature',
+  'access-control-expose-headers': 'x-passki-tokens-remaining',
+};
+const withAiCors = (res: Response) => {
+  const h = new Headers(res.headers);
+  for (const [k, v] of Object.entries(AI_CORS)) h.set(k, v);
+  return new Response(res.body, { status: res.status, headers: h });
+};
+app.options('/api/ai/v1/*', () => new Response(null, { status: 204, headers: AI_CORS }));
+app.get('/api/ai/v1/models', async () => {
+  const { handleModelsRequest } = await import('./web4-open-models.js');
+  return withAiCors(handleModelsRequest());
+});
+app.post('/api/ai/v1/chat/completions', async (c) => {
+  const { handleChatCompletionsRequest } = await import('./web4-open-models.js');
+  return withAiCors(await handleChatCompletionsRequest(c.req.raw, c.env, (label) => _loginNameAddresses(c.env, label)));
+});
+app.get('/api/ai/v1/usage', async (c) => {
+  const { handleUsageRequest } = await import('./web4-open-models.js');
+  return withAiCors(await handleUsageRequest(c.req.raw, c.env, (label) => _loginNameAddresses(c.env, label)));
+});
+app.get('/ai', async (c) => {
+  const { renderWeb4AiConsoleHtml } = await import('./web4-open-models.js');
+  return c.html(renderWeb4AiConsoleHtml());
 });
 
 app.get('/api/pq/name/:name', async (c) => {
@@ -6764,3 +6800,4 @@ export { SuiInboundWatcher } from './agents/sui-inbound-watcher.js';
 export { UltronPostal } from './agents/ultron-postal.js';
 export { IntentRegistry } from './agents/intent-registry.js';
 export { PasskiX402Hub } from './agents/passki-x402-hub.js';
+export { PasskiAiAgent } from './agents/passki-ai-agent.js';

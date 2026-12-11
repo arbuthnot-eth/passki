@@ -14,6 +14,7 @@ import {
   signSuiTransactionMlDsa65,
 } from '../../../src/sui-pq.js';
 import { buildPasskiLoginMessage } from '../../../src/passki-login-message.js';
+import { buildAiRequestMessage, sha256Hex } from '../../../src/passki-ai-message.js';
 
 export const DEFAULT_API = 'https://passki.xyz';
 
@@ -129,6 +130,40 @@ export class PasskiAgent {
     });
     const { signature } = this.signPersonalMessage(message);
     return { message, signature, name: `${this.name}.passki.eth`, address: this.address };
+  }
+
+  /**
+   * Headers that sign one request to passki.xyz/api/ai/v1 under this agent's name.
+   * Sign the exact body you send (use '' for GET /usage); each signature works once.
+   */
+  async aiHeaders(body: string, now = Date.now()): Promise<Record<string, string>> {
+    if (!this.name) throw new Error('Claim a name first (agent.claimName)');
+    const message = buildAiRequestMessage(this.name, this.address, now, await sha256Hex(body));
+    const { signature } = this.signPersonalMessage(message);
+    return {
+      'x-passki-name': this.name,
+      'x-passki-address': this.address.toLowerCase(),
+      'x-passki-timestamp': String(now),
+      'x-passki-signature': signature,
+    };
+  }
+
+  /** Chat with an open model through Passki, metered under this agent's name. Returns the OpenAI-style response. */
+  async chat(
+    messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
+    opts: { model?: string; maxTokens?: number; tools?: boolean; api?: string; fetch?: typeof fetch } = {},
+  ): Promise<Record<string, unknown>> {
+    const api = (opts.api ?? DEFAULT_API).replace(/\/$/, '');
+    const f = opts.fetch ?? fetch;
+    const body = JSON.stringify({ model: opts.model, max_tokens: opts.maxTokens, passki_tools: opts.tools ?? true, messages });
+    const res = await f(`${api}/api/ai/v1/chat/completions`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...(await this.aiHeaders(body)) },
+      body,
+    });
+    const data = (await res.json().catch(() => ({}))) as Record<string, unknown> & { error?: { message?: string } };
+    if (!res.ok) throw new Error(data.error?.message || `AI request failed (HTTP ${res.status})`);
+    return data;
   }
 
   /** Claim <label>.passki.eth for this agent's address. */
