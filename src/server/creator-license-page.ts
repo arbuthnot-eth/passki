@@ -28,7 +28,7 @@ export function renderLicenseDemoHtml(net: LicenseNet = 'mainnet'): string {
   <meta property="og:title" content="AI agents pay creators per use" />
   <meta property="og:description" content="x402 on Sui: the agent pays the creator's own address, the server checks the transaction on chain, the agent gets the item and a receipt." />
   <meta property="og:image" content="https://passki.xyz/assets/ski-512.png" />
-  <link rel="icon" href="/assets/ski-192.png" type="image/png" />
+  <link rel="icon" href="/assets/diamond-192.png" type="image/png" />
   <style>
     :root { --bg:#07090f; --panel:#0d111b; --line:rgba(148,163,184,.18); --text:#eef2f7; --muted:#8f9bb0; --accent:#7dd3a8; --warn:#f5c26b; }
     * { box-sizing:border-box; }

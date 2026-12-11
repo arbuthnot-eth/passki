@@ -16,10 +16,9 @@
  *   GET /api/license/:creator/ledger          — the creator's receipts
  */
 import { normalizeStructTag, normalizeSuiAddress } from '@mysten/sui/utils';
-// Namespace import (as in shade-executor.ts): a named import fails to link when tests mock 'agents' without it.
-import * as agentsSdk from 'agents';
+// 'agents' is loaded lazily in the default lookup: it pulls in Workers-only modules.
 export type LedgerLookup = (ns: DurableObjectNamespace<PasskiLicenseLedger>, name: string) => Promise<Pick<PasskiLicenseLedger, 'claim' | 'list'>>;
-const defaultLedgerLookup: LedgerLookup = (ns, name) => agentsSdk.getAgentByName(ns, name) as never;
+const defaultLedgerLookup: LedgerLookup = async (ns, name) => (await import('agents')).getAgentByName(ns, name) as never;
 import type { PasskiLicenseLedger, LicenseReceipt } from './agents/passki-license-ledger.js';
 import { resolveWeb4Auth, type NameAddressResolver } from './web4-open-models.js';
 

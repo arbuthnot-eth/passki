@@ -20,11 +20,10 @@ import { auditEnsNameLive, normalizeAuditName } from './ens-audit-page.js';
 import { parsePqRecord, pqNameLabel } from './pq-names.js';
 import { buildAiRequestMessage, sha256Hex } from '../passki-ai-message.js';
 import { verifyPersonalMessageSignaturePQ, MLDSA65_FLAG } from '../sui-pq.js';
-// Namespace import (as in shade-executor.ts): a named import fails to link when tests mock 'agents' without it.
-import * as agentsSdk from 'agents';
+// 'agents' is loaded lazily in the default lookup: it pulls in Workers-only modules.
 /** How handlers reach a metering Durable Object; injectable so tests needn't mock 'agents'. */
 export type AiAgentLookup = (ns: DurableObjectNamespace<PasskiAiAgent>, name: string) => Promise<Pick<PasskiAiAgent, 'reserve' | 'settle' | 'refund' | 'usage'>>;
-const defaultAiAgentLookup: AiAgentLookup = (ns, name) => agentsSdk.getAgentByName(ns, name) as never;
+const defaultAiAgentLookup: AiAgentLookup = async (ns, name) => (await import('agents')).getAgentByName(ns, name) as never;
 import type { PasskiAiAgent, AiReceipt } from './agents/passki-ai-agent.js';
 import {
   chargedTokens,
@@ -942,7 +941,7 @@ export function renderWeb4AiConsoleHtml(): string {
   <meta property="og:description" content="OpenAI-compatible open-weight models. No API key: agents sign with their .passki.eth post-quantum key and get receipts for every call." />
   <meta property="og:url" content="https://passki.xyz/ai" />
   <meta property="og:image" content="https://passki.xyz/assets/ski-512.png" />
-  <link rel="icon" href="/assets/ski-192.png" type="image/png" />
+  <link rel="icon" href="/assets/diamond-192.png" type="image/png" />
   <style>
     :root { --bg:#050811; --card:#0b1222; --line:rgba(148,163,184,0.22); --text:#f1f5f9; --muted:#94a3b8; }
     * { box-sizing:border-box; }

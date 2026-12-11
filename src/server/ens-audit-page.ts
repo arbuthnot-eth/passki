@@ -802,7 +802,7 @@ export function renderEnsAuditHtml(report: EnsAuditReport | null, queriedRaw?: s
   <meta name="twitter:title" content="${escHtml(title)}" />
   <meta name="twitter:description" content="${escHtml(desc)}" />
   <meta name="twitter:image" content="${escHtml(ogImg)}" />
-  <link rel="icon" href="/assets/ski-192.png" type="image/png" />
+  <link rel="icon" href="/assets/diamond-192.png" type="image/png" />
   <style>
     :root { --bg:#050811; --card:#0b1222; --line:rgba(148,163,184,0.2); --text:#f1f5f9; --muted:#94a3b8; }
     * { box-sizing:border-box; }

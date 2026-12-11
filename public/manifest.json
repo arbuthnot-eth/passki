@@ -1,23 +1,23 @@
 {
   "name": "Passki",
   "short_name": "Passki",
-  "description": "Tokenless, transferable multi-chain wallets & identity — PQ Sui Passkeys, aliasable IKA dWallets (ETH, Base, BTC, SOL, SUI), $0-gas .passki.eth ENS, and keyless x402.",
+  "description": "Tokenless, transferable multi-chain wallets & identity \u2014 PQ Sui Passkeys, aliasable IKA dWallets (ETH, Base, BTC, SOL, SUI), $0-gas .passki.eth ENS, and keyless x402.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#0d1117",
   "theme_color": "#0d1117",
   "icons": [
     {
-      "src": "./assets/ski-192.png",
+      "src": "./assets/diamond-192.png",
       "sizes": "192x192",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
     },
     {
-      "src": "./assets/ski-512.png",
+      "src": "./assets/diamond-512.png",
       "sizes": "512x512",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
     }
   ]
 }

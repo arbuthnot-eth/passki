@@ -615,7 +615,7 @@ export function renderHandleProfileHtml(
   <meta name="twitter:title" content="${escapeHtml(ogTitle)}">
   <meta name="twitter:description" content="${escapeHtml(description)}">
   <meta name="twitter:image" content="${safeCardUrl}">
-  <link rel="icon" href="https://passki.xyz/assets/ski-192.png" type="image/png">
+  <link rel="icon" href="https://passki.xyz/assets/diamond-192.png" type="image/png">
   <style>
     :root {
       --bg: #060913;
@@ -1417,7 +1417,7 @@ export function renderManifestoHtml(): string {
   <meta property="og:description" content="One passkey, one universal username, payable everywhere — zero seed phrases, zero gas to claim, compounding value forever.">
   <meta property="og:image" content="https://passki.xyz/u/brando/card.svg">
   <meta name="twitter:card" content="summary_large_image">
-  <link rel="icon" href="https://passki.xyz/assets/ski-192.png" type="image/png">
+  <link rel="icon" href="https://passki.xyz/assets/diamond-192.png" type="image/png">
   <style>
     * { box-sizing: border-box; }
     body {
@@ -1845,7 +1845,7 @@ export async function renderTvPayScreenHtml(
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>TV Pay Screen — ${safeEns}${payment ? ` (${escapeHtml(payment.display)})` : ''}</title>
-  <link rel="icon" href="https://passki.xyz/assets/ski-192.png" type="image/png">
+  <link rel="icon" href="https://passki.xyz/assets/diamond-192.png" type="image/png">
   <style>
     * { box-sizing: border-box; }
     html, body {
@@ -2245,7 +2245,7 @@ export function renderPartnersPortalHtml(partners: PartnerDomainSummary[] = []):
   <title>Passki for Apps — Issue Free *.yourapp.eth Handles &amp; $0-Gas Sui USDC</title>
   <meta name="description" content="Plug any .eth domain into Passki's Ethereum Mainnet ENSv2 CCIP-Read gateway in 5 minutes. Issue post-quantum passkey wallets, universal multichain handles, and $0-gas Sui USDC to every user and AI agent.">
   <link rel="canonical" href="https://passki.xyz/partners">
-  <link rel="icon" href="https://passki.xyz/assets/ski-192.png" type="image/png">
+  <link rel="icon" href="https://passki.xyz/assets/diamond-192.png" type="image/png">
   <style>
     * { box-sizing: border-box; }
     body {
@@ -2504,7 +2504,7 @@ export function renderPrivacyHtml(): string {
   <title>Passki Privacy &amp; Recovery — Private, Post-Quantum Passkey Wallets</title>
   <meta name="description" content="Passkeys will outnumber all other logins 10x. Passki unites Face ID, Brave, Samsung Pass, and social logins into one private, recoverable, post-quantum wallet with Stealth Receive and Seal 2-of-3 encryption.">
   <link rel="canonical" href="https://passki.xyz/privacy">
-  <link rel="icon" href="https://passki.xyz/assets/ski-192.png" type="image/png">
+  <link rel="icon" href="https://passki.xyz/assets/diamond-192.png" type="image/png">
   <style>
     * { box-sizing: border-box; }
     body {
@@ -2672,7 +2672,7 @@ export function renderBraveDemoHtml(): string {
   <title>Passki — Wallet Workbench</title>
   <meta name="description" content="Workbench for Passki, an independent post-quantum browser wallet: 8-chain ENS resolution on passki.eth, EIP-5564 stealth receive, ML-DSA-65 keys and PasskiAlias co-recovery.">
   <link rel="canonical" href="https://passki.xyz/brave">
-  <link rel="icon" href="https://passki.xyz/assets/ski-192.png" type="image/png">
+  <link rel="icon" href="https://passki.xyz/assets/diamond-192.png" type="image/png">
   <style>
     * { box-sizing: border-box; }
     :root {
