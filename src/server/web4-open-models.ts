@@ -20,7 +20,11 @@ import { auditEnsNameLive, normalizeAuditName } from './ens-audit-page.js';
 import { parsePqRecord, pqNameLabel } from './pq-names.js';
 import { buildAiRequestMessage, sha256Hex } from '../passki-ai-message.js';
 import { verifyPersonalMessageSignaturePQ, MLDSA65_FLAG } from '../sui-pq.js';
-import { getAgentByName } from 'agents';
+// Namespace import (as in shade-executor.ts): a named import fails to link when tests mock 'agents' without it.
+import * as agentsSdk from 'agents';
+/** How handlers reach a metering Durable Object; injectable so tests needn't mock 'agents'. */
+export type AiAgentLookup = (ns: DurableObjectNamespace<PasskiAiAgent>, name: string) => Promise<Pick<PasskiAiAgent, 'reserve' | 'settle' | 'refund' | 'usage'>>;
+const defaultAiAgentLookup: AiAgentLookup = (ns, name) => agentsSdk.getAgentByName(ns, name) as never;
 import type { PasskiAiAgent, AiReceipt } from './agents/passki-ai-agent.js';
 import {
   chargedTokens,
@@ -820,7 +824,7 @@ export function handleModelsRequest(): Response {
  * daily caps, run the model, then settle to the real count and keep a receipt.
  * Fails closed: without the metering Durable Object nothing runs.
  */
-export async function handleChatCompletionsRequest(request: Request, env: Web4GatewayEnv, resolveName: NameAddressResolver): Promise<Response> {
+export async function handleChatCompletionsRequest(request: Request, env: Web4GatewayEnv, resolveName: NameAddressResolver, getAgentByName: AiAgentLookup = defaultAiAgentLookup): Promise<Response> {
   if (!env.AI || !env.PASSKI_AI_AGENT) return apiError(503, 'Open-model gateway is not configured', 'unavailable');
 
   const bodyText = await request.text();
@@ -891,7 +895,7 @@ export async function handleChatCompletionsRequest(request: Request, env: Web4Ga
  * GET /api/ai/v1/usage — today's usage and recent receipts for the caller:
  * a signed agent (sign over an empty body) or, unsigned, the caller's IP bucket.
  */
-export async function handleUsageRequest(request: Request, env: Web4GatewayEnv, resolveName: NameAddressResolver): Promise<Response> {
+export async function handleUsageRequest(request: Request, env: Web4GatewayEnv, resolveName: NameAddressResolver, getAgentByName: AiAgentLookup = defaultAiAgentLookup): Promise<Response> {
   if (!env.PASSKI_AI_AGENT) return apiError(503, 'Open-model gateway is not configured', 'unavailable');
   const authOutcome = await resolveWeb4Auth(request.headers, '', resolveName);
   if (!authOutcome.ok) return apiError(authOutcome.status, authOutcome.error, 'authentication_error');

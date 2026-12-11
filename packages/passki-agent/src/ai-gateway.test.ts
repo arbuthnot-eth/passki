@@ -1,7 +1,7 @@
 import { describe, expect, mock, test } from 'bun:test';
 
-// Workers-only modules: the gateway only needs getAgentByName, which we point
-// at an in-memory stand-in for PasskiAiAgent built on the same pure rules.
+// The metering DO is replaced by an in-memory stand-in built on the same pure
+// rules, passed in as the handler's agent lookup (no mock of 'agents').
 mock.module('cloudflare:workers', () => ({ DurableObject: class {} }));
 const metering = await import('../../../src/server/ai-metering.js');
 const { reserveTokens, settleTokens, estimateCallTokens, chargedTokens, parseSignedHeaders, resolveAiCaps, utcDay } = metering;
@@ -27,12 +27,10 @@ class FakeAiAgent {
   async usage_() { return null; }
 }
 const agents = new Map<string, FakeAiAgent>();
-mock.module('agents', () => ({
-  getAgentByName: async (_ns: unknown, name: string) => {
-    if (!agents.has(name)) agents.set(name, new FakeAiAgent());
-    return agents.get(name)!;
-  },
-}));
+const lookup = async (_ns: unknown, name: string) => {
+  if (!agents.has(name)) agents.set(name, new FakeAiAgent());
+  return agents.get(name)! as never;
+};
 
 const { handleChatCompletionsRequest, resolveWeb4Auth, planChat } = await import('../../../src/server/web4-open-models.js');
 const { PasskiAgent } = await import('./index.js');
@@ -159,7 +157,7 @@ describe('chat completions handler', () => {
   test('anonymous call runs, is metered per IP and gets a receipt', async () => {
     agents.clear();
     const e = env();
-    const res = await handleChatCompletionsRequest(post(body()), e as never, async () => []);
+    const res = await handleChatCompletionsRequest(post(body()), e as never, async () => [], lookup);
     expect(res.status).toBe(200);
     const data = await res.json() as { passki: { quota: { scope: string; usedToday: number }; receipt: { chargedTokens: number } } };
     expect(data.passki.quota.scope).toBe('ip');
@@ -171,9 +169,9 @@ describe('chat completions handler', () => {
   test('the anonymous daily cap is enforced and the model is not called', async () => {
     agents.clear();
     const e = env({ AI_DAILY_TOKENS_ANON: '400' });
-    expect((await handleChatCompletionsRequest(post(body()), e as never, async () => [])).status).toBe(200);
+    expect((await handleChatCompletionsRequest(post(body()), e as never, async () => [], lookup)).status).toBe(200);
     // used 50; the next estimate (~1000 incl. system prompt) no longer fits under 400 → 400 too big up front
-    const big = await handleChatCompletionsRequest(post(body('x', { max_tokens: 2048 })), e as never, async () => []);
+    const big = await handleChatCompletionsRequest(post(body('x', { max_tokens: 2048 })), e as never, async () => [], lookup);
     expect(big.status).toBe(400);
     expect(e.calls()).toBe(1);
   });
@@ -186,7 +184,7 @@ describe('chat completions handler', () => {
     expect(est).toBeLessThan(1200);
     // Fill the bucket so the next estimate can't fit.
     for (let i = 0; i < 30; i++) {
-      const r = await handleChatCompletionsRequest(post(body()), e as never, async () => []);
+      const r = await handleChatCompletionsRequest(post(body()), e as never, async () => [], lookup);
       if (r.status === 429) {
         const err = await r.json() as { error: { type: string; resetsAt: string } };
         expect(err.error.type).toBe('rate_limit_error');
@@ -204,14 +202,14 @@ describe('chat completions handler', () => {
     const b = body();
     const headers = await agent.aiHeaders(b);
     const resolve = async () => [agent.address];
-    const ok = await handleChatCompletionsRequest(post(b, headers), e as never, resolve);
+    const ok = await handleChatCompletionsRequest(post(b, headers), e as never, resolve, lookup);
     expect(ok.status).toBe(200);
     const data = await ok.json() as { passki: { quota: { scope: string }; verifiedHandle: string; postQuantum: boolean } };
     expect(data.passki.quota.scope).toBe('name');
     expect(data.passki.verifiedHandle).toBe('scout.passki.eth');
     expect(data.passki.postQuantum).toBe(true);
     expect(agents.has('name:scout')).toBe(true);
-    const again = await handleChatCompletionsRequest(post(b, headers), e as never, resolve);
+    const again = await handleChatCompletionsRequest(post(b, headers), e as never, resolve, lookup);
     expect(again.status).toBe(409);
     expect(e.calls()).toBe(1);
   });
@@ -221,7 +219,7 @@ describe('chat completions handler', () => {
     const e = env();
     const agent = namedAgent('scout');
     const headers = await agent.aiHeaders(body('signed this'));
-    const res = await handleChatCompletionsRequest(post(body('sent this'), headers), e as never, async () => [agent.address]);
+    const res = await handleChatCompletionsRequest(post(body('sent this'), headers), e as never, async () => [agent.address], lookup);
     expect(res.status).toBe(401);
     expect(e.calls()).toBe(0);
   });
@@ -229,13 +227,13 @@ describe('chat completions handler', () => {
   test('a failed model call refunds both buckets', async () => {
     agents.clear();
     const e = env({ AI: { async run() { throw new Error('boom'); } } });
-    const res = await handleChatCompletionsRequest(post(body()), e as never, async () => []);
+    const res = await handleChatCompletionsRequest(post(body()), e as never, async () => [], lookup);
     expect(res.status).toBe(502);
     for (const a of agents.values()) expect(a.usage!.tokens).toBe(0);
   });
 
   test('fails closed without the metering binding', async () => {
-    const res = await handleChatCompletionsRequest(post(body()), { AI: env().AI } as never, async () => []);
+    const res = await handleChatCompletionsRequest(post(body()), { AI: env().AI } as never, async () => [], lookup);
     expect(res.status).toBe(503);
   });
 });

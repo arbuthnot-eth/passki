@@ -15,6 +15,28 @@ import {
 } from '../../../src/sui-pq.js';
 import { buildPasskiLoginMessage } from '../../../src/passki-login-message.js';
 import { buildAiRequestMessage, sha256Hex } from '../../../src/passki-ai-message.js';
+import { Transaction } from '@mysten/sui/transactions';
+import { SuiGraphQLClient } from '@mysten/sui/graphql';
+
+export const SUI_TESTNET_GRAPHQL = 'https://graphql.testnet.sui.io/graphql';
+
+/** One x402 v2 payment option, as returned in a 402 body's `accepts`. */
+export interface X402Accept {
+  scheme: string;
+  network: string;
+  amount: string;
+  asset: string;
+  payTo: string;
+  extra?: Record<string, unknown>;
+}
+
+export interface PayPerUseResult {
+  status: number;
+  /** Whatever the server returned after payment (item + receipt for Passki licenses). */
+  data: Record<string, unknown>;
+  /** The Sui transaction this agent sent, if it paid. */
+  digest: string | null;
+}
 
 export const DEFAULT_API = 'https://passki.xyz';
 
@@ -164,6 +186,51 @@ export class PasskiAgent {
     const data = (await res.json().catch(() => ({}))) as Record<string, unknown> & { error?: { message?: string } };
     if (!res.ok) throw new Error(data.error?.message || `AI request failed (HTTP ${res.status})`);
     return data;
+  }
+
+  /**
+   * Fetch an x402-priced resource, paying on Sui testnet if asked (the demo network):
+   * GET → 402 → send `amount` of `asset` to `payTo` signed with this agent's ML-DSA-65 key
+   * → retry with PAYMENT-SIGNATURE and, if named, X-Passki-* headers that sign that header.
+   * Refuses to pay more than `maxMist`.
+   */
+  async payPerUse(url: string, opts: { maxMist?: bigint; graphqlUrl?: string; fetch?: typeof fetch } = {}): Promise<PayPerUseResult> {
+    const f = opts.fetch ?? fetch;
+    const first = await f(url);
+    if (first.status !== 402) return { status: first.status, data: (await first.json().catch(() => ({}))) as Record<string, unknown>, digest: null };
+    const challenge = (await first.json()) as { accepts?: X402Accept[] };
+    const opt = (challenge.accepts ?? []).find((a) => a.scheme === 'exact' && a.network === 'sui:testnet');
+    if (!opt) throw new Error('No sui:testnet payment option offered');
+    const amount = BigInt(opt.amount);
+    const max = opts.maxMist ?? 100_000_000n; // 0.1 SUI
+    if (amount > max) throw new Error(`Price ${amount} MIST is over this agent's limit of ${max}`);
+    if (opt.asset !== '0x2::sui::SUI') throw new Error(`Only testnet SUI payments are supported here, not ${opt.asset}`);
+
+    const client = new SuiGraphQLClient({ url: opts.graphqlUrl ?? SUI_TESTNET_GRAPHQL, network: 'testnet' });
+    const tx = new Transaction();
+    tx.setSender(this.address);
+    const [coin] = tx.splitCoins(tx.gas, [amount]);
+    tx.transferObjects([coin], opt.payTo);
+    const bytes = await tx.build({ client: client as never });
+    const { signature } = this.signTransaction(bytes);
+    const exec = await client.executeTransaction({ transaction: bytes, signatures: [signature] }) as {
+      Transaction?: { digest: string }; FailedTransaction?: { digest: string };
+    };
+    if (!exec.Transaction) throw new Error(`Payment transaction failed (${exec.FailedTransaction?.digest ?? 'no digest'})`);
+    const digest = exec.Transaction.digest;
+    await client.waitForTransaction({ digest, timeout: 30_000 });
+
+    const payment = btoa(JSON.stringify({ x402Version: 2, scheme: 'exact', network: 'sui:testnet', payload: { digest } }));
+    const headers: Record<string, string> = { 'payment-signature': payment };
+    if (this.name) Object.assign(headers, await this.aiHeaders(payment));
+    // The indexer can lag finality by a moment: retry briefly while it says "not found yet".
+    for (let i = 0; ; i++) {
+      const res = await f(url, { headers: i === 0 ? headers : this.name ? { ...headers, ...(await this.aiHeaders(payment)) } : headers });
+      const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+      const notYet = res.status === 402 && /not found yet|not finalized/i.test(String(data.error ?? ''));
+      if (!notYet || i >= 5) return { status: res.status, data, digest };
+      await new Promise((r) => setTimeout(r, 1500));
+    }
   }
 
   /** Claim <label>.passki.eth for this agent's address. */

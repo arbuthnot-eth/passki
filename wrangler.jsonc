@@ -35,7 +35,7 @@
     "directory": "public",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/", "/u/*", "/@*", "/check", "/check/*", "/ai", "/tv/*", "/manifesto", "/developers", "/partners", "/privacy", "/brave", "/spend", "/spend/*", "/inbox", "/inbox/*", "/llms.txt", "/agents/*", "/api/*", "/mcp", "/ens-resolver/*", "/squids", "/sitemap.xml", "/robots.txt", "/.well-known/*", "/tip"]
+    "run_worker_first": ["/", "/u/*", "/@*", "/check", "/check/*", "/ai", "/pay-per-use", "/tv/*", "/manifesto", "/developers", "/partners", "/privacy", "/brave", "/spend", "/spend/*", "/inbox", "/inbox/*", "/llms.txt", "/agents/*", "/api/*", "/mcp", "/ens-resolver/*", "/squids", "/sitemap.xml", "/robots.txt", "/.well-known/*", "/tip"]
   },
 
   // Cloudflare Workers AI — open-weight models for /api/ai/v1 (metered by PasskiAiAgent)
@@ -109,6 +109,10 @@
       {
         "name": "PASSKI_AI_AGENT",
         "class_name": "PasskiAiAgent"
+      },
+      {
+        "name": "PASSKI_LICENSE_LEDGER",
+        "class_name": "PasskiLicenseLedger"
       },
       {
         "name": "AggronBatcher",
@@ -217,6 +221,10 @@
     {
       "tag": "v21",
       "new_sqlite_classes": ["PasskiAiAgent"]
+    },
+    {
+      "tag": "v22",
+      "new_sqlite_classes": ["PasskiLicenseLedger"]
     }
   ],
 

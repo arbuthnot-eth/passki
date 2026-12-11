@@ -8,6 +8,7 @@
  *   passki-agent sign scout "hello"
  *   passki-agent ai scout "Audit vitalik.eth" [--model llama-3.1-8b]
  *   passki-agent ai-usage scout
+ *   passki-agent pay scout https://passki.xyz/api/license/brando/ep-1-notes   (Sui testnet)
  *
  * Keys live in ~/.passki/agents/<name>.json (mode 600), or PASSKI_AGENT_DIR.
  * Operator token (skips the daily name limits): PASSKI_OPERATOR_TOKEN env var or
@@ -113,6 +114,14 @@ async function main() {
       process.stderr.write(JSON.stringify({ receipt: r.passki?.receipt, quota: r.passki?.quota }) + '\n');
       return;
     }
+    case 'pay': {
+      const agent = load(positional[1]);
+      const url = positional[2];
+      if (!url) die('usage: passki-agent pay <name> <x402 url> [--max-mist N]   (pays on Sui testnet)');
+      const r = await agent.payPerUse(url, { maxMist: flag('max-mist') ? BigInt(flag('max-mist')!) : undefined });
+      out({ status: r.status, paidWith: r.digest, ...r.data });
+      return;
+    }
     case 'ai-usage': {
       const agent = load(positional[1]);
       const res = await fetch(`${api}/api/ai/v1/usage`, { headers: await agent.aiHeaders('') });
@@ -128,6 +137,7 @@ async function main() {
   sign <name> "<message>"                       Sui personal-message signature
   ai <name> "<prompt>" [--model id] [--json]    open-model chat, metered under the name
   ai-usage <name>                               today's tokens + receipts
+  pay <name> <url> [--max-mist N]               pay an x402 price on Sui testnet, get the item
 
   Keys: ${dir} (PASSKI_AGENT_DIR), or PASSKI_AGENT_KEY=suiprivkey…
   Operator: PASSKI_OPERATOR_TOKEN or --operator-token-file (skips daily name limits)

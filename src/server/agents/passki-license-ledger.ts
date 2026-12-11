@@ -1,0 +1,49 @@
+/**
+ * PasskiLicenseLedger — Agents SDK Durable Object, one per creator
+ * (`creator:<label>`). Records each paid license and makes each payment
+ * digest usable exactly once (requests are processed one at a time).
+ */
+import { Agent } from 'agents';
+
+export interface LicenseReceipt {
+  id: string;
+  createdAt: number;
+  creator: string;
+  item: string;
+  title: string;
+  priceMist: string;
+  paidMist: string;
+  payer: string;
+  agentName: string | null;
+  postQuantum: boolean;
+  digest: string;
+  network: string;
+  explorer: string;
+}
+
+export class PasskiLicenseLedger extends Agent<Record<string, unknown>> {
+  #ready = false;
+
+  #init() {
+    if (this.#ready) return;
+    this.sql`CREATE TABLE IF NOT EXISTS licenses (digest TEXT PRIMARY KEY, created_at INTEGER NOT NULL, receipt TEXT NOT NULL)`;
+    this.#ready = true;
+  }
+
+  /** Record a license for a payment digest. Refuses a digest already used. */
+  async claim(receipt: LicenseReceipt): Promise<{ ok: boolean }> {
+    this.#init();
+    if (this.sql`SELECT 1 AS x FROM licenses WHERE digest = ${receipt.digest}`.length) return { ok: false };
+    this.sql`INSERT INTO licenses (digest, created_at, receipt) VALUES (${receipt.digest}, ${receipt.createdAt}, ${JSON.stringify(receipt)})`;
+    return { ok: true };
+  }
+
+  async list(limit = 50): Promise<{ count: number; totalPaidMist: string; receipts: LicenseReceipt[] }> {
+    this.#init();
+    const n = Math.min(Math.max(Math.floor(limit), 1), 200);
+    const rows = this.sql<{ receipt: string }>`SELECT receipt FROM licenses ORDER BY created_at DESC LIMIT ${n}`;
+    const all = this.sql<{ receipt: string }>`SELECT receipt FROM licenses`;
+    const total = all.reduce((s, r) => s + BigInt((JSON.parse(r.receipt) as LicenseReceipt).paidMist), 0n);
+    return { count: all.length, totalPaidMist: total.toString(), receipts: rows.map((r) => JSON.parse(r.receipt) as LicenseReceipt) };
+  }
+}

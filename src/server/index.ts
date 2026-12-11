@@ -74,6 +74,7 @@ interface Env {
   AI_DAILY_TOKENS_ANON?: string;
   AI_DAILY_TOKENS_NAMED?: string;
   AI_DAILY_TOKENS_GLOBAL?: string;
+  PASSKI_LICENSE_LEDGER?: DurableObjectNamespace<import('./agents/passki-license-ledger.js').PasskiLicenseLedger>;
   EMAIL?: { send(message: unknown): Promise<{ messageId?: string } | void> };
   ULTRON_STEALTH_META_ADDRESS?: string;
   ULTRON_SUI_RECEIVER?: string;
@@ -970,6 +971,33 @@ app.get('/api/ai/v1/usage', async (c) => {
 app.get('/ai', async (c) => {
   const { renderWeb4AiConsoleHtml } = await import('./web4-open-models.js');
   return c.html(renderWeb4AiConsoleHtml());
+});
+
+// ── Pay-per-use licensing demo (Sui testnet): agents pay creators over x402 ──
+app.options('/api/license/*', () => new Response(null, { status: 204, headers: {
+  'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET, OPTIONS',
+  'access-control-allow-headers': 'payment-signature, x-payment, x-passki-name, x-passki-address, x-passki-timestamp, x-passki-signature',
+  'access-control-expose-headers': 'payment-required, payment-response',
+} }));
+app.get('/api/license/catalog', async (c) => {
+  const { handleLicenseCatalog } = await import('./creator-license.js');
+  return handleLicenseCatalog(new URL(c.req.url).origin);
+});
+app.get('/api/license/:creator/ledger', async (c) => {
+  const { handleLicenseLedger } = await import('./creator-license.js');
+  return handleLicenseLedger(c.req.param('creator').toLowerCase(), c.env);
+});
+app.get('/api/license/:creator/:item', async (c) => {
+  const { handleLicenseRequest } = await import('./creator-license.js');
+  const res = await handleLicenseRequest(c.req.raw, c.req.param('creator').toLowerCase(), c.req.param('item'), c.env, {
+    resolveName: (label) => _loginNameAddresses(c.env, label),
+  });
+  res.headers.set('access-control-expose-headers', 'payment-required, payment-response');
+  return res;
+});
+app.get('/pay-per-use', async (c) => {
+  const { renderLicenseDemoHtml } = await import('./creator-license-page.js');
+  return c.html(renderLicenseDemoHtml());
 });
 
 app.get('/api/pq/name/:name', async (c) => {
@@ -6801,3 +6829,4 @@ export { UltronPostal } from './agents/ultron-postal.js';
 export { IntentRegistry } from './agents/intent-registry.js';
 export { PasskiX402Hub } from './agents/passki-x402-hub.js';
 export { PasskiAiAgent } from './agents/passki-ai-agent.js';
+export { PasskiLicenseLedger } from './agents/passki-license-ledger.js';
