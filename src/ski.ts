@@ -3677,12 +3677,17 @@ import('./waap.js').then(async ({ registerWaaP, purgeWaaPState, reinitWaaP }) =>
   history.replaceState(null, '', url.pathname + url.search + url.hash);
   if (!intent) { showToast('That send link is invalid or over the link limit'); return; }
   try { sessionStorage.setItem('ski:send-intent', new URLSearchParams({ send: intent.to, amount: intent.amount, coin: intent.coin }).toString()); } catch {}
-  if (getState().status === 'connected') {
-    const { runPendingSendIntent } = await import('./ui.js');
-    await runPendingSendIntent();
-  } else {
-    showToast(`Sign in to send ${intent.amount} ${intent.coin} to ${intent.to}`);
-  }
+  const { runPendingSendIntent } = await import('./ui.js');
+  if (getState().status === 'connected') { await runPendingSendIntent(); return; }
+  // Not connected yet (signed out, or a session still restoring): run as soon as a
+  // wallet connects. runPendingSendIntent clears the stored link, so it runs once.
+  showToast(`Sign in to send ${intent.amount} ${intent.coin} to ${intent.to}`);
+  const unsub = subscribeWallet((ws) => {
+    if (ws.status === 'connected' && ws.address) {
+      unsub();
+      void runPendingSendIntent();
+    }
+  });
 })();
 
 // Restore the sponsor wallet silently after extensions have had time to register.
