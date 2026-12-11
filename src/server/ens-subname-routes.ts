@@ -223,7 +223,7 @@ export function createEnsSubnameApp() {
         chains,
         texts,
       });
-      const pk = await verifyPersonalMessageSignaturePQ(new TextEncoder().encode(msg), body.signature);
+      const pk = await verifyPersonalMessageSignaturePQ(new TextEncoder().encode(msg), body.signature, { aliasOf: ownerSui });
       if (pk.toSuiAddress().toLowerCase() !== ownerSui) {
         return c.json({ error: 'Signature does not match owner address' }, 403);
       }
@@ -279,7 +279,7 @@ export function createEnsSubnameApp() {
         chains,
         texts,
       });
-      const pk = await verifyPersonalMessageSignaturePQ(new TextEncoder().encode(msg), body.signature);
+      const pk = await verifyPersonalMessageSignaturePQ(new TextEncoder().encode(msg), body.signature, { aliasOf: ownerSui });
       if (pk.toSuiAddress().toLowerCase() !== ownerSui) {
         return c.json({ error: 'Signature does not match owner address' }, 403);
       }
@@ -320,7 +320,7 @@ export function createEnsSubnameApp() {
       if (pqAddress && !body.pqSignature) return c.json({ error: 'Post-quantum proof signature required' }, 400);
       const msg = new TextEncoder().encode(buildPqBindMessage({ fullName: `${label}.${parent}`, ownerSui, pqAddress, timestamp: ts }));
       let ownerOk = false;
-      try { ownerOk = (await verifyPersonalMessageSignaturePQ(msg, body.ownerSignature)).toSuiAddress().toLowerCase() === ownerSui; } catch {}
+      try { ownerOk = (await verifyPersonalMessageSignaturePQ(msg, body.ownerSignature, { aliasOf: ownerSui })).toSuiAddress().toLowerCase() === ownerSui; } catch {}
       if (!ownerOk) return c.json({ error: 'Signature does not match owner address' }, 403);
       if (pqAddress) {
         try { verifySuiPersonalMessageMlDsa65(msg, body.pqSignature!, pqAddress); }

@@ -261,52 +261,121 @@ export function verifySuiTransactionMlDsa65(
   return { address: parsed.address, publicKey: parsed.publicKey, scheme: 'MLDSA65' };
 }
 
+// ── Sui address aliases (0x2::address_alias) ────────────────────────────
+// A signer listed in AddressAliases(owner) may act as `owner` (validators check this for
+// transactions). Mirrored here so off-chain signature checks agree with the chain.
+export type AliasLookup = (owner: string) => Promise<string[] | null>;
+const _aliasCache = new Map<string, { at: number; aliases: string[] | null }>();
+async function _defaultAliasLookup(owner: string): Promise<string[] | null> {
+  const hit = _aliasCache.get(owner);
+  if (hit && Date.now() - hit.at < 30_000) return hit.aliases;
+  const { deriveObjectID } = await import('@mysten/sui/utils');
+  const ownerBytes = Uint8Array.from(normalizeSuiAddress(owner).slice(2).match(/../g)!.map((h) => parseInt(h, 16)));
+  const id = deriveObjectID('0xa', '0x2::address_alias::AliasKey', ownerBytes);
+  let aliases: string[] | null = null;
+  try {
+    const res = await fetch('https://graphql.mainnet.sui.io/graphql', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ query: `{ object(address:"${id}"){ asMoveObject{ contents{ json } } } }` }),
+    });
+    const j = (await res.json()) as { data?: { object?: { asMoveObject?: { contents?: { json?: { aliases?: { contents?: string[] } } } } } | null } };
+    const list = j.data?.object?.asMoveObject?.contents?.json?.aliases?.contents;
+    aliases = list ? list.map((a) => normalizeSuiAddress(a)) : null;
+  } catch {
+    return null; // lookup failure → no alias grant (fail closed), not cached
+  }
+  _aliasCache.set(owner, { at: Date.now(), aliases });
+  return aliases;
+}
+let _aliasLookup: AliasLookup = _defaultAliasLookup;
+export function setAliasLookupForTesting(fn: AliasLookup | null): void {
+  _aliasLookup = fn ?? _defaultAliasLookup;
+  _aliasCache.clear();
+}
+export async function isAddressAliasOf(signer: string, owner: string): Promise<boolean> {
+  const o = normalizeSuiAddress(owner);
+  const s = normalizeSuiAddress(signer);
+  const list = await _aliasLookup(o);
+  // No alias object (or lookup unavailable) → only the address's own key, as before aliases.
+  // With one, the list is authoritative: an owner that removed itself can no longer sign.
+  if (!list) return s === o;
+  return list.includes(s);
+}
+
+type VerifyOpts = {
+  address?: string;
+  client?: unknown;
+  /** Non-throwing alias check: report `aliasOf` as the signer when the real signer is on its alias list. */
+  aliasOf?: string;
+};
+type VerifiedSigner = { toSuiAddress(): string; flag(): number };
+
+async function _applyAlias(signer: string, flag: number, opts?: VerifyOpts): Promise<VerifiedSigner> {
+  const strict = opts?.address ? normalizeSuiAddress(opts.address) : null;
+  const soft = opts?.aliasOf ? normalizeSuiAddress(opts.aliasOf) : null;
+  const want = strict ?? soft;
+  if (want) {
+    if (await isAddressAliasOf(signer, want)) return { toSuiAddress: () => want, flag: () => flag };
+    if (signer === want) throw new Error('This key was removed from the address\'s Sui aliases and can no longer sign for it');
+    if (strict) throw new Error('Signature does not match address (not the owner or one of its Sui address aliases)');
+  }
+  return { toSuiAddress: () => signer, flag: () => flag };
+}
+
 /**
  * Drop-in replacement for `@mysten/sui/verify`'s `verifyPersonalMessageSignature`
  * that supports Sui Mainnet Protocol 145 ML-DSA-65 (`0x07`) in addition to all
- * classical / zkLogin / SIP-9 Passkey schemes (`0x00`..`0x06`).
+ * classical / zkLogin / SIP-9 Passkey schemes (`0x00`..`0x06`), and honours
+ * Sui address aliases (a listed signer verifies as the owner).
  */
 export async function verifyPersonalMessageSignaturePQ(
   message: Uint8Array,
   signature: string,
-  options?: { address?: string; client?: unknown },
-): Promise<{ toSuiAddress(): string; flag(): number }> {
+  options?: VerifyOpts,
+): Promise<VerifiedSigner> {
   if (isMlDsa65SerializedSignature(signature)) {
-    const verified = verifySuiPersonalMessageMlDsa65(message, signature, options?.address);
-    return {
-      toSuiAddress: () => verified.address,
-      flag: () => MLDSA65_FLAG,
-    };
+    const verified = verifySuiPersonalMessageMlDsa65(message, signature);
+    return _applyAlias(verified.address, MLDSA65_FLAG, options);
   }
   const { verifyPersonalMessageSignature } = await import('@mysten/sui/verify');
-  return (await verifyPersonalMessageSignature(
-    message,
-    signature,
-    options as Parameters<typeof verifyPersonalMessageSignature>[2],
-  )) as { toSuiAddress(): string; flag(): number };
+  try {
+    return (await verifyPersonalMessageSignature(
+      message,
+      signature,
+      options as Parameters<typeof verifyPersonalMessageSignature>[2],
+    )) as VerifiedSigner;
+  } catch (err) {
+    if (!options?.address) throw err;
+    // Signer may be a classical alias of `address`: verify without the address, then check the list.
+    const pk = (await verifyPersonalMessageSignature(message, signature, { client: options.client } as Parameters<typeof verifyPersonalMessageSignature>[2])) as VerifiedSigner;
+    return _applyAlias(normalizeSuiAddress(pk.toSuiAddress()), pk.flag(), options);
+  }
 }
 
 /**
  * Drop-in replacement for `@mysten/sui/verify`'s `verifyTransactionSignature`
- * that supports Sui Mainnet Protocol 145 ML-DSA-65 (`0x07`) in addition to all
- * classical / zkLogin / SIP-9 Passkey schemes (`0x00`..`0x06`).
+ * with ML-DSA-65 (`0x07`) and Sui address alias support.
  */
 export async function verifyTransactionSignaturePQ(
   txBytes: Uint8Array,
   signature: string,
-  options?: { address?: string; client?: unknown },
-): Promise<{ toSuiAddress(): string; flag(): number }> {
+  options?: VerifyOpts,
+): Promise<VerifiedSigner> {
   if (isMlDsa65SerializedSignature(signature)) {
-    const verified = verifySuiTransactionMlDsa65(txBytes, signature, options?.address);
-    return {
-      toSuiAddress: () => verified.address,
-      flag: () => MLDSA65_FLAG,
-    };
+    const verified = verifySuiTransactionMlDsa65(txBytes, signature);
+    return _applyAlias(verified.address, MLDSA65_FLAG, options);
   }
   const { verifyTransactionSignature } = await import('@mysten/sui/verify');
-  return (await verifyTransactionSignature(
-    txBytes,
-    signature,
-    options as Parameters<typeof verifyTransactionSignature>[2],
-  )) as { toSuiAddress(): string; flag(): number };
+  try {
+    return (await verifyTransactionSignature(
+      txBytes,
+      signature,
+      options as Parameters<typeof verifyTransactionSignature>[2],
+    )) as VerifiedSigner;
+  } catch (err) {
+    if (!options?.address) throw err;
+    const pk = (await verifyTransactionSignature(txBytes, signature, { client: options.client } as Parameters<typeof verifyTransactionSignature>[2])) as VerifiedSigner;
+    return _applyAlias(normalizeSuiAddress(pk.toSuiAddress()), pk.flag(), options);
+  }
 }

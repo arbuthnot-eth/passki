@@ -146,7 +146,7 @@ export function onWalletsChanged(fn: () => void): () => void {
 
 // ─── Connect ─────────────────────────────────────────────────────────
 
-export async function connect(wallet: Wallet, opts?: { skipSilent?: boolean; fromRestore?: boolean }): Promise<WalletAccount> {
+export async function connect(wallet: Wallet, opts?: { skipSilent?: boolean; fromRestore?: boolean; preferAddress?: string }): Promise<WalletAccount> {
   setState({ status: 'connecting' });
 
   try {
@@ -231,7 +231,10 @@ export async function connect(wallet: Wallet, opts?: { skipSilent?: boolean; fro
       });
     }
 
-    const account = accounts[0];
+    // Pick the requested account (e.g. a PQ alias account for the same address), else the
+    // last-used one on restore, else the wallet's first.
+    const prefer = (opts?.preferAddress || (opts?.fromRestore ? (() => { try { return localStorage.getItem('ski:last-address'); } catch { return null; } })() : null) || '').toLowerCase();
+    const account = (prefer && accounts.find((a) => a.address.toLowerCase() === prefer)) || accounts[0];
 
     // Listen for wallet changes (account switch, disconnect, etc.)
     if (walletChangeUnsub) walletChangeUnsub();

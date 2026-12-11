@@ -22,6 +22,9 @@ import {
   signWithPqPasskey,
   getPqPasskeyAddress,
   signTxWithPqPasskey,
+  addPqAliasAccount,
+  findPqAliasAccount,
+  registerBravePasskeyWallet,
 } from './brave-passkey.js';
 
 import {
@@ -7355,13 +7358,38 @@ function _pqwRender(msg?: string) {
   const mine = (() => { try { return localStorage.getItem(_pqwKey(me)); } catch { return null; } })();
   const list = _pqwAliases;
   const pq = list ? (mine && list.includes(mine) ? mine : list.find((a) => a !== me) || null) : null;
+  const use = document.getElementById('wk-pqw-use') as HTMLButtonElement | null;
+  const aliasAcct = findPqAliasAccount(me);
+  const usable = !!pq && !!aliasAcct && aliasAcct.signerAddress?.toLowerCase() === pq;
+  const signingWithPq = usable && getState().walletName === BRAVE_PASSKEY_WALLET_NAME;
   if (msg) st.textContent = msg;
   else if (!list) st.textContent = 'checking\u2026';
+  else if (signingWithPq) { st.textContent = '\u269b signing with passkey'; st.title = `PQ key ${pq}`; }
   else if (pq) { st.textContent = `\u269b PQ alias ${truncAddr(pq)}`; st.title = list.join('\n'); }
   else st.textContent = 'classical key only';
   make.hidden = !list || !!pq;
   prove.hidden = !pq;
   prove.dataset.pq = pq || '';
+  if (use) use.hidden = !usable || signingWithPq;
+}
+
+/** Switch this session to the passkey alias account: same address, every signature ML-DSA-65. */
+async function _pqWalletUse() {
+  const me = getState().address?.toLowerCase();
+  if (!me) return;
+  try {
+    const w = registerBravePasskeyWallet();
+    if (!w) throw new Error('Passkeys are not available in this browser');
+    _pqwRender('switching\u2026');
+    await connect(w, { preferAddress: me });
+    if (getState().address?.toLowerCase() !== me) throw new Error('Passkey account did not match this wallet');
+    showToast('\u269b This wallet now signs with your post-quantum passkey');
+    render();
+  } catch (err) {
+    const m = err instanceof Error ? err.message : String(err);
+    _pqwRender();
+    if (!/cancel|abort|NotAllowed|reject/i.test(m)) showToast(m.slice(0, 140));
+  }
 }
 
 async function _loadPqWallet() {
@@ -7371,6 +7399,9 @@ async function _loadPqWallet() {
     const { fetchAliasStatus } = await import('./client/pq-alias.js');
     const st = await fetchAliasStatus(me);
     _pqwAliases = st.enabled ? st.aliases : [me.toLowerCase()];
+    if (st.enabled && !findPqAliasAccount(me)) {
+      for (const a of st.aliases) { try { addPqAliasAccount(me, a, getPrimaryHandleBare() || undefined); break; } catch {} }
+    }
   } catch { _pqwAliases = null; _pqwRender('lookup failed'); return; }
   _pqwRender();
 }
@@ -7410,6 +7441,7 @@ async function _pqWalletMake() {
       if (!(await _pqwWaitFor((a) => !!a && a.includes(pqAddress)))) throw new Error('Alias not visible yet — refresh Settings in a moment');
     }
     try { localStorage.setItem(_pqwKey(me), pqAddress); } catch {}
+    try { addPqAliasAccount(me, pqAddress, getPrimaryHandleBare() || undefined); } catch {}
     _pqwRender();
     showToast('\u269b Your wallet now accepts post-quantum signatures');
   } catch (err) {
@@ -7483,6 +7515,7 @@ function _skiSettingsHtml(): string {
         </div>
         <div class="wk-pq-actions">
           <button type="button" class="wk-settings-button wk-pq-go" id="wk-pqw-make" hidden>Make wallet PQ</button>
+          <button type="button" class="wk-settings-button wk-pq-go" id="wk-pqw-use" hidden>Sign with passkey</button>
           <button type="button" class="wk-settings-button" id="wk-pqw-prove" hidden>Prove it on-chain</button>
         </div>
         <p class="wk-alias-hint" id="wk-pqw-hint">Adds your passkey's ML-DSA-65 key as a Sui address alias, so it can sign for <strong>${truncAddr(ws.address)}</strong> \u2014 same address, same coins, names and NFTs. Two wallet approvals the first time. Your current login keeps working.</p>
@@ -8510,6 +8543,7 @@ function renderSkiMenu() {
   }
   document.getElementById('wk-pqw-make')?.addEventListener('click', (e) => { e.stopPropagation(); void _pqWalletMake(); });
   document.getElementById('wk-pqw-prove')?.addEventListener('click', (e) => { e.stopPropagation(); void _pqWalletProve(); });
+  document.getElementById('wk-pqw-use')?.addEventListener('click', (e) => { e.stopPropagation(); void _pqWalletUse(); });
   document.getElementById('wk-pq-bind')?.addEventListener('click', (e) => { e.stopPropagation(); void _pqBind(true); });
   document.getElementById('wk-pq-unbind')?.addEventListener('click', (e) => { e.stopPropagation(); void _pqBind(false); });
   document.getElementById('wk-settings-back')?.addEventListener('click', () => {

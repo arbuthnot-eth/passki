@@ -99,7 +99,7 @@ export function createAliasRoutesApp() {
         timestamp: ts,
         provider: body.provider,
       });
-      const pk = await verifyPersonalMessageSignaturePQ(new TextEncoder().encode(msg), body.signature);
+      const pk = await verifyPersonalMessageSignaturePQ(new TextEncoder().encode(msg), body.signature, { aliasOf: actor });
       if (pk.toSuiAddress().toLowerCase() !== actor) {
         return c.json({ ok: false, error: 'Signature does not match actor address' }, 403);
       }
@@ -143,7 +143,7 @@ export function createAliasRoutesApp() {
         targetAddress: target,
         timestamp: ts,
       });
-      const pk = await verifyPersonalMessageSignaturePQ(new TextEncoder().encode(msg), body.signature);
+      const pk = await verifyPersonalMessageSignaturePQ(new TextEncoder().encode(msg), body.signature, { aliasOf: actor });
       if (pk.toSuiAddress().toLowerCase() !== actor) {
         return c.json({ ok: false, error: 'Signature does not match actor address' }, 403);
       }
@@ -185,7 +185,7 @@ export function createAliasRoutesApp() {
         provider: body.newOwnerProvider,
         sweepDigest: body.sweepDigest || undefined,
       });
-      const pk = await verifyPersonalMessageSignaturePQ(new TextEncoder().encode(msg), body.signature);
+      const pk = await verifyPersonalMessageSignaturePQ(new TextEncoder().encode(msg), body.signature, { aliasOf: actor });
       if (pk.toSuiAddress().toLowerCase() !== actor) {
         return c.json({ ok: false, error: 'Signature does not match actor address' }, 403);
       }

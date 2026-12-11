@@ -104,6 +104,11 @@ export interface StoredPasskeyCred {
   /** Human-readable passkey name (e.g. alphabetical hurricane name or custom user label). */
   label?: string;
   address: string;
+  /**
+   * Set for a Sui address-alias account: `address` is the (classical) wallet address and
+   * `signerAddress` is this passkey's ML-DSA-65 0x07 address, listed in AddressAliases(address).
+   */
+  signerAddress?: string;
   publicKeyB64: string;
   credentialIdB64?: string;
   createdAt: number;
@@ -253,6 +258,15 @@ function toWalletAccount(cred: StoredPasskeyCred): WalletAccount {
   const pubBytes = fromBase64(cred.publicKeyB64);
   const isPq = cred.scheme === 'MLDSA65';
   const namePart = cred.label ? `${cred.label} · ` : '';
+  if (cred.signerAddress) {
+    return {
+      address: cred.address,
+      publicKey: pubBytes,
+      chains: ['sui:mainnet'],
+      features: ['sui:signPersonalMessage', 'sui:signTransaction', 'sui:signAndExecuteTransaction'],
+      label: `${namePart}PQ alias`,
+    };
+  }
   return {
     address: cred.address,
     publicKey: pubBytes,
@@ -492,7 +506,7 @@ async function signWithCred<T>(
     }
     const { keypair } = asserted;
     try {
-      if (keypair.address !== cred.address) {
+      if (keypair.address !== (cred.signerAddress ?? cred.address)) {
         throw new Error('Selected passkey does not match this ML-DSA-65 Sui address');
       }
       return handlers.mldsa65(keypair);
@@ -979,4 +993,32 @@ export async function signWithPqPasskey(
   } finally {
     keypair.wipe();
   }
+}
+
+/**
+ * Everyday PQ signing for an existing wallet: add a passkey account whose ADDRESS is the
+ * classical wallet and whose SIGNER is this device's ML-DSA-65 key. Valid on-chain once
+ * `pqAddress` is in AddressAliases(walletAddress) (see src/client/pq-alias.ts).
+ */
+export function addPqAliasAccount(walletAddress: string, pqAddress: string, label?: string): StoredPasskeyCred {
+  const pqCred = loadStoredBravePasskeys().find(
+    (c) => c.scheme === 'MLDSA65' && !c.signerAddress && c.address.toLowerCase() === pqAddress.toLowerCase(),
+  );
+  if (!pqCred?.credentialIdB64) throw new Error('This device has no passkey for that PQ key');
+  const cred: StoredPasskeyCred = {
+    scheme: 'MLDSA65',
+    label: label || pqCred.label,
+    address: walletAddress.toLowerCase(),
+    signerAddress: pqCred.address,
+    publicKeyB64: pqCred.publicKeyB64,
+    credentialIdB64: pqCred.credentialIdB64,
+    createdAt: Date.now(),
+  };
+  const all = saveStoredBravePasskey(cred);
+  emitAccountsChange(all.map(toWalletAccount));
+  return cred;
+}
+
+export function findPqAliasAccount(walletAddress: string): StoredPasskeyCred | null {
+  return loadStoredBravePasskeys().find((c) => !!c.signerAddress && c.address.toLowerCase() === walletAddress.toLowerCase()) ?? null;
 }
