@@ -68,6 +68,8 @@ export function renderLicenseDemoHtml(net: LicenseNet = 'mainnet'): string {
     .pq { color:var(--accent); font:700 .7rem ui-monospace,monospace; border:1px solid rgba(125,211,168,.4); border-radius:5px; padding:1px 5px; margin-left:6px; }
     .empty { color:var(--muted); padding:16px 0; }
     .fine { color:var(--muted); font-size:.82rem; max-width:760px; }
+    a.fund { display:inline-block; padding:12px 18px; border-radius:12px; background:#2f855a; color:#fff; font-weight:700; }
+    a.fund:hover { text-decoration:none; background:#38a169; }
     .fine li { margin-bottom:6px; }
   </style>
 </head>
@@ -102,6 +104,12 @@ export function renderLicenseDemoHtml(net: LicenseNet = 'mainnet'): string {
         <thead><tr><th>When</th><th>Item</th><th>Paid by</th><th>Amount</th><th>Transaction</th></tr></thead>
         <tbody id="ledger"><tr><td colspan="5" class="empty">Loading&hellip;</td></tr></tbody>
       </table>
+    </section>
+
+    <section>
+      <h2>Fund the demo agent</h2>
+      <p class="fine" style="margin:0 0 12px">The demo agent, <code>demo-agent.passki.eth</code>, pays from its own wallet. Send it a little SUI from Passki: the link opens a confirm screen showing the name and the address it resolves to.</p>
+      <a class="fund" href="/?send=demo-agent.passki.eth&amp;amount=0.2&amp;coin=SUI">Send 0.2 SUI to demo-agent.passki.eth with Passki &rarr;</a>
     </section>
 
     <section>

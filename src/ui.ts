@@ -20252,6 +20252,37 @@ function bindEvents() {
 
 // ─── Init ────────────────────────────────────────────────────────────
 
+/**
+ * Run a send link stored by ski.ts (?send=<name|0x>&amount=&coin=), if any and
+ * if a wallet is connected. Reads and clears the stored link in one step, so it
+ * runs at most once even when called from both the connect hook and ski.ts.
+ */
+export async function runPendingSendIntent(): Promise<void> {
+  const ws = getState();
+  if (ws.status !== 'connected' || !ws.address) return;
+  let raw: string | null = null;
+  try { raw = sessionStorage.getItem('ski:send-intent'); sessionStorage.removeItem('ski:send-intent'); } catch {}
+  if (!raw) return;
+  try {
+    const { parseSendIntent, showSendIntentDialog } = await import('./client/send-intent.js');
+    const intent = parseSendIntent(new URLSearchParams(raw));
+    if (!intent) return;
+    const from = ws.address;
+    await showSendIntentDialog({
+      intent,
+      from,
+      toast: showToast,
+      send: async (to, coinType, amount) => {
+        const bytes = await buildSendTx(from, to, coinType, amount);
+        const { digest } = await signAndExecuteTransaction(bytes);
+        return digest;
+      },
+    });
+  } catch (err) {
+    showToast(err instanceof Error ? err.message : 'Send link failed');
+  }
+}
+
 export function initUI() {
   // Purge stale keys from previous versions — prevents ghost UI (old cards, thunder badges)
   try {
@@ -20491,6 +20522,9 @@ export function initUI() {
           if (!msg.toLowerCase().includes('reject')) showToast(msg);
         }
       })();
+
+      // Send link (?send=…) stored by ski.ts: confirm dialog, then sign.
+      runPendingSendIntent();
 
       // Background Quest fulfillment disabled — too aggressive, fires on page load
       // for names the user didn't explicitly Quest. Registration should only happen

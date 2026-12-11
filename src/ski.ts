@@ -3665,6 +3665,26 @@ import('./waap.js').then(async ({ registerWaaP, purgeWaaPState, reinitWaaP }) =>
   history.replaceState(null, '', url.pathname + url.search);
 })();
 
+// Handle ?send=<name|0x…>&amount=<n>&coin=SUI|USDC — a send link. Stored until the
+// wallet connects, then ui.ts shows a confirm dialog with the resolved address.
+(async () => {
+  const params = new URLSearchParams(location.search);
+  if (!params.has('send')) return;
+  const { parseSendIntent } = await import('./client/send-intent.js');
+  const intent = parseSendIntent(params);
+  const url = new URL(location.href);
+  for (const k of ['send', 'amount', 'coin']) url.searchParams.delete(k);
+  history.replaceState(null, '', url.pathname + url.search + url.hash);
+  if (!intent) { showToast('That send link is invalid or over the link limit'); return; }
+  try { sessionStorage.setItem('ski:send-intent', new URLSearchParams({ send: intent.to, amount: intent.amount, coin: intent.coin }).toString()); } catch {}
+  if (getState().status === 'connected') {
+    const { runPendingSendIntent } = await import('./ui.js');
+    await runPendingSendIntent();
+  } else {
+    showToast(`Sign in to send ${intent.amount} ${intent.coin} to ${intent.to}`);
+  }
+})();
+
 // Restore the sponsor wallet silently after extensions have had time to register.
 // 3 s matches the autoReconnect timeout in wallet.ts.
 setTimeout(() => {
