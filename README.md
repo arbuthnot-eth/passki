@@ -7,10 +7,12 @@ One Face ID / Passkey. One free `$0`-gas `<name>.passki.eth` handle resolving gl
 [![Pay brando.passki.eth](https://passki.xyz/u/brando/badge.svg)](https://passki.xyz/u/brando)
 [![npm](https://img.shields.io/npm/v/passki)](https://www.npmjs.com/package/passki)
 [![Live](https://img.shields.io/badge/live-passki.xyz-22c55e)](https://passki.xyz)
+[![Live Workbench](https://img.shields.io/badge/live-workbench-f97316)](https://passki.xyz/brave)
+[![Architecture](https://img.shields.io/badge/read-ARCHITECTURE.md-8b5cf6)](https://github.com/arbuthnot-eth/passki/blob/master/ARCHITECTURE.md)
 [![Manifesto](https://img.shields.io/badge/read-Manifesto-3b82f6)](https://passki.xyz/manifesto)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/arbuthnot-eth/passki/blob/master/LICENSE)
 
-- **Interactive Technical Workbench:** [`passki.xyz/brave`](https://passki.xyz/brave) · **Architecture & Security Spec:** [`ARCHITECTURE.md`](./ARCHITECTURE.md)
+- **Interactive Technical Workbench:** [`passki.xyz/brave`](https://passki.xyz/brave) · **Architecture & Security Spec:** [`ARCHITECTURE.md`](https://github.com/arbuthnot-eth/passki/blob/master/ARCHITECTURE.md)
 - **Live Closed-Loop Demo:** [`passki.xyz/u/brando`](https://passki.xyz/u/brando) · **Spend (10,500+ Stores):** [`passki.xyz/spend/brando`](https://passki.xyz/spend/brando) · **Paid Inbox:** [`passki.xyz/inbox/brando`](https://passki.xyz/inbox/brando)
 - **Privacy & Co-Recovery:** [`passki.xyz/privacy`](https://passki.xyz/privacy) · **For Apps (`*.yourapp.eth`):** [`passki.xyz/partners`](https://passki.xyz/partners)
 - **Manifesto & Protocol Plan:** [`MANIFESTO.md`](./MANIFESTO.md) · [`BRAVE_PROPOSAL.md`](./BRAVE_PROPOSAL.md) · [`GRANTS.md`](./GRANTS.md)
@@ -72,20 +74,89 @@ bun add passki
 |---|---|
 | `passki` | Browser bundle (`public/dist/ski.js`) — full Passki wallet modal, Passkey PQ signer, WaaP, IKA dWallet & `.passki.eth` flows |
 | `passki/embed` | Lightweight drop-in button script (`public/dist/embed.js`) for any website |
+| `passki/stealth` | Standalone ERC-5564 stealth-address library (secp256k1 scheme 1): meta-addresses, sender derivation, view-tag scanning, receiver key recovery |
+| `passki/pq` | Sui Protocol 145 ML-DSA-65 (`0x07`) post-quantum keys: derive, sign, verify, `suiprivkey` Bech32 + BIP-39 backup |
 | `passki/styles` | Component stylesheet (`public/styles.css`) |
 | `passki/assets/*` | Brand SVGs and icons |
 
-### Quick embed (any website)
+> `passki/stealth` and `passki/pq` ship as TypeScript source — use them from Bun, Deno, Vite, esbuild, or any TS-aware bundler.
+
+## Usage
+
+### Pay button on any site
 
 ```html
 <script src="https://passki.xyz/embed.js" defer></script>
+<button data-passki="brando.passki.eth" data-usd="25">Pay $25</button>
 ```
 
-Or import directly in an ESM app:
+### Full wallet modal in an ESM app
 
 ```ts
 import 'passki/styles';
-import 'passki';
+import 'passki'; // mounts the Passki widget into #ski-wallet / #ski-menu
+```
+
+### ERC-5564 stealth payments (`passki/stealth`)
+
+```ts
+import {
+  generateStealthAddress,
+  scanStealthAnnouncements,
+  computeStealthPrivateKey,
+} from 'passki/stealth';
+
+// Sender: read the recipient's `eip5564.stealth` ENS text record, derive a one-time address
+const meta = 'st:eth:0x…'; // e.g. from brando.passki.eth
+const { stealthAddress, ephemeralPubKey, viewTag } = generateStealthAddress(meta);
+// …send funds to stealthAddress and publish { stealthAddress, ephemeralPubKey, viewTag }
+
+// Receiver: scan announcements with the viewing key, then recover the spending key
+const hits = scanStealthAnnouncements({ announcements, viewPriv32, spendPub33 });
+const { stealthPrivKey32 } = computeStealthPrivateKey({
+  ephemeralPubKey: hits[0].ephemeralPubKey,
+  viewPriv32,
+  spendPriv32,
+});
+```
+
+### Post-quantum Sui signatures (`passki/pq`)
+
+```ts
+import {
+  deriveMlDsa65Keypair,
+  signSuiPersonalMessageMlDsa65,
+  verifySuiPersonalMessageMlDsa65,
+} from 'passki/pq';
+
+const kp = deriveMlDsa65Keypair(seed32); // 32-byte seed, e.g. from a WebAuthn PRF output
+const msg = new TextEncoder().encode('hello');
+const { signature } = signSuiPersonalMessageMlDsa65(msg, kp.secretKey, kp.publicKey);
+verifySuiPersonalMessageMlDsa65(msg, signature, kp.address); // throws if invalid
+kp.wipe();
+```
+
+### Verify a signature against a name (no SDK)
+
+A name's `passki.pq` ENS text record holds `ml-dsa-65:<sui address>`, bound by the owner with a PQ proof-of-possession (`POST /api/ens/pq-bind`).
+
+```bash
+curl https://passki.xyz/api/pq/name/brando.passki.eth
+curl -X POST https://passki.xyz/api/pq/verify \
+  -H 'content-type: application/json' \
+  -d '{"name":"brando.passki.eth","message":"hello","signature":"<base64 0x07 signature>"}'
+```
+
+### Resolve any handle across chains (no SDK)
+
+```bash
+curl https://passki.xyz/api/agent/resolve/brando
+```
+
+### AI agents (MCP)
+
+```json
+{ "mcpServers": { "passki": { "command": "npx", "args": ["-y", "@passki/mcp"] } } }
 ```
 
 ---
@@ -99,6 +170,9 @@ import 'passki';
 | `GET /u/:handle/card.svg` | Dynamic 1200×630 OpenGraph / X share card (also `/u/:handle/:amount/card.svg`) |
 | `GET /tv/:handle/:amount` | Full-screen scan-to-pay screen (append `?obs=1` for transparent OBS stream overlay) |
 | `GET /api/agent/resolve/:handle` | Web4 AI-agent multichain JSON resolver (ETH/Base/L2s, SOL, BTC, SUI, TRON, x402 inbox) |
+| `GET /api/pq/name/:name` / `POST /api/pq/verify` | Look up the ML-DSA-65 key bound to a name and verify a post-quantum signature against it |
+| `POST /api/ens/pq-bind` | Bind a per-name ML-DSA-65 key to `passki.pq` (owner signature + PQ proof-of-possession) |
+| `GET /api/stealth/roundtrip/:handle` | Live ERC-5564 sender → receiver stealth key-recovery proof |
 | `GET /llms.txt` | Machine-readable AI agent discovery spec (MCP + x402 + ENSv2) |
 | `POST /api/onramp/guest-order` | Express Apple Pay / Google Pay → Sui USDC guest onramp (default `sui` for $0 gas-sponsored transfers; `base` optional) |
 | `GET /api/ens/status` | CCIP-Read gateway status, accepted parents (`passki.eth`, `waap.eth`), and signer readiness |

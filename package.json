@@ -1,7 +1,7 @@
 {
   "name": "passki",
-  "version": "0.1.32",
-  "description": "Tokenless, transferable multi-chain wallets & identity: Post-Quantum Sui Passkeys (ML-DSA-65), aliasable IKA dWallets (ETH, Base, BTC, SOL, SUI), $0-gas .passki.eth ENS, and keyless x402.",
+  "version": "0.1.33",
+  "description": "Post-quantum universal usernames & transferable multichain wallets: Sui ML-DSA-65 passkeys, ERC-5564 stealth (passki/stealth), aliasable IKA dWallets (ETH, Base, BTC, SOL, SUI, TRON), $0-gas .passki.eth ENSv2, and keyless x402. Live workbench: passki.xyz/brave",
   "type": "module",
   "main": "public/dist/ski.js",
   "module": "public/dist/ski.js",
@@ -22,16 +22,20 @@
     "!public/assets/*.gif",
     "public/index.html",
     "src",
-    "README.md"
+    "README.md",
+    "ARCHITECTURE.md"
   ],
   "keywords": [
     "sui",
     "passkey",
     "post-quantum",
     "ml-dsa",
+    "erc-5564",
+    "stealth-address",
     "ika",
     "dwallet",
     "ens",
+    "ensv2",
     "ccip-read",
     "waap",
     "wallet-standard",
@@ -40,6 +44,9 @@
   ],
   "license": "MIT",
   "homepage": "https://passki.xyz",
+  "bugs": {
+    "url": "https://github.com/arbuthnot-eth/passki/issues"
+  },
   "repository": {
     "type": "git",
     "url": "https://github.com/arbuthnot-eth/passki"

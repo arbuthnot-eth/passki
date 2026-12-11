@@ -28,6 +28,9 @@ Add to your MCP config (Claude Desktop / Cursor / Claude Code):
 | `passki_express_onramp` | Generate Apple Pay / Google Pay → **Sui USDC (`$0` gas transfers)** checkout URL (Base optional) |
 
 ## Live Links
+- Interactive Workbench: https://passki.xyz/brave
+- Architecture & Security: https://github.com/arbuthnot-eth/passki/blob/master/ARCHITECTURE.md
+- Core SDK: https://www.npmjs.com/package/passki (`passki`, `passki/embed`, `passki/stealth`, `passki/pq`)
 - Web4 Agent Spec: https://passki.xyz/llms.txt
 - Partner Domains (`*.yourapp.eth`): https://passki.xyz/partners
 - Manifesto: https://passki.xyz/manifesto
