@@ -907,16 +907,57 @@ app.get('/api/stealth/roundtrip/:handle', async (c) => {
   });
 });
 
-// ── Live NIST FIPS 204 ML-DSA-65 (Sui Protocol 145, 0x07) Cryptographic Verifier & Proof Engine ──
+// ── Post-quantum universal usernames ──
+// Look up the ML-DSA-65 key bound to a name (owner-signed + PQ proof-of-possession via /api/ens/pq-bind).
+async function _pqLookupName(env: Env, raw: string) {
+  const { pqNameLabel, parsePqRecord } = await import('./pq-names.js');
+  const label = pqNameLabel(raw);
+  if (!/^[a-z0-9-]{3,63}$/.test(label) || !env.PASSKI_X402_HUB) return { label, record: null, pq: null };
+  const hub = env.PASSKI_X402_HUB.get(env.PASSKI_X402_HUB.idFromName('ens-registry'));
+  const record = await hub.ensLookupSubname('passki.eth', label).catch(() => null);
+  return { label, record, pq: parsePqRecord(record?.texts?.['passki.pq']) };
+}
+
+app.get('/api/pq/name/:name', async (c) => {
+  const { SUI_MLDSA65_STATUS } = await import('./pq-names.js');
+  const { label, record, pq } = await _pqLookupName(c.env, c.req.param('name'));
+  const h = { 'access-control-allow-origin': '*', 'cache-control': 'public, max-age=30' };
+  if (!record) return c.json({ ok: false, name: `${label}.passki.eth`, error: 'Name not claimed' }, 404, h);
+  return c.json({
+    ok: true,
+    name: record.fullName,
+    bound: !!pq,
+    scheme: pq ? 'ml-dsa-65' : null,
+    standard: 'NIST FIPS 204 ML-DSA-65',
+    pqAddress: pq?.address ?? null,
+    owner: record.ownerSui,
+    ensTextKey: 'passki.pq',
+    verify: { method: 'POST', url: 'https://passki.xyz/api/pq/verify', body: { name: record.fullName, message: '<utf-8 string>', signature: '<base64 Sui ML-DSA-65 serialized signature>' } },
+    sui: SUI_MLDSA65_STATUS,
+  }, 200, h);
+});
+
+// ── Live NIST FIPS 204 ML-DSA-65 (Sui signature flag 0x07) verifier ──
 app.post('/api/pq/verify', async (c) => {
   const { verifySuiPersonalMessageMlDsa65, MLDSA65_PUBLIC_KEY_SIZE, MLDSA65_SIGNATURE_SIZE, MLDSA65_SERIALIZED_SIGNATURE_SIZE } = await import('../sui-pq.js');
   const body = await c.req.json().catch(() => ({})) as {
     message?: string;
     signature?: string;
     expectedAddress?: string;
+    name?: string;
   };
   if (!body.message || !body.signature) {
     return c.json({ ok: false, error: 'message and signature are required' }, 400, { 'access-control-allow-origin': '*' });
+  }
+  // Verify against a USERNAME: the signer must hold the key bound to that name.
+  let boundName: string | null = null;
+  if (body.name) {
+    const { record, pq } = await _pqLookupName(c.env, String(body.name));
+    if (!pq || !record) {
+      return c.json({ ok: false, error: 'No post-quantum key is bound to this name' }, 404, { 'access-control-allow-origin': '*' });
+    }
+    body.expectedAddress = pq.address;
+    boundName = record.fullName;
   }
   const t0 = performance.now();
   try {
@@ -928,7 +969,8 @@ app.post('/api/pq/verify', async (c) => {
     const verifyMs = Math.round((performance.now() - t0) * 100) / 100;
     return c.json({
       ok: true,
-      standard: 'NIST FIPS 204 ML-DSA-65 (Sui Protocol 145)',
+      standard: 'NIST FIPS 204 ML-DSA-65 (Sui signature flag 0x07)',
+      ...(boundName ? { name: boundName } : {}),
       scheme: verified.scheme,
       flag: '0x07',
       address: verified.address,
@@ -1012,7 +1054,7 @@ app.post('/api/pq/live-proof', async (c) => {
 
     return c.json({
       ok: true,
-      standard: 'NIST FIPS 204 ML-DSA-65 (Sui Protocol 145)',
+      standard: 'NIST FIPS 204 ML-DSA-65 (Sui signature flag 0x07)',
       scheme: verified.scheme,
       flag: '0x07',
       seedSource,

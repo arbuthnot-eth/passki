@@ -11,11 +11,12 @@
  */
 
 import { Hono } from 'hono';
-import { verifyPersonalMessageSignaturePQ } from '../sui-pq.js';
+import { verifyPersonalMessageSignaturePQ, verifySuiPersonalMessageMlDsa65 } from '../sui-pq.js';
 import {
   ALLOWED_SUBNAME_PARENTS,
   DEFAULT_ENS_SUBNAME_PARENT,
   buildEnsClaimMessage,
+  buildPqBindMessage,
   normalizeEnsSubnameLabel,
   normalizeParent,
   sanitizeChains,
@@ -292,6 +293,43 @@ export function createEnsSubnameApp() {
       return c.json({ ok: true, record });
     } catch (err) {
       return c.json({ error: err instanceof Error ? err.message : 'Record update failed' }, 400);
+    }
+  });
+
+  // Bind / unbind the name's post-quantum (ML-DSA-65) key. Owner wallet signs; the PQ key
+  // signs the same message as proof of possession, so nobody can attach a key they don't hold.
+  router.post('/pq-bind', async (c) => {
+    const hub = getEnsHub(c.env);
+    if (!hub) return c.json({ error: 'ENS subname hub unavailable' }, 503);
+    try {
+      const body = (await c.req.json()) as {
+        label?: string; parent?: string; ownerSui?: string; pqAddress?: string | null;
+        timestamp?: number; ownerSignature?: string; pqSignature?: string;
+      };
+      const parent = normalizeParent(body.parent);
+      const label = normalizeEnsSubnameLabel(body.label || '');
+      const ownerSui = (body.ownerSui || '').trim().toLowerCase();
+      const pqAddress = body.pqAddress ? String(body.pqAddress).trim().toLowerCase() : null;
+      if (!/^0x[0-9a-f]{64}$/.test(ownerSui)) return c.json({ error: 'Valid 64-hex Sui address required' }, 400);
+      if (pqAddress && !/^0x[0-9a-f]{64}$/.test(pqAddress)) return c.json({ error: 'Valid ML-DSA-65 address required' }, 400);
+      const ts = Number(body.timestamp || 0);
+      if (!Number.isFinite(ts) || Math.abs(Date.now() - ts) > CLAIM_SIG_MAX_AGE_MS) {
+        return c.json({ error: 'Signature timestamp expired — please retry' }, 400);
+      }
+      if (!body.ownerSignature) return c.json({ error: 'Owner signature required' }, 400);
+      if (pqAddress && !body.pqSignature) return c.json({ error: 'Post-quantum proof signature required' }, 400);
+      const msg = new TextEncoder().encode(buildPqBindMessage({ fullName: `${label}.${parent}`, ownerSui, pqAddress, timestamp: ts }));
+      let ownerOk = false;
+      try { ownerOk = (await verifyPersonalMessageSignaturePQ(msg, body.ownerSignature)).toSuiAddress().toLowerCase() === ownerSui; } catch {}
+      if (!ownerOk) return c.json({ error: 'Signature does not match owner address' }, 403);
+      if (pqAddress) {
+        try { verifySuiPersonalMessageMlDsa65(msg, body.pqSignature!, pqAddress); }
+        catch { return c.json({ error: 'Post-quantum proof does not match the key being bound' }, 403); }
+      }
+      const record = await hub.ensSetPqKey({ parent, label, ownerSui, pqAddress });
+      return c.json({ ok: true, record });
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : 'PQ binding failed' }, 400);
     }
   });
 

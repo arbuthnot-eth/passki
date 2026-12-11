@@ -1080,8 +1080,8 @@ export async function handleEnsCcipRead(c: Context): Promise<Response> {
         else if (key === 'name') value = record.name || `${bareLabel}.${activeParent}`;
         else if (key === 'email') value = `${bareLabel}@passki.xyz`;
         else if (key === 'url') value = `https://passki.xyz/u/${bareLabel}`;
-        else if (key === 'passki.pq') value = 'ml-dsa-65:0x07';
-        else if (key === 'passki.capabilities') value = 'ml-dsa-65,eip-5564,seal-2of3,x402-v2,passki-alias,sui-sponsored-usdc';
+        // passki.pq is per-name (set via /api/ens/pq-bind) — served by the hub texts branch above; unbound → ''
+        else if (key === 'passki.capabilities') value = `${hubSubname?.texts?.['passki.pq'] ? 'ml-dsa-65,' : ''}eip-5564,seal-2of3,x402-v2,passki-alias,sui-sponsored-usdc`;
         else if (key === 'eip5564.stealth' || key === 'stealth') {
           const seedAddr = (chainKey('eth') || record.sui_address || '').toLowerCase();
           if (seedAddr) {

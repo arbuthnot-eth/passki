@@ -2624,7 +2624,7 @@ export function renderPrivacyHtml(): string {
       <div class="card">
         <div class="c-tag">Quantum Defense Today</div>
         <h2>NIST FIPS 204 ML-DSA-65 Passkeys</h2>
-        <p>Hardware WebAuthn PRF deterministically seeds Sui Protocol 145 (<code>0x07</code>) ML-DSA-65 post-quantum signatures — defending long-lived identities against harvest-now, decrypt-later attacks.</p>
+        <p>Hardware WebAuthn PRF deterministically seeds ML-DSA-65 post-quantum signatures (Sui flag <code>0x07</code>: testnet live, mainnet targeted Q1 2027) — defending long-lived identities against harvest-now, decrypt-later attacks.</p>
       </div>
     </section>
 
@@ -2966,7 +2966,7 @@ export function renderBraveDemoHtml(): string {
     <section class="proof-grid">
       <div class="proof-card">
         <h3>Post-Quantum Native (ML-DSA-65)</h3>
-        <p>Sui Protocol 145 (<code>0x07</code>) deterministic 1,952B pubkeys &amp; 5,262B signatures derived from hardware WebAuthn PRF — works in Brave, Safari, and Samsung Pass.</p>
+        <p>Sui ML-DSA-65 (flag <code>0x07</code>; testnet live, mainnet targeted Q1 2027): deterministic 1,952B pubkeys &amp; 5,262B signatures derived from hardware WebAuthn PRF — works in Brave, Safari, and Samsung Pass.</p>
       </div>
       <div class="proof-card">
         <h3>Zero-KYC Fiat via zkTLS (Peer)</h3>

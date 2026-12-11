@@ -915,3 +915,36 @@ export async function importEphemeralSuiKey(
 
   return { wallet: localWallet, address, scheme: schemeLabel };
 }
+
+/**
+ * Post-quantum username binding: derive this device's ML-DSA-65 key from a Passki passkey
+ * (WebAuthn PRF), let the caller build a message that names the key's own address, sign it,
+ * and wipe the key. If this device has no PQ passkey yet, one is created first.
+ */
+export async function signWithPqPasskey(
+  buildMessage: (pqAddress: string) => Uint8Array,
+): Promise<{ pqAddress: string; signature: string; message: Uint8Array }> {
+  if (typeof window === 'undefined' || !window.PublicKeyCredential || !navigator.credentials) {
+    throw new Error('Passkeys are not supported in this browser');
+  }
+  const pqCreds = loadStoredBravePasskeys().filter((c) => c.scheme === 'MLDSA65' && c.credentialIdB64);
+  let credentialId = pqCreds.length === 1 ? fromBase64(pqCreds[0].credentialIdB64!) : undefined;
+  if (pqCreds.length === 0) {
+    const created = await createBravePasskeyAccount();
+    if (created.scheme !== 'MLDSA65') {
+      throw new Error("This device's passkeys don't support PRF, so they can't hold a post-quantum key");
+    }
+    const fresh = loadStoredBravePasskeys().find((c) => c.address === created.address && c.credentialIdB64);
+    credentialId = fresh ? fromBase64(fresh.credentialIdB64!) : undefined;
+  }
+  const asserted = await assertPqKeypairFromPasskey(credentialId);
+  if (!asserted) throw new Error("That passkey doesn't support PRF — pick a Passki PQ passkey");
+  const { keypair } = asserted;
+  try {
+    const message = buildMessage(keypair.address);
+    const { signature } = signSuiPersonalMessageMlDsa65(message, keypair.secretKey, keypair.publicKey);
+    return { pqAddress: keypair.address, signature, message };
+  } finally {
+    keypair.wipe();
+  }
+}

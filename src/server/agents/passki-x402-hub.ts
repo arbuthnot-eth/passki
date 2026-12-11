@@ -327,6 +327,15 @@ export class PasskiX402Hub extends DurableObject<PasskiHubEnv> {
     return this.ensSubnames().updateRecords(params);
   }
 
+  async ensSetPqKey(params: {
+    parent?: string;
+    label: string;
+    ownerSui: string;
+    pqAddress: string | null;
+  }): Promise<EnsSubnameRecord> {
+    return this.ensSubnames().setPqKey(params);
+  }
+
   async ensSavePkceState(rec: OAuthPkceStateRecord): Promise<void> {
     this.ensSubnames().savePkceState(rec);
   }

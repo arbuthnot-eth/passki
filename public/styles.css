@@ -10710,3 +10710,8 @@ a.mvr-addr:hover { color: #60a5fa; }
     font-size: 0.7rem;
   }
 }
+.wk-pq-actions { display: flex; gap: 6px; margin-top: 6px; }
+.wk-pq-actions .wk-settings-button[hidden] { display: none; }
+#wk-pq-status { color: #a5f3fc; }
+#wk-pq-bind { border-color: rgba(34, 211, 238, 0.5); background: rgba(8, 51, 68, 0.55); color: #a5f3fc; }
+#wk-pq-bind:hover { border-color: rgba(103, 232, 249, 0.85); background: rgba(14, 116, 144, 0.45); color: #ecfeff; }

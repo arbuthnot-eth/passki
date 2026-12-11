@@ -35,6 +35,8 @@ export interface EnsSubnameTexts {
   description?: string;
   url?: string;
   email?: string;
+  /** `ml-dsa-65:<0x07 Sui address>` — set ONLY via setPqKey (owner + PQ proof), never via sanitizeTexts. */
+  'passki.pq'?: string;
 }
 
 export interface EnsSubnameRecord {
@@ -169,6 +171,25 @@ export function sanitizeTexts(input?: Partial<EnsSubnameTexts>): EnsSubnameTexts
     out[key] = trimmed;
   }
   return out;
+}
+
+/**
+ * Message signed by BOTH the name owner's wallet and the ML-DSA-65 key being bound
+ * (proof of possession). `pqAddress: null` = unbind (owner signature only).
+ */
+export function buildPqBindMessage(params: {
+  fullName: string;
+  ownerSui: string;
+  pqAddress: string | null;
+  timestamp: number;
+}): string {
+  return [
+    'Passki Post-Quantum Key Binding',
+    `Name: ${params.fullName.toLowerCase()}`,
+    `Owner: ${params.ownerSui.toLowerCase()}`,
+    `PQ: ${params.pqAddress ? `ml-dsa-65:${params.pqAddress.toLowerCase()}` : 'none'}`,
+    `Timestamp: ${params.timestamp}`,
+  ].join('\n');
 }
 
 /** Canonical human-readable message signed by Passki / Sui wallet to claim or update a `.passki.eth` subname. */
@@ -447,6 +468,38 @@ export class PasskiEnsSubnameStore {
     );
 
     return this.lookup(parent, label)!;
+  }
+
+  /**
+   * Bind (or with `pqAddress: null`, unbind) the name's post-quantum key.
+   * Caller must already have verified the owner signature AND the PQ proof of possession.
+   */
+  setPqKey(params: { parent?: string; label: string; ownerSui: string; pqAddress: string | null; now?: number }): EnsSubnameRecord {
+    this.ensureSchema();
+    const parent = normalizeParent(params.parent);
+    const label = normalizeEnsSubnameLabel(params.label);
+    const ownerSui = params.ownerSui.trim().toLowerCase();
+    const existing = this.lookup(parent, label);
+    if (!existing) throw new Error(`${label}.${parent} has not been claimed yet`);
+    if (existing.ownerSui !== ownerSui) {
+      throw new Error(`Only the controlling wallet (${existing.ownerSui.slice(0, 10)}…) can bind a key to ${label}.${parent}`);
+    }
+    const nextTexts: EnsSubnameTexts = { ...existing.texts };
+    if (params.pqAddress) {
+      if (!/^0x[0-9a-f]{64}$/.test(params.pqAddress.toLowerCase())) throw new Error('Invalid ML-DSA-65 address');
+      nextTexts['passki.pq'] = `ml-dsa-65:${params.pqAddress.toLowerCase()}`;
+    } else {
+      delete nextTexts['passki.pq'];
+    }
+    const now = params.now ?? Date.now();
+    this.sql.exec(
+      `UPDATE ens_subnames SET texts_json = ?, updated_at = ? WHERE parent = ? AND label = ?`,
+      JSON.stringify(nextTexts),
+      now,
+      parent,
+      label,
+    );
+    return { ...existing, texts: nextTexts, updatedAt: now };
   }
 
   /**

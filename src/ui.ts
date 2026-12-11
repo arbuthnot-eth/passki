@@ -19,6 +19,7 @@ import {
   canExtractImportedLocalSecret,
   isBravePasskeyPQ,
   nextStormPasskeyName,
+  signWithPqPasskey,
 } from './brave-passkey.js';
 
 import {
@@ -7265,6 +7266,80 @@ function _treasuryPanelHtml(): string {
     </div>`;
 }
 
+// ─── Post-quantum username (passki.pq) ───────────────────────────────
+type PqNameInfo = { ok: boolean; name?: string; bound?: boolean; pqAddress?: string | null; owner?: string; error?: string };
+let _pqInfo: PqNameInfo | null = null;
+
+function _pqRenderStatus(msg?: string) {
+  const st = document.getElementById('wk-pq-status');
+  const bind = document.getElementById('wk-pq-bind') as HTMLButtonElement | null;
+  const unbind = document.getElementById('wk-pq-unbind') as HTMLButtonElement | null;
+  if (!st || !bind || !unbind) return;
+  const me = getState().address?.toLowerCase() || '';
+  const info = _pqInfo;
+  const mine = !!info?.ok && info.owner?.toLowerCase() === me;
+  if (msg) st.textContent = msg;
+  else if (!info) st.textContent = 'checking\u2026';
+  else if (!info.ok) st.textContent = 'claim .passki.eth first';
+  else if (info.bound && info.pqAddress) { st.textContent = `\u269b ${truncAddr(info.pqAddress)}`; st.title = info.pqAddress; }
+  else st.textContent = 'no PQ key';
+  if (info?.ok && !mine && !msg) st.textContent = 'owned by another wallet';
+  bind.hidden = !mine;
+  bind.textContent = info?.bound ? 'Rebind' : 'Bind passkey key';
+  unbind.hidden = !(mine && info?.bound);
+}
+
+async function _loadPqBinding() {
+  const bare = getPrimaryHandleBare();
+  if (!bare || !document.getElementById('wk-pq-group')) return;
+  try {
+    const r = await fetch(`/api/pq/name/${encodeURIComponent(bare)}`, { cache: 'no-store' });
+    _pqInfo = (await r.json()) as PqNameInfo;
+  } catch { _pqInfo = { ok: false, error: 'lookup failed' }; }
+  _pqRenderStatus();
+}
+
+async function _pqBind(bind: boolean) {
+  const ws = getState();
+  const bare = getPrimaryHandleBare();
+  if (!ws.address || !bare) return;
+  const owner = ws.address.toLowerCase();
+  const fullName = `${bare}.passki.eth`;
+  const timestamp = Date.now();
+  const msgFor = (pqAddress: string | null) => [
+    'Passki Post-Quantum Key Binding',
+    `Name: ${fullName.toLowerCase()}`,
+    `Owner: ${owner}`,
+    `PQ: ${pqAddress ? `ml-dsa-65:${pqAddress.toLowerCase()}` : 'none'}`,
+    `Timestamp: ${timestamp}`,
+  ].join('\n');
+  try {
+    let pqAddress: string | null = null;
+    let pqSignature: string | undefined;
+    let message: Uint8Array = new TextEncoder().encode(msgFor(null));
+    if (bind) {
+      _pqRenderStatus('passkey\u2026');
+      const pq = await signWithPqPasskey((addr) => new TextEncoder().encode(msgFor(addr)));
+      pqAddress = pq.pqAddress; pqSignature = pq.signature; message = pq.message;
+    }
+    _pqRenderStatus('sign in wallet\u2026');
+    const ownerSig = await signPersonalMessage(message);
+    const res = await fetch('/api/ens/pq-bind', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ label: bare, parent: 'passki.eth', ownerSui: owner, pqAddress, timestamp, ownerSignature: ownerSig.signature, pqSignature }),
+    });
+    const data = (await res.json()) as { ok?: boolean; error?: string };
+    if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    showToast(bind ? `\u269b ${fullName} is now post-quantum` : `PQ key removed from ${fullName}`);
+    await _loadPqBinding();
+  } catch (err) {
+    const m = err instanceof Error ? err.message : String(err);
+    _pqRenderStatus();
+    if (!/cancel|abort|NotAllowed|reject/i.test(m)) showToast(m.slice(0, 120));
+  }
+}
+
 function _skiSettingsHtml(): string {
   const ws = getState();
   const addrShort2 = ws.address ? `${ws.address.slice(0, 6)}\u2026${ws.address.slice(-4)}` : '\u2014';
@@ -7296,6 +7371,19 @@ function _skiSettingsHtml(): string {
           <button type="button" class="wk-settings-button wk-settings-button--danger" data-disconnect-action="true">Deactivate</button>
         </div>
       </div>
+      ${ws.address && getPrimaryHandleBare() ? `
+      <div class="wk-settings-group" id="wk-pq-group">
+        <span class="wk-settings-group-label">Post-quantum username</span>
+        <div class="wk-settings-row">
+          <span class="wk-settings-label">${esc(getPrimaryHandleBare())}.passki.eth</span>
+          <span class="wk-settings-value wk-settings-value--mono" id="wk-pq-status">checking\u2026</span>
+        </div>
+        <div class="wk-pq-actions">
+          <button type="button" class="wk-settings-button" id="wk-pq-bind" hidden>Bind passkey key</button>
+          <button type="button" class="wk-settings-button wk-settings-button--danger" id="wk-pq-unbind" hidden>Unbind</button>
+        </div>
+        <p class="wk-alias-hint" id="wk-pq-hint">Ties an ML-DSA-65 (NIST FIPS 204) key from your passkey to your name, so any app can check a quantum-safe signature against <strong>${esc(getPrimaryHandleBare())}.passki.eth</strong>. Sui mainnet accepts this key type from Q1 2027 (target); until then it's an identity key, not a deposit address.</p>
+      </div>` : ''}
       ${ws.address ? `
       <div class="wk-settings-group" id="wk-alias-group">
         <span class="wk-settings-group-label">Passki Alias &amp; Relinquish</span>
@@ -8296,10 +8384,14 @@ function renderSkiMenu() {
     skiSettingsOpen = true;
     document.querySelector('.wk-dd-slider')?.classList.add('wk-dd-slider--settings');
     void _loadAliasVaultIntoSettings();
+    void _loadPqBinding();
   });
   if (skiSettingsOpen) {
     void _loadAliasVaultIntoSettings();
+    void _loadPqBinding();
   }
+  document.getElementById('wk-pq-bind')?.addEventListener('click', (e) => { e.stopPropagation(); void _pqBind(true); });
+  document.getElementById('wk-pq-unbind')?.addEventListener('click', (e) => { e.stopPropagation(); void _pqBind(false); });
   document.getElementById('wk-settings-back')?.addEventListener('click', () => {
     skiSettingsOpen = false;
     document.querySelector('.wk-dd-slider')?.classList.remove('wk-dd-slider--settings');
