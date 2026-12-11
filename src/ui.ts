@@ -7338,6 +7338,14 @@ function _skiSettingsHtml(): string {
       <div class="wk-settings-group">
         <span class="wk-settings-group-label">About</span>
         <div class="wk-settings-row">
+          <span class="wk-settings-label">Live Workbench</span>
+          <a href="/brave" target="_blank" rel="noopener" class="wk-settings-value wk-settings-tip" title="Live Multichain, EIP-5564 Stealth &amp; ML-DSA-65 Workbench">/brave &#8599;</a>
+        </div>
+        <div class="wk-settings-row">
+          <span class="wk-settings-label">Architecture</span>
+          <a href="https://github.com/arbuthnot-eth/passki/blob/master/ARCHITECTURE.md" target="_blank" rel="noopener" class="wk-settings-value wk-settings-tip" title="Technical Architecture &amp; Due Diligence">Read &#8599;</a>
+        </div>
+        <div class="wk-settings-row">
           <span class="wk-settings-label">Passki</span>
           <a href="https://www.npmjs.com/package/passki" target="_blank" rel="noopener" class="wk-settings-value wk-settings-tip" title="Passki on npm">passki.xyz &#8599;</a>
         </div>
