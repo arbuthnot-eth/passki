@@ -10715,3 +10715,6 @@ a.mvr-addr:hover { color: #60a5fa; }
 #wk-pq-status { color: #a5f3fc; }
 #wk-pq-bind { border-color: rgba(34, 211, 238, 0.5); background: rgba(8, 51, 68, 0.55); color: #a5f3fc; }
 #wk-pq-bind:hover { border-color: rgba(103, 232, 249, 0.85); background: rgba(14, 116, 144, 0.45); color: #ecfeff; }
+#wk-pqw-make { border-color: rgba(34, 211, 238, 0.5); background: rgba(8, 51, 68, 0.55); color: #a5f3fc; }
+#wk-pqw-make:hover { border-color: rgba(103, 232, 249, 0.85); background: rgba(14, 116, 144, 0.45); color: #ecfeff; }
+#wk-pqw-status { color: #a5f3fc; }

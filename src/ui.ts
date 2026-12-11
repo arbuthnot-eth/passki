@@ -20,6 +20,8 @@ import {
   isBravePasskeyPQ,
   nextStormPasskeyName,
   signWithPqPasskey,
+  getPqPasskeyAddress,
+  signTxWithPqPasskey,
 } from './brave-passkey.js';
 
 import {
@@ -40,7 +42,7 @@ import {
 } from './wallet.js';
 import { rosterHealth, chainIsRostered, type RosterHealth } from './client/roster-health.js';
 import type { Wallet, WalletAccount } from '@wallet-standard/base';
-import { grpcClient, grpcUrl, GQL_URL } from './rpc.js';
+import { grpcClient, grpcUrl, GQL_URL, raceExecuteTransaction } from './rpc.js';
 export { grpcClient };
 import {
   getSponsorState,
@@ -7340,6 +7342,107 @@ async function _pqBind(bind: boolean) {
   }
 }
 
+// ─── Post-quantum wallet (Sui address alias, 0x2::address_alias) ─────
+let _pqwAliases: string[] | null = null;
+const _pqwKey = (addr: string) => `ski:pq-alias:${addr.toLowerCase()}`;
+
+function _pqwRender(msg?: string) {
+  const st = document.getElementById('wk-pqw-status');
+  const make = document.getElementById('wk-pqw-make') as HTMLButtonElement | null;
+  const prove = document.getElementById('wk-pqw-prove') as HTMLButtonElement | null;
+  const me = getState().address?.toLowerCase();
+  if (!st || !make || !prove || !me) return;
+  const mine = (() => { try { return localStorage.getItem(_pqwKey(me)); } catch { return null; } })();
+  const list = _pqwAliases;
+  const pq = list ? (mine && list.includes(mine) ? mine : list.find((a) => a !== me) || null) : null;
+  if (msg) st.textContent = msg;
+  else if (!list) st.textContent = 'checking\u2026';
+  else if (pq) { st.textContent = `\u269b PQ alias ${truncAddr(pq)}`; st.title = list.join('\n'); }
+  else st.textContent = 'classical key only';
+  make.hidden = !list || !!pq;
+  prove.hidden = !pq;
+  prove.dataset.pq = pq || '';
+}
+
+async function _loadPqWallet() {
+  const me = getState().address;
+  if (!me || !document.getElementById('wk-pq-wallet-group')) return;
+  try {
+    const { fetchAliasStatus } = await import('./client/pq-alias.js');
+    const st = await fetchAliasStatus(me);
+    _pqwAliases = st.enabled ? st.aliases : [me.toLowerCase()];
+  } catch { _pqwAliases = null; _pqwRender('lookup failed'); return; }
+  _pqwRender();
+}
+
+async function _pqwWaitFor(pred: (aliases: string[] | null) => boolean, ms = 20000): Promise<boolean> {
+  const me = getState().address!;
+  const { fetchAliasStatus } = await import('./client/pq-alias.js');
+  const t0 = Date.now();
+  while (Date.now() - t0 < ms) {
+    const st = await fetchAliasStatus(me).catch(() => null);
+    if (st && pred(st.enabled ? st.aliases : null)) { _pqwAliases = st.enabled ? st.aliases : null; return true; }
+    await new Promise((r) => setTimeout(r, 1500));
+  }
+  return false;
+}
+
+async function _pqWalletMake() {
+  const me = getState().address?.toLowerCase();
+  if (!me) return;
+  try {
+    const { fetchAliasStatus, buildEnableAliasesTx, buildAddAliasTx, MAX_ADDRESS_ALIASES } = await import('./client/pq-alias.js');
+    _pqwRender('passkey\u2026');
+    const pqAddress = (await getPqPasskeyAddress()).toLowerCase();
+    let st = await fetchAliasStatus(me);
+    if (!st.enabled) {
+      _pqwRender('approve 1 of 2\u2026');
+      await signAndExecuteTransaction(buildEnableAliasesTx(me));
+      _pqwRender('confirming\u2026');
+      if (!(await _pqwWaitFor((a) => !!a))) throw new Error('Alias list not visible yet — try again in a moment');
+      st = await fetchAliasStatus(me);
+    }
+    if (!st.aliases.includes(pqAddress)) {
+      if (st.aliases.length >= MAX_ADDRESS_ALIASES) throw new Error(`Sui allows ${MAX_ADDRESS_ALIASES} aliases; remove one first`);
+      _pqwRender(st.enabled ? 'approve\u2026' : 'approve 2 of 2\u2026');
+      await signAndExecuteTransaction(buildAddAliasTx(me, pqAddress));
+      _pqwRender('confirming\u2026');
+      if (!(await _pqwWaitFor((a) => !!a && a.includes(pqAddress)))) throw new Error('Alias not visible yet — refresh Settings in a moment');
+    }
+    try { localStorage.setItem(_pqwKey(me), pqAddress); } catch {}
+    _pqwRender();
+    showToast('\u269b Your wallet now accepts post-quantum signatures');
+  } catch (err) {
+    const m = err instanceof Error ? err.message : String(err);
+    _pqwRender();
+    if (!/cancel|abort|NotAllowed|reject/i.test(m)) showToast(m.slice(0, 140));
+  }
+}
+
+/** Execute a 1-MIST self-transfer whose sender is the classical address, signed ONLY by the PQ key. */
+async function _pqWalletProve() {
+  const me = getState().address?.toLowerCase();
+  const pq = (document.getElementById('wk-pqw-prove') as HTMLButtonElement | null)?.dataset.pq;
+  if (!me || !pq) return;
+  try {
+    const { buildPqAliasProofTx } = await import('./client/pq-alias.js');
+    _pqwRender('building\u2026');
+    const bytes = await buildPqAliasProofTx(me).build({ client: grpcClient as never });
+    _pqwRender('passkey\u2026');
+    const sig = await signTxWithPqPasskey(bytes, pq);
+    _pqwRender('executing\u2026');
+    const res = await raceExecuteTransaction(bytes, [sig]);
+    _pqwRender();
+    const st = document.getElementById('wk-pqw-status');
+    if (st) st.innerHTML = `\u2713 <a href="https://suiscan.xyz/mainnet/tx/${esc(res.digest)}" target="_blank" rel="noopener" style="color:#86efac">PQ-signed tx \u2197</a>`;
+    showToast('\u2713 Transaction signed only by your post-quantum key');
+  } catch (err) {
+    const m = err instanceof Error ? err.message : String(err);
+    _pqwRender();
+    if (!/cancel|abort|NotAllowed|reject/i.test(m)) showToast(m.slice(0, 140));
+  }
+}
+
 function _skiSettingsHtml(): string {
   const ws = getState();
   const addrShort2 = ws.address ? `${ws.address.slice(0, 6)}\u2026${ws.address.slice(-4)}` : '\u2014';
@@ -7371,6 +7474,19 @@ function _skiSettingsHtml(): string {
           <button type="button" class="wk-settings-button wk-settings-button--danger" data-disconnect-action="true">Deactivate</button>
         </div>
       </div>
+      ${ws.address ? `
+      <div class="wk-settings-group" id="wk-pq-wallet-group">
+        <span class="wk-settings-group-label">Post-quantum wallet</span>
+        <div class="wk-settings-row">
+          <span class="wk-settings-label">Signer</span>
+          <span class="wk-settings-value wk-settings-value--mono" id="wk-pqw-status">checking\u2026</span>
+        </div>
+        <div class="wk-pq-actions">
+          <button type="button" class="wk-settings-button wk-pq-go" id="wk-pqw-make" hidden>Make wallet PQ</button>
+          <button type="button" class="wk-settings-button" id="wk-pqw-prove" hidden>Prove it on-chain</button>
+        </div>
+        <p class="wk-alias-hint" id="wk-pqw-hint">Adds your passkey's ML-DSA-65 key as a Sui address alias, so it can sign for <strong>${truncAddr(ws.address)}</strong> \u2014 same address, same coins, names and NFTs. Two wallet approvals the first time. Your current login keeps working.</p>
+      </div>` : ''}
       ${ws.address && getPrimaryHandleBare() ? `
       <div class="wk-settings-group" id="wk-pq-group">
         <span class="wk-settings-group-label">Post-quantum username</span>
@@ -8385,11 +8501,15 @@ function renderSkiMenu() {
     document.querySelector('.wk-dd-slider')?.classList.add('wk-dd-slider--settings');
     void _loadAliasVaultIntoSettings();
     void _loadPqBinding();
+    void _loadPqWallet();
   });
   if (skiSettingsOpen) {
     void _loadAliasVaultIntoSettings();
     void _loadPqBinding();
+    void _loadPqWallet();
   }
+  document.getElementById('wk-pqw-make')?.addEventListener('click', (e) => { e.stopPropagation(); void _pqWalletMake(); });
+  document.getElementById('wk-pqw-prove')?.addEventListener('click', (e) => { e.stopPropagation(); void _pqWalletProve(); });
   document.getElementById('wk-pq-bind')?.addEventListener('click', (e) => { e.stopPropagation(); void _pqBind(true); });
   document.getElementById('wk-pq-unbind')?.addEventListener('click', (e) => { e.stopPropagation(); void _pqBind(false); });
   document.getElementById('wk-settings-back')?.addEventListener('click', () => {

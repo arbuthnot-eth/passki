@@ -921,23 +921,55 @@ export async function importEphemeralSuiKey(
  * (WebAuthn PRF), let the caller build a message that names the key's own address, sign it,
  * and wipe the key. If this device has no PQ passkey yet, one is created first.
  */
-export async function signWithPqPasskey(
-  buildMessage: (pqAddress: string) => Uint8Array,
-): Promise<{ pqAddress: string; signature: string; message: Uint8Array }> {
+/** Pick (or create) this device's PQ passkey. `preferAddress` selects the passkey for a known 0x07 address. */
+async function _pqCredentialId(preferAddress?: string): Promise<Uint8Array | undefined> {
   if (typeof window === 'undefined' || !window.PublicKeyCredential || !navigator.credentials) {
     throw new Error('Passkeys are not supported in this browser');
   }
   const pqCreds = loadStoredBravePasskeys().filter((c) => c.scheme === 'MLDSA65' && c.credentialIdB64);
-  let credentialId = pqCreds.length === 1 ? fromBase64(pqCreds[0].credentialIdB64!) : undefined;
-  if (pqCreds.length === 0) {
+  const preferred = preferAddress ? pqCreds.find((c) => c.address.toLowerCase() === preferAddress.toLowerCase()) : undefined;
+  if (preferred) return fromBase64(preferred.credentialIdB64!);
+  if (pqCreds.length === 1) return fromBase64(pqCreds[0].credentialIdB64!);
+  if (pqCreds.length === 0 && !preferAddress) {
     const created = await createBravePasskeyAccount();
     if (created.scheme !== 'MLDSA65') {
       throw new Error("This device's passkeys don't support PRF, so they can't hold a post-quantum key");
     }
     const fresh = loadStoredBravePasskeys().find((c) => c.address === created.address && c.credentialIdB64);
-    credentialId = fresh ? fromBase64(fresh.credentialIdB64!) : undefined;
+    return fresh ? fromBase64(fresh.credentialIdB64!) : undefined;
   }
-  const asserted = await assertPqKeypairFromPasskey(credentialId);
+  return undefined; // let the OS passkey picker choose
+}
+
+/** One passkey prompt → this device's ML-DSA-65 (0x07) address. The key is wiped immediately. */
+export async function getPqPasskeyAddress(): Promise<string> {
+  const asserted = await assertPqKeypairFromPasskey(await _pqCredentialId());
+  if (!asserted) throw new Error("That passkey doesn't support PRF — pick a Passki PQ passkey");
+  try { return asserted.keypair.address; } finally { asserted.keypair.wipe(); }
+}
+
+/**
+ * Sign Sui TransactionData with the PQ passkey. Used for address-alias transactions whose
+ * SENDER is another address (the classical wallet) that lists `expectPqAddress` as an alias.
+ */
+export async function signTxWithPqPasskey(txBytes: Uint8Array, expectPqAddress: string): Promise<string> {
+  const asserted = await assertPqKeypairFromPasskey(await _pqCredentialId(expectPqAddress));
+  if (!asserted) throw new Error("That passkey doesn't support PRF — pick a Passki PQ passkey");
+  const { keypair } = asserted;
+  try {
+    if (keypair.address.toLowerCase() !== expectPqAddress.toLowerCase()) {
+      throw new Error(`Wrong passkey: it holds ${keypair.address.slice(0, 10)}…, the alias is ${expectPqAddress.slice(0, 10)}…`);
+    }
+    return signSuiTransactionMlDsa65(txBytes, keypair.secretKey, keypair.publicKey).signature;
+  } finally {
+    keypair.wipe();
+  }
+}
+
+export async function signWithPqPasskey(
+  buildMessage: (pqAddress: string) => Uint8Array,
+): Promise<{ pqAddress: string; signature: string; message: Uint8Array }> {
+  const asserted = await assertPqKeypairFromPasskey(await _pqCredentialId());
   if (!asserted) throw new Error("That passkey doesn't support PRF — pick a Passki PQ passkey");
   const { keypair } = asserted;
   try {
