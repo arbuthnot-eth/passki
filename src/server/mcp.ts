@@ -73,7 +73,7 @@ export const PASSKI_MCP_TOOLS = [
   {
     name: 'passki_resolve_suins',
     description:
-      'Resolve a SuiNS name (<name>.sui) to its Sui mainnet address, wildcard <name>.passki.xyz profile URL, and <name>@passki.xyz paid inbox identity.',
+      'Resolve a SuiNS name (<name>.sui) to its Sui mainnet address, and wildcard <name>.passki.xyz profile URL.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -98,7 +98,7 @@ export const PASSKI_MCP_TOOLS = [
   {
     name: 'passki_plan_brave_pay_sweep',
     description:
-      'Plan a non-custodial USDC sweep to a Brave Pay / Rewards Card destination using a fresh EIP-5564 stealth address (st:eth:0x...) or a gas-sponsored Sui USDC transfer.',
+      'Plan a non-custodial USDC sweep to a destination you choose, using a fresh EIP-5564 stealth address (st:eth:0x...) or a gas-sponsored Sui USDC transfer. Returns a plan; moves nothing.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -162,7 +162,7 @@ export const PASSKI_MCP_TOOLS = [
   {
     name: 'passki_ens_cryptorefills_quote',
     description:
-      'Resolve any Ethereum mainnet .eth name or $0-gas .passki.eth subname (ETH/Base, SOL, BTC, SUI + live BAT/USDC balances + Seal voucher inbox) and fetch live Cryptorefills gift card / eSIM quotes in BAT or USDC over MCP/x402.',
+      'Resolve any Ethereum mainnet .eth name or $0-gas .passki.eth subname (ETH/Base, SOL, BTC, SUI + live BAT/USDC balances) and fetch live Cryptorefills gift card / eSIM quotes in BAT or USDC over MCP/x402.',
     inputSchema: {
       type: 'object',
       properties: {

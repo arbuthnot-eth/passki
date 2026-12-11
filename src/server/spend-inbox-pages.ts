@@ -1,5 +1,5 @@
 /**
- * Mobile-first Real-World Spend (`/spend`, `/spend/:handle`) & Paid-to-Delete-Spam Inbox (`/inbox`, `/inbox/:handle`).
+ * Gift card catalog (`/spend`, `/spend/:handle`) and the planned bonded inbox status page (`/inbox`, `/inbox/:handle`).
  *
  * Connects the closed-loop Passki economy directly to live production endpoints:
  *   - `GET /api/cryptorefills/catalog` (CryptoRefills gift card / eSIM catalog + quotes; checkout happens on CryptoRefills)
@@ -380,192 +380,42 @@ export function renderSpendPageHtml(rawHandle?: string | null): string {
 
 export function renderInboxPageHtml(rawHandle?: string | null): string {
   const handle = (rawHandle || 'brando').trim().replace(/^@+/, '').replace(/\.(passki\.eth|passki\.xyz|sui)$/i, '').toLowerCase().replace(/[^a-z0-9-]/g, '') || 'brando';
-  const safeHandle = escapeHtml(handle);
   const safeEmail = escapeHtml(`${handle}@passki.xyz`);
-
+  // Honest status page: inbound mail is not routed to passki.xyz yet, so nothing here is live.
   return `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <title>${safeEmail} — Get Paid to Delete Spam (Passki x402 Inbox)</title>
-  <meta name="description" content="Anti-spam x402 inbox for ${safeEmail}: strangers attach a refundable USDC bond. Real friends get refunded in 1 click ($0 cost); spammers pay you when you hit Delete.">
+  <title>Passki Inbox — coming soon</title>
+  <meta name="description" content="Planned: a ${safeEmail} inbox where strangers attach a small refundable USDC bond. Not live yet.">
+  <meta name="robots" content="noindex">
   <link rel="canonical" href="https://passki.xyz/inbox/${encodeURIComponent(handle)}">
   <link rel="icon" href="https://passki.xyz/assets/ski-192.png" type="image/png">
   <style>
-    * { box-sizing: border-box; }
-    :root {
-      --bg: #060913; --surface: #0d1324; --surface-2: #080d1a;
-      --border: rgba(148, 163, 184, 0.2); --text: #f1f5f9; --muted: #94a3b8;
-      --green: #34d399; --blue: #4da2ff; --red: #f87171;
-      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    }
-    body {
-      margin: 0; min-height: 100vh;
-      background:
-        radial-gradient(880px 460px at 14% 0%, rgba(77, 162, 255, 0.16), transparent 58%),
-        radial-gradient(760px 500px at 88% 92%, rgba(52, 211, 153, 0.14), transparent 58%),
-        var(--bg);
-      color: var(--text);
-      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
-      line-height: 1.55;
-    }
-    .top {
-      position: sticky; top: 0; z-index: 20; backdrop-filter: blur(16px);
-      background: rgba(6, 9, 19, 0.86); border-bottom: 1px solid var(--border);
-    }
-    .top-in { max-width: 900px; margin: 0 auto; padding: 11px 16px; display: flex; align-items: center; justify-content: space-between; }
-    .brand { display: inline-flex; align-items: center; gap: 8px; color: #fff; text-decoration: none; font-family: var(--mono); font-weight: 700; font-size: 0.86rem; }
-    .sq { width: 13px; height: 13px; border-radius: 3px; background: var(--blue); border: 1.5px solid #fff; }
-    .nav { display: flex; gap: 12px; font-size: 0.8rem; }
-    .nav a { color: var(--muted); text-decoration: none; }
-    .nav a:hover { color: #fff; }
-    main { max-width: 900px; margin: 0 auto; padding: 24px 16px 72px; display: flex; flex-direction: column; gap: 18px; }
-    .hero {
-      padding: 24px; border-radius: 20px;
-      background: linear-gradient(155deg, rgba(15, 23, 42, 0.92), rgba(15, 23, 42, 0.68));
-      border: 1px solid rgba(77, 162, 255, 0.34);
-    }
-    .kicker { font-family: var(--mono); font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.1em; color: var(--green); margin-bottom: 6px; }
-    h1 { margin: 0 0 8px; font-size: clamp(1.65rem, 4.5vw, 2.45rem); letter-spacing: -0.03em; line-height: 1.1; }
-    .lead { margin: 0 0 16px; color: #cbd5e1; font-size: 0.95rem; max-width: 680px; }
-    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(155px, 1fr)); gap: 10px; }
-    .stat { padding: 14px; border-radius: 14px; background: var(--surface-2); border: 1px solid var(--border); }
-    .stat-k { font-family: var(--mono); font-size: 0.68rem; text-transform: uppercase; color: var(--muted); }
-    .stat-v { font-size: 1.35rem; font-weight: 900; color: #fff; margin-top: 3px; }
-    .stat-v.green { color: var(--green); }
-    .card { padding: 20px; border-radius: 18px; background: var(--surface); border: 1px solid var(--border); }
-    .card h2 { margin: 0 0 6px; font-size: 1.05rem; }
-    .card p { margin: 0 0 14px; font-size: 0.84rem; color: var(--muted); }
-    .mail-list { display: flex; flex-direction: column; gap: 10px; }
-    .mail-row {
-      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
-      padding: 14px; border-radius: 14px; background: var(--surface-2); border: 1px solid var(--border);
-    }
-    .mail-row.done { opacity: 0.55; }
-    .mail-from { font-family: var(--mono); font-size: 0.74rem; color: #93c5fd; }
-    .mail-subj { font-size: 0.92rem; font-weight: 800; color: #fff; margin: 2px 0; }
-    .mail-bond { font-family: var(--mono); font-size: 0.74rem; color: var(--green); }
-    .actions { display: flex; gap: 8px; flex-wrap: wrap; }
-    .btn {
-      padding: 8px 13px; border-radius: 10px; border: 1px solid var(--border);
-      background: rgba(30, 41, 59, 0.85); color: #fff; font-size: 0.78rem; font-weight: 700; cursor: pointer; text-decoration: none;
-    }
-    .btn.pocket { background: linear-gradient(135deg, #16a34a, #22c55e); color: #03150a; border-color: rgba(134, 239, 172, 0.6); font-weight: 800; }
-    .btn.refund { background: rgba(59, 130, 246, 0.16); border-color: rgba(96, 165, 250, 0.45); color: #bfdbfe; }
-    .loop-bar {
-      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
-      margin-top: 14px; padding: 14px 16px; border-radius: 14px;
-      background: rgba(16, 185, 129, 0.1); border: 1px solid rgba(52, 211, 153, 0.4);
-    }
-    footer { text-align: center; font-size: 0.76rem; color: #64748b; font-family: var(--mono); }
-    footer a { color: #94a3b8; text-decoration: none; }
+    :root{color-scheme:dark}*{box-sizing:border-box}
+    body{margin:0;min-height:100vh;font-family:Inter,system-ui,-apple-system,Segoe UI,sans-serif;color:#e6edf9;line-height:1.55;
+      background:radial-gradient(60% 50% at 85% -5%,rgba(77,162,255,.18),transparent 70%),#05070d}
+    main{max-width:640px;margin:0 auto;padding:72px 22px}
+    .tag{display:inline-block;padding:3px 10px;border-radius:999px;font-size:.75rem;font-weight:700;letter-spacing:.05em;text-transform:uppercase;
+      color:#fde68a;background:rgba(250,204,21,.1);border:1px solid rgba(250,204,21,.35)}
+    h1{font-size:2rem;margin:.5em 0 .3em}
+    p{color:#a9b7d0}
+    ol{color:#cbd5e1;padding-left:1.2em}li{margin:.4em 0}
+    a{color:#7dd3fc}
   </style>
 </head>
-<body>
-  <header class="top">
-    <div class="top-in">
-      <a class="brand" href="/"><span class="sq"></span><span>${safeEmail}</span></a>
-      <nav class="nav">
-        <a href="/spend/${encodeURIComponent(handle)}">Gift cards</a>
-        <a href="/u/${encodeURIComponent(handle)}">Profile</a>
-        <a href="/brave">Workbench</a>
-      </nav>
-    </div>
-  </header>
-
-  <main>
-    <section class="hero">
-      <div class="kicker">Cloudflare Email Routing &times; PasskiX402Hub &times; Seal Encryption</div>
-      <h1>Get paid cents to delete spam</h1>
-      <p class="lead">Unknown senders emailing <strong>${safeEmail}</strong> must attach a refundable USDC anti-spam bond ($0 gas on Sui). Real humans get refunded automatically when you reply; spammers pay you when you hit Delete.</p>
-      <div class="stats">
-        <div class="stat"><div class="stat-k">Live DO Held Bonds</div><div class="stat-v" id="st-held">…</div></div>
-        <div class="stat"><div class="stat-k">Delivered / Allowlisted</div><div class="stat-v" id="st-deliv">…</div></div>
-        <div class="stat"><div class="stat-k">Default Spam Bond</div><div class="stat-v green">$0.05 – $0.25</div></div>
-        <div class="stat"><div class="stat-k">Earned Deleting Spam</div><div class="stat-v green" id="st-earned">$0.00</div></div>
-      </div>
-    </section>
-
-    <section class="card">
-      <h2>Try the Paid-to-Delete-Spam Loop</h2>
-      <p>Experience how <code>EmailPaywallEngine</code> turns spam into instant spending balance (live telemetry from <code>GET /api/email/inbox/${safeHandle}/summary</code> loaded above):</p>
-      <div class="mail-list" id="mail-list"></div>
-      <div class="loop-bar">
-        <div><strong id="loop-msg">Delete a spammer above to earn USDC, or reply to refund a real human ($0 cost).</strong></div>
-        <a class="btn pocket" href="/spend/${encodeURIComponent(handle)}">Gift cards &rarr;</a>
-      </div>
-    </section>
-
-    <footer>
-      <a href="/">passki.xyz</a> &middot; <a href="/spend/${encodeURIComponent(handle)}">Spend at Stores</a> &middot; <a href="/privacy">Privacy</a> &middot; <a href="/manifesto">Manifesto</a>
-    </footer>
-  </main>
-
-  <script>
-    (function () {
-      var handle = ${JSON.stringify(handle)};
-      var stHeld = document.getElementById('st-held');
-      var stDeliv = document.getElementById('st-deliv');
-      var stEarned = document.getElementById('st-earned');
-      var mailList = document.getElementById('mail-list');
-      var loopMsg = document.getElementById('loop-msg');
-
-      fetch('/api/email/inbox/' + encodeURIComponent(handle) + '/summary')
-        .then(function (r) { return r.json(); })
-        .then(function (j) {
-          var s = (j && j.summary) || {};
-          if (stHeld) stHeld.textContent = String(s.heldCount ?? s.held ?? 0);
-          if (stDeliv) stDeliv.textContent = String((s.deliveredCount ?? s.delivered ?? 0) + ' / ' + (s.allowlistCount ?? 0));
-        })
-        .catch(function () {
-          if (stHeld) stHeld.textContent = '0';
-          if (stDeliv) stDeliv.textContent = '0 / 0';
-        });
-
-      var earnedCents = 0;
-      var items = [
-        { id: 'm1', from: 'blast@cold-leads-ai.io', subj: 'Quick 15-min synergy call to 10x your funnel?', bondCents: 25, state: 'held' },
-        { id: 'm2', from: 'promo@crypto-airdrop-claim.xyz', subj: 'URGENT: Claim your exclusive allocation now', bondCents: 25, state: 'held' },
-        { id: 'm3', from: 'alex@brave.com', subj: 'Reviewing your brave-core multichain ENS PR #41748', bondCents: 25, state: 'held' }
-      ];
-
-      function render() {
-        mailList.innerHTML = items.map(function (m) {
-          var amt = '$' + (m.bondCents / 100).toFixed(2);
-          var btns = m.state === 'held'
-            ? '<button type="button" class="btn pocket" data-act="pocket" data-id="' + m.id + '">Delete &amp; Pocket ' + amt + '</button>'
-              + '<button type="button" class="btn refund" data-act="refund" data-id="' + m.id + '">Reply &amp; Refund ' + amt + '</button>'
-            : '<span style="font-family:var(--mono);font-size:0.75rem;color:' + (m.state === 'pocketed' ? '#4ade80' : '#93c5fd') + '">'
-              + (m.state === 'pocketed' ? '✓ Deleted · Pocketed ' + amt + ' USDC' : '✓ Allowlisted · Refunded ' + amt + ' ($0 cost)') + '</span>';
-          return '<div class="mail-row' + (m.state !== 'held' ? ' done' : '') + '">'
-            + '<div><div class="mail-from">' + m.from + '</div><div class="mail-subj">' + m.subj + '</div><div class="mail-bond">x402 Bond Attached: ' + amt + ' Sui USDC</div></div>'
-            + '<div class="actions">' + btns + '</div></div>';
-        }).join('');
-
-        mailList.querySelectorAll('[data-act]').forEach(function (b) {
-          b.addEventListener('click', function () {
-            var id = b.getAttribute('data-id');
-            var act = b.getAttribute('data-act');
-            items.forEach(function (m) {
-              if (m.id !== id || m.state !== 'held') return;
-              if (act === 'pocket') {
-                m.state = 'pocketed';
-                earnedCents += m.bondCents;
-                if (stEarned) stEarned.textContent = '$' + (earnedCents / 100).toFixed(2);
-                if (loopMsg) loopMsg.textContent = 'You pocketed $' + (earnedCents / 100).toFixed(2) + ' USDC (demo).';
-              } else {
-                m.state = 'refunded';
-                if (loopMsg) loopMsg.textContent = 'Refunded ' + m.from + ' and allowlisted them — future emails are free ($0.00).';
-              }
-            });
-            render();
-          });
-        });
-      }
-      render();
-    })();
-  </script>
-</body>
+<body><main>
+  <span class="tag">Coming soon</span>
+  <h1>${safeEmail}</h1>
+  <p>Planned: an inbox that charges strangers a little to reach you, so spam costs the sender instead of you. It isn't live yet. Mail sent to passki.xyz addresses isn't delivered anywhere today.</p>
+  <ol>
+    <li>Someone you haven't approved emails you and attaches a small USDC bond (about $0.05).</li>
+    <li>You read it. If it's welcome, they get their bond back and you can approve them.</li>
+    <li>If it's spam, you keep the bond.</li>
+  </ol>
+  <p>Your name already works today for <a href="/developers">signing in to sites</a> and for receiving payments on Sui, Ethereum, Solana and Bitcoin.</p>
+  <p><a href="/">&larr; passki.xyz</a></p>
+</main></body>
 </html>`;
 }

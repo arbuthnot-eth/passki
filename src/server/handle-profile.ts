@@ -1201,7 +1201,6 @@ export function renderHandleProfileHtml(
         <button type="button" class="btn flex" id="copy-profile-url" data-copy="${safeUrl}">${payment ? 'Copy Pay Link' : 'Copy Handle Link'}</button>
         <a class="btn" href="${escapeHtml(xShareUrl)}" target="_blank" rel="noopener">Flex on &#120143;</a>
         ${data.registered ? `<a class="btn" href="/spend/${encodeURIComponent(data.label)}">Spend at Stores</a>` : ''}
-        ${data.registered ? `<a class="btn" href="/inbox/${encodeURIComponent(data.label)}">Paid Inbox</a>` : ''}
         ${data.registered ? `<a class="btn" href="${escapeHtml(tvUrl)}">TV Screen</a>` : ''}
         ${data.registered ? `<button type="button" class="btn" data-copy="${escapeHtml(badgeMd)}">README Badge</button>` : ''}
         ${data.registered ? `<a class="btn" href="https://app.ens.domains/${encodeURIComponent(data.ensName)}" target="_blank" rel="noopener">ENSv2 &#8599;</a>` : ''}
@@ -1609,7 +1608,7 @@ export function renderManifestoHtml(): string {
       <li><strong>Passkeys + Social Logins Working Together (<code>PasskiAlias</code> + IKA):</strong> Link Face ID, Brave, Samsung Pass, X, Google, GitHub, and external wallets to <em>one</em> recoverable wallet. Lose a device or rotate keys <strong>without ever changing your public ETH, Base, SOL, BTC, or SUI addresses</strong>.</li>
       <li><strong>Post-Quantum Ready Today (ML-DSA-65):</strong> Built on NIST FIPS 204 ML-DSA-65 (Sui <code>0x07</code>) seeded from WebAuthn hardware PRF — defending long-lived identities against harvest-now, decrypt-later quantum threats.</li>
       <li><strong>$0-Gas Sui USDC &amp; Global Pay Links:</strong> Share <code>passki.xyz/u/&lt;handle&gt;/25</code> anywhere — receive Apple Pay / Google Pay &rarr; Sui USDC or send to unclaimed <code>@handles</code> via 14-day escrow.</li>
-      <li><strong>Zero-Spam Paid Inbox &amp; Web4 AI Agents (x402 + MCP):</strong> Monetize your attention with a Seal-encrypted paid email inbox (<code>handle@passki.xyz</code>) and deploy spend-capped autonomous AI agents via <code>@passki/mcp</code>.</li>
+      <li><strong>Bonded Inbox (planned) &amp; AI Agents (x402 + MCP):</strong> A <code>handle@passki.xyz</code> inbox where strangers attach a small refundable bond is planned, not live yet. Spend-capped AI agents via <code>@passki/mcp</code>.</li>
     </ol>
 
     <h2>3. Accessible &amp; Usable From Anywhere</h2>
@@ -1628,7 +1627,7 @@ export function renderManifestoHtml(): string {
       </div>
       <div class="phase">
         <div class="phase-tag">Phase 2 &middot; Next</div>
-        <h3>Invisible USD &amp; Paid Inbox</h3>
+        <h3>Invisible USD &amp; Bonded Inbox</h3>
         <p>One clean USD balance across chains, live Cloudflare Email Routing for <code>@passki.xyz</code> x402 anti-spam bonds, and &ldquo;Continue with Passki&rdquo; OIDC sign-in.</p>
       </div>
       <div class="phase">
@@ -2619,7 +2618,7 @@ export function renderPrivacyHtml(): string {
       <div class="card">
         <div class="c-tag">Zero-Plaintext Messaging</div>
         <h2>Seal 2-of-3 Threshold Encryption</h2>
-        <p>Messages, invoices, and anti-spam paid inbox payloads (<code>alice@passki.xyz</code>) are threshold-encrypted with Mysten Seal on Walrus. Zero plaintext and zero raw private keys ever touch Passki servers.</p>
+        <p>Messages and invoices (and the planned <code>alice@passki.xyz</code> inbox) are threshold-encrypted with Mysten Seal on Walrus. Zero plaintext and zero raw private keys ever touch Passki servers.</p>
       </div>
       <div class="card">
         <div class="c-tag">Quantum Defense Today</div>

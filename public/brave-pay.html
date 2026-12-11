@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="google" content="notranslate">
-  <title>Passki — Private Checkout vs. Surveillance Pricing (Brave Pay Showcase)</title>
+  <title>Passki — Tip, Brave Search over x402 &amp; Private Checkout</title>
   <meta name="description" content="Interactive engineering showcase comparing legacy static wallet checkout against private per-merchant stealth addresses, HTTP 402 (x402) Base USDC authorizations, and EIP-6963 Brave Wallet detection.">
   <link rel="canonical" href="https://passki.xyz/brave-pay">
   <link rel="icon" href="./assets/ski-192.png" type="image/png">
@@ -1053,9 +1053,9 @@
     <section class="hero">
       <div class="eyebrow">
         <span class="eyebrow-dot"></span>
-        Passki × Brave Hub · x402 v2 · Brave Search API · EIP-5564 Stealth
+        x402 v2 · Brave Search API · EIP-5564 Stealth
       </div>
-      <h1>Brave Search x402, Private Checkout &amp; Direct Brave Pay</h1>
+      <h1>Tip Passki, Brave Search over x402 &amp; Private Checkout</h1>
       <p class="hero-lead">
         Accountless <strong>Brave Search API over x402</strong> (<code>$0.005</code> Base USDC/query via EIP-3009), direct <strong>Brave Wallet / Sui tipping</strong>, <strong>EIP-5564 stealth sweeps</strong>, and a live <strong>Private Checkout vs. Surveillance Pricing</strong> simulator — all 100% keyless on the server.
       </p>
@@ -1071,7 +1071,7 @@
     <section class="section" id="tip">
       <div class="section-header">
         <div>
-          <div class="section-kicker">Direct Support · Brave Pay &amp; Verified Publisher</div>
+          <div class="section-kicker">Direct Support · Verified Brave Creator</div>
           <h2 class="section-title">Tip Passki (Base USDC · Sui · Brave Rewards)</h2>
           <p class="section-desc">
             Send a direct tip with <strong>Brave Wallet</strong> (Base USDC, zero middleman) or copy a direct Sui / Base address. <code>passki.xyz</code> is also verified for Brave Rewards via <code>/.well-known/brave-rewards-verification.txt</code> — Brave Browser users can tip directly from the Rewards triangle in the address bar.
@@ -1198,7 +1198,7 @@ curl -s -X POST https://passki.xyz/mcp \
           <div class="section-kicker">Live Keyless MCP + x402 · Cryptorefills × ENS (.eth &amp; .passki.eth)</div>
           <h2 class="section-title">Spend BAT &amp; x402 USDC on Cryptorefills via Any <code>.eth</code> Name</h2>
           <p class="section-desc">
-            Resolve any Ethereum mainnet <code>.eth</code> name (like <code>arbuthnot.eth</code> or <code>passki.eth</code>) or any <strong>$0-gas <code>.passki.eth</code> subname</strong> into its live <strong>BAT</strong>, <strong>Base USDC ($0 ETH gas)</strong>, and <strong>Solana USDC ($0 SOL gas)</strong> rails + Seal-encrypted voucher inbox (<code>@passki.xyz</code>), and quote 10,500+ real-world Cryptorefills gift cards &amp; eSIMs with <strong>zero API keys</strong>.
+            Resolve any Ethereum mainnet <code>.eth</code> name (like <code>arbuthnot.eth</code> or <code>passki.eth</code>) or any <strong>$0-gas <code>.passki.eth</code> subname</strong> into its live <strong>BAT</strong>, <strong>Base USDC ($0 ETH gas)</strong>, and <strong>Solana USDC ($0 SOL gas)</strong> rails, and quote CryptoRefills gift cards &amp; eSIMs with <strong>zero API keys</strong>.
           </p>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
@@ -1244,7 +1244,7 @@ curl -s -X POST https://passki.xyz/mcp \
 
         <details class="payload-drawer" style="margin-top:14px;">
           <summary>MCP JSON-RPC 2.0 &amp; REST Integration (Passki × Cryptorefills)</summary>
-          <pre class="code-panel"># 1. Resolve any .eth or .passki.eth identity + live BAT/Base/Solana balances + Seal voucher inbox:
+          <pre class="code-panel"># 1. Resolve any .eth or .passki.eth identity + live BAT/Base/Solana balances:
 curl -s "https://passki.xyz/api/cryptorefills/resolve?name=arbuthnot.eth"
 
 # 2. Fetch live Cryptorefills BAT / USDC quotes (zero API key):
@@ -1306,9 +1306,9 @@ curl -s -X POST https://passki.xyz/mcp \
       <div class="section-header">
         <div>
           <div class="section-kicker">Live Worker API · POST /api/brave-pay/sweep-plan</div>
-          <h2 class="section-title">Brave Pay / Rewards Card Stealth Sweep Planner</h2>
+          <h2 class="section-title">Stealth Sweep Planner</h2>
           <p class="section-desc">
-            Plan a non-custodial USDC sweep from Passki x402 / Paid Inbox revenue to your Brave Pay destination. Pass an EIP-5564 stealth meta-address (<code>st:eth:0x…</code>) to derive a fresh one-time stealth recipient live on the Worker, or target a direct Base / gas-sponsored Sui address.
+            Plan a non-custodial USDC sweep to a destination you choose. Nothing moves until you send it. Pass an EIP-5564 stealth meta-address (<code>st:eth:0x…</code>) to derive a fresh one-time stealth recipient live on the Worker, or target a direct Base / gas-sponsored Sui address.
           </p>
         </div>
       </div>
@@ -1334,7 +1334,7 @@ curl -s -X POST https://passki.xyz/mcp \
       <div class="section-header">
         <div>
           <div class="section-kicker">Section 02 · Interactive Ep. 148 Simulation</div>
-          <h2 class="section-title">Static Address vs. Private Brave Pay / Passki Flow</h2>
+          <h2 class="section-title">Static Address vs. Private Passki Flow</h2>
           <p class="section-desc">
             Run 3 consecutive merchant checkouts (Airline, Hotel, News API). Watch how a static address leaks balance + prior merchant settlements into dynamic markups, while per-merchant WebCrypto ephemeral derivation + <code>x402</code> Base USDC challenges keep all 3 checkouts unlinkable and bounded by per-origin spend caps.
           </p>
@@ -1425,7 +1425,7 @@ curl -s -X POST https://passki.xyz/mcp \
         <div class="sim-col private">
           <div class="col-header">
             <div>
-              <h3 class="col-title">Private Brave Pay / Passki Flow</h3>
+              <h3 class="col-title">Private Passki Flow</h3>
               <p class="col-sub">Fresh WebCrypto ephemeral address per merchant + HTTP 402 (<code>x402</code>) EIP-3009</p>
             </div>
             <span class="badge badge-green" id="private-status-badge">Unlinkable</span>
@@ -1549,7 +1549,7 @@ curl -s -X POST https://passki.xyz/mcp \
     </section>
 
     <footer class="footer">
-      <span>passki.xyz/brave-pay · CSP-safe Passki × Brave Hub (zero external CDN scripts/styles · zero server private keys)</span>
+      <span>passki.xyz/brave-pay · CSP-safe · zero external CDN scripts/styles · zero server private keys · independent project, not affiliated with Brave Software</span>
       <span>All wallet tips &amp; x402 EIP-3009 signatures require explicit user approval in your wallet</span>
     </footer>
   </div>
@@ -1781,8 +1781,8 @@ curl -s -X POST https://passki.xyz/mcp \
 
           const cred = await navigator.credentials.create({
             publicKey: {
-              rp: { name: 'passki (Brave Pay demo)' },
-              user: { id: userId, name: 'brave-pay-demo@passki.xyz', displayName: 'Passki Brave Pay Demo' },
+              rp: { name: 'passki (checkout demo)' },
+              user: { id: userId, name: 'checkout-demo@passki.xyz', displayName: 'Passki Checkout Demo' },
               challenge: challenge,
               pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
               authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
@@ -2827,7 +2827,7 @@ curl -s -X POST https://passki.xyz/mcp \
         }
       }
 
-      // ─── Live Brave Pay Stealth Sweep Planner ────────────────────────
+      // ─── Stealth Sweep Planner ────────────────────────
       async function runLiveSweepPlanner() {
         const outEl = document.getElementById('sweep-output');
         const dest = (document.getElementById('sweep-dest')?.value || '').trim();

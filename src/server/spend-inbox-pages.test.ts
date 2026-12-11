@@ -15,11 +15,11 @@ describe('Passki Closed-Loop /spend & /inbox Pages', () => {
     }
   });
 
-  test('renders /inbox paid-to-delete-spam page wired to live EmailPaywallEngine telemetry', () => {
+  test('renders /inbox as an honest coming-soon page (mail is not routed yet)', () => {
     const html = renderInboxPageHtml('alice.passki.eth');
     expect(html).toContain('alice@passki.xyz');
-    expect(html).toContain('Get paid cents to delete spam');
-    expect(html).toContain('/api/email/inbox/');
-    expect(html).toContain('/spend/alice');
+    expect(html).toContain('Coming soon');
+    expect(html).not.toContain('pocketed');
+    expect(html).not.toContain('Get paid cents to delete spam');
   });
 });

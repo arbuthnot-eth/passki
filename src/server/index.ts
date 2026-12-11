@@ -471,19 +471,11 @@ app.get('/.well-known/x402.json', (c) => {
         networks: ['eip155:8453', 'sui:mainnet'],
       },
       {
-        id: 'paid-inbox-x402',
-        method: 'GET',
-        url: `${origin}/api/email/inbox/:handle/summary`,
-        description:
-          'Anti-spam x402 v2 paid inbox for <handle>@passki.xyz identities with Seal-to-Walrus encryption & 1-click refund.',
-        networks: ['eip155:8453', 'sui:mainnet'],
-      },
-      {
         id: 'brave-pay-stealth-sweep',
         method: 'POST',
         url: `${origin}/api/brave-pay/sweep-plan`,
         description:
-          'Non-custodial EIP-5564 stealth / gas-sponsored Sui USDC sweep planner for Brave Pay & Rewards Card.',
+          'Plans a non-custodial USDC sweep to a destination you choose, via a fresh EIP-5564 stealth address or a gas-sponsored Sui USDC transfer. Returns a plan; moves nothing.',
         networks: ['eip155:8453', 'sui:mainnet'],
       },
       {
@@ -493,7 +485,7 @@ app.get('/.well-known/x402.json', (c) => {
         catalogUrl: `${origin}/api/cryptorefills/catalog?q=eSIM&country=US&coin=BAT`,
         upstream: 'https://api.cryptorefills.com/mcp/http',
         description:
-          'Resolve any .eth name or $0-gas .passki.eth subname into multi-chain addresses, live BAT/Base USDC/Solana USDC balances, Seal voucher inbox, and live Cryptorefills BAT/x402 gift card & eSIM quotes.',
+          'Resolve any .eth name or $0-gas .passki.eth subname into multi-chain addresses, live BAT/Base USDC/Solana USDC balances, and live Cryptorefills BAT/x402 gift card & eSIM quotes.',
         networks: ['eip155:8453', 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp', 'eip155:1'],
       },
     ],
@@ -839,7 +831,7 @@ app.get('/privacy', async () => {
   });
 });
 
-// ── Live Brave Wallet vNext Executive Demo (`/brave`) & EIP-5564 Stealth Derivation API ──
+// ── Passki wallet workbench (`/brave`, independent project) & EIP-5564 Stealth Derivation API ──
 app.get('/brave', async () => {
   const { renderBraveDemoHtml } = await import('./handle-profile.js');
   return new Response(renderBraveDemoHtml(), {
@@ -851,7 +843,7 @@ app.get('/brave', async () => {
   });
 });
 
-// ── Mobile Real-World Store Spend (`/spend`, `/spend/:handle`) & Paid-to-Delete-Spam Inbox (`/inbox`, `/inbox/:handle`) ──
+// ── Gift card catalog (`/spend`) & planned bonded inbox status page (`/inbox`) ──
 app.get('/spend', async () => {
   const { renderSpendPageHtml } = await import('./spend-inbox-pages.js');
   return new Response(renderSpendPageHtml('brando'), {
