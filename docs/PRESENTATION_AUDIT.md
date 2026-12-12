@@ -91,3 +91,15 @@ curl -s https://passki.xyz/api/agent/resolve/brando | grep -o '"paidInboxStatus"
 curl -s -H 'Accept-Encoding: br' -o /dev/null -w 'ski.js br bytes %{size_download}\n' "https://passki.xyz/dist/ski.js"
 bun test && bun run build && grep -c 'Lit is in dev mode' public/dist/ski.js   # expect 0
 ```
+
+
+---
+
+## Addendum — 2026-12-12 (~08:15 ET): `/brave` redirect shipped without touching `dotski`
+
+- `passki.xyz` and `www.passki.xyz` are Worker **Custom Domains** for `dotski`; there is also a zone route `*.passki.xyz/*` → `dotski`. Per Cloudflare docs, a Route takes precedence over a Custom Domain on the same hostname.
+- Added a separate tiny Worker `passki-brave-redirect` and two routes: `passki.xyz/brave` and `www.passki.xyz/brave` → that Worker, which returns `301 → https://passki.xyz/brave-pay`.
+- `dotski` was **not** modified: its latest deployment is still version `7370c478` (2026-12-12 03:23 ET).
+- Verified live: `/brave` and `www/brave` → 301 `/brave-pay`; `/`, `/ai`, `/brave-pay`, `/developers`, `/u/brando` and `/brave/` → 200.
+- Rollback: delete the two Worker routes (zone `passki.xyz` → Workers Routes) and the `passki-brave-redirect` script. If `/brave` is later restored inside `dotski`, remove these routes first or they will shadow it.
+- Cloudflare connector permissions: Workers read/edit and zone Workers-routes edit work; zone rulesets (Redirect Rules) return 403.
