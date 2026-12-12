@@ -312,17 +312,6 @@ export async function resolveHandleProfile(
       qrSvg: await makeQrSvg(tronAddress, '#f43f5e'),
     });
   }
-  if (registered) {
-    chains.push({
-      id: 'email',
-      label: 'x402 Inbox',
-      sublabel: 'Zero-spam Seal-encrypted paid email',
-      address: paidInbox,
-      color: '#34d399',
-      explorerUrl: null,
-      qrSvg: await makeQrSvg(`mailto:${paidInbox}`, '#34d399'),
-    });
-  }
 
   let pendingEscrowUsd = 0;
   let pendingEscrowCount = 0;
@@ -2190,7 +2179,7 @@ export function renderLlmsTxt(): string {
 - Multi-tenant partner domains (\`*.yourapp.eth\`): \`https://passki.xyz/partners\`, \`POST https://passki.xyz/api/partners/register\`, \`GET https://passki.xyz/api/partners/verify/{domain}\`
 - Privacy & Passkey Co-Recovery Architecture: \`https://passki.xyz/privacy\`
 - Passki MCP Server endpoint: \`POST https://passki.xyz/mcp\` (or standalone stdio \`packages/passki-mcp\`)
-- Paid x402 inbox: \`{handle}@passki.xyz\`
+- Planned (not live yet): bonded inbox \`{handle}@passki.xyz\` (mail is not delivered today)
 - Manifesto & Roadmap: \`https://passki.xyz/manifesto\`
 
 ## 1-Line Web Embed

@@ -397,6 +397,7 @@ export async function handleMcpJsonRpc(
             suiAddress: address,
             profileUrl: `https://${bare}.passki.xyz/`,
             paidInbox: `${bare}@passki.xyz`,
+            paidInboxStatus: 'planned',
           }),
         },
       };

@@ -1333,6 +1333,7 @@ app.get('/api/agent/resolve/:handle', async (c) => {
     registered: data.registered,
     xHandle: data.xHandle,
     paidInbox: data.paidInbox,
+    paidInboxStatus: 'planned', // not live: mail to @passki.xyz is not delivered yet (see /inbox)
     chains: {
       sui: data.suiAddress,
       eth: data.ethAddress,

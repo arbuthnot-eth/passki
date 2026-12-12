@@ -304,6 +304,12 @@ import './client/darkrai-smoke.js';
 import './client/darkrai-storm.js';
 import './client/suiami-balance-refresh.js';
 
+/** Console helper for the window.* dev hooks: silent unless localStorage['ski:debug'] === '1'. */
+function skiDebugLog(...args: unknown[]): void {
+  try { if (localStorage.getItem('ski:debug') === '1') console.log(...args); } catch { /* no storage */ }
+}
+
+
 // ─── Auto sign-in on wallet connect ──────────────────────────────────
 
 window.addEventListener('ski:wallet-connected', async (e) => {
@@ -683,7 +689,7 @@ const _rumbleUltron = async (curves: 'ed25519' | 'secp256k1' | 'both' = 'ed25519
 // bare, `window.rumbleUltron()`, and `globalThis.rumbleUltron()`.
 (window as unknown as { rumbleUltron: typeof _rumbleUltron }).rumbleUltron = _rumbleUltron;
 (globalThis as unknown as { rumbleUltron: typeof _rumbleUltron }).rumbleUltron = _rumbleUltron;
-console.log('[ski] rumbleUltron hook installed — call rumbleUltron("ed25519")');
+skiDebugLog('[ski] rumbleUltron hook installed — call rumbleUltron("ed25519")');
 
 // ─── Paymaster Squid — Weavile Assurance Move 6 ─────────────────────
 // Reuses ultron's existing secp256k1 dWallet (rumbled long ago, owns
@@ -810,7 +816,7 @@ const _configureNameRecords = async (nameOrDomain: string) => {
 };
 (window as unknown as { configureNameRecords: typeof _configureNameRecords }).configureNameRecords = _configureNameRecords;
 (globalThis as unknown as { configureNameRecords: typeof _configureNameRecords }).configureNameRecords = _configureNameRecords;
-console.log('[ski] configureNameRecords hook installed — call configureNameRecords("<bare-name>") to set target + SUIAMI roster for an owned name');
+skiDebugLog('[ski] configureNameRecords hook installed — call configureNameRecords("<bare-name>") to set target + SUIAMI roster for an owned name');
 
 // ── Claydol Lv.10 Confusion — SUIAMI roster audit (#156) ──
 //
@@ -859,7 +865,7 @@ const _suiamiAudit = async () => {
 };
 (window as unknown as { suiamiAudit: typeof _suiamiAudit }).suiamiAudit = _suiamiAudit;
 (globalThis as unknown as { suiamiAudit: typeof _suiamiAudit }).suiamiAudit = _suiamiAudit;
-console.log('[ski] suiamiAudit hook installed — call suiamiAudit() to check current roster state');
+skiDebugLog('[ski] suiamiAudit hook installed — call suiamiAudit() to check current roster state');
 
 // ── who(key) — SUIAMI reverse lookup by chain:address ──
 //
@@ -913,7 +919,7 @@ const _who = async (input: string) => {
 };
 (window as unknown as { who: typeof _who }).who = _who;
 (globalThis as unknown as { who: typeof _who }).who = _who;
-console.log('[ski] who hook installed — call who("<chain>:<address>") or who("<bare-0x-addr>") for reverse roster lookup');
+skiDebugLog('[ski] who hook installed — call who("<chain>:<address>") or who("<bare-0x-addr>") for reverse roster lookup');
 
 // ── cfHistory() — Porygon CF-edge timeline ──
 //
@@ -990,7 +996,7 @@ const _cfHistory = async () => {
 };
 (window as unknown as { cfHistory: typeof _cfHistory }).cfHistory = _cfHistory;
 (globalThis as unknown as { cfHistory: typeof _cfHistory }).cfHistory = _cfHistory;
-console.log('[ski] cfHistory hook installed — call cfHistory() to decrypt your CF-edge timeline');
+skiDebugLog('[ski] cfHistory hook installed — call cfHistory() to decrypt your CF-edge timeline');
 
 // ── sendPrism() — rich cross-chain Thunder via Prism manifest ──
 //
@@ -1050,7 +1056,7 @@ const _sendPrism = async (
 };
 (window as unknown as { sendPrism: typeof _sendPrism }).sendPrism = _sendPrism;
 (globalThis as unknown as { sendPrism: typeof _sendPrism }).sendPrism = _sendPrism;
-console.log('[ski] sendPrism hook installed — sendPrism("alice.sui", { targetChain, recipient, amount, mint? }, textBody?, payload?)');
+skiDebugLog('[ski] sendPrism hook installed — sendPrism("alice.sui", { targetChain, recipient, amount, mint? }, textBody?, payload?)');
 
 // ── Bronzong — Seal-gated SUIAMI upgrade (#157) ──
 //
@@ -1187,7 +1193,7 @@ const _upgradeSuiami = async (extraNames: string[] = []) => {
 };
 (window as unknown as { upgradeSuiami: typeof _upgradeSuiami }).upgradeSuiami = _upgradeSuiami;
 (globalThis as unknown as { upgradeSuiami: typeof _upgradeSuiami }).upgradeSuiami = _upgradeSuiami;
-console.log('[ski] upgradeSuiami hook installed — call upgradeSuiami(["great"]) to Seal-encrypt squids + write primary + extras roster entries');
+skiDebugLog('[ski] upgradeSuiami hook installed — call upgradeSuiami(["great"]) to Seal-encrypt squids + write primary + extras roster entries');
 
 // ── Bronzong Lv.30 Gyro Ball — cross-SUIAMI decrypt (#157) ──
 //
@@ -1282,7 +1288,7 @@ const _fetchSquidsForName = async (nameOrDomain: string) => {
 };
 (window as unknown as { fetchSquidsForName: typeof _fetchSquidsForName }).fetchSquidsForName = _fetchSquidsForName;
 (globalThis as unknown as { fetchSquidsForName: typeof _fetchSquidsForName }).fetchSquidsForName = _fetchSquidsForName;
-console.log('[ski] fetchSquidsForName hook installed — call fetchSquidsForName("<name>") to decrypt cross-chain squids for any SUIAMI-registered name (requires own SUIAMI entry)');
+skiDebugLog('[ski] fetchSquidsForName hook installed — call fetchSquidsForName("<name>") to decrypt cross-chain squids for any SUIAMI-registered name (requires own SUIAMI entry)');
 
 // ── Beldum Take Down — ENS subname bind (#167) ──
 //
@@ -1463,7 +1469,7 @@ const _ensIssue = async (
 };
 (window as unknown as { ensIssue: typeof _ensIssue }).ensIssue = _ensIssue;
 (globalThis as unknown as { ensIssue: typeof _ensIssue }).ensIssue = _ensIssue;
-console.log('[ski] ensIssue hook installed — call ensIssue("alice") with Phantom/MetaMask connected to your eth squid, or ensIssue("alice", { rawKey: "<mnemonic|0xhex>" }) for foreign keys (Metang Metal Claw)');
+skiDebugLog('[ski] ensIssue hook installed — call ensIssue("alice") with Phantom/MetaMask connected to your eth squid, or ensIssue("alice", { rawKey: "<mnemonic|0xhex>" }) for foreign keys (Metang Metal Claw)');
 
 // ── Beldum Metal Claw prep — Phantom key → IKA dWallet parse/derive ──
 //
@@ -1555,7 +1561,7 @@ const _importPhantomKey = async (
 };
 (window as unknown as { importPhantomKey: typeof _importPhantomKey }).importPhantomKey = _importPhantomKey;
 (globalThis as unknown as { importPhantomKey: typeof _importPhantomKey }).importPhantomKey = _importPhantomKey;
-console.log('[ski] importPhantomKey hook installed — call importPhantomKey("<mnemonic|0xhex>", { expectAddress:"0x9e82..." }) to verify your waap.eth seed before the IKA import ceremony (Beldum Metal Claw, #167)');
+skiDebugLog('[ski] importPhantomKey hook installed — call importPhantomKey("<mnemonic|0xhex>", { expectAddress:"0x9e82..." }) to verify your waap.eth seed before the IKA import ceremony (Beldum Metal Claw, #167)');
 
 // ── Beldum Relocate — transfer waap.eth to a SUIAMI-verified IKA dWallet ──
 //
@@ -1821,7 +1827,7 @@ const _whelm = async (ensName: string, opts?: {
 
 (window as unknown as { whelm: typeof _whelm }).whelm = _whelm;
 (globalThis as unknown as { whelm: typeof _whelm }).whelm = _whelm;
-console.log('[ski] whelm hook installed — call whelm("whelm") to engulf whelm.eth into eth@superteam\'s IKA dWallet. Pass { dwalletAddress: "eth@<name>" } to target another SUIAMI-Rumbled address, or { skipTransfer:true } to dry-run.');
+skiDebugLog('[ski] whelm hook installed — call whelm("whelm") to engulf whelm.eth into eth@superteam\'s IKA dWallet. Pass { dwalletAddress: "eth@<name>" } to target another SUIAMI-Rumbled address, or { skipTransfer:true } to dry-run.');
 
 // ── bindWhelmEthResolver — wire whelm.eth → OffchainResolver on ENS L1 ──
 //
@@ -1924,7 +1930,7 @@ const _bindWhelmEthResolver = async (
 };
 (window as unknown as { bindWhelmEthResolver: typeof _bindWhelmEthResolver }).bindWhelmEthResolver = _bindWhelmEthResolver;
 (globalThis as unknown as { bindWhelmEthResolver: typeof _bindWhelmEthResolver }).bindWhelmEthResolver = _bindWhelmEthResolver;
-console.log('[ski] bindWhelmEthResolver hook installed — once OffchainResolver.sol is deployed, call bindWhelmEthResolver("0x<addr>") from the whelm.eth owner\'s wallet.');
+skiDebugLog('[ski] bindWhelmEthResolver hook installed — once OffchainResolver.sol is deployed, call bindWhelmEthResolver("0x<addr>") from the whelm.eth owner\'s wallet.');
 
 // ── publishStealthMeta — Weavile Razor Claw (#198) ──────────────────
 //
@@ -2046,7 +2052,7 @@ const _publishStealthMeta = async (
 };
 (window as unknown as { publishStealthMeta: typeof _publishStealthMeta }).publishStealthMeta = _publishStealthMeta;
 (globalThis as unknown as { publishStealthMeta: typeof _publishStealthMeta }).publishStealthMeta = _publishStealthMeta;
-console.log('[ski] publishStealthMeta hook installed — call publishStealthMeta("ska:0x…") from the ENS owner\'s wallet to publish a Weavile stealth meta-address as an ENS text record.');
+skiDebugLog('[ski] publishStealthMeta hook installed — call publishStealthMeta("ska:0x…") from the ENS owner\'s wallet to publish a Weavile stealth meta-address as an ENS text record.');
 
 // ── getPhantomEth — reach Phantom's ETH provider past hijackers ──
 //
@@ -2243,7 +2249,7 @@ const _deployOffchainResolver = async (opts?: {
 };
 (window as unknown as { deployOffchainResolver: typeof _deployOffchainResolver }).deployOffchainResolver = _deployOffchainResolver;
 (globalThis as unknown as { deployOffchainResolver: typeof _deployOffchainResolver }).deployOffchainResolver = _deployOffchainResolver;
-console.log('[ski] deployOffchainResolver hook installed — call deployOffchainResolver() from a funded ETH wallet to deploy the OffchainResolver contract. Follow with bindWhelmEthResolver().');
+skiDebugLog('[ski] deployOffchainResolver hook installed — call deployOffchainResolver() from a funded ETH wallet to deploy the OffchainResolver contract. Follow with bindWhelmEthResolver().');
 
 // ── deployAndBindWhelmEthOneShot — single-button base-UI flow ──
 //
@@ -2430,7 +2436,7 @@ const _delegateWhelmEthManagement = async (opts?: {
 };
 (window as unknown as { delegateWhelmEthManagement: typeof _delegateWhelmEthManagement }).delegateWhelmEthManagement = _delegateWhelmEthManagement;
 (globalThis as unknown as { delegateWhelmEthManagement: typeof _delegateWhelmEthManagement }).delegateWhelmEthManagement = _delegateWhelmEthManagement;
-console.log('[ski] delegateWhelmEthManagement hook installed — one-time call from the invalid.eth Phantom account delegates management of whelm.eth to eth@ultron (or any operator).');
+skiDebugLog('[ski] delegateWhelmEthManagement hook installed — one-time call from the invalid.eth Phantom account delegates management of whelm.eth to eth@ultron (or any operator).');
 
 // ── chainAt — canonical console resolver for chain@name identifiers ──
 //
@@ -2447,7 +2453,7 @@ const _chainAt = async (identifier: string): Promise<string> => {
 };
 (window as unknown as { chainAt: typeof _chainAt }).chainAt = _chainAt;
 (globalThis as unknown as { chainAt: typeof _chainAt }).chainAt = _chainAt;
-console.log('[ski] chainAt hook installed — await chainAt("eth@superteam") / chainAt("sol@ultron") / chainAt("sui@brando") to resolve any chain@name identifier via the SUIAMI roster.');
+skiDebugLog('[ski] chainAt hook installed — await chainAt("eth@superteam") / chainAt("sol@ultron") / chainAt("sui@brando") to resolve any chain@name identifier via the SUIAMI roster.');
 
 // ── authorizeRouter — Aggron Earthquake console hook ────────────────
 //
@@ -2541,7 +2547,7 @@ const _revokeRouter = async (
 (globalThis as unknown as { authorizeRouter: typeof _authorizeRouter }).authorizeRouter = _authorizeRouter;
 (window as unknown as { revokeRouter: typeof _revokeRouter }).revokeRouter = _revokeRouter;
 (globalThis as unknown as { revokeRouter: typeof _revokeRouter }).revokeRouter = _revokeRouter;
-console.log('[ski] authorizeRouter / revokeRouter hooks installed — await authorizeRouter("ultron") to let ultron Seal-decrypt your records (Aggron Earthquake — gated on upgrade publish).');
+skiDebugLog('[ski] authorizeRouter / revokeRouter hooks installed — await authorizeRouter("ultron") to let ultron Seal-decrypt your records (Aggron Earthquake — gated on upgrade publish).');
 
 // ── sendWhelm — canonical send via `<name>.whelm.eth` ─────────────────
 //
@@ -2636,7 +2642,7 @@ const _sendWhelm = async (
 };
 (window as unknown as { sendWhelm: typeof _sendWhelm }).sendWhelm = _sendWhelm;
 (globalThis as unknown as { sendWhelm: typeof _sendWhelm }).sendWhelm = _sendWhelm;
-console.log('[ski] sendWhelm hook installed — await sendWhelm("ultron", 5) sends 5 WAL to ultron.whelm.eth (resolved via SUIAMI → sui@ultron → 0x9872…)');
+skiDebugLog('[ski] sendWhelm hook installed — await sendWhelm("ultron", 5) sends 5 WAL to ultron.whelm.eth (resolved via SUIAMI → sui@ultron → 0x9872…)');
 
 // ── v6 hooks: privatize / publicize / guest / purgeGuest ──
 //
@@ -2955,7 +2961,7 @@ const _reapGuest = async (pathLike: string) => {
 (globalThis as unknown as { guest: typeof _guest }).guest = _guest;
 (globalThis as unknown as { purgeGuest: typeof _purgeGuest }).purgeGuest = _purgeGuest;
 (globalThis as unknown as { reapGuest: typeof _reapGuest }).reapGuest = _reapGuest;
-console.log('[ski] v6 hooks installed — privatize("tron","btc") / publicize("eth","sol") / publicizeAll() / guest("pay.brando","eth@merchant","7d") / purgeGuest("pay.brando") / reapGuest("expired.brando")');
+skiDebugLog('[ski] v6 hooks installed — privatize("tron","btc") / publicize("eth","sol") / publicizeAll() / guest("pay.brando","eth@merchant","7d") / purgeGuest("pay.brando") / reapGuest("expired.brando")');
 
 // Sweep the OLD raw-keypair sol@ultron into a new IKA-derived recipient.
 // Pass the recipient address explicitly (typically the new sol@ultron
@@ -3004,7 +3010,7 @@ const _sweepSolUltron = async (recipient: string) => {
 };
 (window as unknown as { sweepSolUltron: typeof _sweepSolUltron }).sweepSolUltron = _sweepSolUltron;
 (globalThis as unknown as { sweepSolUltron: typeof _sweepSolUltron }).sweepSolUltron = _sweepSolUltron;
-console.log('[ski] sweepSolUltron hook installed — call sweepSolUltron("<new-sol-address>")');
+skiDebugLog('[ski] sweepSolUltron hook installed — call sweepSolUltron("<new-sol-address>")');
 
 // Ultron writes its own SUIAMI Roster entry with all four IKA-native
 // chain addresses. Admin-gated via signed personal message from an
@@ -3047,7 +3053,7 @@ const _ultronRoster = async () => {
 };
 (window as unknown as { ultronRoster: typeof _ultronRoster }).ultronRoster = _ultronRoster;
 (globalThis as unknown as { ultronRoster: typeof _ultronRoster }).ultronRoster = _ultronRoster;
-console.log('[ski] ultronRoster hook installed — call ultronRoster()');
+skiDebugLog('[ski] ultronRoster hook installed — call ultronRoster()');
 
 // Nuke every cached Seal session key + reset the circuit breaker so the
 // next Thunder interaction prompts a fresh wallet sign. Use when the
@@ -3074,7 +3080,7 @@ const _clearSealCache = () => {
   }
 };
 (window as unknown as { clearSealCache: typeof _clearSealCache }).clearSealCache = _clearSealCache;
-console.log('[ski] clearSealCache hook installed — call clearSealCache() to reset Seal key state');
+skiDebugLog('[ski] clearSealCache hook installed — call clearSealCache() to reset Seal key state');
 
 // clearSealRejection — when the user cancels a Seal sign prompt, we set
 // a 5-min cooldown so subsequent storm opens don't re-prompt them in a
@@ -3091,7 +3097,7 @@ const _clearSealRejection = async () => {
   }
 };
 (window as unknown as { clearSealRejection: typeof _clearSealRejection }).clearSealRejection = _clearSealRejection;
-console.log('[ski] clearSealRejection hook installed — call clearSealRejection() after cancelling Seal sign');
+skiDebugLog('[ski] clearSealRejection hook installed — call clearSealRejection() after cancelling Seal sign');
 
 // Minimal smoke test for the wallet's signPersonalMessage path. Takes
 // a plain ASCII string, hands it straight to wallet.ts with nothing
@@ -3120,7 +3126,7 @@ const _testWalletSign = async (message: string = 'sui.ski smoke test') => {
   }
 };
 (window as unknown as { testWalletSign: typeof _testWalletSign }).testWalletSign = _testWalletSign;
-console.log('[ski] testWalletSign hook installed — call testWalletSign() to test raw wallet signing');
+skiDebugLog('[ski] testWalletSign hook installed — call testWalletSign() to test raw wallet signing');
 
 // Nuclear WaaP reset: nukes every WaaP/Silk/walletconnect key in
 // localStorage + sessionStorage, removes any injected iframes, clears
@@ -3143,7 +3149,7 @@ const _purgeWaaP = async () => {
   }
 };
 (window as unknown as { purgeWaaP: typeof _purgeWaaP }).purgeWaaP = _purgeWaaP;
-console.log('[ski] purgeWaaP hook installed — call purgeWaaP() if WaaP iframe is stuck');
+skiDebugLog('[ski] purgeWaaP hook installed — call purgeWaaP() if WaaP iframe is stuck');
 
 // Auto-trigger if the URL query contains ?purge-waap so a stuck user
 // can just visit https://sui.ski/?purge-waap without knowing the
