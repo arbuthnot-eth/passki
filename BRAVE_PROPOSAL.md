@@ -1,48 +1,39 @@
-# Proposal: Passki as Next-Gen Brave Wallet (Private, Recoverable, Post-Quantum)
+# Design Notes: Passki Primitives for a Browser-Native Wallet
 
-**Author:** Brandon Arbuthnot (`arbuthnot-eth` · `brando.passki.eth` · `brandon.arbuthnot@protonmail.com`)
-**Upstream Brave Contributions:**
-- Multichain ENS resolution in `brave/brave-core`: `#41748` (ENSIP-9/11/19/23 encoders), `#41825` (`JsonRpcService::EnsGetAddr` Mojo IPC), `#41826` (Send-screen UI), `#42553` (EIP-3668 CCIP-Read gateway fallback)
-- Brave Pay C++ RFC: `brave/brave-browser#62625` (x402 EIP-3009 & EIP-5564 stealth checkout)
-**Live Production Stack:** https://passki.xyz · https://passki.xyz/privacy · https://passki.xyz/u/brando · https://github.com/arbuthnot-eth/passki
+**Author:** Brandon Arbuthnot (`arbuthnot-eth` · `brando.passki.eth`)
+**Status:** independent engineering notes, not a product proposal. Not affiliated with or endorsed by Brave Software.
 
----
-
-## 1. The Opportunity
-
-Brave already has **80M–100M+ privacy-first users**, yet legacy browser wallets (including classic seed-phrase Brave Wallet) remain stuck at single-digit activation because they force normal users through:
-1. **12/24-word seed phrases** (high drop-off, catastrophic loss on device failure).
-2. **Public-balance surveillance** (sharing an address or `.eth` name exposes a user's full net worth and history — the antithesis of Brave's privacy brand).
-3. **Fragmented chain UX & gas friction** (separate wallets/gas tokens for ETH, Base, SOL, BTC, SUI).
-
-**Passkeys will inevitably outnumber every other login by an order of magnitude.** Turning Brave's built-in passkey + browser surface into a **private, easily recoverable, post-quantum multichain wallet** unlocks crypto & agentic payments for all 100M Brave users — without asking anyone to understand crypto.
+**Related upstream work (all open, not merged as of 2026-12-12):**
+- `brave/brave-core` multichain ENS resolution: #41748 (ENSIP-9/11/19/23 encoders), #41825 (`JsonRpcService::EnsGetAddr` over Mojo), #41826 (Send-screen UI), #42553 (EIP-3668 CCIP-Read multi-gateway fallback, addresses brave-browser#24432)
+- Brave Pay RFCs tracked in `brave/brave-browser#62625`: x402 / EIP-3009 payment core and EIP-5564 stealth checkout, each with a C++20 prototype branch
 
 ---
 
-## 2. What Passki Already Runs on Mainnet Today (Drop-In Architecture)
+## 1. Problems these primitives address
 
-| Capability | Legacy Brave Wallet | Passki vNext Architecture (Live on Mainnet) |
+1. **Seed phrases** are the biggest onboarding drop-off for browser wallets.
+2. **Static addresses leak**: sharing an address or `.eth` name exposes balance and history to every counterparty.
+3. **Chain fragmentation**: separate addresses and gas tokens per chain.
+
+## 2. What runs today on passki.xyz (mainnet beta, unaudited)
+
+| Primitive | Where | State |
 |---|---|---|
-| **Onboarding & Recovery** | 12-word seed phrase | **Hardware Passkey (Face ID / Brave / Samsung Pass) + Social Co-Recovery** via Move `PasskiAlias` + IKA 2PC-MPC. Lose a device or rotate keys **without changing public addresses**. |
-| **Privacy by Default** | Public static addresses | **Stealth Receive (`EIP-5564` + Sui stealth)** + **Seal 2-of-3 threshold encryption** on Walrus. Share one handle; every incoming payment lands on an unlinkable stealth address. Zero server-held keys. |
-| **Post-Quantum Security** | Classical ECDSA/Ed25519 only | **NIST FIPS 204 ML-DSA-65** (Sui Protocol 145 `0x07`) seeded deterministically from WebAuthn PRF. |
-| **Universal Usernames** | Manual `0x…` paste | **Free `$0`-gas `<name>.passki.eth` (or any domain Brave chooses to bind)** via live Mainnet ENSv2 CCIP-Read `OffchainResolver` (`0x02cb…e0c5`) resolving ETH, Base, L2s, BTC, SOL, SUI, TRON. |
-| **Payments, Creators & AI** | Gas-heavy manual tx | **`$0`-gas sponsored Sui USDC transfers (~400ms)**, **zero-KYC zkTLS Cash App / Venmo / Zelle ↔ USDC (Peer/ZKP2P)** built natively into Brave (no separate extension needed), x402 Brave Search & Brave Pay (`#62625`), and Web4 Leo/MCP agent wallets. |
+| Passkey wallet, ML-DSA-65 (Sui `0x07`) signing from WebAuthn PRF | `src/sui-pq.ts`, `passki/pq` | Live on Sui mainnet |
+| One name across chains via ENSv2 CCIP-Read (`0x02cb…e0c5` on `passki.eth`) | `/ens-resolver/*` | Live (ETH, Base, L2s, BTC, SOL, SUI, TRON) |
+| ERC-5564 stealth addresses (secp256k1 scheme 1, view tags) | `passki/stealth`, `/api/stealth/roundtrip/:handle` | Live library + round-trip proof |
+| Sign in with Passki (nonce-bound, alias-aware verify) | `/developers`, `POST /api/auth/verify` | Live |
+| Multi-login co-recovery (`PasskiAlias` Move + IKA 2PC-MPC) | `contracts/passki-alias` | Move tests pass; not yet published to mainnet |
+| x402 Brave Search gateway + stealth sweep planner | `/brave-pay`, `/api/search/brave` | Live |
 
----
+## 3. How they could map onto a browser wallet (phased sketch)
 
-## 3. How This Ships Inside Brave (3 Clean Phases)
+1. **Resolution first:** land the open ENS PRs above so any ENSv2 multichain name (including `*.passki.eth`) resolves natively in the Send screen.
+2. **Private receive:** publish an `eip5564.stealth` meta-address per account and scan announcements with view tags; open questions (outbound funding unlinkability, deterministic key derivation and recovery, scan cost) are listed in the #62625 RFC.
+3. **Agent / x402 payments:** per-origin spend caps and EIP-3009 authorizations built in the browser process, with a passkey human-in-the-loop for anything above the cap.
 
-1. **Phase 1 — Browser Passkey & ENSv2 Multichain Identity (30 Days):**
-   - Pair Passki's live CCIP-Read `OffchainResolver` (`0x02cb…e0c5` on `passki.eth`, or any root `.eth` domain Brave binds) directly with `brave-core#41748/#41825/#41826/#42553`.
-   - Every Brave user gets a free `$0`-gas multichain handle with 1 Passkey tap — zero seed phrase, immediately resolving across all major chains.
-2. **Phase 2 — Stealth Receive & Passkey+Social Co-Recovery (60 Days):**
-   - Integrate `PasskiAlias` + IKA 2PC-MPC multi-chain control (BTC, ETH/Base, SOL, SUI, TRON) with default EIP-5564 + Sui Stealth Receive so Brave users never leak their balances.
-3. **Phase 3 — Native Brave Pay, Creators & Web4 Leo/Agent Commerce (90 Days):**
-   - Wire x402 micro-payments (`brave-browser#62625`) + `$0`-gas Sui USDC + Apple/Google Pay onramp directly into Brave Creators, Brave Search API, and Brave Leo AI agents with Passkey human-in-the-loop spend caps.
+## 4. Verification
 
----
-
-## 4. Why Now
-
-Every building block above is **already written, tested (486+ automated tests), and live on Ethereum & Sui Mainnet today** at `https://passki.xyz`. Bringing this architecture (and engineer) inside Brave lets Brave skip 18+ months of R&D and ship the industry's first **private, recoverable, post-quantum browser wallet** to 100M users.
+- `bun test`: 526 pass / 0 fail across 57 files (2026-12-12)
+- `cd contracts/passki-alias && sui move test`: 6 pass
+- Live checks: see [`docs/PRESENTATION_AUDIT.md`](./docs/PRESENTATION_AUDIT.md)

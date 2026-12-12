@@ -1,22 +1,54 @@
 # passki
 
-**Post-Quantum Universal Usernames for Web3 & Web4 — once, everywhere.**
+**Passki is a passkey wallet: one free name (`you.passki.eth`) that works on Sui, Ethereum, Base, Solana, Bitcoin and TRON — no seed phrase, with optional post-quantum (ML-DSA-65) signing on Sui mainnet.**
 
-One Face ID / Passkey. One free `$0`-gas `<name>.passki.eth` handle resolving globally via **Ethereum Mainnet ENSv2 CCIP-Read** (`0x02cb45e7b49a97ec314ac45d66d8819c98a7e0c5`) across **Ethereum, Base, Arbitrum, Optimism, Solana, Bitcoin, Sui, and TRON** — with **NIST FIPS 204 ML-DSA-65 post-quantum passkeys**, **key-decoupled `PasskiAlias` + IKA custody**, **instant multichain pay links**, and **AI-agent x402 rails**.
-
-[![Pay brando.passki.eth](https://passki.xyz/u/brando/badge.svg)](https://passki.xyz/u/brando)
 [![npm](https://img.shields.io/npm/v/passki)](https://www.npmjs.com/package/passki)
 [![Live](https://img.shields.io/badge/live-passki.xyz-22c55e)](https://passki.xyz)
-[![Live Workbench](https://img.shields.io/badge/live-workbench-f97316)](https://passki.xyz/brave)
-[![Architecture](https://img.shields.io/badge/read-ARCHITECTURE.md-8b5cf6)](https://github.com/arbuthnot-eth/passki/blob/master/ARCHITECTURE.md)
-[![Manifesto](https://img.shields.io/badge/read-Manifesto-3b82f6)](https://passki.xyz/manifesto)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/arbuthnot-eth/passki/blob/master/LICENSE)
+[![Developers](https://img.shields.io/badge/docs-Sign%20in%20with%20Passki-f97316)](https://passki.xyz/developers)
+[![Architecture](https://img.shields.io/badge/read-ARCHITECTURE.md-8b5cf6)](./ARCHITECTURE.md)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
 
-- **Interactive Technical Workbench:** [`passki.xyz/brave`](https://passki.xyz/brave) · **Architecture & Security Spec:** [`ARCHITECTURE.md`](https://github.com/arbuthnot-eth/passki/blob/master/ARCHITECTURE.md)
-- **Live Closed-Loop Demo:** [`passki.xyz/u/brando`](https://passki.xyz/u/brando) · **Spend (10,500+ Stores):** [`passki.xyz/spend/brando`](https://passki.xyz/spend/brando) · **Paid Inbox:** [`passki.xyz/inbox/brando`](https://passki.xyz/inbox/brando)
-- **Privacy & Co-Recovery:** [`passki.xyz/privacy`](https://passki.xyz/privacy) · **For Apps (`*.yourapp.eth`):** [`passki.xyz/partners`](https://passki.xyz/partners)
-- **Manifesto & Protocol Plan:** [`MANIFESTO.md`](./MANIFESTO.md) · [`BRAVE_PROPOSAL.md`](./BRAVE_PROPOSAL.md) · [`GRANTS.md`](./GRANTS.md)
-- **AI Agent Spec (Web4):** [`passki.xyz/llms.txt`](https://passki.xyz/llms.txt) · **MCP Server:** `packages/passki-mcp` & `POST https://passki.xyz/mcp`
+> **Status:** mainnet beta, unaudited, single maintainer. Passki 1.0 is a rewrite in progress (`1.0.0-alpha`). Independent project — not affiliated with Brave, Sui/Mysten Labs or ENS Labs.
+
+### Try it in 60 seconds
+
+| What | Link |
+|---|---|
+| Get a name (passkey sign-in, no seed phrase) | [passki.xyz](https://passki.xyz) |
+| Add "Sign in with Passki" to a site (live demo + docs) | [passki.xyz/developers](https://passki.xyz/developers) |
+| Audit any `.eth` name for multichain / stealth / PQ records | [passki.xyz/check/brando.passki.eth](https://passki.xyz/check/brando.passki.eth) |
+| A live multichain profile + pay link | [passki.xyz/u/brando](https://passki.xyz/u/brando) |
+| x402 + EIP-5564 stealth checkout workbench | [passki.xyz/brave-pay](https://passki.xyz/brave-pay) |
+| Live ERC-5564 stealth round-trip proof (JSON) | [/api/stealth/roundtrip/brando](https://passki.xyz/api/stealth/roundtrip/brando) |
+| How it works | [ARCHITECTURE.md](./ARCHITECTURE.md) · [passki.xyz/privacy](https://passki.xyz/privacy) |
+
+### Quickstart
+
+**Sign in with Passki** (browser + your server):
+
+```html
+<script src="https://passki.xyz/login.js"></script>
+<script type="module">
+  const nonce = await (await fetch('/auth/nonce')).text();   // issued by YOUR server
+  const login = await Passki.signIn({ nonce });              // passkey / wallet / ML-DSA-65 popup
+  await fetch('/auth/passki', { method: 'POST', body: JSON.stringify(login) });
+</script>
+```
+
+```ts
+// your server: verify, then trust r.name / r.address
+const r = await fetch('https://passki.xyz/api/auth/verify', {
+  method: 'POST', headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ ...login, domain: 'yourapp.com', nonce }),
+}).then((res) => res.json()); // { ok, name: 'brando.passki.eth', address, postQuantum, scheme }
+```
+
+**ERC-5564 stealth payments** (`npm i passki`):
+
+```ts
+import { generateStealthAddress } from 'passki/stealth';
+const { stealthAddress, ephemeralPubKey, viewTag } = generateStealthAddress('st:eth:0x…'); // from a name's eip5564.stealth record
+```
 
 ---
 
@@ -56,7 +88,7 @@ Static access tokens expire and leak. Traditional wallets permanently weld one p
 - **Post-Quantum Sui Passkeys (Protocol 145 ML-DSA-65):** Hardware-backed WebAuthn PRF passkeys (Brave, Samsung Pass with automatic `get()` PRF fallback, iCloud Keychain, Google Password Manager, Proton Pass, 1Password) with deterministic ML-DSA-65 signing and on-demand seed extraction — alongside **WaaP** social/email/phone onboarding and Sui Wallet Standard wallets.
 - **Free `$0`-gas `.passki.eth` ENS subnames (CCIP-Read):** Claim `<name>.passki.eth` with 1 Passki or WaaP signature (or X verification) and publish official ENSIP-10 / ENSIP-9 / ENSIP-19 records for **SUI (`784`), ETH (`60`), Base, SOL (`501`), BTC (`0`), and `com.twitter`** with **$0 ETH gas**.
 - **Unified cross-chain portfolio view:** Aggregates live USD + native + stablecoin balances across SUI, ETH, Base, SOL, and BTC directly from your `.passki.eth` / dWallet records.
-- **Encrypted messaging & agent rails:** Seal 2-of-3 threshold encryption on Walrus, x402 v2 stealth payments (EIP-5564 + gas-sponsored Sui USDC), anti-spam `<handle>@passki.xyz` inbox, and keyless Brave Search MCP.
+- **Encrypted messaging & agent rails:** Seal 2-of-3 threshold encryption on Walrus, x402 v2 stealth payments (EIP-5564 + gas-sponsored Sui USDC), keyless Brave Search over x402, and a planned (not yet live) bonded `<handle>@passki.xyz` inbox.
 
 ---
 
@@ -155,8 +187,11 @@ curl https://passki.xyz/api/agent/resolve/brando
 
 ### AI agents (MCP)
 
+Run the stdio server from this repo (`@passki/mcp` is not published to npm yet), or call the hosted endpoint `POST https://passki.xyz/mcp`.
+
+
 ```json
-{ "mcpServers": { "passki": { "command": "npx", "args": ["-y", "@passki/mcp"] } } }
+{ "mcpServers": { "passki": { "command": "node", "args": ["packages/passki-mcp/index.mjs"] } } }
 ```
 
 ---
@@ -169,7 +204,7 @@ curl https://passki.xyz/api/agent/resolve/brando
 | `GET /u/:handle/badge.svg` | Dynamic shields-style GitHub README SVG badge (also `/u/:handle/:amount/badge.svg`) |
 | `GET /u/:handle/card.svg` | Dynamic 1200×630 OpenGraph / X share card (also `/u/:handle/:amount/card.svg`) |
 | `GET /tv/:handle/:amount` | Full-screen scan-to-pay screen (append `?obs=1` for transparent OBS stream overlay) |
-| `GET /api/agent/resolve/:handle` | Web4 AI-agent multichain JSON resolver (ETH/Base/L2s, SOL, BTC, SUI, TRON, x402 inbox) |
+| `GET /api/agent/resolve/:handle` | Web4 AI-agent multichain JSON resolver (ETH/Base/L2s, SOL, BTC, SUI, TRON) |
 | `GET /api/pq/name/:name` / `POST /api/pq/verify` | Look up the ML-DSA-65 key bound to a name and verify a post-quantum signature against it |
 | `POST /api/ens/pq-bind` | Bind a per-name ML-DSA-65 key to `passki.pq` (owner signature + PQ proof-of-possession) |
 | `GET /api/stealth/roundtrip/:handle` | Live ERC-5564 sender → receiver stealth key-recovery proof |
@@ -200,7 +235,7 @@ curl https://passki.xyz/api/agent/resolve/brando
 ### Privacy & Guardrails
 
 - **Zero-plaintext messaging:** Thunder messages use [Seal](https://seal-docs.wal.app) 2-of-3 threshold encryption with ciphertexts stored on Walrus.
-- **Gas sponsorship policy:** `/api/sponsor-gas` validates raw PTB bytes against strict transaction rules (property-based fuzzed in CI), enforces per-address and global daily SUI quotas inside serialized Durable Objects, and applies IP + sender rate limits.
+- **Gas sponsorship policy:** `/api/sponsor-gas` validates raw PTB bytes against strict transaction rules (property-based fuzzed in CI), enforces per-address and global daily SUI quotas inside serialized Cloudflare backends, and applies IP + sender rate limits.
 - **CI & Supply Chain:** Every push runs unit + fuzz tests, build, `scripts/check-no-private-keys.mjs`, `bun audit`, CodeQL, and OpenSSF Scorecard.
 
 ### Reporting a Vulnerability
@@ -213,7 +248,7 @@ Please report security issues privately via [GitHub Security Advisories](https:/
 
 ```bash
 bun install
-bun test          # unit + fuzz test suite
+bun test          # unit + fuzz suite (526 pass / 0 fail, 57 files, 2026-12-12)
 bun run build     # private-key guard + browser bundles + cache buster
 ```
 

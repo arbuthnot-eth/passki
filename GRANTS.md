@@ -8,8 +8,8 @@
 
 **Project Name:** Passki — Post-Quantum Passkeys, Private Stealth Receive & `$0`-Gas Sui USDC Universal Usernames
 **Live Production:** https://passki.xyz · https://passki.xyz/u/brando · https://passki.xyz/privacy · https://passki.xyz/partners
-**Repository:** https://github.com/arbuthnot-eth/passki (486+ passing tests, npm `passki` / `sui.ski` / `suiami` — 225+ releases, 38K+ downloads/yr)
-**Applicant Track Record:** Merged upstream PRs in `MystenLabs/suins-contracts#356`, `ensdomains/address-encoder#409` (added Sui SLIP-44 784 to ENS), `ensdomains/ens-app-v3#1045` (end-to-end Sui in official ENS app), and active C++/Mojo multichain ENS PRs in `brave/brave-core#41748/#41825/#41826`.
+**Repository:** https://github.com/arbuthnot-eth/passki (526 passing tests, npm `passki` / `sui.ski` / `suiami` — 227 releases and 39,482 downloads over the 12 months to 2026-12-10)
+**Applicant Track Record:** Merged upstream PRs in `MystenLabs/suins-contracts#356`, `ensdomains/address-encoder#409` (added Sui SLIP-44 784 to ENS), `ensdomains/ens-app-v3#1045` (end-to-end Sui in official ENS app), and open (unmerged) C++/Mojo multichain ENS PRs in `brave/brave-core#41748/#41825/#41826/#42553`.
 
 ### Problem & Thesis
 Passkeys will outnumber passwords and seed phrases by an order of magnitude, yet Web3 still forces users to manage brittle seed phrases, pay gas before receiving their first dollar, and expose their entire net worth publicly whenever they share a username.
@@ -37,7 +37,7 @@ Passkeys will outnumber passwords and seed phrases by an order of magnitude, yet
 - Authored `ensdomains/address-encoder#409` and `ensdomains/ens-app-v3#1045` (Sui support across official ENS libraries & manager app).
 - Built a production Cloudflare Workers ENSv2 CCIP-Read gateway serving **ETH, Base, Optimism, Arbitrum, BTC SegWit, SOL, SUI, TRON, `url`, `email`, `com.twitter`, and EIP-5564 stealth meta-addresses** at `$0` user gas.
 - Built **`https://passki.xyz/partners`**: any `.eth` domain owner (DAOs, AI startups, wallets, communities) can bind their root `.eth` name to our verified `OffchainResolver` in 1 transaction and immediately issue free multichain subnames (`user.theirapp.eth`) with live L1 verification (`/api/partners/verify/:domain`).
-- Built **`@passki/mcp`** and **`https://passki.xyz/llms.txt`** bringing native ENS multichain resolution to Claude Code, Cursor, and autonomous Web4 AI agents.
+- Built **`@passki/mcp`** (in `packages/passki-mcp`; npm publish pending) and **`https://passki.xyz/llms.txt`** bringing native ENS multichain resolution to Claude Code, Cursor, and autonomous Web4 AI agents.
 
 ### Requested Grant & 3 Milestones (Suggested Ask: `$75,000`–`$100,000`)
 - **Milestone 1:** Open-source audited multi-tenant `OffchainResolver` deployment kit + self-serve L1 PublicResolver mirror ("L1 PayPal/Venmo Boost") so subnames work even in non-CCIP fintechs.
@@ -46,7 +46,6 @@ Passkeys will outnumber passwords and seed phrases by an order of magnitude, yet
 
 ---
 
-## Track 3: Brave Wallet vNext Integration / Acquihire Pitch
+## Track 3: Browser Wallet Integration Notes
 
-See [`BRAVE_PROPOSAL.md`](./BRAVE_PROPOSAL.md) — full technical architecture showing how Passki's live mainnet stack (Passkey + Social Co-Recovery, Stealth Receive, Seal 2-of-3 Encryption, ML-DSA-65 PQ signatures, ENSv2 CCIP-Read on `passki.eth` or any partner `.eth` domain, and x402 Brave Pay) can power next-generation Brave Wallet for 80M+ users without seed phrases.
-
+See [`BRAVE_PROPOSAL.md`](./BRAVE_PROPOSAL.md) — engineering notes on how Passki's primitives (passkey + social co-recovery, EIP-5564 stealth receive, ML-DSA-65 signatures, ENSv2 CCIP-Read, x402) could map onto a browser-native wallet. Independent work; not affiliated with or endorsed by Brave Software.

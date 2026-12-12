@@ -35,7 +35,7 @@ A **Passki Handle (`name.passki.eth`)** is different — its value **compounds**
 4. **Post-Quantum Ready Today (NIST FIPS 204 ML-DSA-65):**
    - Passkeys are growing exponentially across every phone and laptop. Passki pairs hardware WebAuthn PRF with **Sui Protocol 145 ML-DSA-65 (`0x07`)** post-quantum signatures so your root identity controller is quantum-resistant — and because aliases are rotatable under the hood, users upgrade to post-quantum security without ever changing their username.
 5. **Native AI Agent & Zero-Spam Commerce (`x402` + MCP):**
-   - Every handle automatically gets a zero-spam x402 paid inbox (`<handle>@passki.xyz`) where strangers attach refundable micro-bonds, plus a keyless MCP / x402 passport so AI agents can pay APIs (Brave Search, compute, Cryptorefills) under scoped budgets with human-in-the-loop Passkey approval.
+   - Planned (not live yet): a bonded `<handle>@passki.xyz` inbox where strangers attach refundable micro-bonds. Live today: a keyless MCP / x402 passport so AI agents can pay APIs (Brave Search, compute, Cryptorefills) under scoped budgets with human-in-the-loop Passkey approval.
 
 **Every surface added — payments, email, sign-in, encrypted dropboxes, AI agents, white-label partner apps — makes every existing Passki handle more useful and more valuable.**
 
