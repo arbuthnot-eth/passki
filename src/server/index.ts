@@ -181,7 +181,7 @@ app.use('/api/*', async (c, next) => {
 const ADMIN_ROUTES = [
   '/api/cache/start', '/api/cache/yield-rotate', '/api/cache/sweep-fees', '/api/cache/refill-sui',
   '/api/iusd/attest', '/api/iusd/mint', '/api/iusd/mint-deposit',
-  '/api/thunder/set-fee', '/api/swap-sui-for-deep', '/api/rumble-ultron',
+  '/api/swap-sui-for-deep', '/api/rumble-ultron',
   '/api/create-iusd-pool', '/api/seed-iusd-pool',
   '/api/create-iusd-sol-mint', '/api/bam-mint-iusd-sol',
   '/api/lend-usdc', '/api/kamino-deposit', '/api/kamino-deposit-usdc', '/api/migrate',
@@ -572,13 +572,6 @@ app.post('/api/mvr/register', async (c) => {
   return handleMvrRegister(c);
 });
 
-// Test: can IKA WASM run in CF Workers?
-app.get('/api/test-ika-wasm', async (c) => {
-  const { testIkaWasm } = await import('./test-ika-wasm.js');
-  const result = await testIkaWasm();
-  return c.json(result);
-});
-
 // ── Passki Paid Inbox (`<handle>@passki.xyz`) & Brave Pay Sweep API ──
 
 function isAdminRequest(c: Context<{ Bindings: Env }>): boolean {
@@ -833,18 +826,6 @@ function escapeProfileHtml(str: string): string {
 app.get('/privacy', async () => {
   const { renderPrivacyHtml } = await import('./handle-profile.js');
   return new Response(renderPrivacyHtml(), {
-    status: 200,
-    headers: {
-      'content-type': 'text/html; charset=utf-8',
-      'cache-control': 'public, max-age=120, s-maxage=300',
-    },
-  });
-});
-
-// ── Passki wallet workbench (`/brave`, independent project) & EIP-5564 Stealth Derivation API ──
-app.get('/brave', async () => {
-  const { renderBraveDemoHtml } = await import('./handle-profile.js');
-  return new Response(renderBraveDemoHtml(), {
     status: 200,
     headers: {
       'content-type': 'text/html; charset=utf-8',
@@ -2893,28 +2874,6 @@ app.post('/api/suiami/verify', async (c) => {
   }
 });
 
-// ── Thunder strike relay (ultron submits, user authorizes via signPersonalMessage) ──
-app.post('/api/thunder/strike-relay', async (c) => {
-  try {
-    const body = await c.req.json() as {
-      nameHash: string; nftId: string; authMsg: string; authSig: string; senderAddress: string; count: number;
-    };
-    if (!body.nameHash || !body.nftId || !body.authMsg || !body.authSig || !body.senderAddress) {
-      return c.json({ error: 'Missing params' }, 400);
-    }
-    const res = await authedTreasuryStub(c).fetch(new Request('https://treasury-do/?strike-relay', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-partykit-room': 'treasury' },
-      body: JSON.stringify(body),
-    }));
-    const text = await res.text();
-    try { return c.json(JSON.parse(text), res.status as any); }
-    catch { return c.json({ error: text || 'Unknown DO error' }, 500); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
-
 // ── iUSD attest collateral (ultron signs, oracle-gated) ───────────
 app.post('/api/iusd/attest', async (c) => {
   try {
@@ -3349,22 +3308,6 @@ app.post('/api/infer', async (c) => {
       recommended: best,
       tx: txBase64 ? { base64: txBase64, description: txDescription } : null,
     });
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
-
-// ── Thunder admin (set fee via TreasuryAgents ultron) ──────────────
-app.post('/api/thunder/set-fee', async (c) => {
-  try {
-    const body = await c.req.json() as { feeMist: number };
-    const res = await authedTreasuryStub(c).fetch(new Request('https://treasury-do/?set-thunder-fee', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-partykit-room': 'treasury' },
-      body: JSON.stringify(body),
-    }));
-    const text = await res.text();
-    try { return c.json(JSON.parse(text), res.status as any); } catch { return c.json({ error: text }, 500); }
   } catch (err) {
     return c.json({ error: String(err) }, 500);
   }
@@ -4037,48 +3980,6 @@ app.post('/api/admin/paymaster-signer', async (c) => {
   }
 });
 
-// POST /api/ultron-postal/test-live-transfer — Icy Wind pt2.
-// Admin-gated live transfer via UltronPostal.handleTransfer. Routes to
-// the DO's `testLiveTransfer` callable, which builds + IKA-signs + submits
-// a real Sui transfer to sui@<recipientSuiamiName>.
-app.post('/api/ultron-postal/test-live-transfer', async (c) => {
-  const body = await c.req.json() as {
-    recipientSuiamiName?: string;
-    amountMist?: string;
-    coinType?: string;
-    adminAddress?: string;
-    signature?: string;
-    message?: string;
-  };
-  const denied = await requireUltronAdmin(c, body as Required<typeof body>, {
-    context: 'ultron-postal-test-live-transfer',
-    messageFor: (b) => `ultron-postal-test-live-transfer:${b.recipientSuiamiName}:${b.amountMist}:${todayUtc()}`,
-  });
-  if (denied) return denied;
-  try {
-    if (!body.recipientSuiamiName || !body.amountMist) {
-      return c.json({ error: 'recipientSuiamiName and amountMist required' }, 400);
-    }
-    const stub = c.env.UltronPostal.get(
-      c.env.UltronPostal.idFromName('ultron-postal'),
-    ) as unknown as {
-      testLiveTransfer: (p: {
-        recipientSuiamiName: string;
-        amountMist: string;
-        coinType?: string;
-      }) => Promise<{ ok: boolean; digest?: string; error?: string }>;
-    };
-    const result = await stub.testLiveTransfer({
-      recipientSuiamiName: body.recipientSuiamiName,
-      amountMist: body.amountMist,
-      ...(body.coinType ? { coinType: body.coinType } : {}),
-    });
-    return c.json(result);
-  } catch (err) {
-    return c.json({ error: err instanceof Error ? `${err.name}: ${err.message}` : String(err) }, 500);
-  }
-});
-
 // GET /api/admin/paymaster-signer/ultron-default
 // Returns ultron's existing secp256k1 dwalletId + its ETH address.
 // The "Rumble Paymaster Squid" button hits this, then POSTs the
@@ -4492,194 +4393,6 @@ app.post('/api/cache/ultron-transfer-iusd', async (c) => {
       recipient,
       amountMist: amountMist.toString(),
       amountUsd: Number(amountMist) / 1e9,
-    });
-  } catch (err) {
-    return c.json({ error: err instanceof Error ? `${err.name}: ${err.message}` : String(err) }, 500);
-  }
-});
-
-// ── Volcarodon PSM round-trip smoke test (ultron-signed) ──────────────
-// Mints a tiny amount of USDC → iUSD via psm::mint_from_usdc, waits for
-// propagation, then burns the minted iUSD back via psm::burn_for_usdc.
-// Uses ultron's keeper key (SHADE_KEEPER_PRIVATE_KEY) so the round-trip
-// happens without any user signature. Returns both digests, the reserve
-// state before and after, and the net cost in USDC for the two 50 bps
-// fees. Default amount is 10,000 USDC mist ($0.01). Not admin-gated —
-// ultron is funding the test itself; worst case it loses ~0.01% of its
-// $0.371 USDC balance per call.
-app.post('/api/cache/psm-smoke', async (c) => {
-  try {
-    if (!hasUltronKey(c.env)) return c.json({ error: 'No keeper key' }, 500);
-    const body = await c.req.json().catch(() => ({})) as { amountMist?: string };
-
-    const { Transaction } = await import('@mysten/sui/transactions');
-    const { normalizeSuiAddress, toBase64 } = await import('@mysten/sui/utils');
-
-    const keypair = ultronKeypair(c.env);
-    const ultronAddr = normalizeSuiAddress(keypair.toSuiAddress());
-
-    const PSM_PKG     = '0xe0e0113e44c38ef5cfbbac826cfff0cf0438109b0358b0039aca8d183065f5af';
-    const PSM_RESERVE = '0x62fcd184ef68d7267e4cf45f8af5ff7f23511c4741f26674875e691389ca264c';
-    const PSM_RESERVE_INITIAL_SHARED_VERSION = 843442664;
-    const IUSD_TYPE   = '0x2c5653668edefe2a782bf755e02bda56149e7b65b56f6245fb75b718941d2ec9::iusd::IUSD';
-    const USDC_TYPE   = '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC';
-    const TYPE_ARGS   = [IUSD_TYPE, USDC_TYPE];
-
-    const rpcCall = async (method: string, params: unknown[]) => {
-      const r = await fetch('https://sui-rpc.publicnode.com', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
-      });
-      return r.json() as Promise<{ result?: any; error?: { message?: string } }>;
-    };
-
-    // Snapshot reserve state before.
-    const reserveBeforeJ = await rpcCall('sui_getObject', [PSM_RESERVE, { showContent: true }]);
-    const rbFields = reserveBeforeJ.result?.data?.content?.fields;
-    const reserveBefore = {
-      sBalanceMist:    String(rbFields?.s_balance ?? '0'),
-      totalTMinted:    String(rbFields?.total_t_minted ?? '0'),
-      totalTBurned:    String(rbFields?.total_t_burned ?? '0'),
-      totalSIn:        String(rbFields?.total_s_in ?? '0'),
-      totalSOut:       String(rbFields?.total_s_out ?? '0'),
-      feeBps:          Number(rbFields?.fee_bps ?? '50'),
-    };
-    const feeBps = reserveBefore.feeBps;
-
-    const usdcAmountMist = BigInt(body.amountMist ?? '10000'); // $0.01 default
-
-    // Pull ultron's SUI + USDC.
-    const suiJ = await rpcCall('suix_getCoins', [ultronAddr, '0x2::sui::SUI']);
-    const suiCoins = (suiJ.result?.data ?? []).sort((a: any, b: any) => Number(BigInt(b.balance) - BigInt(a.balance)));
-    if (!suiCoins.length) return c.json({ error: 'ultron has no SUI for gas' }, 400);
-
-    const usdcJ = await rpcCall('suix_getCoins', [ultronAddr, USDC_TYPE]);
-    const usdcCoins = (usdcJ.result?.data ?? []) as Array<{ coinObjectId: string; version: string; digest: string; balance: string }>;
-    if (!usdcCoins.length) return c.json({ error: 'ultron has no USDC' }, 400);
-    const totalUsdc = usdcCoins.reduce((s, c2) => s + BigInt(c2.balance), 0n);
-    if (usdcAmountMist > totalUsdc) return c.json({ error: `requested ${usdcAmountMist} > ultron USDC ${totalUsdc}` }, 400);
-
-    const gasPriceJ = await rpcCall('suix_getReferenceGasPrice', []);
-    const gasPrice = BigInt(gasPriceJ.result ?? '1000');
-
-    // ─── Step 1: MINT ─────────────────────────────────────────────
-    const mintTx = new Transaction();
-    mintTx.setSender(ultronAddr);
-    mintTx.setGasPayment([{ objectId: suiCoins[0].coinObjectId, version: suiCoins[0].version, digest: suiCoins[0].digest }]);
-    mintTx.setGasPrice(gasPrice);
-    mintTx.setGasBudget(50_000_000n);
-
-    const usdcRefs = usdcCoins.map(cc => mintTx.objectRef({ objectId: cc.coinObjectId, version: cc.version, digest: cc.digest }));
-    const primaryUsdc = usdcRefs[0];
-    if (usdcRefs.length > 1) mintTx.mergeCoins(primaryUsdc, usdcRefs.slice(1));
-    const [usdcContribution] = mintTx.splitCoins(primaryUsdc, [mintTx.pure.u64(usdcAmountMist)]);
-
-    // Mirror the on-chain convert_s_to_t math: base = usdc * 1000
-    // (scaling to 9 decimals), then minus fee_bps. Slippage floor at
-    // 10 bps below contract output to absorb any rounding.
-    const expectedIusdMist = (usdcAmountMist * 1000n * BigInt(10000 - feeBps)) / 10000n;
-    const minIusdOut = (expectedIusdMist * 9990n) / 10000n;
-
-    mintTx.moveCall({
-      target: `${PSM_PKG}::psm::mint_from_usdc`,
-      typeArguments: TYPE_ARGS,
-      arguments: [
-        mintTx.sharedObjectRef({ objectId: PSM_RESERVE, initialSharedVersion: PSM_RESERVE_INITIAL_SHARED_VERSION, mutable: true }),
-        usdcContribution,
-        mintTx.pure.u64(minIusdOut),
-      ],
-    });
-
-    const mintBytes = await mintTx.build();
-    const { signature: mintSig } = await keypair.signTransaction(mintBytes);
-    const mintSubmitJ = await rpcCall('sui_executeTransactionBlock', [toBase64(mintBytes), [mintSig], { showEffects: true, showBalanceChanges: true, showEvents: true }, 'WaitForLocalExecution']);
-    if (mintSubmitJ.error) return c.json({ error: `mint submit failed: ${mintSubmitJ.error.message}` }, 500);
-    const mintStatus = mintSubmitJ.result?.effects?.status?.status;
-    if (mintStatus !== 'success') {
-      return c.json({ error: `mint tx status ${mintStatus}: ${mintSubmitJ.result?.effects?.status?.error ?? ''}` }, 500);
-    }
-    const mintDigest = mintSubmitJ.result?.digest ?? '';
-
-    // Propagation — give the indexer a beat before re-fetching coins.
-    await new Promise(r => setTimeout(r, 2000));
-
-    // ─── Step 2: BURN the minted iUSD back ───────────────────────
-    const suiJ2 = await rpcCall('suix_getCoins', [ultronAddr, '0x2::sui::SUI']);
-    const suiCoins2 = (suiJ2.result?.data ?? []).sort((a: any, b: any) => Number(BigInt(b.balance) - BigInt(a.balance)));
-    if (!suiCoins2.length) return c.json({ error: 'ultron lost all SUI between mint and burn (impossible)' }, 500);
-
-    const iusdJ = await rpcCall('suix_getCoins', [ultronAddr, IUSD_TYPE]);
-    const iusdCoins = (iusdJ.result?.data ?? []) as Array<{ coinObjectId: string; version: string; digest: string; balance: string }>;
-    if (!iusdCoins.length) return c.json({ error: 'mint succeeded but no iUSD visible — indexer lag?', mintDigest }, 500);
-    const totalIusd = iusdCoins.reduce((s, c2) => s + BigInt(c2.balance), 0n);
-
-    // Only burn the amount the mint produced, in case ultron had any
-    // stray iUSD from another path we don't want to touch.
-    const burnAmount = expectedIusdMist > totalIusd ? totalIusd : expectedIusdMist;
-
-    const burnTx = new Transaction();
-    burnTx.setSender(ultronAddr);
-    burnTx.setGasPayment([{ objectId: suiCoins2[0].coinObjectId, version: suiCoins2[0].version, digest: suiCoins2[0].digest }]);
-    burnTx.setGasPrice(gasPrice);
-    burnTx.setGasBudget(50_000_000n);
-
-    const iusdRefs = iusdCoins.map(cc => burnTx.objectRef({ objectId: cc.coinObjectId, version: cc.version, digest: cc.digest }));
-    const primaryIusd = iusdRefs[0];
-    if (iusdRefs.length > 1) burnTx.mergeCoins(primaryIusd, iusdRefs.slice(1));
-    const [iusdContribution] = burnTx.splitCoins(primaryIusd, [burnTx.pure.u64(burnAmount)]);
-
-    const expectedUsdcOut = (burnAmount / 1000n) * BigInt(10000 - feeBps) / 10000n;
-    const minUsdcOut = (expectedUsdcOut * 9990n) / 10000n;
-
-    burnTx.moveCall({
-      target: `${PSM_PKG}::psm::burn_for_usdc`,
-      typeArguments: TYPE_ARGS,
-      arguments: [
-        burnTx.sharedObjectRef({ objectId: PSM_RESERVE, initialSharedVersion: PSM_RESERVE_INITIAL_SHARED_VERSION, mutable: true }),
-        iusdContribution,
-        burnTx.pure.u64(minUsdcOut),
-      ],
-    });
-
-    const burnBytes = await burnTx.build();
-    const { signature: burnSig } = await keypair.signTransaction(burnBytes);
-    const burnSubmitJ = await rpcCall('sui_executeTransactionBlock', [toBase64(burnBytes), [burnSig], { showEffects: true, showBalanceChanges: true, showEvents: true }, 'WaitForLocalExecution']);
-    if (burnSubmitJ.error) return c.json({ error: `burn submit failed: ${burnSubmitJ.error.message}`, mintDigest }, 500);
-    const burnStatus = burnSubmitJ.result?.effects?.status?.status;
-    if (burnStatus !== 'success') {
-      return c.json({ error: `burn tx status ${burnStatus}: ${burnSubmitJ.result?.effects?.status?.error ?? ''}`, mintDigest }, 500);
-    }
-    const burnDigest = burnSubmitJ.result?.digest ?? '';
-
-    // Snapshot reserve state after.
-    await new Promise(r => setTimeout(r, 1500));
-    const reserveAfterJ = await rpcCall('sui_getObject', [PSM_RESERVE, { showContent: true }]);
-    const raFields = reserveAfterJ.result?.data?.content?.fields;
-    const reserveAfter = {
-      sBalanceMist:    String(raFields?.s_balance ?? '0'),
-      totalTMinted:    String(raFields?.total_t_minted ?? '0'),
-      totalTBurned:    String(raFields?.total_t_burned ?? '0'),
-      totalSIn:        String(raFields?.total_s_in ?? '0'),
-      totalSOut:       String(raFields?.total_s_out ?? '0'),
-      collectedFeeMist: String(raFields?.collected_fee ?? '0'),
-    };
-
-    const netCostMist = usdcAmountMist - BigInt(reserveAfter.totalSOut) + BigInt(reserveBefore.totalSOut);
-    return c.json({
-      ok: true,
-      ultronAddr,
-      mintDigest,
-      burnDigest,
-      usdcInMist: usdcAmountMist.toString(),
-      iusdMintedMist: expectedIusdMist.toString(),
-      iusdBurnedMist: burnAmount.toString(),
-      usdcOutMist: expectedUsdcOut.toString(),
-      netCostUsdcMist: netCostMist.toString(),
-      netCostUsd: Number(netCostMist) / 1e6,
-      feeBps,
-      reserveBefore,
-      reserveAfter,
     });
   } catch (err) {
     return c.json({ error: err instanceof Error ? `${err.name}: ${err.message}` : String(err) }, 500);
@@ -5413,20 +5126,6 @@ app.post('/api/cache/acquire-ns', async (c) => {
   }
 });
 
-// Chronicom — per-wallet thunder signal watcher
-app.get('/api/thunder/chronicom', async (c) => {
-  const addr = c.req.query('addr');
-  if (!addr) return c.json({ error: 'addr required' }, 400);
-  const names = c.req.query('names') || '';
-  const chronicomStub = c.env.Chronicom.get(c.env.Chronicom.idFromName(addr));
-  const res = await chronicomStub.fetch(new Request(`https://chronicom-do/?poll&names=${encodeURIComponent(names)}`, {
-    headers: { 'x-partykit-room': addr },
-  }));
-  const text = await res.text();
-  try { return c.json(JSON.parse(text), res.status as any); }
-  catch { return c.json({ error: text }, 500); }
-});
-
 // ── Sableye Lv.10 — Leer ──────────────────────────────────────────────
 // Seal-encrypted counterparty set per wallet. The worker proxies the
 // ciphertext blob to the owner's Chronicom DO as-is; only the browser
@@ -5506,60 +5205,6 @@ app.get('/api/name-index/get/:address', async (c) => {
     },
   }));
   return new Response(res.body, { status: res.status, headers: { 'content-type': 'application/json' } });
-});
-
-// ── Pokedex — Pokemon Swarm coordinator (Phase 2) ───────────────────────
-// Singleton DO orchestrating spawn/capture/evolve loops from
-// docs/superpowers/specs/2026-04-11-pokemon-swarm-agents.md. Phase 2
-// exposes observation ingestion + stubbed spawn logging; Phase 3 will
-// plug live GitHub REST calls into the same DO.
-async function _pokedexForward(c: any, path: string, init: RequestInit = {}): Promise<Response> {
-  const stub = c.env.Pokedex.get(c.env.Pokedex.idFromName('singleton'));
-  const headers: Record<string, string> = {
-    'x-partykit-room': 'singleton',
-    'x-partykit-namespace': 'Pokedex',
-    ...(init.headers as Record<string, string> | undefined ?? {}),
-  };
-  if (init.body && !headers['content-type']) headers['content-type'] = 'application/json';
-  const res = await stub.fetch(new Request(`https://do${path}`, { ...init, headers }));
-  return new Response(res.body, { status: res.status, headers: { 'content-type': 'application/json' } });
-}
-
-app.post('/api/pokedex/observe-todos', async (c) => {
-  const body = await c.req.text();
-  return _pokedexForward(c, '/observe-todos', { method: 'POST', body });
-});
-
-app.post('/api/pokedex/observe-errors', async (c) => {
-  const body = await c.req.text();
-  return _pokedexForward(c, '/observe-errors', { method: 'POST', body });
-});
-
-app.post('/api/pokedex/observe-issues', async (c) => {
-  const body = await c.req.text();
-  return _pokedexForward(c, '/observe-issues', { method: 'POST', body });
-});
-
-app.post('/api/pokedex/tick', async (c) => {
-  return _pokedexForward(c, '/tick', { method: 'POST' });
-});
-
-app.get('/api/pokedex/state', async (c) => {
-  return _pokedexForward(c, '/state', { method: 'GET' });
-});
-
-app.get('/api/pokedex/spawned', async (c) => {
-  return _pokedexForward(c, '/spawned', { method: 'GET' });
-});
-
-app.post('/api/pokedex/mark-captured', async (c) => {
-  const body = await c.req.text();
-  return _pokedexForward(c, '/mark-captured', { method: 'POST', body });
-});
-
-app.post('/api/pokedex/mark-merged', async (c) => {
-  const body = await c.req.text();
-  return _pokedexForward(c, '/mark-merged', { method: 'POST', body });
 });
 
 // Timestream — per-group encrypted message transport (Thunder Timestream)
@@ -5959,24 +5604,6 @@ app.post('/api/cache/force-dispatch-sol', async (c) => {
   }
 });
 
-// Snorunt Lv.30 — debug endpoint to see what _watchSolDeposits sees.
-// Ultron-sig gated (leaks internal watcher state).
-app.post('/api/cache/debug-sol-watch', async (c) => {
-  const denied = await requireUltronSig(c, 'debug-sol-watch');
-  if (denied) return denied;
-  try {
-    const res = await authedTreasuryStub(c).fetch(new Request('https://treasury-do/debug-sol-watch', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-partykit-room': 'treasury' },
-    }));
-    const text = await res.text();
-    try { return c.json(JSON.parse(text), res.status as any); }
-    catch { return c.json({ error: text }, 500); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
-
 // Snorunt Lv.30 — reset the sol-watcher's last-processed cursor.
 // One-off fix for deposits stuck in pending because the old filter
 // logic excluded a single sig instead of walking forward from it.
@@ -6064,27 +5691,6 @@ app.post('/api/cache/send-iusd-v2', async (c) => {
       const parsed = JSON.parse(text);
       return c.json({ ...parsed, intentDigest: digestHex }, res.status as any);
     } catch { return c.json({ error: text }, 500); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
-
-// Debug mint endpoint — ultron-sig gated. Mints iUSD to an arbitrary
-// recipient, so anyone who could call it unauthenticated could drain
-// the mint authority. Locked on Probopass Lv.45.
-app.post('/api/cache/debug-mint', async (c) => {
-  const denied = await requireUltronSig(c, 'debug-mint');
-  if (denied) return denied;
-  try {
-    const body = await c.req.json() as { usdCents: number; recipient?: string; pkg?: string };
-    const res = await authedTreasuryStub(c).fetch(new Request('https://treasury-do/debug-mint', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-partykit-room': 'treasury' },
-      body: JSON.stringify(body),
-    }));
-    const text = await res.text();
-    try { return c.json(JSON.parse(text), res.status as any); }
-    catch { return c.json({ error: text }, 500); }
   } catch (err) {
     return c.json({ error: String(err) }, 500);
   }
