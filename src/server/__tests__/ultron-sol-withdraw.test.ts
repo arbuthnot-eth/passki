@@ -412,3 +412,52 @@ describe('isReusableSolPresign', () => {
     expect(isReusableSolPresign({ ...ok, dwallet_id: '0x1' })).toBe(false);
   });
 });
+
+describe('withdraw-sol-ultron CLI helpers', () => {
+  test('usdcToMicro is exact and strict', async () => {
+    const { usdcToMicro } = await import('../ultron-sol-withdraw.js');
+    expect(usdcToMicro('5')).toBe(5_000_000n);
+    expect(usdcToMicro('138.067773')).toBe(138_067_773n);
+    expect(usdcToMicro('0.1')).toBe(100_000n);
+    for (const bad of ['', '-1', '1e3', '1.1234567', '.5', 'abc', '1,5']) expect(() => usdcToMicro(bad)).toThrow();
+  });
+  test('parseCliArgs: defaults, brando alias, leave, errors', async () => {
+    const { parseCliArgs, BRANDO_SOL_ADDRESS, ULTRON_SOL_ADDRESS } = await import('../ultron-sol-withdraw.js');
+    expect(parseCliArgs([])).toEqual({ to: BRANDO_SOL_ADDRESS, amount: 'all', leave: null, dryRun: false, yes: false });
+    expect(parseCliArgs(['--dry-run', '--leave', '5', '--to', 'brando'])).toEqual({ to: BRANDO_SOL_ADDRESS, amount: 'all', leave: 5_000_000n, dryRun: true, yes: false });
+    expect(parseCliArgs(['--amount', '1.6', '--yes', '--to', '2KzDNd2vVRqVGtS4ysjav4gVjmdMj235Nqo8ePXAd7zk'])).toMatchObject({ amount: 1_600_000n, yes: true, to: '2KzDNd2vVRqVGtS4ysjav4gVjmdMj235Nqo8ePXAd7zk' });
+    expect(() => parseCliArgs(['--to', 'nope'])).toThrow();
+    expect(() => parseCliArgs(['--to', ULTRON_SOL_ADDRESS])).toThrow();
+    expect(() => parseCliArgs(['--amount', '1', '--leave', '1'])).toThrow();
+    expect(() => parseCliArgs(['--amount'])).toThrow();
+    expect(() => parseCliArgs(['--amount', '0'])).toThrow();
+    expect(() => parseCliArgs(['--wat'])).toThrow();
+  });
+  test('resolveCliAmount: all, leave 5, exact, and refusals', async () => {
+    const { resolveCliAmount } = await import('../ultron-sol-withdraw.js');
+    const bal = 138_067_773n;
+    expect(resolveCliAmount({ amount: 'all', leave: null }, bal)).toBe(bal);
+    expect(resolveCliAmount({ amount: 'all', leave: 5_000_000n }, bal)).toBe(133_067_773n);
+    expect(resolveCliAmount({ amount: 1_600_000n, leave: null }, bal)).toBe(1_600_000n);
+    expect(() => resolveCliAmount({ amount: bal + 1n, leave: null }, bal)).toThrow();
+    expect(() => resolveCliAmount({ amount: 'all', leave: bal }, bal)).toThrow();
+    expect(() => resolveCliAmount({ amount: 'all', leave: null }, 0n)).toThrow();
+  });
+  test('keypairFromSecret reads bech32, hex and base64 to the same key', async () => {
+    const { keypairFromSecret } = await import('../ultron-sol-withdraw.js');
+    const { Ed25519Keypair } = await import('@mysten/sui/keypairs/ed25519');
+    const { decodeSuiPrivateKey } = await import('@mysten/sui/cryptography');
+    const kp = Ed25519Keypair.generate();
+    const raw = decodeSuiPrivateKey(kp.getSecretKey()).secretKey;
+    const hex = Array.from(raw, (b) => b.toString(16).padStart(2, '0')).join('');
+    const b64 = btoa(String.fromCharCode(...raw));
+    for (const s of [kp.getSecretKey(), hex, '0x' + hex, b64]) expect(keypairFromSecret(s).toSuiAddress()).toBe(kp.toSuiAddress());
+  });
+  test('deriveUltronSeed is sha256(secret || prefix || address) and curve-separated', async () => {
+    const { deriveUltronSeed } = await import('../ultron-sol-withdraw.js');
+    const { sha256 } = await import('@noble/hashes/sha2.js');
+    const enc = (t: string) => new TextEncoder().encode(t);
+    expect(await deriveUltronSeed('k', '0xab', 'ed25519')).toEqual(sha256(enc('kultron-dkg:ed25519:0xab')));
+    expect(await deriveUltronSeed('k', '0xab', 'secp256k1')).toEqual(sha256(enc('kultron-dkg:secp256k1:0xab')));
+  });
+});
