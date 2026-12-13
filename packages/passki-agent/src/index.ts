@@ -626,6 +626,38 @@ export async function sponsorDWallet(
   return data;
 }
 
+/** One source chain's line in the read-only DKG quote. */
+export interface DWalletQuoteChain {
+  usdcAmount: string;
+  usdcAmountMicro: number;
+  method: 'sui-transfer' | 'solana-pay' | 'x402-or-cctp' | 'cctp';
+  payTo: string | null;
+  howToPay: string;
+  /** Non-Sui chains: the CCTP burn that covers the price plus the worst-case Fast fee, rounded up to the cent. */
+  cctp?: { amountMicro: number; usdcAmount: string; maxFeeMicro: number };
+}
+
+/** GET /api/ika/quote: the cent-rounded USDC price to sponsor a dWallet, per source chain. */
+export interface DWalletQuote {
+  ok: true;
+  curve: IkaVoucherCurve;
+  usdcAmount: string;
+  usdcAmountMicro: number;
+  quotedAt: number;
+  chains: Record<'sui' | 'solana' | 'base' | 'ethereum', DWalletQuoteChain>;
+}
+
+/** Read-only quote for the USDC (rounded up to the nearest cent) a sponsored dWallet costs on each chain. Creates no voucher. */
+export async function getDWalletQuote(opts: { curve?: IkaVoucherCurve; api?: string; fetch?: typeof fetch } = {}): Promise<DWalletQuote> {
+  const curve = normalizeCurve(opts.curve ?? 'secp256k1', null);
+  if (!curve) throw new Error("curve must be 'secp256k1' or 'ed25519'");
+  const api = (opts.api ?? DEFAULT_API).replace(/\/$/, '');
+  const res = await (opts.fetch ?? fetch)(`${api}/api/ika/quote?curve=${curve}`);
+  const data = (await res.json().catch(() => ({}))) as Partial<DWalletQuote> & { error?: string };
+  if (!res.ok || !data.ok) throw new Error(data.error || `Quote failed (HTTP ${res.status})`);
+  return data as DWalletQuote;
+}
+
 /** Voucher status (pending → funded → redeemed, or expired). Polling also detects the USDC payment. */
 export async function getDWalletVoucher(voucherId: string, opts: { api?: string; fetch?: typeof fetch } = {}): Promise<DWalletVoucher> {
   const api = (opts.api ?? DEFAULT_API).replace(/\/$/, '');

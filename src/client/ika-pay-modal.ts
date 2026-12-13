@@ -38,7 +38,7 @@ const pills = (active: IkaPayChain) => `<div class="ika-pay-chains" role="tablis
 }</div>`;
 
 /** Amount the payer actually sends on the selected chain (CCTP burns include the max Fast fee). */
-const chainAmount = (v: IkaVoucherView) => v.pay?.cctp && (v.pay.chain === 'base' || v.pay.chain === 'ethereum') ? (Number(v.pay.cctp.amountMicro) / 1e6).toFixed(6) : v.usdcAmount;
+const chainAmount = (v: IkaVoucherView) => v.pay?.cctp && (v.pay.chain === 'base' || v.pay.chain === 'ethereum') ? (v.pay.cctp.usdcAmount ?? (Number(v.pay.cctp.amountMicro) / 1e6).toFixed(2)) : v.usdcAmount;
 
 export interface IkaPaySheetDeps {
   /** Renders a QR SVG for a URL (ui.ts getQrSvg — reuses the bundled qrcode lib). */
@@ -57,7 +57,23 @@ const suiClaimer = (deps: IkaPaySheetDeps) => {
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]!));
 const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
-const dollars = (v: IkaVoucherView) => `$${Number(v.usdcAmount).toFixed(2)}`;
+/** "$1.60" — voucher amounts are whole cents (legacy vouchers keep their exact six decimals so nothing is under-sent). */
+const dollars = (v: IkaVoucherView) => `$${v.usdcAmount}`;
+
+/** Manual-entry helper: the exact amount and destination, each with a copy button. Only for rails where a plain transfer settles (Sui, Solana). */
+const copyRows = (amount: string, dest: string, chain: IkaPayChain) => chain === 'sui' || chain === 'solana'
+  ? `<div class="ika-pay-copyrows" style="margin-top:10px;text-align:left;font-size:12px;color:#94a3b8">Or type it in any ${CHAIN_LABEL[chain]} wallet \u2014 send exactly:
+      <div style="display:flex;gap:6px;align-items:center;margin-top:6px"><code style="flex:1;padding:6px 8px;background:#111a30;border-radius:8px;color:#e5e7eb;font-size:13px">${esc(amount)} USDC</code><button type="button" class="ika-pay-copy" data-copy="${esc(amount)}" style="padding:6px 10px;border-radius:8px;border:1px solid #334155;background:transparent;color:#cbd5e1;cursor:pointer">Copy amount</button></div>
+      <div style="display:flex;gap:6px;align-items:center;margin-top:6px"><code style="flex:1;padding:6px 8px;background:#111a30;border-radius:8px;color:#e5e7eb;font-size:11px;word-break:break-all">${esc(dest)}</code><button type="button" class="ika-pay-copy" data-copy="${esc(dest)}" style="padding:6px 10px;border-radius:8px;border:1px solid #334155;background:transparent;color:#cbd5e1;cursor:pointer">Copy address</button></div>
+      <div style="margin-top:6px;color:#64748b">${chain === 'solana' ? 'Detected automatically. Use the exact amount (or the button above, which tags it).' : 'Detected automatically \u2014 use the exact amount shown so it matches your payment.'}</div></div>`
+  : '';
+
+function wireCopy(root: HTMLElement, toast: (msg: string) => void) {
+  root.querySelectorAll<HTMLButtonElement>('.ika-pay-copy').forEach((b) => b.addEventListener('click', async () => {
+    const text = b.dataset.copy ?? '';
+    try { await navigator.clipboard.writeText(text); toast('Copied'); } catch { toast(text); }
+  }));
+}
 
 function openSheet(): { root: HTMLDivElement; body: HTMLDivElement; close: () => void; onClose: (fn: () => void) => void } {
   const root = document.createElement('div');
@@ -127,6 +143,7 @@ export async function openIkaPaySheet(
       <p style="margin:12px 0 6px;color:#64748b">${esc(hint)}</p>
       <div class="ika-pay-qr" style="width:200px;height:200px;margin:8px auto;background:#fff;border-radius:12px;padding:6px">${qr}</div>
       <div style="font:12px ui-monospace,monospace;color:#cbd5e1;word-break:break-all">${esc(amt)} USDC (${CHAIN_LABEL[chain]}) \u2192 ${esc(short(dest))}</div>
+      ${copyRows(amt, dest, chain)}
       <p class="ika-pay-status" style="margin:12px 0 0;color:#60a5fa">Waiting for payment\u2026</p>
       ${opts.onFreePath ? btn('ika-pay-free', 'Have a SuiNS name? Create free', false) : ''}`;
 
@@ -137,6 +154,7 @@ export async function openIkaPaySheet(
       v = await getIkaVoucher(v.voucherId, fetch, chain).catch(() => v);
       await render();
     }));
+    wireCopy(sheet.body, deps.toast);
     sheet.body.querySelector('#ika-pay-free')?.addEventListener('click', () => { sheet.close(); opts.onFreePath?.(); });
     sheet.body.querySelector('#ika-pay-here')?.addEventListener('click', async (e) => {
       const b = e.currentTarget as HTMLButtonElement;
@@ -158,7 +176,7 @@ export async function openIkaPaySheet(
   if (funded.status === 'expired') { status('Payment window expired \u2014 close and try again.'); return; }
   const qrEl = sheet.body.querySelector('.ika-pay-qr') as HTMLElement | null;
   if (qrEl) qrEl.style.display = 'none';
-  sheet.body.querySelectorAll('#ika-pay-here,#ika-pay-free,#ika-pay-sol,#ika-pay-evm,.ika-pay-chains').forEach((n) => n.remove());
+  sheet.body.querySelectorAll('#ika-pay-here,#ika-pay-free,#ika-pay-sol,#ika-pay-evm,.ika-pay-chains,.ika-pay-copyrows').forEach((n) => n.remove());
   status('Paid! Creating your dWallet\u2026');
   try {
     await onFunded(funded.voucherId, status);
@@ -172,19 +190,22 @@ export async function openIkaPaySheet(
 
 /** Payer flow for passki.xyz/?ikaPay=<voucherId>. */
 export async function openIkaPayerSheet(voucherId: string, deps: IkaPaySheetDeps): Promise<void> {
+  // (Base/Ethereum payers go through a CCTP burn, so there is no plain-transfer address to copy or EIP-681 URI to build.)
   const sheet = openSheet();
   sheet.body.innerHTML = '<p style="margin:24px 0">Loading payment\u2026</p>';
   let v: IkaVoucherView;
   const urlChain = (() => { try { return new URLSearchParams(location.search).get('chain'); } catch { return null; } })();
   const payerChain: IkaPayChain = urlChain === 'base' || urlChain === 'ethereum' || urlChain === 'solana' ? urlChain : 'sui';
   try { v = await getIkaVoucher(voucherId, fetch, payerChain); } catch (e) { sheet.body.innerHTML = `<p>${esc(e instanceof Error ? e.message : 'Voucher not found')}</p>`; return; }
-  const render = () => {
+  const render = async () => {
     if (v.status !== 'pending') {
       sheet.body.innerHTML = `<h3 style="margin:4px 0 8px">${v.status === 'expired' ? 'This payment link expired' : 'Already paid \u2713'}</h3>
         <p style="color:#94a3b8">dWallet for ${esc(short(v.recipient))}</p>`;
       return;
     }
     const who = deps.address();
+    const dest = payerChain === 'solana' ? (v.pay?.payTo ?? v.payTo) : v.payTo;
+    const qr = payerChain === 'solana' && v.pay?.solanaPayUri ? await deps.qrSvg(v.pay.qrPayload || v.pay.solanaPayUri).catch(() => '') : '';
     sheet.body.innerHTML = `
       <h3 style="margin:4px 0 6px;font-size:16px">Sponsor a dWallet</h3>
       <p style="margin:0 0 4px;color:#94a3b8">for ${esc(short(v.recipient))} (${v.curve === 'ed25519' ? 'Solana' : 'BTC + ETH'})</p>
@@ -194,19 +215,21 @@ export async function openIkaPayerSheet(voucherId: string, deps: IkaPaySheetDeps
         : payerChain === 'solana'
           ? (v.pay?.solanaPayUri ? `<a href="${esc(v.pay.solanaPayUri)}" style="display:block;text-decoration:none">${btn('ika-payer-sol', 'Pay with a Solana wallet')}</a>` : '')
           : (hasEvmWallet() ? btn('ika-payer-evm', `Pay ${chainAmount(v)} USDC on ${CHAIN_LABEL[payerChain]}`) : '<p style="color:#fbbf24">Open in Brave or a browser with an EVM wallet to pay.</p>')}
-      <div style="margin-top:10px;font:12px ui-monospace,monospace;color:#64748b;word-break:break-all">or send exactly ${esc(v.usdcAmount)} USDC to ${esc(v.payTo)}</div>`;
+      ${qr ? `<div class="ika-pay-qr" style="width:180px;height:180px;margin:10px auto 0;background:#fff;border-radius:12px;padding:6px">${qr}</div><p style="margin:6px 0 0;color:#64748b;font-size:12px">Scan with Phantom, Brave or any Solana wallet</p>` : ''}
+      ${copyRows(chainAmount(v), dest, payerChain)}`;
+    wireCopy(sheet.body, deps.toast);
     sheet.body.querySelector('#ika-payer-evm')?.addEventListener('click', async (e) => {
       const b = e.currentTarget as HTMLButtonElement;
       b.disabled = true; b.textContent = 'Opening wallet\u2026';
-      try { await payIkaVoucherWithEvm(v, { onStatus: (m) => { b.textContent = m; }, mint: suiClaimer(deps) }); v = await getIkaVoucher(v.voucherId, fetch, payerChain); render(); deps.toast('Paid \u2014 their dWallet is being created'); }
+      try { await payIkaVoucherWithEvm(v, { onStatus: (m) => { b.textContent = m; }, mint: suiClaimer(deps) }); v = await getIkaVoucher(v.voucherId, fetch, payerChain); await render(); deps.toast('Paid \u2014 their dWallet is being created'); }
       catch (err) { b.disabled = false; b.textContent = `Pay ${chainAmount(v)} USDC on ${CHAIN_LABEL[payerChain]}`; deps.toast(err instanceof Error ? err.message : 'Payment failed'); }
     });
     sheet.body.querySelector('#ika-payer-pay')?.addEventListener('click', async (e) => {
       const b = e.currentTarget as HTMLButtonElement;
       b.disabled = true; b.textContent = 'Paying\u2026';
-      try { v = await payIkaVoucherFromWallet(v, who, deps.signAndExecute); render(); deps.toast('Paid \u2014 their dWallet is being created'); }
+      try { v = await payIkaVoucherFromWallet(v, who, deps.signAndExecute); await render(); deps.toast('Paid \u2014 their dWallet is being created'); }
       catch (err) { b.disabled = false; b.textContent = `Pay ${dollars(v)} USDC`; deps.toast(err instanceof Error ? err.message : 'Payment failed'); }
     });
   };
-  render();
+  await render();
 }

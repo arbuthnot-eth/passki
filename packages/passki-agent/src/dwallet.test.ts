@@ -3,7 +3,7 @@ import { Database } from 'bun:sqlite';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { PasskiAgent, getDWalletVoucher, sponsorDWallet, type SponsoredDkgPayload } from './index.js';
+import { PasskiAgent, getDWalletQuote, getDWalletVoucher, sponsorDWallet, type SponsoredDkgPayload } from './index.js';
 import { IkaVoucherStore, type SqlStorageLike, type VoucherCaps } from '../../../src/server/ika-voucher-store.js';
 import { createIkaVoucherApp, type VoucherBackend } from '../../../src/server/ika-voucher-routes.js';
 import { seedFromLocalSecret } from '../../../src/client/ika-user-seed.js';
@@ -58,6 +58,18 @@ describe('passki-agent sponsored dWallets', () => {
   });
   afterAll(() => { server.stop(true); rmSync(dir, { recursive: true, force: true }); setAliasLookupForTesting(null); });
 
+  test('SDK: getDWalletQuote is read-only, cent-rounded, and matches the next voucher', async () => {
+    const q = await getDWalletQuote({ api, curve: 'ed25519' });
+    expect(q).toMatchObject({ ok: true, curve: 'ed25519', usdcAmount: '1.60', usdcAmountMicro: 1_600_000 });
+    expect(Object.keys(q.chains)).toEqual(['sui', 'solana', 'base', 'ethereum']);
+    expect(q.chains.solana.method).toBe('solana-pay');
+    expect(q.chains.base.cctp!.amountMicro % 10_000).toBe(0);
+    expect((await getDWalletQuote({ api })).curve).toBe('secp256k1');
+    await expect(getDWalletQuote({ api, curve: 'p256' as never })).rejects.toThrow('curve');
+    const v = await sponsorDWallet(PasskiAgent.generate().address, { api, curve: 'ed25519' });
+    expect(v.usdcAmount).toBe(q.usdcAmount); // quoting created nothing, so the voucher gets the quoted price
+  });
+
   test('SDK: unpaid sponsor → pending voucher with USDC amount + pay URL', async () => {
     const agent = PasskiAgent.generate();
     const v = await sponsorDWallet(agent.address, { api, curve: 'ed25519' });
@@ -110,6 +122,12 @@ describe('passki-agent sponsored dWallets', () => {
     const scout = PasskiAgent.generate();
     writeFileSync(join(dir, 'scout.json'), JSON.stringify(scout.toKeyFile()));
     writeFileSync(join(dir, 'dkg.json'), JSON.stringify(DKG));
+
+    const quote = await cli({}, 'dwallet', 'quote', '--curve', 'ed25519');
+    expect(quote.code).toBe(0);
+    expect(quote.json()).toMatchObject({ ok: true, curve: 'ed25519', usdcAmount: '1.60' });
+    expect(quote.json().next).toContain('Solana $1.60');
+    expect((await cli({}, 'dwallet', 'quote', '--curve', 'p256')).code).not.toBe(0);
 
     const pending = await cli({}, 'dwallet', 'sponsor', 'scout');
     expect(pending.code).toBe(0);

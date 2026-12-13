@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { Ed25519Keypair } from '@mysten/sui/keypairs/ed25519';
-import { IkaVoucherStore, type SqlStorageLike, type VoucherCaps } from '../ika-voucher-store.js';
+import { IkaVoucherStore, roundUpToCentMicro, type SqlStorageLike, type VoucherCaps } from '../ika-voucher-store.js';
 import {
   createIkaVoucherApp,
   DkgExecutionError,
@@ -9,6 +9,9 @@ import {
   usdcCredited,
   verifyIkaCreateAuth,
   voucherPrice,
+  formatUsdc,
+  cctpGross,
+  ikaQuote,
   VOUCHER_PAY_TO,
   SUI_USDC_TYPE,
   type IkaVoucherDeps,
@@ -59,7 +62,6 @@ function harness(over: Partial<IkaVoucherDeps> = {}, env: Record<string, unknown
     backend: () => backend,
     now: () => clock,
     randomId: () => 'iv_' + (++n).toString(16).padStart(32, '0'),
-    randomTail: () => 4200 + n,
     detectSuiPayment: async (v) => payments.find((p) => paymentMatches(v, p.amountMicro)) ?? null,
     verifySuiDigest: async (d, v) => { const p = payments.find((x) => x.digest === d); return p && paymentMatches(v, p.amountMicro) ? p : null; },
     settleBasePayment: async (_env, header, v) => { if (header !== 'good-eip3009') throw new Error('bad signature'); return { ref: 'base:0xnonce' + v.voucherId, paidMicro: v.usdcPriceMicro }; },
@@ -99,7 +101,8 @@ describe('POST /api/ika/voucher — USDC payment intent', () => {
     expect(j.status).toBe('pending');
     expect(j.curve).toBe('secp256k1');
     expect(j.payTo).toBe(VOUCHER_PAY_TO);
-    expect(j.usdcAmountMicro % 100_000).toBeGreaterThanOrEqual(90_000);
+    expect(j.usdcAmountMicro).toBe(1_600_000);
+    expect(j.usdcAmount).toBe('1.60');
     expect(j.qrPayload).toBe(`http://localhost/?ikaPay=${j.voucherId}`);
     expect(j.statusUrl).toBe(`http://localhost/api/ika/voucher/${j.voucherId}`);
     expect(j.accepts.map((a: any) => a.network)).toEqual(['sui:mainnet', 'eip155:8453']);
@@ -306,9 +309,31 @@ describe('/api/ika/create signature verification', () => {
 });
 
 describe('helpers', () => {
-  test('voucherPrice keeps a 9xxxx tail (ignored by the Aggron intent router)', () => {
-    expect(voucherPrice({}, 1234)).toBe(1_591_234);
-    expect(voucherPrice({ IKA_VOUCHER_PRICE_USDC_MICRO: '2000000' }, 7)).toBe(2_090_007);
+  test('roundUpToCentMicro rounds UP to the nearest cent', () => {
+    expect(roundUpToCentMicro(1_597_448)).toBe(1_600_000);
+    expect(roundUpToCentMicro(1_600_000)).toBe(1_600_000);
+    expect(roundUpToCentMicro(1_600_001)).toBe(1_610_000);
+    expect(roundUpToCentMicro(591_583)).toBe(600_000);
+    expect(roundUpToCentMicro(1)).toBe(10_000);
+    expect(roundUpToCentMicro(0)).toBe(0);
+    expect(roundUpToCentMicro(-5)).toBe(0);
+    expect(roundUpToCentMicro(Number.NaN)).toBe(0);
+  });
+  test('voucherPrice / formatUsdc: whole cents, bumped one cent per collision', () => {
+    expect(voucherPrice({})).toBe(1_600_000);
+    expect(voucherPrice({}, 2)).toBe(1_620_000);
+    expect(voucherPrice({ IKA_VOUCHER_PRICE_USDC_MICRO: '2000000' })).toBe(2_000_000);
+    expect(voucherPrice({ IKA_VOUCHER_PRICE_USDC_MICRO: '1597448' })).toBe(1_600_000); // env price is rounded up too
+    expect(voucherPrice({ IKA_VOUCHER_PRICE_USDC_MICRO: 'junk' })).toBe(1_600_000);
+    expect(formatUsdc(1_600_000)).toBe('1.60');
+    expect(formatUsdc(2_000_000)).toBe('2.00');
+    expect(formatUsdc(1_591_234)).toBe('1.591234'); // legacy tail vouchers keep full precision
+  });
+  test('cctpGross covers price + worst-case fee and lands on a whole cent', () => {
+    const { amount, maxFee } = cctpGross(1_600_000n);
+    expect(amount % 10_000n).toBe(0n);
+    expect(amount - maxFee).toBeGreaterThanOrEqual(1_600_000n);
+    expect(amount).toBe(1_610_000n);
   });
   test('usdcCredited sums USDC to payTo only, on success only', () => {
     const tx = { digest: 'd', effects: { status: { status: 'success' } }, balanceChanges: [
@@ -318,5 +343,102 @@ describe('helpers', () => {
     ] };
     expect(usdcCredited(tx, VOUCHER_PAY_TO)).toBe(1_591_234);
     expect(usdcCredited({ ...tx, effects: { status: { status: 'failure' } } }, VOUCHER_PAY_TO)).toBe(0);
+  });
+});
+
+describe('GET /api/ika/quote — read-only cent-rounded DKG quote', () => {
+  test('returns all four chains with clean cent amounts and creates no voucher', async () => {
+    const h = harness();
+    const res = await h.fetchApp('/quote');
+    expect(res.status).toBe(200);
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    const j = await res.json() as any;
+    expect(j).toMatchObject({ ok: true, curve: 'secp256k1', usdcAmount: '1.60', usdcAmountMicro: 1_600_000, quotedAt: T0 });
+    expect(Object.keys(j.chains)).toEqual(['sui', 'solana', 'base', 'ethereum']);
+    expect(j.chains.sui).toMatchObject({ usdcAmount: '1.60', usdcAmountMicro: 1_600_000, method: 'sui-transfer', payTo: VOUCHER_PAY_TO });
+    expect(j.chains.sui.cctp).toBeUndefined();
+    expect(j.chains.solana).toMatchObject({ method: 'solana-pay', payTo: 'GfVzGHiSPyTnX6bawnahJnUPXeASF6qKPd224VQws1DW' });
+    expect(j.chains.base.method).toBe('x402-or-cctp');
+    expect(j.chains.ethereum.method).toBe('cctp');
+    for (const c of ['solana', 'base', 'ethereum']) {
+      const q = j.chains[c];
+      expect(q.cctp.amountMicro % 10_000).toBe(0);
+      expect(q.cctp.amountMicro - q.cctp.maxFeeMicro).toBeGreaterThanOrEqual(1_600_000);
+      expect(q.cctp.usdcAmount).toBe(formatUsdc(q.cctp.amountMicro));
+      expect(typeof q.howToPay).toBe('string');
+    }
+    // read-only: nothing was stored, so the next voucher still gets the base price
+    expect(h.store.get('iv_' + '0'.repeat(32), T0)).toBeNull();
+    const v = await (await h.post('/voucher', { recipient: RECIPIENT })).json() as any;
+    expect(v.usdcAmountMicro).toBe(j.usdcAmountMicro);
+  });
+
+  test('?curve= selects the curve, defaults to secp256k1, rejects junk; same price as the voucher', async () => {
+    const h = harness();
+    expect(((await (await h.fetchApp('/quote?curve=ed25519')).json()) as any).curve).toBe('ed25519');
+    expect(((await (await h.fetchApp('/quote?curve=secp256k1')).json()) as any).curve).toBe('secp256k1');
+    expect((await h.fetchApp('/quote?curve=p256')).status).toBe(400);
+    expect(ikaQuote({ IKA_VOUCHER_PRICE_USDC_MICRO: '2000001' }, 'ed25519', 5).chains.sui.usdcAmount).toBe('2.01');
+  });
+});
+
+describe('cent-priced vouchers — tap, scan, or type the amount', () => {
+  test('concurrent vouchers get distinct whole-cent prices (1.60, 1.61, ...)', async () => {
+    const h = harness();
+    const a = await (await h.post('/voucher', { recipient: RECIPIENT })).json() as any;
+    const b = await (await h.post('/voucher', { recipient: RECIPIENT })).json() as any;
+    expect([a.usdcAmount, b.usdcAmount]).toEqual(['1.60', '1.61']);
+    expect(b.pay.amountMicro).toBe('1610000');
+    // a Solana voucher also reports clean CCTP + Solana Pay amounts
+    const s = await (await h.post('/voucher', { recipient: RECIPIENT, sourceChain: 'solana', curve: 'ed25519' })).json() as any;
+    expect(s.usdcAmount).toBe('1.62');
+    expect(s.pay.solanaPayUri).toContain('amount=1.62');
+    expect(s.pay.cctp.amountMicro % 10_000).toBe(0);
+    expect(s.pay.cctp.usdcAmount).toMatch(/^\d+\.\d{2}$/);
+  });
+
+  test('typing exactly the displayed amount from any wallet settles', async () => {
+    const h = harness();
+    const v = await (await h.post('/voucher', { recipient: RECIPIENT })).json() as any;
+    h.payments.push({ digest: 'Typed160', amountMicro: 1_600_000 });
+    expect(((await (await h.fetchApp('/voucher/' + v.voucherId)).json()) as any)).toMatchObject({ status: 'funded', usdcPaidMicro: 1_600_000 });
+  });
+
+  test('overpay settles from the sponsor/recipient wallet, but not from a stranger', () => {
+    const v: any = { usdcPriceMicro: 1_600_000, sponsorAddress: '0x' + 'a'.repeat(64), recipientAddress: '0x' + 'b'.repeat(64) };
+    expect(paymentMatches(v, 1_600_000)).toBe(true);
+    expect(paymentMatches(v, 1_599_999)).toBe(false);
+    expect(paymentMatches(v, 2_000_000)).toBe(false); // sender unknown
+    expect(paymentMatches(v, 2_000_000, undefined, '0x' + 'c'.repeat(64))).toBe(false);
+    expect(paymentMatches(v, 2_000_000, undefined, '0x' + 'A'.repeat(64))).toBe(true); // sponsor, case-insensitive
+    expect(paymentMatches(v, 2_000_000, undefined, '0x' + 'b'.repeat(64))).toBe(true); // recipient pays for itself
+  });
+
+  test('overpay by digest from the recipient funds; Solana and CCTP rails accept >= price', async () => {
+    const DIG = 'Zed'.padEnd(43, 'x'); // base58-looking Sui digest
+    const h = harness({
+      verifySuiDigest: async (d, v) => d === DIG && paymentMatches(v, 2_000_000, undefined, v.recipientAddress) ? { digest: d, amountMicro: 2_000_000 } : null,
+      detectSolanaPayment: async () => null,
+      verifySolanaSignature: async (_e, sig, v) => sig.startsWith('5') ? { signature: sig, amountMicro: v.usdcPriceMicro + 500_000 } : null,
+    });
+    const a = await (await h.post('/voucher', { recipient: RECIPIENT })).json() as any;
+    expect((await h.post('/voucher/' + a.voucherId + '/pay', { digest: 'Nope'.padEnd(43, 'x') })).status).toBe(402);
+    const done = await (await h.post('/voucher/' + a.voucherId + '/pay', { digest: DIG })).json() as any;
+    expect(done).toMatchObject({ ok: true, status: 'funded', usdcPaidMicro: 2_000_000 });
+    const sol = await (await h.post('/voucher', { recipient: RECIPIENT, sourceChain: 'solana' })).json() as any;
+    const paid = await (await h.post('/voucher/' + sol.voucherId + '/pay', { chain: 'solana', signature: '5'.repeat(88) })).json() as any;
+    expect(paid).toMatchObject({ ok: true, status: 'funded', usdcPaidMicro: sol.usdcAmountMicro + 500_000 });
+  });
+
+  test('store: legacy 9xxxx tail vouchers keep tail matching, cent vouchers do not need one', () => {
+    const store = new IkaVoucherStore(sqlite());
+    const mk = (id: string, price: number) => ({ voucherId: id, sponsorAddress: null, recipientAddress: '0x' + '1'.repeat(64), curve: 'secp256k1' as const, usdcPriceMicro: price, payTo: VOUCHER_PAY_TO, maxIkaMist: '1', maxSuiMist: '1', createdAt: T0, payBy: T0 + 1_800_000, expiresAt: T0 + 86_400_000 });
+    expect(store.create(mk('iv_' + '1'.repeat(32), 1_597_448), T0).ok).toBe(true);
+    expect(store.create(mk('iv_' + '2'.repeat(32), 1_600_000), T0).ok).toBe(true); // legacy tail ≠ cent price
+    expect(store.create(mk('iv_' + '3'.repeat(32), 1_600_000), T0)).toMatchObject({ ok: false, code: 'duplicate' });
+    expect(store.create(mk('iv_' + '4'.repeat(32), 1_697_448), T0)).toMatchObject({ ok: false, code: 'duplicate' }); // same 9xxxx tail as the legacy one
+    expect(store.fund('iv_' + '2'.repeat(32), { rail: 'sui', ref: 'sui:X', paidMicro: 1_600_000 }, T0).ok).toBe(true);
+    expect(store.fund('iv_' + '1'.repeat(32), { rail: 'sui', ref: 'sui:Y', paidMicro: 1_600_000 }, T0)).toMatchObject({ ok: false, code: 'underpaid' });
+    expect(store.fund('iv_' + '1'.repeat(32), { rail: 'sui', ref: 'sui:Z', paidMicro: 1_597_448 }, T0).ok).toBe(true);
   });
 });

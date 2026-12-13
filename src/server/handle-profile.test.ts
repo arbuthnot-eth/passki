@@ -217,12 +217,12 @@ describe('Passki Viral Handle Profile (/u/:handle)', () => {
   });
 
   test('@passki/mcp stdio JSON-RPC server lists tools and executes pay-link & resolve calls', async () => {
-    expect(MCP_TOOLS.length).toBe(11); // 5 handle tools + 2 persona tools + 2 dWallet voucher tools + passki_usdc_bridge_quote + passki_usdc_bridge_status
+    expect(MCP_TOOLS.length).toBe(12); // 5 handle tools + 2 persona tools + 3 dWallet tools (sponsor, quote, voucher status) + passki_usdc_bridge_quote + passki_usdc_bridge_status
     const init = await handleJsonRpc({ jsonrpc: '2.0', id: 1, method: 'initialize' });
     expect(init?.result?.serverInfo?.name).toBe('@passki/mcp');
 
     const list = await handleJsonRpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
-    expect(list?.result?.tools?.length).toBe(11);
+    expect(list?.result?.tools?.length).toBe(12);
 
     const payCall = await handleJsonRpc({
       jsonrpc: '2.0',

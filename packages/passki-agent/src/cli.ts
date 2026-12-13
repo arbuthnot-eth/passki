@@ -15,6 +15,7 @@
  *   passki-agent persona grant --owner 0x… --delegate scout          (Grok Build operator: uses the operator token)
  *   passki-agent persona create scout scout-research --grant pg_…     (scout claims scout-research.passki.eth)
  *   passki-agent persona list brando                                  (or an 0x… owner address)
+ *   passki-agent dwallet quote --curve ed25519                         (exact cent-rounded USDC per chain; read-only)
  *   passki-agent dwallet sponsor 0x… --curve ed25519                   (USDC-paid sponsored dWallet voucher)
  *   passki-agent persona revoke brando pg_… --cascade
  *
@@ -37,6 +38,7 @@ import {
   parseAgentName,
   createOperatorPersonaGrant,
   completeUsdcBridge,
+  getDWalletQuote,
   getDWalletVoucher,
   getUsdcBridgeStatus,
   listPersonas,
@@ -156,6 +158,13 @@ async function dwallet() {
         : { ...v, next: `Recipient redeems: passki-agent dwallet redeem <agent> ${v.voucherId} --dkg-file dkg.json` });
       return;
     }
+    case 'quote': {
+      const curve = (flag('curve') ?? 'secp256k1') as 'secp256k1' | 'ed25519';
+      const q = await getDWalletQuote({ curve, api });
+      const { chains } = q;
+      out({ ...q, next: `Sui $${chains.sui.usdcAmount} · Solana $${chains.solana.usdcAmount} · Base $${chains.base.usdcAmount} (CCTP $${chains.base.cctp?.usdcAmount}) · Ethereum CCTP $${chains.ethereum.cctp?.usdcAmount}. Run: passki-agent dwallet sponsor 0x… --curve ${curve} for a pay link + QR.` });
+      return;
+    }
     case 'voucher': {
       const id = positional[2];
       if (!id) die('usage: passki-agent dwallet voucher <voucherId>');
@@ -173,7 +182,7 @@ async function dwallet() {
       return;
     }
     default:
-      die('usage: passki-agent dwallet <sponsor|voucher|redeem> …   (run passki-agent with no arguments for help)');
+      die('usage: passki-agent dwallet <quote|sponsor|voucher|redeem> …   (run passki-agent with no arguments for help)');
   }
 }
 
@@ -355,6 +364,7 @@ async function main() {
   persona list <owner|0x…>                      grants + persona names for an owner
   persona revoke <owner> <id> [--cascade]       stop new claims (cascade: mark its names revoked)
 
+  dwallet quote [--curve secp256k1|ed25519]     read-only: exact USDC (rounded up to the cent) to sponsor a dWallet from Sui / Solana / Base / Ethereum
   dwallet sponsor <0x…|agent> [--curve ed25519] [--sponsor 0x…] [--expires-in 7d]
                                                 USDC-paid sponsored dWallet voucher (operator token: funded now)
   dwallet voucher <voucherId>                   voucher status (pending / funded / redeemed / expired)
