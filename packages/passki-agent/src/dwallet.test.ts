@@ -93,3 +93,42 @@ describe('dWallet funding is checked before the 30s DKG, in plain words', () => 
     expect(prepared).toBe(false);
   });
 });
+
+describe('review fixes: no path pays twice', () => {
+  const mem = () => { let v: string | null = null; return { get: () => v, set: (d: string) => { v = d; }, clear: () => { v = null; } }; };
+  const ops = (o: { addrFail?: boolean; noAddr?: boolean } = {}) => ({
+    prepare: async () => ({ dkg: DKG }),
+    accept: async () => ({ dwalletId: '0xd1' }),
+    addresses: async () => { if (o.addrFail) throw new Error('rpc down'); return o.noAddr ? {} : { solana: 'So1' }; },
+  });
+  test('the digest is saved the moment the tx is signed, before it is sent (a crash or a wait timeout after sending cannot lose it)', async () => {
+    const agent = PasskiAgent.generate();
+    const pending = mem();
+    await expect(agent.setupDWallet({ curve: 'ed25519', ops: ops(), pending, pay: async (_dkg, onSigned) => { onSigned!('D9'); throw new Error('wait timed out'); } })).rejects.toThrow();
+    expect(pending.get()).toBe('D9');
+  });
+  test('pending is kept until the addresses are read; empty addresses are an error, not ok', async () => {
+    const agent = PasskiAgent.generate();
+    const pending = mem();
+    await expect(agent.setupDWallet({ curve: 'ed25519', ops: ops({ addrFail: true }), pending, pay: async () => ({ digest: 'D3' }) })).rejects.toThrow(/rpc down/);
+    expect(pending.get()).toBe('D3');
+    await expect(agent.setupDWallet({ curve: 'ed25519', ops: ops({ noAddr: true }), pending, pay: async () => { throw new Error('must not pay'); } })).rejects.toThrow(/address/);
+    expect(pending.get()).toBe('D3');
+  });
+  test('funding for several dWallets is checked up front, against what the run actually needs', async () => {
+    const { dwalletFundingProblem } = await import('./index.js');
+    expect(dwalletFundingProblem({ suiMist: 300_000_000n, ikaMist: 8_000_000_000n, usdcMicro: 0n }, '0xabc', 2)).toMatch(/0\.50 SUI/);
+    expect(dwalletFundingProblem({ suiMist: 250_000_000n, ikaMist: 4_000_000_000n, usdcMicro: 0n }, '0xabc', 1)).toBeNull();
+    expect(dwalletFundingProblem({ suiMist: 210_000_000n, ikaMist: 4_000_000_000n, usdcMicro: 0n }, '0xabc', 1)).toMatch(/0\.25 SUI/);
+    expect(dwalletFundingProblem({ suiMist: 600_000_000n, ikaMist: 4_000_000_000n, usdcMicro: 0n }, '0xabc', 2)).toMatch(/8 IKA or about 0\.20 USDC/);
+  });
+});
+
+describe('CLI dwallet create: finished curves are recorded and skipped', () => {
+  test('a done file per curve is written after success and checked before starting', async () => {
+    const cli = await Bun.file(new URL('./cli.ts', import.meta.url)).text();
+    expect(cli).toMatch(/\.dwallet-\$\{c(urve)?\}\.json/);
+    expect(cli).toMatch(/existsSync\(doneFile\(curve\)\)/);
+    expect(cli).toMatch(/dwalletFundingProblem\([^;]*fresh\.length\)/);
+  });
+});

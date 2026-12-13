@@ -30,11 +30,13 @@ export interface DWalletFunds { suiMist: bigint; ikaMist: bigint; usdcMicro: big
  * What is missing for one self-paid dWallet, in plain words, or null when the wallet can pay. SUI covers gas for the
  * DKG and the share accept plus the 0.1 SUI DKG fee (partly refunded); the IKA fee is 4 IKA, or USDC swapped in the tx.
  */
-export function dwalletFundingProblem(f: DWalletFunds, address: string): string | null {
+export function dwalletFundingProblem(f: DWalletFunds, address: string, count = 1): string | null {
+  const n = BigInt(count);
   const missing: string[] = [];
-  if (f.suiMist < 200_000_000n) missing.push(`about 0.25 SUI (it has ${(Number(f.suiMist) / 1e9).toFixed(3)})`);
-  if (f.ikaMist < 4_000_000_000n && f.usdcMicro < 50_000n) missing.push('4 IKA or about 0.10 USDC on Sui');
-  return missing.length ? `To create a dWallet, send ${missing.join(' and ')} to ${address}. Each dWallet (BTC/ETH, Solana) needs this once.` : null;
+  // Per dWallet: DKG ≈0.065 SUI gas + 0.1 SUI fee coin (partly refunded) + the share-accept gas, with headroom.
+  if (f.suiMist < 250_000_000n * n) missing.push(`${(0.25 * count).toFixed(2)} SUI (it has ${(Number(f.suiMist) / 1e9).toFixed(3)})`);
+  if (f.ikaMist < 4_000_000_000n * n && f.usdcMicro < 100_000n * n) missing.push(`${4 * count} IKA or about ${(0.1 * count).toFixed(2)} USDC on Sui`);
+  return missing.length ? `To create ${count === 1 ? 'a dWallet' : `${count} dWallets`}, send ${missing.join(' and ')} to ${address}.` : null;
 }
 
 /** The IKA network steps of setupDWallet (the default runs the IKA SDK in Node; tests pass fakes). */
@@ -44,7 +46,7 @@ export interface DWalletIkaOps {
   addresses(p: { dwalletId: string; curve: IkaCurveName }): Promise<Record<string, string>>;
 }
 import { seedFromLocalSecret } from '../../../src/client/ika-user-seed.js';
-import { Transaction } from '@mysten/sui/transactions';
+import { Transaction, TransactionDataBuilder } from '@mysten/sui/transactions';
 import { SuiGrpcClient } from '@mysten/sui/grpc';
 
 /** Fullnode gRPC endpoints. Building goes through gRPC: mainnet GraphQL now returns a
@@ -319,7 +321,7 @@ export class PasskiAgent {
   }
 
   /** Create a dWallet paid entirely by this agent: reads its coins and DeepBook asks, builds, signs and executes. */
-  async createDWallet(dkg: SponsoredDkgPayload, opts: { curve?: IkaCurveName; fullnodeUrl?: string } = {}): Promise<{ digest: string }> {
+  async createDWallet(dkg: SponsoredDkgPayload, opts: { curve?: IkaCurveName; fullnodeUrl?: string; onSigned?: (digest: string) => void } = {}): Promise<{ digest: string }> {
     const { fetchAsks, IKA_TYPE, SUI_USDC_TYPE } = await import('../../../src/client/ika-buy.js');
     const client = new SuiGrpcClient({ baseUrl: opts.fullnodeUrl ?? SUI_FULLNODE['sui:mainnet'], network: 'mainnet' });
     const coins = async (coinType: string) => ((await client.listCoins({ owner: this.address, coinType })) as { objects: Array<{ objectId: string; balance: string }> })
@@ -330,7 +332,7 @@ export class PasskiAgent {
       fetchAsks('IKA_USDC'), fetchAsks('SUI_USDC'),
     ]);
     const tx = this.buildDWalletTransaction(dkg, { ikaCoins, usdcCoins, suiMist: BigInt(sui.balance.balance) }, { curve: opts.curve, ikaAsks, suiAsks });
-    return { digest: await this.executeTransaction(tx, { fullnodeUrl: opts.fullnodeUrl }) };
+    return { digest: await this.executeTransaction(tx, { fullnodeUrl: opts.fullnodeUrl, onSigned: opts.onSigned }) };
   }
 
   /** This agent's SUI, IKA and Sui USDC balances. */
@@ -343,15 +345,22 @@ export class PasskiAgent {
   }
 
   /** Build, sign (ML-DSA-65) and execute a transaction this agent sends and pays for; waits until it is indexed. */
-  async executeTransaction(tx: Transaction, opts: { fullnodeUrl?: string } = {}): Promise<string> {
+  async executeTransaction(tx: Transaction, opts: { fullnodeUrl?: string; onSigned?: (digest: string) => void } = {}): Promise<string> {
     const client = new SuiGrpcClient({ baseUrl: opts.fullnodeUrl ?? SUI_FULLNODE['sui:mainnet'], network: 'mainnet' });
     tx.setSenderIfNotSet(this.address);
     const bytes = await tx.build({ client: client as never });
     const { signature } = this.signTransaction(bytes);
-    const exec = await client.executeTransaction({ transaction: bytes, signatures: [signature] }) as { Transaction?: { digest: string; effects?: { status?: { success?: boolean; error?: unknown } } }; FailedTransaction?: { digest: string; effects?: { status?: { error?: unknown } } } };
-    if (!exec.Transaction) throw new Error(`Transaction failed (${exec.FailedTransaction?.digest ?? 'no digest'}): ${JSON.stringify(exec.FailedTransaction?.effects?.status?.error ?? 'unknown')}`);
-    await client.waitForTransaction({ digest: exec.Transaction.digest, timeout: 60_000 });
-    return exec.Transaction.digest;
+    const digest = TransactionDataBuilder.getDigestFromBytes(bytes);
+    opts.onSigned?.(digest); // before sending: whatever happens next, the caller knows which tx may have been paid for
+    type Failed = { digest?: string; status?: { error?: unknown }; effects?: { status?: { error?: unknown } } };
+    const exec = await client.executeTransaction({ transaction: bytes, signatures: [signature], include: { effects: true } } as never) as { Transaction?: { digest: string }; FailedTransaction?: Failed };
+    if (!exec.Transaction) {
+      const f = exec.FailedTransaction;
+      throw new Error(`Transaction ${f?.digest ?? digest} failed: ${JSON.stringify(f?.status?.error ?? f?.effects?.status?.error ?? 'unknown')}`);
+    }
+    // It executed: a slow index is not a failure.
+    await client.waitForTransaction({ digest, timeout: 60_000 }).catch(() => {});
+    return digest;
   }
 
   /**
@@ -363,7 +372,8 @@ export class PasskiAgent {
     curve?: IkaCurveName;
     pending?: { get(): string | null; set(digest: string): void; clear(): void };
     ops?: DWalletIkaOps;
-    pay?: (dkg: DkgPayload) => Promise<{ digest: string }>;
+    /** Pays for the DKG; calls onSigned with the digest before sending it. */
+    pay?: (dkg: DkgPayload, onSigned?: (digest: string) => void) => Promise<{ digest: string }>;
     /** Balances checked before the DKG is prepared (default: read from chain when `pay` is the real one). */
     funds?: () => Promise<DWalletFunds>;
     onStatus?: (msg: string) => void;
@@ -383,7 +393,8 @@ export class PasskiAgent {
       log('Preparing the DKG locally (about 30s)…');
       const { dkg } = await ops.prepare({ curve, seed, sender: this.address });
       log('Paying for the dWallet…');
-      digest = (await (opts.pay ?? ((d) => this.createDWallet(d, { curve })))(dkg)).digest;
+      const pay = opts.pay ?? ((d, onSigned) => this.createDWallet(d, { curve, onSigned }));
+      digest = (await pay(dkg, (d) => pending.set(d))).digest;
       pending.set(digest);
     }
     let dwalletId: string;
@@ -393,8 +404,10 @@ export class PasskiAgent {
     } catch (e) {
       throw new Error(`${e instanceof Error ? e.message : String(e)}. The dWallet is paid for (${digest}): run it again to finish, it will not pay twice.`);
     }
+    const addresses = await ops.addresses({ dwalletId, curve });
+    if (!Object.keys(addresses).length) throw new Error(`dWallet ${dwalletId} is active but its address could not be read yet; run it again to finish.`);
     pending.clear();
-    return { digest, dwalletId, addresses: await ops.addresses({ dwalletId, curve }) };
+    return { digest, dwalletId, addresses };
   }
 
   /** Sign Sui TransactionData bytes (built elsewhere, e.g. with @mysten/sui). */

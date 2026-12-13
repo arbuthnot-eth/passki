@@ -42,6 +42,7 @@ import {
   quoteUsdcBridge,
   type UsdcBridgeChain,
   revokeOperatorPersonaGrant,
+  dwalletFundingProblem,
 } from './index.js';
 
 const args = process.argv.slice(2);
@@ -154,11 +155,18 @@ async function dwallet() {
       // The paid-for DKG digest is kept next to the key file until the dWallet is active, so a rerun resumes it.
       const base = label && !existsSync(label) ? keyPath(label) : (label ?? join(dir, agent.address));
       const pendingFile = (c: string) => `${base}.dwallet-${c}.pending`;
+      const doneFile = (c: string) => `${base}.dwallet-${c}.json`;
       const results: Record<string, unknown> = {};
-      for (const curve of curves) {
+      for (const curve of curves) if (existsSync(doneFile(curve))) results[curve] = JSON.parse(readFileSync(doneFile(curve), 'utf8'));
+      // Fresh dWallets still to pay for (a pending one is already paid): check the whole run's funds up front.
+      const todo = curves.filter((c) => !existsSync(doneFile(c)));
+      const fresh = todo.filter((c) => !existsSync(pendingFile(c)));
+      if (fresh.length) { const problem = dwalletFundingProblem(await agent.dwalletFunds(), agent.address, fresh.length); if (problem) die(problem); }
+      for (const curve of todo) {
         const f = pendingFile(curve);
         const pending = { get: () => (existsSync(f) ? readFileSync(f, 'utf8').trim() || null : null), set: (d: string) => writeFileSync(f, d + '\n', { mode: 0o600 }), clear: () => { if (existsSync(f)) unlinkSync(f); } };
-        const r = await agent.setupDWallet({ curve, pending, onStatus: (m) => process.stderr.write(`[${curve}] ${m}\n`) });
+        const r = await agent.setupDWallet({ curve, pending, funds: async () => ({ suiMist: 1n << 62n, ikaMist: 1n << 62n, usdcMicro: 0n }), onStatus: (m) => process.stderr.write(`[${curve}] ${m}\n`) });
+        writeFileSync(doneFile(curve), JSON.stringify(r, null, 2) + '\n', { mode: 0o600 });
         results[curve] = r;
       }
       out({ ok: true, owner: agent.address, dwallets: results });
