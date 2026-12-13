@@ -33,7 +33,7 @@ import {
   reconfigurationPublicOutputToProtocolPublicParameters,
 } from '@ika.xyz/sdk';
 import {
-  pickShareKeys, planWithdrawIkaFunding, buildWithdrawIkaSwapTransaction, buildRedeemAddressBalanceTransaction, fetchCetusIkaPriceSui, REDEEM_GAS_BUDGET_MIST, readTableVecGql, coreResolvingClient, IKA_PP_TABLES, WITHDRAW_IKA_NEED_MIST, WITHDRAW_SUI_NEED_MIST,
+  pickShareKeys, planWithdrawIkaFunding, buildWithdrawIkaSwapTransaction, buildRedeemAddressBalanceTransaction, fetchCetusIkaPriceSui, REDEEM_GAS_BUDGET_MIST, readTableVecGql, coreResolvingClient, isReusableSolPresign, IKA_PP_TABLES, WITHDRAW_IKA_NEED_MIST, WITHDRAW_SUI_NEED_MIST,
 } from '../ultron-sol-withdraw.js';
 
 // The .js bindings are pure ES module — they export `initSync(module)`
@@ -1420,6 +1420,10 @@ export class UltronSigningAgent extends Agent<Env, UltronSigningState> {
 
   private async _solPresign(): Promise<{ presignId: string; capId: string; digest: string }> {
     const base = await this._solBase();
+    // An earlier run may have paid for a presign and then failed (e.g. indexer lag): reuse a completed, unspent
+    // global ED25519/EdDSA presign cap ultron already owns instead of paying IKA for another.
+    const reused = await this._solReusablePresign(base);
+    if (reused) { console.log('[sol-withdraw] reusing presign ' + reused.presignId + ' (cap ' + reused.capId + ')'); return reused; }
     const { dWallet, keys } = await this._solShare(base);
     const [ikaCoin] = await this._solCoins(base, IKA_COIN_TYPE);
     if (!ikaCoin) throw new Error('ultron holds no IKA');
@@ -1438,11 +1442,37 @@ export class UltronSigningAgent extends Agent<Env, UltronSigningState> {
     const created = new Set((t.effects?.changedObjects ?? []).filter((o) => o.idOperation === 'Created').map((o) => o.objectId));
     const capId = Object.entries(t.objectTypes ?? {}).find(([id, ty]) => created.has(id) && /::coordinator_inner::UnverifiedPresignCap$/.test(ty))?.[0];
     if (!capId) throw new Error(`presign tx ${t.digest} created no UnverifiedPresignCap`);
-    const capObj = await base.sui.core.getObject({ objectId: capId, include: { json: true } as never });
-    const presignId = ((capObj as unknown as { object?: { json?: { presign_id?: string } } }).object?.json?.presign_id);
+    // The GraphQL indexer can lag the just-executed tx by a few seconds ("Object ... not found"): retry the read.
+    let presignId: string | undefined;
+    for (let i = 0; i < 15 && !presignId; i++) {
+      if (i) await new Promise((r) => setTimeout(r, 2_000));
+      try {
+        const capObj = await base.sui.core.getObject({ objectId: capId, include: { json: true } as never });
+        presignId = ((capObj as unknown as { object?: { json?: { presign_id?: string } } }).object?.json?.presign_id);
+      } catch (err) {
+        if (i === 14) throw err;
+      }
+    }
     if (!presignId) throw new Error(`cap ${capId} has no presign_id`);
     await base.ika.getPresignInParticularState(presignId, 'Completed', { timeout: 120_000 });
     return { presignId, capId, digest: t.digest };
+  }
+
+  private async _solReusablePresign(base: { address: string; ika: IkaClient; sui: SuiGraphQLClient }): Promise<{ presignId: string; capId: string; digest: string } | null> {
+    try {
+      const pkg = getNetworkConfig('mainnet').packages.ikaDwallet2pcMpcOriginalPackage;
+      const page = await base.sui.core.listOwnedObjects({ owner: base.address, type: pkg + '::coordinator_inner::UnverifiedPresignCap', include: { json: true } } as never);
+      const caps = ((page as unknown as { objects: Array<{ objectId: string; json?: { presign_id?: string } }> }).objects ?? []);
+      for (const c of caps) {
+        const presignId = c.json?.presign_id;
+        if (!presignId) continue;
+        const p = await base.ika.getPresign(presignId) as unknown as { curve: number; signature_algorithm: number; dwallet_id: string | null; state: { $kind?: string } };
+        if (isReusableSolPresign(p)) return { presignId, capId: c.objectId, digest: 'reused' };
+      }
+    } catch (err) {
+      console.log('[sol-withdraw] presign reuse lookup failed, presigning fresh: ' + (err instanceof Error ? err.message : String(err)));
+    }
+    return null;
   }
 
   private async _solSign(presign: { presignId: string; capId: string }, message: Uint8Array): Promise<{ signature: Uint8Array; signId: string; digest: string }> {

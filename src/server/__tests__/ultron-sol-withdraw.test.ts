@@ -400,3 +400,15 @@ describe('coreResolvingClient', () => {
     expect(core.getChainIdentifier()).toBe('ok');
   });
 });
+
+describe('isReusableSolPresign', () => {
+  test('only completed global ED25519/EdDSA presigns are reused', async () => {
+    const { isReusableSolPresign } = await import('../ultron-sol-withdraw.js');
+    const ok = { curve: 2, signature_algorithm: 0, dwallet_id: null, state: { $kind: 'Completed' } };
+    expect(isReusableSolPresign(ok)).toBe(true);
+    expect(isReusableSolPresign({ ...ok, state: { $kind: 'Requested' } })).toBe(false);
+    expect(isReusableSolPresign({ ...ok, curve: 0 })).toBe(false);
+    expect(isReusableSolPresign({ ...ok, signature_algorithm: 1 })).toBe(false);
+    expect(isReusableSolPresign({ ...ok, dwallet_id: '0x1' })).toBe(false);
+  });
+});
