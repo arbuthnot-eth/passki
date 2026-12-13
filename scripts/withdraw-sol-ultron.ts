@@ -12,8 +12,9 @@
  * Env:   ULTRON_PRIVATE_KEY (or SHADE_KEEPER_PRIVATE_KEY), SOLANA_RPC_URL (default: public mainnet-beta).
  * The key is only used to sign Sui transactions and derive the dWallet share seed; it is never printed or written.
  *
- * All Solana encoding, simulation, signature verification and broadcast is src/server/ultron-sol-withdraw.ts
- * (executeWithdraw) — the same tested code the Worker endpoint uses. This file only supplies the local IKA signer.
+ * All Solana encoding, simulation, signature verification and broadcast is scripts/lib/ultron-sol-withdraw.ts
+ * (executeWithdraw). This file only supplies the local IKA signer. There is no Worker endpoint, Durable Object or
+ * Container for this any more: it is offline recovery for the legacy sol@ultron dWallet, nothing else.
  */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { SuiGraphQLClient } from '@mysten/sui/graphql';
@@ -30,7 +31,7 @@ import {
   parseCliArgs, resolveCliAmount, keypairFromSecret, executeWithdraw, createSolanaWithdrawRpc, readTableVecGql, pickShareKeys,
   deriveUltronSeed, coreResolvingClient, isReusableSolPresign, formatUsdc, solscanTx, WithdrawError,
   type UltronEd25519Signer, type CliOptions,
-} from '../src/server/ultron-sol-withdraw.ts';
+} from './lib/ultron-sol-withdraw.ts';
 
 const GRAPHQL = 'https://graphql.mainnet.sui.io/graphql';
 const PP_CACHE = process.env.PASSKI_IKA_PP_CACHE || '/tmp/passki-ika-pp-ed25519.bin';

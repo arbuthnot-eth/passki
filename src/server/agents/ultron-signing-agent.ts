@@ -32,9 +32,7 @@ import {
   parseSignatureFromSignOutput,
   reconfigurationPublicOutputToProtocolPublicParameters,
 } from '@ika.xyz/sdk';
-import {
-  pickShareKeys, planWithdrawIkaFunding, buildWithdrawIkaSwapTransaction, buildRedeemAddressBalanceTransaction, fetchCetusIkaPriceSui, REDEEM_GAS_BUDGET_MIST, readTableVecGql, coreResolvingClient, isReusableSolPresign, deriveUltronSeed, LEGACY_ULTRON_ADDRESS, IKA_COIN_TYPE, ULTRON_ED25519_DWALLET, IKA_PP_TABLES, WITHDRAW_IKA_NEED_MIST, WITHDRAW_SUI_NEED_MIST,
-} from '../ultron-sol-withdraw.js';
+import { deriveUltronSeed, ULTRON_ED25519_DWALLET } from '../ultron-dwallet.js';
 
 // The .js bindings are pure ES module — they export `initSync(module)`
 // + every cryptographic function. We skip the default export (`__wbg_init`)
@@ -284,8 +282,6 @@ export class UltronSigningAgent extends Agent<Env, UltronSigningState> {
         });
       }
     }
-    // withdrawSolUltron (Worker-internal; this DO is not in PUBLIC_AGENTS). Each step is its own call so the
-    // Worker can fetch a fresh Solana blockhash between presign and sign.
     return new Response(JSON.stringify({ error: 'Unknown route' }), {
       status: 404,
       headers: { 'content-type': 'application/json' },
@@ -1253,8 +1249,6 @@ export class UltronSigningAgent extends Agent<Env, UltronSigningState> {
   } | null> {
     return this.state.paymasterSigner ?? null;
   }
-
-  // withdrawSolUltron signing moved to the UltronSignerContainer (container/ultron-signer): it needs ~1 GB.
 
   @callable({})
   async signForStealth(params: {

@@ -6,7 +6,6 @@
 #
 #   1. /api/ultron/wasm-spike    — IKA WASM runs inside a Durable Object
 #   2. /api/ultron/read-dwallet  — IkaClient + JSON-RPC transport + Active state
-#   3. /api/cache/ultron-sol-probe — legacy sol@ultron fully drained
 #   4. /api/sol-rpc              — Helius proxy relays JSON-RPC + blocks sendTransaction
 #   5. /api/cache/bam-mint-v2    — vector-intent helper wired
 #   6. /api/cache/send-iusd-v2   — vector-intent helper reusable
@@ -21,7 +20,6 @@ SKI_HOST="${SKI_HOST:-https://sui.ski}"
 SUI_RPC="${SUI_RPC:-https://sui-rpc.publicnode.com}"
 ULTRON_ADDR="0xa84cebfde3f0522cd893263d5208a633cd226a1585249b32f02d77438094b3c3"
 ULTRON_SOL_NEW="GfVzGHiSPyTnX6bawnahJnUPXeASF6qKPd224VQws1DW"
-ULTRON_SOL_OLD="7iVxCjQpLEhsYTLCUVJkPBZvnTXgtLKmNLKVDMrctv3U"
 DWALLET_CAP_TYPE="0xdd24c62739923fbf582f49ef190b4a007f981ca6eb209ca94f3a8eaf7c611317::coordinator_inner::DWalletCap"
 IUSD_SPL_MINT="Jk4P1ADUyiEY9e6X4VRPt9vN8Za87tjZ7sq2QWRgpps"
 USDC_SPL_MINT="EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
@@ -81,17 +79,6 @@ assert d.get("encryptedUserShareCount") == 1, d
 assert d.get("publicOutputLength", 0) > 700, d
 print("ok")
 '
-}
-
-check_sol_probe_drained() {
-  curl -fsS "$SKI_HOST/api/cache/ultron-sol-probe" | python3 -c "
-import json, sys
-d = json.load(sys.stdin)
-assert d['oldSolAddress'] == '$ULTRON_SOL_OLD', d
-assert d['solLamports'] == 0, d
-assert d['totalTokens'] == 0, d
-print('ok')
-"
 }
 
 check_sol_new_has_spl() {
@@ -175,8 +162,7 @@ section "1. UltronSigningAgent WASM + IkaClient path"
 check "WASM spike returns ok=true"             check_wasm_spike
 check "read-dwallet returns Active ed25519"    check_read_dwallet
 
-section "2. sol@ultron sweep invariants"
-check "old sol@ultron fully drained"           check_sol_probe_drained
+section "2. sol@ultron balances (read via the public sol-rpc proxy)"
 check "new sol@ultron has SPL balances"        check_sol_new_has_spl
 
 section "3. Helius proxy"
