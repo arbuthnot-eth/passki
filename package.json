@@ -1,6 +1,6 @@
 {
   "name": "passki",
-  "version": "0.1.33",
+  "version": "0.1.34",
   "description": "Post-quantum universal usernames & transferable multichain wallets: Sui ML-DSA-65 passkeys, ERC-5564 stealth (passki/stealth), aliasable IKA dWallets (ETH, Base, BTC, SOL, SUI, TRON), $0-gas .passki.eth ENSv2, and keyless x402. Live workbench: passki.xyz/brave",
   "type": "module",
   "main": "public/dist/ski.js",
