@@ -12195,6 +12195,7 @@ function bindEvents() {
           <a href="https://x.com/intent/follow?screen_name=brando_sui" target="_blank" rel="noopener" class="ski-idle-follow" title="Follow @brando_sui on X"><svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" style="flex-shrink:0"><path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></svg> Follow</a>
           <a href="${BRAVE_CREATORS_TIP_PATH}" target="_blank" rel="noopener" class="ski-idle-follow ski-idle-tip" title="Support passki on Brave Creators">Tip with Brave</a>
           ${_rumbleDone ? '' : `<button class="ski-idle-rumble" id="ski-idle-rumble" type="button" title="Rumble Your Squids">\ud83e\udd91 Rumble</button>`}
+          <button class="ski-idle-rumble ski-idle-sweep" id="ski-idle-sweep" type="button" title="Next step to get your USDC onto Sui" hidden style="display:none"></button>
           <button class="ski-idle-send" id="ski-idle-send" type="button" title="Send via *.whelm.eth" hidden style="display:none">\u2708\ufe0f Send</button>
           <button class="ski-idle-next" id="ski-idle-next" type="button" title="Guest Manager">\u203a</button>
         </div>
@@ -14796,6 +14797,45 @@ function bindEvents() {
             if (topName && topName.count > 0) _expandIdleConvo(topName.bare);
           }
         }
+      }
+
+      // Sweep button: shows the next step toward USDC on Sui (see client/sweep-action.ts), hidden when there is none.
+      {
+        const sweepBtn = _idleOverlay.querySelector('#ski-idle-sweep') as HTMLButtonElement | null;
+        let action: import('./client/sweep-action.js').SweepAction | null = null;
+        const refreshSweep = async () => {
+          const ws = getState();
+          if (!sweepBtn || !ws.address) return;
+          try {
+            const [{ nextSweepAction, ULTRON_LEGACY_SOL }, { createSolSweepReader }, { getCrossChainStatus }] = await Promise.all([import('./client/sweep-action.js'), import('./client/sol-sweep.js'), import('./client/ika.js')]);
+            const st = await getCrossChainStatus(ws.address);
+            const dw = st.solDWalletId && st.solAddress ? st.solAddress : '';
+            const isAdmin = _SKI_ADMIN_ADDRS.has(ws.address.toLowerCase());
+            const r = createSolSweepReader();
+            const [ultronUsdcMicro, dwalletUsdcMicro] = await Promise.all([isAdmin ? r.usdcBalance(ULTRON_LEGACY_SOL) : 0n, dw ? r.usdcBalance(dw) : 0n]);
+            action = nextSweepAction({ isAdmin, solDWallet: dw, ultronUsdcMicro, dwalletUsdcMicro });
+          } catch (err) { console.warn('[sweep] status check failed', err); action = null; }
+          if (sweepBtn.classList.contains('is-busy')) return;
+          sweepBtn.textContent = action ? `\u{1F9F9} ${action.label}` : '';
+          sweepBtn.hidden = !action;
+          sweepBtn.style.display = action ? '' : 'none';
+        };
+        sweepBtn?.addEventListener('click', async (e) => {
+          e.stopPropagation();
+          if (!action || sweepBtn.classList.contains('is-busy')) return;
+          sweepBtn.classList.add('is-busy');
+          sweepBtn.textContent = '\u23F3 Working\u2026';
+          const w = window as unknown as { sweepSolUltron: (r: string) => Promise<unknown>; sweepSolToSui: () => Promise<unknown> };
+          try {
+            if (action.kind === 'drain-ultron') await w.sweepSolUltron(action.recipient);
+            else await w.sweepSolToSui();
+          } finally {
+            sweepBtn.classList.remove('is-busy');
+            setTimeout(() => { void refreshSweep(); }, 4_000);
+          }
+        });
+        void refreshSweep();
+        setInterval(() => { if (document.visibilityState === 'visible') void refreshSweep(); }, 60_000);
       }
 
       // Idle-screen quick actions
