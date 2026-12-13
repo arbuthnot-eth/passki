@@ -5,9 +5,12 @@
  * sol@ultron = GfVzGHiSPyTnX6bawnahJnUPXeASF6qKPd224VQws1DW is the public key inside ultron's ed25519 dWallet
  * (0x1a5e6b22…a3a7, DWalletCap owned by ultron 0x9872…b285f7). No raw key exists for it: every signature is a
  * 2PC-MPC IKA signature (EdDSA, Hash.SHA512 — i.e. plain Ed25519 over the raw Solana message bytes), requested and
- * paid (IKA + SUI) by ultron's Sui key from the UltronSigningAgent Durable Object.
+ * paid (IKA + SUI) by ultron's Sui key. Only ever signed locally by scripts/withdraw-sol-ultron.ts.
  *
- * Flow (POST /api/cache/withdraw-sol-ultron):
+ * OFFLINE RECOVERY ONLY. This library is imported by scripts/withdraw-sol-ultron.ts and runs on the owner's own
+ * machine; there is no Worker route, Durable Object, or Container behind it (src/server no longer carries any of it).
+ *
+ * Flow (scripts/withdraw-sol-ultron.ts):
  *   1. read sol@ultron's USDC + SOL, resolve the amount ("all" or exact micro-USDC)
  *   2. build CreateIdempotent(recipient USDC ATA) + TransferChecked and simulate it on Solana — any failure stops
  *      here, before a single IKA is spent
@@ -27,8 +30,10 @@ import { base58 } from '@scure/base';
 import {
   SOL_PROGRAMS, SOL_USDC_MINT, associatedTokenAddress, compileLegacyMessage, serializeTransaction,
   isSolanaPubkey, computeUnitLimitIx, computeUnitPriceIx, type Instruction,
-} from '../solana-cctp.js';
-import { constantTimeEqual } from './ultron-key.js';
+} from '../../src/solana-cctp.js';
+import { ULTRON_ED25519_DWALLET, deriveUltronSeed } from '../../src/server/ultron-dwallet.js';
+
+export { ULTRON_ED25519_DWALLET, deriveUltronSeed };
 
 /**
  * Build-time client for ultron's Sui txs: the same GraphQL client, minus its own resolveTransactionPlugin.
@@ -63,29 +68,6 @@ export const ULTRON_SUI_ADDRESS = '0x9872c1f5edf4daffbdcf5f577567ce997a00db9d63a
 export const LEGACY_ULTRON_ADDRESS = '0xa84cebfde3f0522cd893263d5208a633cd226a1585249b32f02d77438094b3c3';
 /** brando.passki.eth's Solana address. */
 export const BRANDO_SOL_ADDRESS = '8faqZQZfPB9qaDyTYqN1FJrMde7Cw1bNQE6Wou5P7yz7';
-/** Ultron's ed25519 dWallet (sol@ultron) and the encrypted user share that unlocks it. */
-export const ULTRON_ED25519_DWALLET = {
-  dwalletId: '0x1a5e6b22b81cd644e15314b451212d9cadb6cd1446c466754760cc5a65ac82a9',
-  encryptedShareId: '0x960914d549e3511d552d15930ac03c9d6c073bf61fb9291b1bc8b2e3d6231252',
-} as const;
-
-// Public salt suffixes for deterministic seed derivation. MUST match src/server/index.ts /api/cache/rumble-ultron-seed
-// exactly, otherwise the keys derived here won't decrypt the share that was encrypted with the browser-side seed.
-const SEED_PREFIX_ED25519 = 'ultron-dkg:ed25519:';
-const SEED_PREFIX_SECP256K1 = 'ultron-dkg:secp256k1:';
-
-/** The deterministic 32-byte encryption seed for ultron's dWallet of the given curve: sha256(secret || prefix || address). */
-export async function deriveUltronSeed(keeperPrivateKey: string, ultronAddress: string, curve: 'ed25519' | 'secp256k1'): Promise<Uint8Array> {
-  const { sha256 } = await import('@noble/hashes/sha2.js');
-  const prefix = curve === 'ed25519' ? SEED_PREFIX_ED25519 : SEED_PREFIX_SECP256K1;
-  const keeperBytes = new TextEncoder().encode(keeperPrivateKey);
-  const saltBytes = new TextEncoder().encode(prefix + ultronAddress);
-  const seedInput = new Uint8Array(keeperBytes.length + saltBytes.length);
-  seedInput.set(keeperBytes, 0);
-  seedInput.set(saltBytes, keeperBytes.length);
-  return sha256(seedInput);
-}
-
 // ── CLI (scripts/withdraw-sol-ultron.ts) ──
 
 /** ultron's key as the CLI accepts it: suiprivkey1… (bech32), or a 32-byte secret as hex / base64. */
@@ -152,9 +134,6 @@ export function resolveCliAmount(o: Pick<CliOptions, 'amount' | 'leave'>, balanc
 export const ULTRON_SOL_ADDRESS = 'GfVzGHiSPyTnX6bawnahJnUPXeASF6qKPd224VQws1DW';
 export const ULTRON_SOL_USDC_ATA = 'EMBEoDpKMkR6DUVMM1iVTuhZ5oC5fuXP2CkppzWM3Rsf';
 export const USDC_DECIMALS = 6;
-export const WITHDRAW_CONTEXT = 'withdraw-sol-ultron';
-/** Sanity ceiling for one withdrawal ($1,000,000). */
-export const MAX_WITHDRAW_MICRO = 1_000_000_000_000n;
 
 /** IKA ultron must hold in one coin before a presign + sign (fees are far smaller; the rest is headroom). */
 export const WITHDRAW_IKA_NEED_MIST = 10_000_000_000n; // 10 IKA
@@ -169,44 +148,8 @@ export const WITHDRAW_CU_PRICE_MICROLAMPORTS = 20_000n;
 /** A blockhash older than this is never sent (Solana expires them after ~150 slots ≈ 60-90 s). */
 export const BLOCKHASH_MAX_AGE_MS = 60_000;
 
-/** The exact personal message an admin signs. Binds recipient + amount + UTC day, so it can't be replayed for another. */
-export const withdrawAdminMessage = (recipient: string, amountParam: string, dayUtc: string) =>
-  WITHDRAW_CONTEXT + ':' + recipient + ':' + amountParam + ':' + dayUtc;
-
 export type WithdrawAmount = { kind: 'all' } | { kind: 'exact'; micro: bigint };
 export interface WithdrawRequest { recipient: string; amount: WithdrawAmount; amountParam: string; dryRun: boolean }
-
-/** Validate the request body. amountParam is what the admin message binds: "all" or the micro-USDC integer. */
-export function parseWithdrawBody(body: unknown): { ok: true; req: WithdrawRequest } | { ok: false; error: string } {
-  const b = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
-  const recipient = b.recipient;
-  if (!isSolanaPubkey(recipient)) return { ok: false, error: 'recipient must be a base58 Solana public key' };
-  if (recipient === ULTRON_SOL_ADDRESS) return { ok: false, error: 'recipient is sol@ultron itself' };
-  if (b.dryRun !== undefined && typeof b.dryRun !== 'boolean') return { ok: false, error: 'dryRun must be a boolean' };
-  const hasAll = b.amount !== undefined;
-  const hasMicro = b.amountMicro !== undefined;
-  if (hasAll === hasMicro) return { ok: false, error: 'pass exactly one of amount: "all" or amountMicro' };
-  let amount: WithdrawAmount;
-  if (hasAll) {
-    if (b.amount !== 'all') return { ok: false, error: 'amount must be "all" (use amountMicro for an exact amount)' };
-    amount = { kind: 'all' };
-  } else {
-    const raw = b.amountMicro;
-    const s = typeof raw === 'number' ? (Number.isSafeInteger(raw) ? String(raw) : '') : typeof raw === 'string' ? raw : '';
-    if (!/^[1-9][0-9]{0,15}$/.test(s)) return { ok: false, error: 'amountMicro must be a positive integer (micro-USDC)' };
-    const micro = BigInt(s);
-    if (micro > MAX_WITHDRAW_MICRO) return { ok: false, error: 'amountMicro is above the sanity ceiling' };
-    amount = { kind: 'exact', micro };
-  }
-  const amountParam = amount.kind === 'all' ? 'all' : amount.micro.toString();
-  return { ok: true, req: { recipient, amount, amountParam, dryRun: b.dryRun === true } };
-}
-
-/** Optional one-time operator token: only when the secret is set and >= 32 chars; constant-time compare. */
-export function withdrawTokenOk(header: string | null | undefined, secret: string | null | undefined): boolean {
-  if (typeof secret !== 'string' || secret.length < 32) return false;
-  return constantTimeEqual(header, secret);
-}
 
 export function resolveWithdrawAmount(amount: WithdrawAmount, balanceMicro: bigint): bigint {
   if (balanceMicro <= 0n) throw new WithdrawError('sol@ultron holds no USDC', 409);

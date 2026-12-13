@@ -6,7 +6,7 @@ import { join } from 'node:path';
  * First Commandment ratchet: raw private-key use on the server (ultron / shade keeper) may only go DOWN.
  * When you remove uses, lower MAX_RAW_KEY_USES to the new count in the same change. Never raise it.
  */
-export const MAX_RAW_KEY_USES = Number(process.env.RATCHET_PROBE ?? 157);
+export const MAX_RAW_KEY_USES = Number(process.env.RATCHET_PROBE ?? 146);
 const RAW_KEY = /ultronKeypair\(|SHADE_KEEPER_PRIVATE_KEY|ULTRON_PRIVATE_KEY|fromSecretKey\(/g;
 
 function count(dir: string): number {

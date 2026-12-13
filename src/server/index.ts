@@ -62,7 +62,6 @@ interface Env {
   NameIndex: DurableObjectNamespace;
   Pokedex: DurableObjectNamespace;
   UltronSigningAgent: DurableObjectNamespace;
-  ULTRON_SIGNER: DurableObjectNamespace;
   Aegislash: DurableObjectNamespace;
   SneaselWatcherAgent: DurableObjectNamespace;
   WeavileScannerAgent: DurableObjectNamespace;
@@ -89,7 +88,6 @@ interface Env {
   SHADE_KEEPER_PRIVATE_KEY?: string; // ultron.sui signing key (legacy name — consume via ultronKeypair(env))
   ULTRON_PRIVATE_KEY?: string; // ultron.sui signing key (preferred name — consume via ultronKeypair(env))
   HELIUS_API_KEY?: string; // Solana RPC (Helius)
-  WITHDRAW_SOL_TOKEN?: string; // optional one-time operator token for /api/cache/withdraw-sol-ultron (>= 32 chars; delete after use)
   HELIUS_WEBHOOK_SECRET?: string; // Validates incoming Helius webhook requests
   ALCHEMY_WEBHOOK_SECRET?: string; // Validates incoming Alchemy Address Activity webhooks
   ALCHEMY_ETH_URL?: string; // Alchemy ETH mainnet HTTPS endpoint (viem transport)
@@ -202,7 +200,7 @@ const PUBLIC_CACHE_WRITES = new Set([
   '/api/cache/deposit-intent', '/api/cache/initiate', '/api/cache/quest-bounty',
   '/api/cache/shade-cancel', '/api/cache/shade-cancel-stable',
   // self-authenticating (signature / signed intent checked in the handler)
-  '/api/cache/pre-rumble', '/api/cache/rumble-ultron-seed', '/api/cache/sweep-sol-ultron', '/api/cache/withdraw-sol-ultron',
+  '/api/cache/pre-rumble', '/api/cache/rumble-ultron-seed',
   '/api/cache/whelm-ultron-fungibles', '/api/cache/whelm-ultron-objects',
   '/api/cache/debug-mint', '/api/cache/debug-sol-watch', '/api/cache/reset-sol-cursor',
   // NOT force-dispatch-sol: it trusts a caller-supplied lamports figure (admin-only).
@@ -3751,73 +3749,6 @@ app.post('/api/ultron/sign', async (c) => {
   }
 });
 
-// ── Probe: old sol@ultron balances ──────────────────────────────────
-// Derives the legacy Solana address from SHADE_KEEPER_PRIVATE_KEY
-// (raw ed25519 pubkey, base58-encoded) and reports SOL + SPL balances
-// at that address. Used before running the sweep to see exactly what
-// needs to move to the new IKA-derived sol@ultron.
-//
-// Read-only: the address itself is public info, so no auth needed.
-app.get('/api/cache/ultron-sol-probe', async (c) => {
-  try {
-    if (!hasUltronKey(c.env)) return c.json({ error: 'No keeper key' }, 500);
-    const { b58encode } = await import('./solana-spl.js');
-    const keypair = ultronKeypair(c.env);
-    const oldSolAddress = b58encode(keypair.getPublicKey().toRawBytes());
-
-    const SOL_RPCS = [
-      'https://sui-rpc.publicnode.com', // ignored, SOL only — keep list pure
-    ];
-    // Use the same Helius-first logic we use elsewhere — direct fetch keeps
-    // the endpoint self-contained and avoids importing the full rpcCall helper.
-    const helius = c.env.HELIUS_API_KEY
-      ? `https://mainnet.helius-rpc.com/?api-key=${c.env.HELIUS_API_KEY}`
-      : 'https://api.mainnet-beta.solana.com';
-
-    const rpc = async (method: string, params: unknown[]) => {
-      const r = await fetch(helius, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
-      });
-      if (!r.ok) throw new Error(`${method} HTTP ${r.status}`);
-      const j = await r.json() as { result?: unknown; error?: { message?: string } };
-      if (j.error) throw new Error(`${method}: ${j.error.message}`);
-      return j.result;
-    };
-
-    const [solRes, tokenRes] = await Promise.all([
-      rpc('getBalance', [oldSolAddress, { commitment: 'confirmed' }]),
-      rpc('getTokenAccountsByOwner', [
-        oldSolAddress,
-        { programId: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA' },
-        { encoding: 'jsonParsed', commitment: 'confirmed' },
-      ]),
-    ]);
-
-    const solLamports = Number((solRes as { value?: number })?.value ?? 0);
-    const tokenAccounts = ((tokenRes as { value?: Array<{ pubkey: string; account: { data: { parsed: { info: { mint: string; tokenAmount: { amount: string; decimals: number; uiAmountString: string } } } } } }> })?.value ?? [])
-      .map((t) => ({
-        ata: t.pubkey,
-        mint: t.account.data.parsed.info.mint,
-        amount: t.account.data.parsed.info.tokenAmount.amount,
-        decimals: t.account.data.parsed.info.tokenAmount.decimals,
-        uiAmount: t.account.data.parsed.info.tokenAmount.uiAmountString,
-      }))
-      .filter((t) => BigInt(t.amount) > 0n);
-
-    return c.json({
-      oldSolAddress,
-      solLamports,
-      solUi: solLamports / 1e9,
-      tokenAccounts,
-      totalTokens: tokenAccounts.length,
-    });
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
-
 // ── Split ultron's SUI into multiple small coins for presign payments ──
 // IKA's request_presign Move function consumes a SUI Coin object as a
 // payment arg by VALUE, which means it must be a real on-chain object
@@ -3906,221 +3837,6 @@ app.post('/api/cache/ultron-split-sui', async (c) => {
     });
   } catch (err) {
     return c.json({ error: err instanceof Error ? `${err.name}: ${err.message}` : String(err) }, 500);
-  }
-});
-
-// ── Sweep old sol@ultron → new IKA-derived sol@ultron ─────────────────
-// Drains all SOL + SPL balances from the legacy raw-keypair address
-// (old sol@ultron = base58(suiPubkey)) to a recipient — in practice
-// the new IKA-derived address from window.rumbleUltron('ed25519').
-// The server signs with the same SHADE_KEEPER_PRIVATE_KEY because the
-// old address is literally base58(pubkey(keeperKey)), so the same
-// 32-byte private key is the Solana private key for that wallet.
-//
-// Admin-gated like /api/cache/rumble-ultron-seed.
-app.post('/api/cache/sweep-sol-ultron', async (c) => {
-  try {
-    if (!hasUltronKey(c.env)) return c.json({ error: 'No keeper key' }, 500);
-    const body = await c.req.json() as {
-      recipient: string;
-      adminAddress: string;
-      signature: string;
-      message: string;
-    };
-    if (!body.recipient) {
-      return c.json({ error: 'Missing recipient' }, 400);
-    }
-    const denied = await requireUltronAdmin(c, body, {
-      context: 'sweep-sol-ultron',
-      messageFor: (b) => `sweep-sol-ultron:${b.recipient}:${todayUtc()}`,
-    });
-    if (denied) return denied;
-
-    const { ed25519 } = await import('@noble/curves/ed25519.js');
-    const { b58encode, b58decode, sweepSplAccount, sweepNativeSol, splSweepMode, burnAndCloseSplAccount } = await import('./solana-spl.js');
-    type SolanaRpcConfig = import('./solana-spl.js').SolanaRpcConfig;
-
-    const keypair = ultronKeypair(c.env);
-    const ownerPub = keypair.getPublicKey().toRawBytes();
-    const oldSolAddress = b58encode(ownerPub);
-    const recipientPub = b58decode(body.recipient);
-    if (recipientPub.length !== 32) {
-      return c.json({ error: `recipient ${body.recipient} did not decode to 32 bytes` }, 400);
-    }
-    // Extract the raw 32-byte ed25519 secret so we can sign with noble.
-    // SuiKeypair.getSecretKey() returns bech32; getKeyScheme/export paths
-    // vary by version, so we use the bech32 decoder from @mysten/sui.
-    const { decodeSuiPrivateKey } = await import('@mysten/sui/cryptography');
-    const decoded = decodeSuiPrivateKey(c.env.SHADE_KEEPER_PRIVATE_KEY);
-    if (decoded.scheme !== 'ED25519') {
-      return c.json({ error: `Unsupported keeper scheme: ${decoded.scheme}` }, 500);
-    }
-    const rawSecret = decoded.secretKey;
-
-    // The SPL sweep uses ed25519.sign(msg, 32-byte private key) which
-    // @noble/curves/ed25519 accepts directly. Solana signature format is
-    // the raw 64-byte ed25519 signature.
-    const signFn = async (msg: Uint8Array): Promise<Uint8Array> => {
-      return ed25519.sign(msg, rawSecret);
-    };
-
-    const helius = c.env.HELIUS_API_KEY
-      ? `https://mainnet.helius-rpc.com/?api-key=${c.env.HELIUS_API_KEY}`
-      : 'https://api.mainnet-beta.solana.com';
-    const rpcConfig: SolanaRpcConfig = {
-      rpcs: [
-        helius,
-        'https://sui-rpc.publicnode.com', // placeholder, not Solana — we could add a publicnode Solana if one exists
-        'https://api.mainnet-beta.solana.com',
-      ].filter(u => !u.includes('sui-rpc')),
-      heliusApiKey: c.env.HELIUS_API_KEY,
-    };
-
-    // Step 1: query current balances (so we sweep exactly what's there).
-    const rpc = async (method: string, params: unknown[]) => {
-      const r = await fetch(helius, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
-      });
-      if (!r.ok) throw new Error(`${method} HTTP ${r.status}`);
-      const j = await r.json() as { result?: unknown; error?: { message?: string } };
-      if (j.error) throw new Error(`${method}: ${j.error.message}`);
-      return j.result;
-    };
-    const tokenRes = await rpc('getTokenAccountsByOwner', [
-      oldSolAddress,
-      { programId: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA' },
-      { encoding: 'jsonParsed', commitment: 'confirmed' },
-    ]);
-    const accounts = ((tokenRes as { value?: Array<{ pubkey: string; account: { data: { parsed: { info: { mint: string; tokenAmount: { amount: string; decimals: number } } } } } }> })?.value ?? [])
-      .map((t) => ({
-        ata: t.pubkey,
-        mint: t.account.data.parsed.info.mint,
-        amount: BigInt(t.account.data.parsed.info.tokenAmount.amount),
-        decimals: t.account.data.parsed.info.tokenAmount.decimals,
-      }))
-      .filter((t) => t.amount > 0n);
-
-    const swept: Array<{ mint: string; amount: string; decimals: number; signature: string; destAta: string }> = [];
-    const burned: Array<{ mint: string; amount: string; decimals: number; signature: string }> = [];
-    // Step 2: sweep each SPL token account; dead tokens (old Solana iUSD) are burned, not moved.
-    for (const acc of accounts) {
-      try {
-        if (splSweepMode(acc.mint) === 'burn') {
-          const res = await burnAndCloseSplAccount(signFn, ownerPub, b58decode(acc.ata), b58decode(acc.mint), acc.amount, acc.decimals, rpcConfig);
-          burned.push({ mint: acc.mint, amount: acc.amount.toString(), decimals: acc.decimals, signature: res.signature });
-          continue;
-        }
-        const res = await sweepSplAccount(
-          signFn,
-          ownerPub,
-          recipientPub,
-          b58decode(acc.ata),
-          b58decode(acc.mint),
-          acc.amount,
-          acc.decimals,
-          rpcConfig,
-        );
-        swept.push({
-          mint: acc.mint,
-          amount: acc.amount.toString(),
-          decimals: acc.decimals,
-          signature: res.signature,
-          destAta: res.destAta,
-        });
-      } catch (err) {
-        console.error(`[sweep-sol-ultron] SPL sweep failed for ${acc.mint}:`, err);
-        return c.json({
-          error: `SPL sweep failed for ${acc.mint}: ${err instanceof Error ? err.message : String(err)}`,
-          partial: swept,
-        }, 500);
-      }
-    }
-
-    // Step 3: wait for SPL txs to settle + rent refunds to land, then drain SOL.
-    await new Promise((r) => setTimeout(r, accounts.length > 0 ? 6000 : 0));
-    const solRes = await rpc('getBalance', [oldSolAddress, { commitment: 'confirmed' }]);
-    const lamports = BigInt((solRes as { value?: number })?.value ?? 0);
-    let solSweep: { signature: string; drained: string } | null = null;
-    try {
-      const drain = await sweepNativeSol(signFn, ownerPub, recipientPub, lamports, rpcConfig);
-      solSweep = { signature: drain.signature, drained: drain.drained.toString() };
-    } catch (err) {
-      console.warn('[sweep-sol-ultron] SOL drain skipped:', err instanceof Error ? err.message : err);
-    }
-
-    return c.json({
-      oldSolAddress,
-      recipient: body.recipient,
-      swept,
-      burned,
-      solSweep,
-    });
-  } catch (err) {
-    console.error('[sweep-sol-ultron] error:', err);
-    return c.json({ error: String(err) }, 500);
-  }
-});
-
-// ── withdrawSolUltron — move USDC off sol@ultron (ultron's ed25519 IKA dWallet) ──
-// Body: { recipient, amount: "all" | amountMicro: <int>, dryRun?, adminAddress?, signature?, message? }
-// Auth (either):
-//   - an allowlisted admin's personal-message signature over
-//     "withdraw-sol-ultron:<recipient>:<all|amountMicro>:<YYYY-MM-DD UTC>" (binds recipient + amount + day), or
-//   - x-withdraw-token matching WITHDRAW_SOL_TOKEN (only when that secret is set and >= 32 chars; meant to be
-//     set for one operator run and deleted right after).
-// Simulates on Solana before spending any IKA; dryRun stops there. See src/server/ultron-sol-withdraw.ts.
-app.post('/api/cache/withdraw-sol-ultron', async (c) => {
-  const { parseWithdrawBody, withdrawTokenOk, withdrawAdminMessage, executeWithdraw, createSolanaWithdrawRpc, WithdrawError } =
-    await import('./ultron-sol-withdraw.js');
-  const body = await c.req.json().catch(() => null) as Record<string, unknown> | null;
-  const parsed = parseWithdrawBody(body);
-  if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
-  const { req } = parsed;
-  if (!withdrawTokenOk(c.req.header('x-withdraw-token'), c.env.WITHDRAW_SOL_TOKEN)) {
-    const denied = await requireUltronAdmin(c, { ...(body ?? {}), adminAddress: String(body?.adminAddress ?? ''), signature: String(body?.signature ?? ''), message: String(body?.message ?? '') }, {
-      context: 'withdraw-sol-ultron',
-      messageFor: () => withdrawAdminMessage(req.recipient, req.amountParam, todayUtc()),
-    });
-    if (denied) return denied;
-  }
-  const solRpc = c.env.HELIUS_API_KEY
-    ? `https://mainnet.helius-rpc.com/?api-key=${c.env.HELIUS_API_KEY}`
-    : 'https://api.mainnet-beta.solana.com';
-  // Signing runs in the 4 GiB UltronSignerContainer (container/ultron-signer): the IKA math needs ~1 GB.
-  const signer$ = c.env.ULTRON_SIGNER.get(c.env.ULTRON_SIGNER.idFromName('ultron'));
-  const callDo = async (path: string, payload?: unknown) => {
-    const res = await signer$.fetch(new Request(`http://ultron-signer/${path}`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(payload ?? {}),
-    }));
-    const j = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` })) as Record<string, unknown>;
-    if (!j.ok) throw new WithdrawError(`${path}: ${String(j.error ?? 'failed')}`, 502);
-    return j;
-  };
-  const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
-  try {
-    const result = await executeWithdraw(req, {
-      rpc: createSolanaWithdrawRpc(solRpc),
-      signer: {
-        async ensureFunds() { const j = await callDo('funds'); return { mode: String(j.mode), swapDigest: j.swapDigest as string | undefined }; },
-        async presign() { const j = await callDo('presign'); return { presignId: String(j.presignId), capId: String(j.capId), digest: j.digest as string | undefined }; },
-        async sign(p, message) {
-          const j = await callDo('sign', { ...p, messageHex: hex(message) });
-          const sh = String(j.signatureHex ?? '');
-          return { signature: Uint8Array.from((sh.match(/.{2}/g) ?? []).map((h) => parseInt(h, 16))), signId: j.signId as string | undefined, digest: j.digest as string | undefined };
-        },
-      },
-      log: (m) => console.log('[withdraw-sol-ultron] ' + m),
-    });
-    return c.json(result);
-  } catch (err) {
-    const status = err instanceof WithdrawError ? err.status : 500;
-    const extra = err instanceof WithdrawError ? err.extra : {};
-    console.error('[withdraw-sol-ultron] error:', err);
-    return c.json({ ok: false, error: err instanceof Error ? err.message : String(err), ...extra }, status as 400);
   }
 });
 
@@ -5554,7 +5270,6 @@ export default {
 
 // Export Durable Object classes for Wrangler binding
 export { SessionAgent } from './agents/session.js';
-export { UltronSignerContainer } from './agents/ultron-signer-container.js';
 export { SponsorAgent } from './agents/sponsor.js';
 export { SplashDeviceAgent } from './agents/splash.js';
 export { ShadeExecutorAgent } from './agents/shade-executor.js';
