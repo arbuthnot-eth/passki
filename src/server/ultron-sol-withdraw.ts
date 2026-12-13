@@ -48,6 +48,12 @@ export function coreResolvingClient<C extends { core: object }>(client: C): C {
   return { core } as unknown as C;
 }
 
+/** A presign ultron already paid for is reusable for sol@ultron iff it is global (no dWallet), ED25519 (curve 2) +
+ * EdDSA (algorithm 0) as stored on-chain, and Completed. */
+export function isReusableSolPresign(p: { curve: number; signature_algorithm: number; dwallet_id: string | null; state: { $kind?: string } }): boolean {
+  return Number(p.curve) === 2 && Number(p.signature_algorithm) === 0 && !p.dwallet_id && p.state?.$kind === 'Completed';
+}
+
 export const ULTRON_SOL_ADDRESS = 'GfVzGHiSPyTnX6bawnahJnUPXeASF6qKPd224VQws1DW';
 export const ULTRON_SOL_USDC_ATA = 'EMBEoDpKMkR6DUVMM1iVTuhZ5oC5fuXP2CkppzWM3Rsf';
 export const USDC_DECIMALS = 6;
