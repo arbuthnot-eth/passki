@@ -14,6 +14,8 @@ export interface DWalletSignBackend {
   requestSigns(items: Array<{ message: Uint8Array; presign: ReadyPresign }>): Promise<string[]>;
   /** Wait for each sign session and return the raw signatures (secp256k1: r||s) in input order. */
   waitSignatures(signIds: string[]): Promise<Uint8Array[]>;
+  /** Optional: do slow one-time work (e.g. decrypting the user share) now, so requestSigns is quick. */
+  prepare?(): Promise<void>;
 }
 
 export async function signMessagesWithDWallet(b: DWalletSignBackend, messages: Uint8Array[]): Promise<Uint8Array[]> {

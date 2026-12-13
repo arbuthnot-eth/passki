@@ -1443,6 +1443,7 @@ export async function createUserDWalletSignBackend(opts: {
       tx.transferObjects(caps as never, tx.pure.address(sender));
       return presignPairsFromCaps((await send(tx, (t) => presignPairsFromCaps(t.created as never).length === n)).created);
     },
+    async prepare() { await decrypted(); },
     async waitPresigns(refs) {
       return Promise.all(refs.map(async (r) => ({ ...r, presign: await client.getPresignInParticularState(r.presignId, 'Completed', { timeout: 120_000 }) })));
     },

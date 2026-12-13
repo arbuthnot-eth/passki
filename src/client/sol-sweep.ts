@@ -14,8 +14,10 @@ export interface SolSweepReader {
   lamports(addr: string): Promise<bigint>;
   /** USDC (micro) in the address's USDC token account. */
   usdcBalance(addr: string): Promise<bigint>;
-  /** Rent for Circle's message_sent_event_data account (reclaimable later). */
+  /** Rent for Circle's message_sent_event_data account (paid by the dWallet). */
   eventRentLamports(): Promise<bigint>;
+  /** Minimum balance a plain account must keep after the tx (rent-exempt, 0 data). */
+  payerRentLamports(): Promise<bigint>;
   blockhash(): Promise<string>;
   send(rawTx: Uint8Array): Promise<string>;
   confirmed(signature: string): Promise<boolean>;
@@ -26,14 +28,28 @@ const TX_FEE_LAMPORTS = 10_000n; // 2 signatures × 5,000
 export async function sweepSolUsdcToSui(p: {
   solAddress: string; suiAddress: string; reader: SolSweepReader; backend: DWalletSignBackend;
   claim: (burnSignature: string) => Promise<void>;
+  /** A burn signature from an earlier run whose claim did not finish: skip straight to claiming it. */
+  resumeSignature?: string;
+  now?: () => number;
   confirm?: (q: { burnMicro: bigint }) => Promise<boolean> | boolean;
   onStatus?: (m: string) => void;
 }): Promise<{ burnMicro: bigint; signature: string }> {
   const say = p.onStatus ?? (() => {});
+  const now = p.now ?? Date.now;
+  const claimOrExplain = async (signature: string) => {
+    try { await p.claim(signature); } catch (e) {
+      throw new Error(`The USDC left Solana (burn ${signature}) but the Sui claim did not finish: ${e instanceof Error ? e.message : e}. Run sweepSolToSui('${signature}') to claim it.`);
+    }
+  };
+  if (p.resumeSignature) {
+    say('Claiming the USDC on Sui…');
+    await claimOrExplain(p.resumeSignature);
+    return { burnMicro: 0n, signature: p.resumeSignature };
+  }
   const r = p.reader;
-  const [lamports, usdc, rent] = await Promise.all([r.lamports(p.solAddress), r.usdcBalance(p.solAddress), r.eventRentLamports()]);
+  const [lamports, usdc, rent, keep] = await Promise.all([r.lamports(p.solAddress), r.usdcBalance(p.solAddress), r.eventRentLamports(), r.payerRentLamports()]);
   if (usdc < MIN_SWEEP_USDC_MICRO) throw new Error('Sweep needs at least 1 USDC on the Solana address');
-  const need = TX_FEE_LAMPORTS + rent;
+  const need = TX_FEE_LAMPORTS + rent + keep;
   if (lamports < need) throw new Error(`The Solana address needs ${(Number(need) / 1e9).toFixed(4)} SOL for the fee and Circle's message account; it has ${(Number(lamports) / 1e9).toFixed(4)} SOL`);
   if (p.confirm && !(await p.confirm({ burnMicro: usdc }))) throw new Error('Sweep cancelled');
 
@@ -46,7 +62,10 @@ export async function sweepSolUsdcToSui(p: {
   const refs = await p.backend.requestPresigns(1);
   if (refs.length !== 1) throw new Error('Expected 1 presign, got ' + refs.length);
   const [ready] = await p.backend.waitPresigns(refs);
-  const { message, signers } = await buildSolanaBurnMessage({ owner: p.solAddress, eventAccount, amountMicro: usdc, suiRecipient: p.suiAddress, recentBlockhash: await r.blockhash() });
+  await p.backend.prepare?.(); // decrypt the share now, not inside the blockhash window
+  const blockhash = await r.blockhash();
+  const blockhashAt = now();
+  const { message, signers } = await buildSolanaBurnMessage({ owner: p.solAddress, eventAccount, amountMicro: usdc, suiRecipient: p.suiAddress, recentBlockhash: blockhash });
   if (signers[0] !== p.solAddress || signers[1] !== eventAccount || signers.length !== 2) throw new Error('Unexpected signer layout');
   say('Approve the IKA signature in your Sui wallet…');
   const [sid] = await p.backend.requestSigns([{ message, presign: ready }]);
@@ -55,13 +74,14 @@ export async function sweepSolUsdcToSui(p: {
   const eventSig = ed25519.sign(message, eventSecret);
   eventSecret.fill(0);
 
+  if (now() - blockhashAt > 60_000) throw new Error('Signing took too long and the Solana blockhash expired, so nothing was sent. Your USDC is still on Solana: run the sweep again.');
   const raw = new Uint8Array(1 + 128 + message.length);
   raw[0] = 2; raw.set(ownerSig, 1); raw.set(eventSig, 65); raw.set(message, 129);
   say('Sending USDC to Sui via Circle…');
   const signature = await r.send(raw);
-  if (!(await r.confirmed(signature))) throw new Error(`The Solana burn did not confirm (${signature}). Your USDC is still on Solana if it failed: run the sweep again.`);
+  if (!(await r.confirmed(signature))) throw new Error(`The Solana burn ${signature} has not confirmed yet; it may still land. Check it on a Solana explorer: if it succeeded, run sweepSolToSui('${signature}') to claim; if it failed, your USDC is still on Solana and sweepSolToSui() tries again.`);
   say('Waiting for Circle, then claim the USDC on Sui…');
-  await p.claim(signature);
+  await claimOrExplain(signature);
   return { burnMicro: usdc, signature };
 }
 
@@ -83,6 +103,7 @@ export function createSolSweepReader(rpcUrl = SOL_RPC): SolSweepReader {
       return BigInt(mine?.account.data.parsed.info.tokenAmount.amount ?? 0);
     },
     async eventRentLamports() { return BigInt(await rpc('getMinimumBalanceForRentExemption', [428])); },
+    async payerRentLamports() { return BigInt(await rpc('getMinimumBalanceForRentExemption', [0])); },
     async blockhash() { return (await rpc('getLatestBlockhash', [{ commitment: 'confirmed' }])).value.blockhash; },
     async send(raw) { return rpc('sendTransaction', [btoa(String.fromCharCode(...raw)), { encoding: 'base64', preflightCommitment: 'confirmed', maxRetries: 5 }]); },
     async confirmed(sig) {
