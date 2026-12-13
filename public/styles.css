@@ -10824,3 +10824,5 @@ body:not(.ski-has-wallet) .passki-quick-dock { z-index: 13001; }
 .ski-sp-list { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 /* First visit: the only legend row is "New Passki", which the pad above already is — hide it. */
 .ski-legend-scroll:has(> .ski-legend-row--create-waap:only-child) { display: none; }
+/* Squid tab beside the QR: shown instead of BTC/SOL/ETH until Rumble has made those addresses. */
+.wk-dd-network-opt--squid .wk-dd-squid-icon { display: inline-flex; align-items: center; justify-content: center; font-size: 22px; line-height: 1; }

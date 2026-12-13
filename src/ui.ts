@@ -13,6 +13,7 @@
 import { version as SKI_VERSION } from '../package.json';
 import { BRAVE_CREATORS_TIP_PATH } from './brave-creators-tip.js';
 import { buildSigninPadHtml, type SigninPadView } from './signin-pad.js';
+import { chainTabsFor, effectiveNetworkView } from './chain-tabs.js';
 import { cachedPasskiEthName, passkiEthNameAfterLookup } from './client/identity-cache.js';
 import {
   BRAVE_PASSKEY_WALLET_NAME,
@@ -3535,16 +3536,27 @@ const _NETWORK_OPTIONS: Array<{ key: NetworkKey; label: string; icon: string }> 
   { key: 'eth', label: 'Ethereum (+ Base & every EVM chain)', icon: `<span class="wk-dd-address-network-icon">${ETH_ICON_SVG}</span>` },
 ];
 
+/** IKA dWallet addresses this wallet actually has (from Rumble). */
+function _ikaAddrs() { return { btc: app.btcAddress || '', eth: app.ethAddress || '', sol: app.solAddress || '' }; }
+/** Chain shown beside the QR — a saved BTC/SOL/ETH choice falls back to Sui until that address exists. */
+function _netView(): NetworkKey { return effectiveNetworkView(networkView, _ikaAddrs()); }
+
+const _SQUID_TAB_HTML = `<button class="wk-dd-network-opt wk-dd-network-opt--squid" data-network-rumble="true" type="button" title="Rumble: get your own Bitcoin, Ethereum &amp; Solana addresses" aria-label="Rumble: get Bitcoin, Ethereum and Solana addresses"><span class="wk-dd-address-network-icon wk-dd-squid-icon" aria-hidden="true">\ud83e\udd91</span></button>`;
+
 function _renderNetworkSelect() {
   const el = document.getElementById('wk-network-select');
   if (!el) return;
-  // Vertical chain tabs beside the QR — Sui on top, other chains below.
+  // Vertical chain tabs beside the QR — Sui on top; BTC/SOL/ETH only once Rumble has
+  // created those addresses, otherwise one squid tab that starts Rumble.
   el.setAttribute('role', 'tablist');
   el.setAttribute('aria-orientation', 'vertical');
   // The Sui tab follows the balance view: green $ in USD mode, Sui drop in SUI mode
   const usdIcon = `<span class="wk-dd-address-network-icon"><svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="17" fill="#22c55e" stroke="white" stroke-width="3"/><text x="20" y="20" text-anchor="middle" dominant-baseline="central" font-family="Inter,system-ui,sans-serif" font-size="22" font-weight="700" fill="white">$</text></svg></span>`;
-  el.innerHTML = _NETWORK_OPTIONS.map(o => {
-    const on = o.key === networkView;
+  const active = _netView();
+  el.innerHTML = chainTabsFor(_ikaAddrs()).map((key) => {
+    if (key === 'squid') return _SQUID_TAB_HTML;
+    const o = _NETWORK_OPTIONS.find((x) => x.key === key)!;
+    const on = o.key === active;
     const isUsd = o.key === 'sui' && balView === 'usd';
     const icon = isUsd ? usdIcon : o.icon;
     const label = isUsd ? 'Sui (USD)' : o.label;
@@ -3984,10 +3996,10 @@ let copiedTimer: ReturnType<typeof setTimeout> | null = null;
 
 function copyAddress() {
   // Copy the address for the currently selected network
-  const addr = networkView === 'btc'
+  const addr = _netView() === 'btc'
     ? (app.btcAddress || app.ethAddress || getState().address)
-    : networkView === 'sol' ? (app.solAddress || getState().address)
-    : networkView === 'eth' ? (app.ethAddress || getState().address)
+    : _netView() === 'sol' ? (app.solAddress || getState().address)
+    : _netView() === 'eth' ? (app.ethAddress || getState().address)
     : getState().address;
   if (!addr) return;
   navigator.clipboard?.writeText(addr).then(() => {
@@ -7608,7 +7620,7 @@ function menuToggleBalance(e: Event) {
   // Sui chain tab + QR follow the balance view ($ vs SUI)
   _renderNetworkSelect();
   const chainQr = document.getElementById('wk-dd-chain-qr') as HTMLElement | null;
-  if (chainQr && networkView === 'sui' && chainQr.dataset.qrAddr) {
+  if (chainQr && _netView() === 'sui' && chainQr.dataset.qrAddr) {
     chainQr.dataset.qrMode = balView;
     _getAddrQrSvg(chainQr.dataset.qrAddr, balView, '#070b18').then(svg => {
       if (document.getElementById('wk-dd-chain-qr') === chainQr && chainQr.dataset.qrMode === balView) chainQr.innerHTML = svg;
@@ -7674,25 +7686,25 @@ function renderSkiMenu() {
 
   // Network-aware address: switches immediately on network selector change
   const _netAddr = (): { addr: string; scan: string; explorer: string; cls: string } => {
-    if (networkView === 'btc' && app.btcAddress) return {
+    if (_netView() === 'btc' && app.btcAddress) return {
       addr: app.btcAddress,
       scan: `https://mempool.space/address/${app.btcAddress}`,
       explorer: 'View on Mempool',
       cls: 'wk-dd-address-banner--btc',
     };
-    if (networkView === 'btc' && app.ethAddress) return {
+    if (_netView() === 'btc' && app.ethAddress) return {
       addr: app.ethAddress,
       scan: `https://etherscan.io/address/${app.ethAddress}`,
       explorer: 'View on Etherscan',
       cls: 'wk-dd-address-banner--eth',
     };
-    if (networkView === 'eth' && app.ethAddress) return {
+    if (_netView() === 'eth' && app.ethAddress) return {
       addr: app.ethAddress,
       scan: `https://etherscan.io/address/${app.ethAddress}`,
       explorer: 'View on Etherscan',
       cls: 'wk-dd-address-banner--eth',
     };
-    if (networkView === 'sol' && app.solAddress) return {
+    if (_netView() === 'sol' && app.solAddress) return {
       addr: app.solAddress,
       scan: `https://solscan.io/account/${app.solAddress}`,
       explorer: 'View on Solscan',
@@ -7706,11 +7718,11 @@ function renderSkiMenu() {
     };
   };
   const { addr: displayAddr, scan: scanUrl, explorer: explorerTitle, cls: addrBannerCls } = _netAddr();
-  const needsDWallet = (networkView === 'btc' && !app.btcAddress && !app.ethAddress)
-    || (networkView === 'sol' && !app.solAddress)
-    || (networkView === 'eth' && !app.ethAddress);
+  const needsDWallet = (_netView() === 'btc' && !app.btcAddress && !app.ethAddress)
+    || (_netView() === 'sol' && !app.solAddress)
+    || (_netView() === 'eth' && !app.ethAddress);
   // Chain QR shown under the address (collapses with it)
-  const _chainQrMode: 'sui' | 'usd' | 'btc' | 'sol' | 'eth' = networkView === 'btc' ? (app.btcAddress ? 'btc' : 'eth') : networkView === 'sui' ? balView : networkView;
+  const _chainQrMode: 'sui' | 'usd' | 'btc' | 'sol' | 'eth' = _netView() === 'btc' ? (app.btcAddress ? 'btc' : 'eth') : _netView() === 'sui' ? balView : _netView();
   const chainQrHtml = needsDWallet || !displayAddr ? '' : `<div class="wk-dd-chain-qr" id="wk-dd-chain-qr" data-qr-addr="${esc(displayAddr)}" data-qr-mode="${_chainQrMode}" title="Tap to ${_chainAddrShown ? 'hide' : 'show'} the address"></div>`;
 
   const addrShort = truncAddr(displayAddr);
@@ -8017,7 +8029,7 @@ function renderSkiMenu() {
                 ${chainQrHtml}
                 <div class="wk-dd-address-row${chainQrHtml && !_chainAddrShown ? ' wk-dd-address-row--hidden' : ''}" id="wk-dd-chain-addr-row">
                   ${needsDWallet
-                    ? `<button class="wk-dd-address-banner wk-dd-address-banner--${networkView === 'sol' ? 'sol' : 'btc'} wk-dd-dwallet-setup" id="wk-dd-dwallet-setup" type="button" title="${networkView === 'sol' ? 'Create a dWallet to get a Solana address' : 'Create a dWallet to get BTC + ETH addresses'}">
+                    ? `<button class="wk-dd-address-banner wk-dd-address-banner--${_netView() === 'sol' ? 'sol' : 'btc'} wk-dd-dwallet-setup" id="wk-dd-dwallet-setup" type="button" title="${_netView() === 'sol' ? 'Create a dWallet to get a Solana address' : 'Create a dWallet to get BTC + ETH addresses'}">
                         <span class="wk-dd-address-text">Create \u2192</span>
                       </button>`
                     : `<button class="wk-dd-address-banner${app.copied ? ' copied' : ''}${addrBannerCls ? ' ' + addrBannerCls : ''}" id="wk-dd-copy" type="button" title="${esc(displayAddr)}">
@@ -8066,7 +8078,7 @@ function renderSkiMenu() {
       const { provisionDWallet, Curve } = await import('./client/ika.js');
       const wallet = await import('./wallet.js');
       const isWaap = /waap/i.test(getState().walletName);
-      const isSolana = networkView === 'sol';
+      const isSolana = _netView() === 'sol';
       const status = await provisionDWallet(getState().address, {
         signTransaction: (txBytes: Uint8Array) => wallet.signTransaction(txBytes),
         signAndExecuteTransaction: (txBytes: Uint8Array) => wallet.signAndExecuteTransaction(txBytes),
@@ -8155,6 +8167,19 @@ function renderSkiMenu() {
     e.stopPropagation();
     const t = e.target as HTMLElement;
     const opt = t.closest<HTMLElement>('.wk-dd-network-opt');
+    if (opt?.dataset.networkRumble) {
+      // Squid tab: start Rumble (IKA DKG) from the card's Rumble button.
+      const startRumble = () => {
+        const btn = document.getElementById('ski-idle-rumble') as HTMLButtonElement | null;
+        if (btn) { btn.click(); return true; }
+        return false;
+      };
+      if (!startRumble()) {
+        window.dispatchEvent(new Event('ski:show-idle'));
+        setTimeout(() => { if (!startRumble()) showToast('Rumble is already done or unavailable for this wallet'); }, 400);
+      }
+      return;
+    }
     if (opt?.dataset.network) {
       networkView = opt.dataset.network as NetworkKey;
       try { localStorage.setItem('ski:network-pref', networkView); } catch {}
@@ -9832,8 +9857,8 @@ function renderSkiMenu() {
   // ─── Address QR code — network-aware ────────────────────────────────
   const addrQrSlot = document.getElementById('wk-addr-qr');
   if (addrQrSlot && ws.address) {
-    const hasBtc = networkView === 'btc' && !!app.btcAddress;
-    const hasSol = networkView === 'sol' && !!app.solAddress;
+    const hasBtc = _netView() === 'btc' && !!app.btcAddress;
+    const hasSol = _netView() === 'sol' && !!app.solAddress;
     const qrAddr = hasBtc ? app.btcAddress : hasSol ? app.solAddress : ws.address;
     const qrMode: 'sui' | 'usd' | 'bw' | 'btc' | 'sol' = hasBtc ? 'btc' : hasSol ? 'sol' : balView;
     _getAddrQrSvg(qrAddr, qrMode).then(svg => {
