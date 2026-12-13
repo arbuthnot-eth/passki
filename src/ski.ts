@@ -3086,6 +3086,65 @@ const _sweepSolUltron = async (recipient: string) => {
 (globalThis as unknown as { sweepSolUltron: typeof _sweepSolUltron }).sweepSolUltron = _sweepSolUltron;
 console.log('[ski] sweepSolUltron hook installed — call sweepSolUltron("<new-sol-address>")');
 
+// Withdraw USDC from ultron's IKA-native sol@ultron (GfVzGH…ws1DW) to any Solana address. The server simulates,
+// tops up ultron's IKA from SUI if needed, has the ed25519 dWallet sign, verifies and broadcasts.
+// Admin-gated: the connected allowlisted wallet signs "withdraw-sol-ultron:<recipient>:<all|micro>:<YYYY-MM-DD>".
+//   withdrawSolUltron('<solana address>')                 // all USDC
+//   withdrawSolUltron('<solana address>', 5)              // $5.00
+//   withdrawSolUltron('<solana address>', 'all', { dryRun: true })
+const _withdrawSolUltron = async (recipient: string, usdcAmount: number | string = 'all', opts: { dryRun?: boolean } = {}) => {
+  const ws = getState();
+  if (ws.status !== 'connected' || !ws.address) {
+    showToast('Connect wallet first');
+    return { error: 'not connected' };
+  }
+  if (!recipient || recipient.length < 32) return { error: 'pass a Solana address as recipient' };
+  let amountParam: string;
+  if (usdcAmount === 'all') amountParam = 'all';
+  else {
+    const n = typeof usdcAmount === 'number' ? usdcAmount : Number(usdcAmount);
+    const micro = Math.round(n * 1e6);
+    if (!Number.isFinite(n) || micro <= 0) return { error: 'usdcAmount must be "all" or a positive number of USDC' };
+    amountParam = String(micro);
+  }
+  try {
+    const today = new Date().toISOString().slice(0, 10);
+    const message = `withdraw-sol-ultron:${recipient}:${amountParam}:${today}`;
+    const { signPersonalMessage } = await import('./wallet.js');
+    const sig = await signPersonalMessage(new TextEncoder().encode(message));
+    showToast(opts.dryRun ? 'Simulating sol@ultron withdrawal…' : 'Withdrawing USDC from sol@ultron…');
+    const res = await fetch('/api/cache/withdraw-sol-ultron', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        recipient,
+        ...(amountParam === 'all' ? { amount: 'all' } : { amountMicro: amountParam }),
+        ...(opts.dryRun ? { dryRun: true } : {}),
+        adminAddress: ws.address,
+        signature: sig.signature,
+        message,
+      }),
+    });
+    const json = await res.json() as { ok?: boolean; error?: string; explorerUrl?: string; usdcFormatted?: string; dryRun?: boolean };
+    if (!res.ok || !json.ok) {
+      console.error('[withdraw-sol-ultron] failed:', json);
+      showToast(`Withdraw failed: ${json.error || `HTTP ${res.status}`}`);
+      return json;
+    }
+    console.log('[withdraw-sol-ultron] result:', json);
+    if (json.explorerUrl) console.log('[withdraw-sol-ultron] Solscan:', json.explorerUrl);
+    showToast(json.dryRun ? `Simulation OK: ${json.usdcFormatted} USDC` : `Sent ${json.usdcFormatted} USDC \u2192 ${recipient.slice(0, 8)}\u2026`);
+    return json;
+  } catch (err) {
+    console.error('[withdraw-sol-ultron] error:', err);
+    showToast(err instanceof Error ? err.message : 'Withdraw failed');
+    return { error: err instanceof Error ? err.message : String(err) };
+  }
+};
+(window as unknown as { withdrawSolUltron: typeof _withdrawSolUltron }).withdrawSolUltron = _withdrawSolUltron;
+(globalThis as unknown as { withdrawSolUltron: typeof _withdrawSolUltron }).withdrawSolUltron = _withdrawSolUltron;
+console.log('[ski] withdrawSolUltron hook installed — call withdrawSolUltron("<solana-address>", "all" | <usdc>, { dryRun })');
+
 // Ultron writes its own SUIAMI Roster entry with all four IKA-native
 // chain addresses. Admin-gated via signed personal message from an
 // allowlisted Sui address; ultron signs the actual roster tx server-side

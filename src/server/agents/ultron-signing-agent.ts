@@ -30,7 +30,11 @@ import {
   SignatureAlgorithm,
   getNetworkConfig,
   parseSignatureFromSignOutput,
+  reconfigurationPublicOutputToProtocolPublicParameters,
 } from '@ika.xyz/sdk';
+import {
+  pickShareKeys, planWithdrawIkaFunding, buildWithdrawIkaSwapTransaction, fetchCetusIkaPriceSui, readTableVecGql, IKA_PP_TABLES, WITHDRAW_IKA_NEED_MIST, WITHDRAW_SUI_NEED_MIST,
+} from '../ultron-sol-withdraw.js';
 
 // The .js bindings are pure ES module — they export `initSync(module)`
 // + every cryptographic function. We skip the default export (`__wbg_init`)
@@ -174,6 +178,28 @@ async function getIkaClient(): Promise<{ ika: IkaClient; sui: SuiGraphQLClient }
  * of the given curve. MUST match /api/cache/rumble-ultron-seed exactly
  * — any divergence breaks decryption of the existing encrypted share.
  */
+/** ultron's keeper secret (legacy env name): the root of every DKG encryption seed below. Single read site. */
+function keeperSecret(env: Env): string | undefined {
+  return env.SHADE_KEEPER_PRIVATE_KEY;
+}
+
+/** ultron before the Whelm migration; its address may be baked into the ed25519 dWallet's encryption seed. */
+const LEGACY_ULTRON_ADDRESS = '0xa84cebfde3f0522cd893263d5208a633cd226a1585249b32f02d77438094b3c3';
+const IKA_COIN_TYPE = '0x7262fb2f7a3a14c888c438a3cd9b912469a58cf60f367352c46584262e8299aa::ika::IKA';
+
+let _protocolParams: Promise<Uint8Array> | null = null;
+/** Make ika.getProtocolPublicParameters work (see IKA_PP_TABLES in ultron-sol-withdraw.ts). */
+async function installProtocolParams(ika: IkaClient): Promise<void> {
+  if (!_protocolParams) {
+    _protocolParams = (async () => {
+      const [dkg, rec] = await Promise.all([readTableVecGql(IKA_PP_TABLES.networkDKGOutputTableId), readTableVecGql(IKA_PP_TABLES.reconfigOutputTableId)]);
+      return reconfigurationPublicOutputToProtocolPublicParameters(Curve.ED25519, rec, dkg);
+    })().catch((e) => { _protocolParams = null; throw e; });
+  }
+  const pp = await _protocolParams;
+  (ika as unknown as { getProtocolPublicParameters: () => Promise<Uint8Array> }).getProtocolPublicParameters = async () => pp;
+}
+
 async function deriveUltronSeed(
   keeperPrivateKey: string,
   ultronAddress: string,
@@ -294,6 +320,27 @@ export class UltronSigningAgent extends Agent<Env, UltronSigningState> {
           status: 500,
           headers: { 'content-type': 'application/json' },
         });
+      }
+    }
+    // withdrawSolUltron (Worker-internal; this DO is not in PUBLIC_AGENTS). Each step is its own call so the
+    // Worker can fetch a fresh Solana blockhash between presign and sign.
+    if (url.pathname.endsWith('/sol-withdraw-funds') || url.pathname.endsWith('/sol-withdraw-presign') || url.pathname.endsWith('/sol-withdraw-sign')) {
+      try {
+        let result: unknown;
+        if (url.pathname.endsWith('/sol-withdraw-funds')) result = await this._solEnsureFunds();
+        else if (url.pathname.endsWith('/sol-withdraw-presign')) result = await this._solPresign();
+        else {
+          const body = await request.json() as { presignId?: string; capId?: string; messageHex?: string };
+          const hex = (body.messageHex ?? '').replace(/^0x/, '');
+          if (!body.presignId || !body.capId || !hex || hex.length % 2 || !/^[0-9a-fA-F]+$/.test(hex)) throw new Error('presignId, capId and messageHex required');
+          const message = Uint8Array.from(hex.match(/.{2}/g)!.map((h) => parseInt(h, 16)));
+          const r = await this._solSign({ presignId: body.presignId, capId: body.capId }, message);
+          result = { signatureHex: Array.from(r.signature, (b) => b.toString(16).padStart(2, '0')).join(''), signId: r.signId, digest: r.digest };
+        }
+        return new Response(JSON.stringify({ ok: true, ...(result as object) }), { headers: { 'content-type': 'application/json' } });
+      } catch (err) {
+        const error = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+        return new Response(JSON.stringify({ ok: false, error }), { status: 500, headers: { 'content-type': 'application/json' } });
       }
     }
     return new Response(JSON.stringify({ error: 'Unknown route' }), {
@@ -504,8 +551,9 @@ export class UltronSigningAgent extends Agent<Env, UltronSigningState> {
   }> {
     const t0 = Date.now();
     try {
-      if (!this.env.SHADE_KEEPER_PRIVATE_KEY) {
-        return { ok: false, error: 'SHADE_KEEPER_PRIVATE_KEY not configured', durationMs: Date.now() - t0 };
+      const keeper = keeperSecret(this.env);
+      if (!keeper) {
+        return { ok: false, error: 'ultron keeper key not configured', durationMs: Date.now() - t0 };
       }
 
       ensureWasmReady();
@@ -522,7 +570,7 @@ export class UltronSigningAgent extends Agent<Env, UltronSigningState> {
       // MUST match the browser path EXACTLY, otherwise the derived encryption
       // key won't decrypt the share that was encrypted during DKG.
       const seed = await deriveUltronSeed(
-        this.env.SHADE_KEEPER_PRIVATE_KEY,
+        keeper,
         ultronAddress,
         curve,
       );
@@ -692,8 +740,9 @@ export class UltronSigningAgent extends Agent<Env, UltronSigningState> {
   }> {
     const t0 = Date.now();
     try {
-      if (!this.env.SHADE_KEEPER_PRIVATE_KEY) {
-        return { ok: false, error: 'SHADE_KEEPER_PRIVATE_KEY not configured', durationMs: Date.now() - t0 };
+      const keeper = keeperSecret(this.env);
+      if (!keeper) {
+        return { ok: false, error: 'ultron keeper key not configured', durationMs: Date.now() - t0 };
       }
 
       const spec = ULTRON_DWALLETS[curve];
@@ -705,7 +754,7 @@ export class UltronSigningAgent extends Agent<Env, UltronSigningState> {
       // Reconstruct the same deterministic seed used for accept-share so
       // the presign references the same encrypted user share keys.
       const seed = await deriveUltronSeed(
-        this.env.SHADE_KEEPER_PRIVATE_KEY,
+        keeper,
         ultronAddress,
         curve,
       );
@@ -995,8 +1044,9 @@ export class UltronSigningAgent extends Agent<Env, UltronSigningState> {
   }> {
     const t0 = Date.now();
     try {
-      if (!this.env.SHADE_KEEPER_PRIVATE_KEY) {
-        return { ok: false, error: 'SHADE_KEEPER_PRIVATE_KEY not configured', durationMs: Date.now() - t0 };
+      const keeper = keeperSecret(this.env);
+      if (!keeper) {
+        return { ok: false, error: 'ultron keeper key not configured', durationMs: Date.now() - t0 };
       }
       const { curve, presignObjectId, presignCapId, message, hashScheme } = params;
       if (!presignObjectId || !presignCapId) {
@@ -1020,7 +1070,7 @@ export class UltronSigningAgent extends Agent<Env, UltronSigningState> {
       const ultronAddress = normalizeSuiAddress(keypair.getPublicKey().toSuiAddress());
 
       const seed = await deriveUltronSeed(
-        this.env.SHADE_KEEPER_PRIVATE_KEY,
+        keeper,
         ultronAddress,
         curve,
       );
@@ -1259,6 +1309,159 @@ export class UltronSigningAgent extends Agent<Env, UltronSigningState> {
     setAtMs: number;
   } | null> {
     return this.state.paymasterSigner ?? null;
+  }
+
+  // ── withdrawSolUltron: ed25519 dWallet signing of raw Solana message bytes ──────────────
+  //
+  // EdDSA + Hash.SHA512 is plain Ed25519: IKA signs the message bytes we pass (no pre-hashing by us), so the
+  // Solana legacy message goes in as-is and the result verifies with ed25519.verify(sig, message, pubkey).
+  // EdDSA requires a *global* presign (the SDK only allows per-dWallet presigns for ECDSA), paid with ultron's IKA
+  // coin + gas coin. All Sui I/O goes through GraphQL (public JSON-RPC is gone).
+
+  private async _solBase() {
+    ensureWasmReady();
+    const keypair = ultronKeypair(this.env);
+    const address = normalizeSuiAddress(keypair.getPublicKey().toSuiAddress());
+    const { ika, sui } = await getIkaClient();
+    return { keypair, address, ika, sui };
+  }
+
+  private async _solCoins(base: { address: string; sui: SuiGraphQLClient }, coinType: string) {
+    const out: Array<{ objectId: string; version: string; digest: string; balance: string }> = [];
+    let cursor: string | null = null;
+    for (let i = 0; i < 5; i++) {
+      const page = await base.sui.core.listCoins({ owner: base.address, coinType, limit: 50, cursor });
+      out.push(...page.objects.map((c) => ({ objectId: c.objectId, version: c.version, digest: c.digest, balance: c.balance })));
+      if (!page.hasNextPage) break;
+      cursor = page.cursor;
+    }
+    return out.filter((c) => BigInt(c.balance) > 0n).sort((a, b) => (BigInt(b.balance) > BigInt(a.balance) ? 1 : -1));
+  }
+
+  private async _solExec(base: { keypair: Ed25519Keypair; sui: SuiGraphQLClient }, tx: Transaction) {
+    const bytes = await tx.build({ client: base.sui as never });
+    const { signature } = await base.keypair.signTransaction(bytes);
+    const res = await base.sui.core.executeTransaction({ transaction: bytes, signatures: [signature], include: { effects: true, events: true, objectTypes: true } });
+    const t = res.$kind === 'Transaction' ? res.Transaction : res.FailedTransaction;
+    if (res.$kind !== 'Transaction' || !t?.status?.success) {
+      throw new Error(`Sui tx ${t?.digest ?? '?'} failed: ${JSON.stringify(t?.status?.error ?? 'unknown').slice(0, 300)}`);
+    }
+    return t;
+  }
+
+  /** Make sure ultron holds one IKA coin >= 10 IKA and >= 0.3 SUI; Cetus SUI → IKA swap when IKA is short. */
+  private async _solEnsureFunds(): Promise<{ mode: string; swapDigest?: string; suiMist: string; ikaMist: string }> {
+    const base = await this._solBase();
+    const read = async () => {
+      const [sui, ika] = await Promise.all([this._solCoins(base, '0x2::sui::SUI'), this._solCoins(base, IKA_COIN_TYPE)]);
+      const sum = (cs: typeof sui) => cs.reduce((t, c) => t + BigInt(c.balance), 0n);
+      return { sui, ika, suiMist: sum(sui), ikaMist: sum(ika), maxIka: ika[0] ? BigInt(ika[0].balance) : 0n };
+    };
+    const coins = await read();
+    const price = await fetchCetusIkaPriceSui();
+    const plan = planWithdrawIkaFunding({ suiMist: coins.suiMist, ikaMist: coins.ikaMist, maxIkaCoinMist: coins.maxIka, ikaPriceSui: price });
+    if (plan.mode === 'direct') return { mode: 'direct', suiMist: coins.suiMist.toString(), ikaMist: coins.ikaMist.toString() };
+    if (plan.mode !== 'swap-sui') {
+      throw new Error(`ultron (${base.address}) cannot fund an IKA presign + sign: ${plan.reason ?? plan.mode}. Send SUI to ${base.address}.`);
+    }
+    const ref = (c: { objectId: string; version: string; digest: string }) => ({ objectId: c.objectId, version: c.version, digest: c.digest });
+    const tx = await buildWithdrawIkaSwapTransaction({
+      owner: base.address, plan, needIkaMist: WITHDRAW_IKA_NEED_MIST,
+      gasCoins: coins.sui.map(ref), ikaCoins: coins.ika.map(ref),
+    });
+    const t = await this._solExec(base, tx);
+    for (let i = 0; i < 12; i++) {
+      const seen = await read().catch(() => null);
+      if (seen && seen.maxIka >= WITHDRAW_IKA_NEED_MIST && seen.suiMist >= WITHDRAW_SUI_NEED_MIST) {
+        return { mode: 'swap-sui', swapDigest: t.digest, suiMist: seen.suiMist.toString(), ikaMist: seen.ikaMist.toString() };
+      }
+      await new Promise((r) => setTimeout(r, 1500));
+    }
+    throw new Error(`IKA swap ${t.digest} landed but the IKA coin is not visible yet; retry`);
+  }
+
+  /** dWallet + encrypted share + the share keys whose address matches the share's encryption_key_address. */
+  private async _solShare(base: { address: string; ika: IkaClient }) {
+    const spec = ULTRON_DWALLETS.ed25519;
+    const [dWallet, share] = await Promise.all([base.ika.getDWallet(spec.dwalletId), base.ika.getEncryptedUserSecretKeyShare(spec.encryptedShareId)]);
+    const secrets = [...new Set([keeperSecret(this.env), this.env.ULTRON_PRIVATE_KEY].filter((x): x is string => !!x))];
+    const candidates = secrets.flatMap((secret, i) => [base.address, LEGACY_ULTRON_ADDRESS].map((addr) => ({
+      label: `secret${i}@${addr.slice(0, 6)}`,
+      make: async () => UserShareEncryptionKeys.fromRootSeedKey(await deriveUltronSeed(secret, addr, 'ed25519'), Curve.ED25519),
+    })));
+    const encAddr = (share as unknown as { encryption_key_address: string }).encryption_key_address;
+    const { keys, label } = await pickShareKeys(candidates, encAddr);
+    console.log(`[sol-withdraw] share keys: ${label}`);
+    return { dWallet, share, keys };
+  }
+
+  private async _solPresign(): Promise<{ presignId: string; capId: string; digest: string }> {
+    const base = await this._solBase();
+    const { dWallet, keys } = await this._solShare(base);
+    const [ikaCoin] = await this._solCoins(base, IKA_COIN_TYPE);
+    if (!ikaCoin) throw new Error('ultron holds no IKA');
+    const tx = new Transaction();
+    tx.setSender(base.address);
+    const ikaTx = new IkaTransaction({ ikaClient: base.ika, transaction: tx as never, userShareEncryptionKeys: keys });
+    const cap = ikaTx.requestGlobalPresign({
+      dwalletNetworkEncryptionKeyId: (dWallet as unknown as { dwallet_network_encryption_key_id: string }).dwallet_network_encryption_key_id,
+      curve: Curve.ED25519,
+      signatureAlgorithm: SignatureAlgorithm.EdDSA as never,
+      ikaCoin: tx.object(ikaCoin.objectId),
+      suiCoin: tx.gas,
+    });
+    tx.transferObjects([cap as never], tx.pure.address(base.address));
+    const t = await this._solExec(base, tx);
+    const created = new Set((t.effects?.changedObjects ?? []).filter((o) => o.idOperation === 'Created').map((o) => o.objectId));
+    const capId = Object.entries(t.objectTypes ?? {}).find(([id, ty]) => created.has(id) && /::coordinator_inner::UnverifiedPresignCap$/.test(ty))?.[0];
+    if (!capId) throw new Error(`presign tx ${t.digest} created no UnverifiedPresignCap`);
+    const capObj = await base.sui.core.getObject({ objectId: capId, include: { json: true } as never });
+    const presignId = ((capObj as unknown as { object?: { json?: { presign_id?: string } } }).object?.json?.presign_id);
+    if (!presignId) throw new Error(`cap ${capId} has no presign_id`);
+    await base.ika.getPresignInParticularState(presignId, 'Completed', { timeout: 120_000 });
+    return { presignId, capId, digest: t.digest };
+  }
+
+  private async _solSign(presign: { presignId: string; capId: string }, message: Uint8Array): Promise<{ signature: Uint8Array; signId: string; digest: string }> {
+    const base = await this._solBase();
+    const [{ dWallet, share, keys }] = await Promise.all([this._solShare(base), installProtocolParams(base.ika)]);
+    const presignObj = await base.ika.getPresignInParticularState(presign.presignId, 'Completed', { timeout: 60_000 });
+    const [ikaCoin] = await this._solCoins(base, IKA_COIN_TYPE);
+    if (!ikaCoin) throw new Error('ultron holds no IKA');
+    const tx = new Transaction();
+    tx.setSender(base.address);
+    const ikaTx = new IkaTransaction({ ikaClient: base.ika, transaction: tx as never, userShareEncryptionKeys: keys });
+    const messageApproval = ikaTx.approveMessage({
+      dWalletCap: (dWallet as unknown as { dwallet_cap_id: string }).dwallet_cap_id,
+      curve: Curve.ED25519,
+      signatureAlgorithm: SignatureAlgorithm.EdDSA as never,
+      hashScheme: Hash.SHA512 as never,
+      message,
+    });
+    const verifiedPresignCap = ikaTx.verifyPresignCap({ unverifiedPresignCap: presign.capId });
+    await ikaTx.requestSign({
+      dWallet: dWallet as never,
+      messageApproval,
+      hashScheme: Hash.SHA512 as never,
+      verifiedPresignCap,
+      presign: presignObj as never,
+      encryptedUserSecretKeyShare: share as never,
+      message,
+      signatureScheme: SignatureAlgorithm.EdDSA as never,
+      ikaCoin: tx.object(ikaCoin.objectId),
+      suiCoin: tx.gas,
+    });
+    const t = await this._solExec(base, tx);
+    const ev = (t.events ?? []).find((e) => /SignRequestEvent>?$/.test(e.eventType));
+    const fromEvent = (ev?.json as { event_data?: { sign_id?: string } } | null)?.event_data?.sign_id;
+    const created = new Set((t.effects?.changedObjects ?? []).filter((o) => o.idOperation === 'Created').map((o) => o.objectId));
+    const fromObject = Object.entries(t.objectTypes ?? {}).find(([id, ty]) => created.has(id) && /::coordinator_inner::SignSession$/.test(ty))?.[0];
+    const signId = fromEvent ?? fromObject;
+    if (!signId) throw new Error(`sign tx ${t.digest} recorded no sign session`);
+    const done = await base.ika.getSignInParticularState(signId, Curve.ED25519, SignatureAlgorithm.EdDSA as never, 'Completed', { timeout: 120_000 });
+    const raw = (done as unknown as { state: { Completed: { signature: number[] } } }).state.Completed.signature;
+    const signature = await parseSignatureFromSignOutput(Curve.ED25519, SignatureAlgorithm.EdDSA as never, Uint8Array.from(raw));
+    return { signature, signId, digest: t.digest };
   }
 
   @callable({})
