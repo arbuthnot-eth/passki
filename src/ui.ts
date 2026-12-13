@@ -13,6 +13,7 @@
 import { version as SKI_VERSION } from '../package.json';
 import { BRAVE_CREATORS_TIP_PATH } from './brave-creators-tip.js';
 import { buildSigninPadHtml, type SigninPadView } from './signin-pad.js';
+import { cachedPasskiEthName, passkiEthNameAfterLookup } from './client/identity-cache.js';
 import {
   BRAVE_PASSKEY_WALLET_NAME,
   IMPORTED_LOCAL_WALLET_NAME,
@@ -333,7 +334,8 @@ const app: AppState = {
   stableUsd: typeof _cachedTotals.stableUsd === 'number' ? _cachedTotals.stableUsd : 0,
   nsBalance: 0,
   suinsName: (() => { try { const a = getState().address || localStorage.getItem('ski:last-address') || ''; return a ? (localStorage.getItem(`ski:suins:${a}`) || '') : ''; } catch { return ''; } })(),
-  passkiEthName: (() => { try { const a = getState().address || localStorage.getItem('ski:last-address') || ''; return a ? (localStorage.getItem(`ski:passki-eth:${a}`) || localStorage.getItem(`ski:passki-eth:${a.toLowerCase()}`) || '') : ''; } catch { return ''; } })(),
+  // Only the connected address's own cached name — never ski:last-address (a previous wallet's name would bleed through).
+  passkiEthName: (() => { try { return cachedPasskiEthName(getState().address, localStorage); } catch { return ''; } })(),
   ikaWalletId: (() => { try { const a = getState().address || localStorage.getItem('ski:last-address') || ''; return a ? (localStorage.getItem(`ski:has-ika:${a}`) || '') : ''; } catch { return ''; } })(),
   btcAddress: (() => { try { const a = getState().address || localStorage.getItem('ski:last-address') || ''; if (!a) return ''; const c = localStorage.getItem(`ski:ika-addrs:${a}`); return c ? (JSON.parse(c).btc || '') : ''; } catch { return ''; } })(),
   ethAddress: (() => { try { const a = getState().address || localStorage.getItem('ski:last-address') || ''; if (!a) return ''; const c = localStorage.getItem(`ski:ika-addrs:${a}`); return c ? (JSON.parse(c).eth || '') : ''; } catch { return ''; } })(),
@@ -19633,18 +19635,23 @@ function bindEvents() {
             .then((r) => (r.ok ? r.json() : null))
             .then((j: { records?: ClaimedPasskiEthRecord[] } | null) => {
               if (_isStaleIdleMount()) return;
-              const rec = j?.records?.find((r) => r.parent === 'passki.eth') || j?.records?.[0] || null;
-              if (rec) {
-                _claimedPasskiEth = rec;
-                if (app.passkiEthName !== rec.fullName) {
-                  app.passkiEthName = rec.fullName;
-                  try { localStorage.setItem(`ski:passki-eth:${initAddr.toLowerCase()}`, rec.fullName); } catch {}
-                  renderWidget();
-                  renderSkiMenu();
-                }
-                _cardCacheKey = '';
-                _updateIdleCard(nsLabel || '');
+              // Wallet switched while the lookup was in flight — this result isn't ours.
+              if (getState().address !== initAddr) return;
+              // Failed lookup (j === null) keeps the current name; a successful one with
+              // no record clears a stale name left over from another wallet.
+              if (!j) return;
+              const rec = j.records?.find((r) => r.parent === 'passki.eth') || j.records?.[0] || null;
+              _claimedPasskiEth = rec;
+              const next = passkiEthNameAfterLookup(app.passkiEthName, j);
+              if (app.passkiEthName !== next) {
+                app.passkiEthName = next;
+                const key = `ski:passki-eth:${initAddr.toLowerCase()}`;
+                try { if (next) localStorage.setItem(key, next); else localStorage.removeItem(key); } catch {}
+                renderWidget();
+                renderSkiMenu();
               }
+              _cardCacheKey = '';
+              _updateIdleCard(nsLabel || '');
             })
             .catch(() => {});
         }
@@ -20271,6 +20278,7 @@ export function initUI() {
       }
       // Always clear first so a previously connected wallet's data never bleeds through
       app.suinsName = '';
+      app.passkiEthName = cachedPasskiEthName(ws.address, localStorage);
       app.ikaWalletId = '';
       app.btcAddress = '';
       app.ethAddress = '';
@@ -20463,6 +20471,7 @@ export function initUI() {
       _liveBalancesFor = '';
       app.nsBalance = 0;
       app.suinsName = '';
+      app.passkiEthName = '';
       app.ikaWalletId = '';
       app.btcAddress = '';
       app.ethAddress = '';
