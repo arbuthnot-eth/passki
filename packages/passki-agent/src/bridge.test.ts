@@ -83,3 +83,19 @@ describe('agent claims bridged USDC on Sui with its own key (Passki never signs)
     expect(r).toMatchObject({ status: 'minted', digest: 'AgentMintDigest' });
   });
 });
+
+describe('agent claim race', () => {
+  test('someone else mints first (agent submit aborts) → keeps polling and reports minted', async () => {
+    const { PasskiAgent } = await import('./index.js');
+    const agent = PasskiAgent.generate();
+    const seq: Array<Record<string, unknown>> = [
+      { ok: true, status: 'ready_to_mint', message: '0xm', attestation: '0xa' },
+      { ok: true, status: 'minted' },
+    ];
+    const f = (async () => new Response(JSON.stringify(seq.length > 1 ? seq.shift() : seq[0]), { status: 200 })) as unknown as typeof fetch;
+    const r = await agent.claimUsdcBridge({ sourceChain: 'base', txHash: '0x' + '1'.repeat(64) }, {
+      api: 'http://x', fetch: f, intervalMs: 0, submitMint: async () => { throw new Error('MoveAbort: nonce already used'); },
+    });
+    expect(r.status).toBe('minted');
+  });
+});

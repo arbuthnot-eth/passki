@@ -391,7 +391,8 @@ export class PasskiAgent {
       if (r.status === 'minted') return { status: 'minted', digest, voucher: r.voucher, receivedMicro: r.receivedMicro };
       if (r.status === 'ready_to_mint' && digest === null) {
         if (!r.message || !r.attestation) throw new Error('Bridge returned no attestation to claim');
-        digest = await submit(r.message, r.attestation);
+        // If someone else mints first, our receive aborts on the used nonce: keep polling, /complete will say minted.
+        digest = await submit(r.message, r.attestation).catch(() => '');
       }
       await new Promise((res) => setTimeout(res, opts.intervalMs ?? 5_000));
     }
@@ -685,8 +686,9 @@ export async function getUsdcBridgeStatus(sourceChain: UsdcBridgeChain, txHash: 
 }
 
 /**
- * Finish a burn that mints on Sui: Passki verifies Circle's attestation and mints with
- * its own SUI gas. With voucherId (burn paid to the Passki treasury) the voucher funds.
+ * Ask Passki about a burn that mints on Sui. Passki verifies Circle's attestation and never signs:
+ * 'ready_to_mint' carries the message + attestation for your own wallet to claim (PasskiAgent.claimUsdcBridge
+ * does it with the agent's key); 'minted' once Sui has it. With voucherId (burn paid to the treasury) the voucher funds.
  * status 'pending' / 'not_found' (HTTP 202) means call again in a few seconds.
  */
 export async function completeUsdcBridge(

@@ -33,6 +33,7 @@ import {
   chainForDomain,
   decodeCctpMessage,
   formatUsdcMicro,
+  voucherBurnAmountMicro,
   isCctpChain,
   isValidRecipient,
   usdcBytes32,
@@ -119,6 +120,8 @@ export function checkBurnMessage(d: DecodedCctpMessage, sourceChain: CctpChain):
   if (!toChain) return { ok: false, error: 'Unsupported destination domain ' + d.destinationDomain };
   if (d.burn.burnToken.toLowerCase() !== usdcBytes32(sourceChain).toLowerCase()) return { ok: false, error: 'Burn token is not native USDC' };
   if (d.burn.feeExecuted > d.burn.amount) return { ok: false, error: 'Fee exceeds amount' };
+  // A non-zero destinationCaller means only that caller can mint it, so a user's wallet never could.
+  if (!/^0x0{64}$/i.test(d.destinationCaller)) return { ok: false, error: 'Burn names a destination caller, so only that caller can mint it on Sui' };
   let mintRecipient: string;
   try { mintRecipient = bytes32ToAddress(toChain, d.burn.mintRecipient); } catch { return { ok: false, error: 'Bad mint recipient' }; }
   return { ok: true, sourceChain, toChain, receivedMicro: d.burn.amount - d.burn.feeExecuted, mintRecipient };
@@ -197,7 +200,7 @@ export function chainsView() {
     const base = { chain: c, name: i.name, domain: i.domain, kind: i.kind, usdcDecimals: 6, usdc: i.usdc, fastTransfer: i.fastTransfer, forwardingService: i.forwardingService };
     if (i.kind === 'evm') return { ...base, chainId: i.chainId, contracts: { tokenMessengerV2: i.tokenMessenger, messageTransmitterV2: i.messageTransmitter, tokenMinterV2: i.tokenMinter } };
     if (i.kind === 'solana') return { ...base, programs: { tokenMessengerMinterV2: i.tokenMessengerMinter, messageTransmitterV2: i.messageTransmitter } };
-    return { ...base, packages: i.packages, objects: i.objects, sponsoredMint: true };
+    return { ...base, packages: i.packages, objects: i.objects, claimedBy: 'receiver wallet (pays ≈0.005 SUI gas)' };
   });
 }
 
@@ -233,7 +236,7 @@ export function createUsdcBridgeApp(deps: UsdcBridgeDeps = {}) {
     chains: chainsView(),
     notes: [
       'USDC is burned on the source chain and minted natively 1:1 on the destination (no wrapped tokens).',
-      'Sui is a Standard-only source and is not a Circle Forwarding Service destination; Passki completes Sui mints itself and pays the SUI gas.',
+      'Sui is a Standard-only source and is not a Circle Forwarding Service destination; the receiver claims Sui mints with their own wallet (≈0.005 SUI gas); Passki verifies and never signs.',
     ],
     sources: [
       'https://developers.circle.com/cctp/concepts/supported-chains-and-domains',
@@ -264,7 +267,7 @@ export function createUsdcBridgeApp(deps: UsdcBridgeDeps = {}) {
       ok: true, quote, burn,
       amountUsdc: formatUsdcMicro(amount), minReceivedUsdc: formatUsdcMicro(BigInt(quote.minReceivedMicro)),
       next: toChain === 'sui'
-        ? 'Sign the burn, then POST /api/bridge/usdc/complete { sourceChain, txHash }: Passki mints on Sui and pays the gas.'
+        ? 'Sign the burn, then POST /api/bridge/usdc/complete { sourceChain, txHash }: when it answers ready_to_mint, claim on Sui with your own wallet (≈0.005 SUI gas).'
         : 'Sign the burn, poll GET /api/bridge/usdc/status/' + fromChain + '/<txHash>, then call receiveMessage on ' + CCTP_V2[toChain].name + ' with the attestation.',
     });
   });
@@ -328,6 +331,11 @@ export function createUsdcBridgeApp(deps: UsdcBridgeDeps = {}) {
       if (voucher.payTo.toLowerCase() !== treasury.toLowerCase()) return c.json({ ok: false, error: 'Voucher is not payable to the treasury' }, 409);
       if (voucher.status === 'expired') return c.json({ ok: false, error: 'Voucher payment window has expired' }, 410);
       if (chk.receivedMicro < BigInt(voucher.usdcPriceMicro)) return c.json({ ok: false, error: 'Bridged amount ' + formatUsdcMicro(chk.receivedMicro) + ' USDC does not cover the voucher price ' + formatUsdcMicro(voucher.usdcPriceMicro) }, 402);
+      // Bind the burn to this voucher: it must carry exactly the amount this voucher asked for (the price tail is
+      // unique per voucher), so a public treasury burn made for someone else's voucher cannot fund this one.
+      if (pick.decoded!.burn.amount !== voucherBurnAmountMicro(BigInt(voucher.usdcPriceMicro))) {
+        return c.json({ ok: false, error: 'This burn was not made for this voucher (amount ' + formatUsdcMicro(pick.decoded!.burn.amount) + ' USDC, expected ' + formatUsdcMicro(voucherBurnAmountMicro(BigInt(voucher.usdcPriceMicro))) + ')' }, 409);
+      }
     }
 
     const base = {

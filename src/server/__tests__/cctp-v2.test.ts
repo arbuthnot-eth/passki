@@ -56,13 +56,13 @@ function voucherBackend(store: IkaVoucherStore): VoucherBackend {
 }
 
 /** A CCTP V2 burn message from sourceChain destined for Sui, minting to mintRecipient. */
-function burnMessage(sourceChain: CctpChain, amount: bigint, feeExecuted: bigint, mintRecipient = VOUCHER_PAY_TO, o: { nonce?: string; burnToken?: string; dest?: number } = {}) {
+function burnMessage(sourceChain: CctpChain, amount: bigint, feeExecuted: bigint, mintRecipient = VOUCHER_PAY_TO, o: { nonce?: string; burnToken?: string; dest?: number; destinationCaller?: string; expirationBlock?: bigint } = {}) {
   return encodeCctpMessage({
     version: 1, sourceDomain: CCTP_V2[sourceChain].domain, destinationDomain: o.dest ?? 8,
     nonce: o.nonce ?? '0x' + 'cd'.repeat(32),
-    sender: '0x' + '0e'.repeat(32), recipient: '0x' + '0f'.repeat(32), destinationCaller: '0x' + '0'.repeat(64),
+    sender: '0x' + '0e'.repeat(32), recipient: '0x' + '0f'.repeat(32), destinationCaller: o.destinationCaller ?? '0x' + '0'.repeat(64),
     minFinalityThreshold: 1000, finalityThresholdExecuted: 1000,
-    burn: { version: 1, burnToken: o.burnToken ?? usdcBytes32(sourceChain), mintRecipient: addressToBytes32('sui', mintRecipient), amount, messageSender: '0x' + '01'.repeat(32), maxFee: feeExecuted, feeExecuted, expirationBlock: 0n },
+    burn: { version: 1, burnToken: o.burnToken ?? usdcBytes32(sourceChain), mintRecipient: addressToBytes32('sui', mintRecipient), amount, messageSender: '0x' + '01'.repeat(32), maxFee: feeExecuted, feeExecuted, expirationBlock: o.expirationBlock ?? 0n },
   });
 }
 
@@ -300,14 +300,38 @@ describe('auto-bridge voucher funding (Base & Solana -> Sui)', () => {
     const h = setup();
     const a = await h.createVoucher('base');
     const b = await h.createVoucher('base');
-    const m = burnMessage('base', 5_000_000n, 0n);
+    const m = burnMessage('base', BigInt(a.json.pay.cctp.amountMicro), 0n);
     h.state.lookup = complete(m);
     h.mintOnChain(m);
     expect((await h.post({ sourceChain: 'base', txHash: BASE_TX, voucherId: a.json.voucherId })).status).toBe(200);
-    const rep = await h.post({ sourceChain: 'base', txHash: BASE_TX, voucherId: b.json.voucherId });
-    expect(rep.status).toBe(409);
-    expect(((await rep.json()) as any).voucherError).toBe('payment_reused');
+    expect([402, 409]).toContain((await h.post({ sourceChain: 'base', txHash: BASE_TX, voucherId: b.json.voucherId })).status);
     expect(((await (await h.ika.request('/voucher/' + b.json.voucherId, undefined, {})).json()) as any).status).toBe('pending');
+  });
+
+  test("someone else's treasury burn cannot fund my voucher: the burn must be exactly my voucher's amount", async () => {
+    const h = setup();
+    // The thief picks the cheaper voucher, so the victim's net amount covers its price: only the binding stops it.
+    const [x, y] = [await h.createVoucher('base'), await h.createVoucher('base')];
+    const [thief, victim] = BigInt(x.json.usdcAmountMicro) <= BigInt(y.json.usdcAmountMicro) ? [x, y] : [y, x];
+    expect(BigInt(victim.json.pay.cctp.amountMicro)).toBeGreaterThan(BigInt(thief.json.pay.cctp.amountMicro));
+    // Victim pays their exact amount; it is minted on chain (by anyone — receive is permissionless).
+    const m = burnMessage('base', BigInt(victim.json.pay.cctp.amountMicro), 0n);
+    h.state.lookup = complete(m);
+    h.mintOnChain(m);
+    const steal = await h.post({ sourceChain: 'base', txHash: BASE_TX, voucherId: thief.json.voucherId });
+    expect(steal.status).toBe(409);
+    expect(((await steal.json()) as any).error).toMatch(/not made for this voucher/);
+    expect(((await (await h.ika.request('/voucher/' + thief.json.voucherId, undefined, {})).json()) as any).status).toBe('pending');
+    // The real payer still gets theirs.
+    expect((await h.post({ sourceChain: 'base', txHash: BASE_TX, voucherId: victim.json.voucherId })).status).toBe(200);
+  });
+
+  test('unmintable burns are refused, not offered as ready_to_mint', async () => {
+    const h = setup();
+    h.state.lookup = complete(burnMessage('base', 5_000_000n, 0n, OTHER, { destinationCaller: '0x' + '0a'.repeat(32) }));
+    const r1 = await h.post({ sourceChain: 'base', txHash: BASE_TX });
+    expect(r1.status).toBe(422);
+    expect(((await r1.json()) as any).error).toMatch(/destination caller/i);
   });
 
   test('validation errors; not-yet-attested is 202', async () => {

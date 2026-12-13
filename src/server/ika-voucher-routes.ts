@@ -54,6 +54,7 @@ import {
   buildEvmBurn,
   buildSolanaBurn,
   grossUpForFee,
+  voucherBurnAmountMicro,
   isCctpChain,
   maxFeeFor,
   solanaPayUri,
@@ -198,7 +199,7 @@ export function voucherPaymentInstructions(v: SponsorVoucher, origin: string, ch
   const price = BigInt(v.usdcPriceMicro);
   const completeUrl = origin + '/api/bridge/usdc/complete';
   const cctpFor = (from: 'base' | 'ethereum' | 'solana') => {
-    const amount = grossUpForFee(price, FALLBACK_FAST_FEE_BPS);
+    const amount = voucherBurnAmountMicro(price);
     const maxFee = maxFeeFor(amount, FALLBACK_FAST_FEE_BPS);
     const args = { fromChain: from, toChain: 'sui' as const, amountMicro: amount, recipient: v.payTo, maxFeeMicro: maxFee, minFinalityThreshold: FINALITY_FAST };
     return {

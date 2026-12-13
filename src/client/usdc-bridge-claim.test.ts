@@ -33,3 +33,12 @@ describe('USDC bridge claim on Sui is signed by the user\'s own wallet', () => {
     await expect(pollUsdcBridgeComplete('base', TX, 'iv_' + '1'.repeat(32), { fetch: s.f, intervalMs: 0, mint: async () => { throw new Error('User rejected'); } })).rejects.toThrow('User rejected');
   });
 });
+
+describe('claim not seen on chain', () => {
+  test('wallet "succeeded" but Sui never received it → stops with a clear error instead of polling forever', async () => {
+    const s = server([{ ok: true, status: 'ready_to_mint', message: '0xm', attestation: '0xa' }]);
+    let n = 0;
+    await expect(pollUsdcBridgeComplete('base', TX, 'iv_' + '1'.repeat(32), { fetch: s.f, intervalMs: 0, mint: async () => { n++; } })).rejects.toThrow(/not seen on Sui/);
+    expect(n).toBe(1);
+  });
+});

@@ -97,10 +97,14 @@ export async function pollUsdcBridgeComplete(
   opts: { intervalMs?: number; signal?: AbortSignal; fetch?: typeof fetch; mint?: (message: string, attestation: string) => Promise<unknown> } = {},
 ): Promise<void> {
   let minted = false;
+  let unseen = 0; // ready_to_mint answers after our claim: Sui never received it (the wallet's tx failed or was dropped)
   for (;;) {
     if (opts.signal?.aborted) throw new Error('cancelled');
-    const r = await completeUsdcBridge(sourceChain, txHash, voucherId, opts.fetch).catch((e) => { if (/not cover|expired|not found|does not/i.test(String(e))) throw e; return null; });
+    const r = await completeUsdcBridge(sourceChain, txHash, voucherId, opts.fetch).catch((e) => { if (/not cover|expired|not found|does not|not made for|destination caller/i.test(String(e))) throw e; return null; });
     if (r?.status === 'minted') return;
+    if (r?.status === 'ready_to_mint' && minted && ++unseen >= 12) {
+      throw new Error('Your claim was not seen on Sui. Check the transaction in your wallet, then try again: the USDC is still waiting for you.');
+    }
     if (r?.status === 'ready_to_mint' && !minted) {
       if (!opts.mint) throw new Error('Circle has attested the USDC. Connect a Sui wallet to claim it on Sui (≈0.005 SUI gas).');
       if (!r.message || !r.attestation) throw new Error('Bridge returned no attestation to claim');

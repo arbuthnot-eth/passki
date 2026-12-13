@@ -578,3 +578,8 @@ export async function buildSuiMintTransaction(p: {
   return tx;
 }
 
+
+/** The exact USDC a voucher's CCTP burn must carry: its price (unique per voucher) grossed up for the fast fee. */
+export function voucherBurnAmountMicro(priceMicro: bigint): bigint {
+  return grossUpForFee(priceMicro, FALLBACK_FAST_FEE_BPS);
+}
