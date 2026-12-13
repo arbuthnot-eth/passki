@@ -12,6 +12,7 @@
 // @ts-ignore — bun resolves JSON imports at build time
 import { version as SKI_VERSION } from '../package.json';
 import { BRAVE_CREATORS_TIP_PATH } from './brave-creators-tip.js';
+import { buildSigninPadHtml, type SigninPadView } from './signin-pad.js';
 import {
   BRAVE_PASSKEY_WALLET_NAME,
   IMPORTED_LOCAL_WALLET_NAME,
@@ -1409,15 +1410,6 @@ function showKeyDetail(w: Wallet, detailEl: HTMLElement, connectedAddr: string) 
   const newPasskiEmptyHtml = `
     <div class="ski-detail-header ski-detail-header--keyed ski-detail-header--green ski-detail-header--split ski-detail-header--create-waap" data-detail-wallet="${esc(w.name || 'WaaP')}" data-detail-create-waap="true" aria-label="Create a new passki">
       <div class="ski-detail-qr-col ski-detail-qr-col--pad">${buildNewPasskiPadHtml(w.name || 'WaaP')}</div>
-      <div class="ski-np-footer-row">
-        <div class="ski-np-title-badge" aria-hidden="true">
-          <span class="ski-detail-name-shape">${_shapeOnlySvg('green-circle', 16)}</span>
-          <span>New Passki</span>
-        </div>
-        <button type="button" class="ski-np-import-btn" data-new-passki-import="true" data-waap-wallet="${esc(w.name || 'WaaP')}" title="Import private key or seed phrase locally">
-          ${SOCIAL_ICON_IMPORT}<span>Import Key</span>
-        </button>
-      </div>
     </div>`;
   detailEl.innerHTML = activeQrHtml
     ? `<div class="ski-detail-header ski-detail-header--keyed" data-detail-wallet="${esc(w.name)}" hidden></div>`
@@ -2314,95 +2306,26 @@ function detectWalletBrowserEnv() {
   return { isMobile, isBrave, isWalletExplorer, isRegularMobile, isBraveMobile, extWallets };
 }
 
-type NewPasskiCategory = 'social' | 'manual' | 'wallet';
-
-/** Build the calm 3-option stacked New Passki screen (Social / Manual / Wallet), expanding cleanly on click. */
-function buildNewPasskiPadHtml(waapWalletName: string, activeCategory?: NewPasskiCategory): string {
-  const tile = (attrs: string, label: string, shortLabel: string, iconHtml: string, extraCls = '') =>
-    `<button type="button" class="ski-np-tile ski-np-tile--labeled${extraCls}" ${attrs} title="${esc(label)}" aria-label="${esc(label)}"><span class="ski-np-tile-ico">${iconHtml}</span><span class="ski-np-tile-lbl">${esc(shortLabel)}</span></button>`;
-
+/** Passkey-first sign-in pad — ranked by usage; see src/signin-pad.ts. */
+function buildNewPasskiPadHtml(waapWalletName: string, view?: SigninPadView): string {
   const env = detectWalletBrowserEnv();
+  return buildSigninPadHtml({
+    waapWalletName,
+    view,
+    extWallets: env.extWallets.map((w) => ({ name: w.name, icon: w.icon })),
+    isMobile: env.isMobile,
+    walletHeading: env.isWalletExplorer ? 'In-App Wallet' : env.isRegularMobile ? 'Open In' : 'Wallet',
+    icons: {
+      passkey: SOCIAL_ICON_PASSKEY, google: SOCIAL_ICON_GOOGLE, x: SOCIAL_ICON_X, discord: SOCIAL_ICON_DISCORD,
+      github: SOCIAL_ICON_GITHUB, email: SOCIAL_ICON_EMAIL, phone: SOCIAL_ICON_PHONE,
+      slush: WALLET_ICON_SLUSH, backpack: WALLET_ICON_BACKPACK, suiet: WALLET_ICON_SUIET,
+    },
+  });
+}
 
-  // Default collapsed view: 3 calm stacked category options (Social, Manual, Wallet)
-  if (!activeCategory) {
-    const walletHint = env.extWallets.length > 0
-      ? env.extWallets.slice(0, 2).map((w) => w.name.replace(/\s+Wallet$/i, '')).join(' · ')
-      : 'Slush · Backpack · Suiet';
-    return `<div class="ski-new-passki-pad ski-new-passki-pad--stack" data-waap-wallet="${esc(waapWalletName)}">
-      <button type="button" class="ski-np-cat-row" data-new-passki-cat="social" data-waap-wallet="${esc(waapWalletName)}">
-        <span class="ski-np-cat-main">
-          <span class="ski-np-cat-title">Social</span>
-          <span class="ski-np-cat-sub">X · Google · Discord · GitHub</span>
-        </span>
-        <span class="ski-np-cat-chev" aria-hidden="true">\u203a</span>
-      </button>
-      <button type="button" class="ski-np-cat-row ski-np-cat-row--pq" data-new-passki-cat="manual" data-waap-wallet="${esc(waapWalletName)}">
-        <span class="ski-np-cat-main">
-          <span class="ski-np-cat-title">Manual <span class="ski-np-pq-pill">PQ</span></span>
-          <span class="ski-np-cat-sub">Passkey · Brave · Email · Phone</span>
-        </span>
-        <span class="ski-np-cat-chev" aria-hidden="true">\u203a</span>
-      </button>
-      <button type="button" class="ski-np-cat-row" data-new-passki-cat="wallet" data-waap-wallet="${esc(waapWalletName)}">
-        <span class="ski-np-cat-main">
-          <span class="ski-np-cat-title">${env.isWalletExplorer ? 'In-App Wallet' : 'Wallet'}</span>
-          <span class="ski-np-cat-sub">${esc(walletHint)}</span>
-        </span>
-        <span class="ski-np-cat-chev" aria-hidden="true">\u203a</span>
-      </button>
-    </div>`;
-  }
-
-  let heading = 'Social';
-  let badgeHtml = '';
-  let tiles: string[] = [];
-
-  if (activeCategory === 'social') {
-    heading = 'Social';
-    tiles = [
-      tile(`data-new-passki-waap="twitter" data-waap-wallet="${esc(waapWalletName)}"`, 'Continue with X', 'X', SOCIAL_ICON_X),
-      tile(`data-new-passki-waap="google" data-waap-wallet="${esc(waapWalletName)}"`, 'Continue with Google', 'Google', SOCIAL_ICON_GOOGLE),
-      tile(`data-new-passki-waap="discord" data-waap-wallet="${esc(waapWalletName)}"`, 'Continue with Discord', 'Discord', SOCIAL_ICON_DISCORD),
-      tile(`data-new-passki-waap="github" data-waap-wallet="${esc(waapWalletName)}"`, 'Continue with GitHub', 'GitHub', SOCIAL_ICON_GITHUB),
-    ];
-  } else if (activeCategory === 'manual') {
-    heading = 'Manual';
-    badgeHtml = '<span class="ski-np-subbadge">PQ ML-DSA-65</span>';
-    tiles = [
-      tile(`data-new-passki-brave="true" data-waap-wallet="${esc(waapWalletName)}"`, 'Passkey / Samsung Pass (PQ ML-DSA-65)', 'Passkey', SOCIAL_ICON_PASSKEY),
-      tile(`data-new-passki-waap="email" data-waap-wallet="${esc(waapWalletName)}"`, 'Continue with Email', 'Email', SOCIAL_ICON_EMAIL),
-      tile(`data-new-passki-waap="phone" data-waap-wallet="${esc(waapWalletName)}"`, 'Continue with Phone Number', 'Phone', SOCIAL_ICON_PHONE),
-    ];
-  } else {
-    heading = env.isWalletExplorer ? 'In-App Wallet' : env.isRegularMobile ? 'Open In' : 'Wallet';
-    const slushUrl = 'https://my.slush.app/';
-    const backpackUrl = 'https://backpack.app/';
-    const suietUrl = 'https://suiet.app/';
-    if (env.extWallets.length > 0) {
-      tiles = env.extWallets.slice(0, 4).map((ew) => {
-        const ico = ew.icon
-          ? `<img src="${esc(ew.icon)}" alt="${esc(ew.name)}" class="ski-np-ext-img">`
-          : `<span class="ski-np-ext-fallback">${esc(ew.name.slice(0, 2).toUpperCase())}</span>`;
-        const shortName = ew.name.replace(/\s+Wallet$/i, '').slice(0, 10);
-        return tile(`data-new-passki-ext="${esc(ew.name)}"`, `Connect ${ew.name}`, shortName, ico);
-      });
-    } else {
-      tiles = [
-        tile(`data-new-passki-open-url="${esc(slushUrl)}" data-open-mobile="${env.isMobile ? '1' : '0'}"`, env.isMobile ? 'Open in Slush Wallet' : 'Slush Wallet', 'Slush', WALLET_ICON_SLUSH),
-        tile(`data-new-passki-open-url="${esc(backpackUrl)}" data-open-mobile="${env.isMobile ? '1' : '0'}"`, env.isMobile ? 'Open in Backpack Wallet' : 'Backpack Wallet', 'Backpack', WALLET_ICON_BACKPACK),
-        tile(`data-new-passki-open-url="${esc(suietUrl)}" data-open-mobile="${env.isMobile ? '1' : '0'}"`, 'Suiet Wallet', 'Suiet', WALLET_ICON_SUIET),
-      ];
-    }
-  }
-
-  return `<div class="ski-new-passki-pad ski-np-subpanel ski-np-cat-panel" data-waap-wallet="${esc(waapWalletName)}">
-    <div class="ski-np-subhead">
-      <button type="button" class="ski-np-back" data-new-passki-back="true" data-waap-wallet="${esc(waapWalletName)}" aria-label="Back">&larr;</button>
-      <span>${esc(heading)}</span>
-      ${badgeHtml}
-    </div>
-    <div class="ski-np-cat-grid" role="group" aria-label="${esc(heading)} options">${tiles.join('')}</div>
-  </div>`;
+/** Anonymous, fire-and-forget count of which sign-in method was picked (method name only). */
+function recordSigninChoice(method: string): void {
+  try { navigator.sendBeacon('/api/signin-stat', JSON.stringify({ method })); } catch { /* never block sign-in */ }
 }
 
 function activateLegendRow(idx: number, fromHover = false) {
@@ -2432,7 +2355,7 @@ function activateLegendRow(idx: number, fromHover = false) {
   const hoverAddr = row.dataset.legendAddr || getState().address;
 
   if (detailEl) detailEl.classList.remove('ski-detail--key-hover');
-  // "+ new WaaP" row → 3 large 2×2 squares (Socials, Manual, Wallets) + bottom bar (● New Passki title + Import Key)
+  // "New Passki" row → passkey-first sign-in pad (passkey, Google, More, wallet, import)
   if (row.dataset.legendCreateWaap && detailEl) {
     const wallet = walletName ? getSuiWallets().find((w) => w.name === walletName) : null;
     const wName = walletName || wallet?.name || 'WaaP';
@@ -2440,15 +2363,6 @@ function activateLegendRow(idx: number, fromHover = false) {
     detailEl.innerHTML = `
       <div class="ski-detail-header ski-detail-header--keyed ski-detail-header--green ski-detail-header--split ski-detail-header--create-waap" data-detail-wallet="${esc(walletName || '')}" data-detail-create-waap="true" aria-label="Create a new passki">
         <div class="ski-detail-qr-col ski-detail-qr-col--pad">${padHtml}</div>
-        <div class="ski-np-footer-row">
-          <div class="ski-np-title-badge" aria-hidden="true">
-            <span class="ski-detail-name-shape">${_shapeOnlySvg('green-circle', 16)}</span>
-            <span>New Passki</span>
-          </div>
-          <button type="button" class="ski-np-import-btn" data-new-passki-import="true" data-waap-wallet="${esc(wName)}" title="Import private key or seed phrase locally">
-            ${SOCIAL_ICON_IMPORT}<span>Import Key</span>
-          </button>
-        </div>
       </div>`;
     const qrSlot = document.getElementById('ski-qr-split-slot');
     if (qrSlot) qrSlot.innerHTML = '';
@@ -20703,10 +20617,10 @@ export function initUI() {
     if (npCatBtn) {
       e.preventDefault();
       e.stopPropagation();
-      const cat = npCatBtn.dataset.newPasskiCat as NewPasskiCategory | undefined;
+      const cat = npCatBtn.dataset.newPasskiCat as SigninPadView | undefined;
       const padHost = npCatBtn.closest<HTMLElement>('.ski-detail-qr-col--pad');
       const wName = npCatBtn.dataset.waapWallet || 'WaaP';
-      if (padHost && (cat === 'social' || cat === 'manual' || cat === 'wallet')) {
+      if (padHost && (cat === 'more' || cat === 'wallet')) {
         padHost.innerHTML = buildNewPasskiPadHtml(wName, cat);
       }
       return;
@@ -20726,6 +20640,7 @@ export function initUI() {
     if (npWaapTile) {
       e.preventDefault();
       e.stopPropagation();
+      recordSigninChoice(npWaapTile.dataset.newPasskiWaap || '');
       const rawMethod = npWaapTile.dataset.newPasskiWaap || '';
       const wName = npWaapTile.dataset.waapWallet || 'WaaP';
       const wallet = getSuiWallets().find((w) => w.name === wName || /waap/i.test(w.name));
@@ -20820,6 +20735,7 @@ export function initUI() {
     if (npBraveTile) {
       e.preventDefault();
       e.stopPropagation();
+      recordSigninChoice('passkey');
       const padHost = npBraveTile.closest<HTMLElement>('.ski-detail-qr-col--pad');
       const wName = npBraveTile.dataset.waapWallet || 'WaaP';
       const suggested = nextStormPasskeyName();
@@ -20890,6 +20806,7 @@ export function initUI() {
     if (npExtTile) {
       e.preventDefault();
       e.stopPropagation();
+      recordSigninChoice('wallet');
       const extName = npExtTile.dataset.newPasskiExt || '';
       const extWallet = getSuiWallets().find((w) => w.name === extName);
       if (extWallet) void lockInWallet(extWallet, '');
@@ -20900,6 +20817,7 @@ export function initUI() {
     if (npOpenUrlTile) {
       e.preventDefault();
       e.stopPropagation();
+      recordSigninChoice('wallet');
       const url = npOpenUrlTile.dataset.newPasskiOpenUrl || '';
       if (url) {
         if (npOpenUrlTile.dataset.openMobile === '1') {
@@ -20921,6 +20839,7 @@ export function initUI() {
     if (npImportTile) {
       e.preventDefault();
       e.stopPropagation();
+      recordSigninChoice('import');
       const padHost = npImportTile.closest<HTMLElement>('.ski-detail-header--create-waap')?.querySelector<HTMLElement>('.ski-detail-qr-col--pad')
         ?? npImportTile.closest<HTMLElement>('.ski-detail-qr-col--pad');
       const wName = npImportTile.dataset.waapWallet || 'WaaP';
