@@ -3073,7 +3073,8 @@ const _sweepSolUltron = async (recipient: string) => {
     }
     console.log('[sweep-sol-ultron] result:', json);
     const splCount = json.swept?.length ?? 0;
-    showToast(`Swept ${splCount} SPL + ${json.solSweep ? 'SOL' : 'no SOL'} \u2192 ${recipient.slice(0, 8)}\u2026`);
+    const burnCount = (json as { burned?: unknown[] }).burned?.length ?? 0;
+    showToast(`Swept ${splCount} token${splCount === 1 ? '' : 's'}${burnCount ? `, burned ${burnCount} dead token` : ''} + ${json.solSweep ? 'SOL' : 'no SOL'} \u2192 ${recipient.slice(0, 8)}\u2026`);
     return json;
   } catch (err) {
     console.error('[sweep-sol-ultron] error:', err);

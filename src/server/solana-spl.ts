@@ -300,6 +300,40 @@ function closeAccountIx(
   };
 }
 
+/** SPL mints that are dead and get burned, not moved, when a legacy wallet is swept: the old Solana iUSD. */
+export const DEAD_SPL_MINTS = new Set(['Jk4P1ADUyiEY9e6X4VRPt9vN8Za87tjZ7sq2QWRgpps']);
+export function splSweepMode(mint: string): 'burn' | 'transfer' { return DEAD_SPL_MINTS.has(mint) ? 'burn' : 'transfer'; }
+
+/** Token Program BurnChecked (opcode 15) of the whole balance, then CloseAccount with rent back to the owner. */
+export function burnAndCloseIxs(account: Uint8Array, mint: Uint8Array, owner: Uint8Array, amount: bigint, decimals: number): SolInstruction[] {
+  return [
+    {
+      programId: b58decode(TOKEN_PROGRAM),
+      accounts: [
+        { pubkey: account, isSigner: false, isWritable: true },
+        { pubkey: mint, isSigner: false, isWritable: true },
+        { pubkey: owner, isSigner: true, isWritable: false },
+      ],
+      data: concat(new Uint8Array([15]), u64LE(amount), new Uint8Array([decimals])),
+    },
+    closeAccountIx(account, owner, owner),
+  ];
+}
+
+/** Burn a dead token's whole balance and close its account (rent returns to the owner). */
+export async function burnAndCloseSplAccount(
+  signFn: (msg: Uint8Array) => Promise<Uint8Array>,
+  ownerPubkey: Uint8Array, account: Uint8Array, mintPubkey: Uint8Array, amount: bigint, decimals: number, config: SolanaRpcConfig,
+): Promise<{ signature: string }> {
+  const blockhash = await getRecentBlockhash(config);
+  const { message } = buildMessage(ownerPubkey, withPriorityFee(burnAndCloseIxs(account, mintPubkey, ownerPubkey, amount, decimals)), blockhash);
+  const sig = await signFn(message);
+  const rawTx = concat(compactU16(1), sig, message);
+  const signature = await sendViaHelius(config, btoa(String.fromCharCode(...rawTx)), config.heliusApiKey);
+  console.log(`[solana-spl] Burned ${amount} of dead mint ${b58encode(mintPubkey).slice(0, 8)}… and closed its account, tx: ${signature}`);
+  return { signature };
+}
+
 /** System Program: Transfer — native SOL transfer. Opcode 2. */
 function systemTransferIx(
   source: Uint8Array,

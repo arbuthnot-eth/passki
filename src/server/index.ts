@@ -4281,7 +4281,7 @@ app.post('/api/cache/sweep-sol-ultron', async (c) => {
     if (denied) return denied;
 
     const { ed25519 } = await import('@noble/curves/ed25519.js');
-    const { b58encode, b58decode, sweepSplAccount, sweepNativeSol } = await import('./solana-spl.js');
+    const { b58encode, b58decode, sweepSplAccount, sweepNativeSol, splSweepMode, burnAndCloseSplAccount } = await import('./solana-spl.js');
     type SolanaRpcConfig = import('./solana-spl.js').SolanaRpcConfig;
 
     const keypair = ultronKeypair(c.env);
@@ -4347,9 +4347,15 @@ app.post('/api/cache/sweep-sol-ultron', async (c) => {
       .filter((t) => t.amount > 0n);
 
     const swept: Array<{ mint: string; amount: string; decimals: number; signature: string; destAta: string }> = [];
-    // Step 2: sweep each SPL token account.
+    const burned: Array<{ mint: string; amount: string; decimals: number; signature: string }> = [];
+    // Step 2: sweep each SPL token account; dead tokens (old Solana iUSD) are burned, not moved.
     for (const acc of accounts) {
       try {
+        if (splSweepMode(acc.mint) === 'burn') {
+          const res = await burnAndCloseSplAccount(signFn, ownerPub, b58decode(acc.ata), b58decode(acc.mint), acc.amount, acc.decimals, rpcConfig);
+          burned.push({ mint: acc.mint, amount: acc.amount.toString(), decimals: acc.decimals, signature: res.signature });
+          continue;
+        }
         const res = await sweepSplAccount(
           signFn,
           ownerPub,
@@ -4392,6 +4398,7 @@ app.post('/api/cache/sweep-sol-ultron', async (c) => {
       oldSolAddress,
       recipient: body.recipient,
       swept,
+      burned,
       solSweep,
     });
   } catch (err) {
