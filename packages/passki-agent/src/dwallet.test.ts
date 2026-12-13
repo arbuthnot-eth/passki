@@ -38,3 +38,58 @@ describe('passki-agent dWallets: the agent pays for its own (no voucher, no spon
     expect(Array.from(agent.ikaEncryptionSeed())).not.toEqual(Array.from(seedFromLocalSecret(PasskiAgent.generate().address, new Uint8Array(32))));
   });
 });
+
+describe('agent.setupDWallet: one call from nothing to an active dWallet, never paying twice', () => {
+  const mem = () => { let v: string | null = null; return { get: () => v, set: (d: string) => { v = d; }, clear: () => { v = null; } }; };
+  const fakeOps = (log: string[], o: { acceptFails?: boolean } = {}) => ({
+    prepare: async (p: { curve: string; seed: Uint8Array; sender: string }) => { log.push(`prepare ${p.curve} ${p.sender}`); return { dkg: DKG }; },
+    accept: async (p: { digest: string; sender: string; execute: (tx: unknown) => Promise<string> }) => {
+      log.push(`accept ${p.digest}`);
+      if (o.acceptFails) throw new Error('network timeout');
+      return { dwalletId: '0xd1' };
+    },
+    addresses: async (p: { dwalletId: string; curve: string }) => { log.push(`addresses ${p.dwalletId}`); return { solana: 'So1aNa' }; },
+  });
+  test('fresh: prepares with its own seed and address, pays, remembers the DKG, activates, returns addresses', async () => {
+    const agent = PasskiAgent.generate();
+    const log: string[] = [], pending = mem();
+    const pays: unknown[] = [];
+    let seen: Uint8Array | null = null;
+    const ops = fakeOps(log);
+    const prep = ops.prepare;
+    ops.prepare = async (p) => { seen = p.seed; return prep(p); };
+    const r = await agent.setupDWallet({ curve: 'ed25519', ops, pending, pay: async (dkg) => { pays.push(dkg); log.push('pay'); expect(pending.get()).toBeNull(); return { digest: 'D1' }; } });
+    expect(log).toEqual([`prepare ed25519 ${agent.address}`, 'pay', 'accept D1', 'addresses 0xd1']);
+    expect(Buffer.from(seen!)).toEqual(Buffer.from(agent.ikaEncryptionSeed()));
+    expect(pays).toEqual([DKG]);
+    expect(r).toEqual({ digest: 'D1', dwalletId: '0xd1', addresses: { solana: 'So1aNa' } });
+    expect(pending.get()).toBeNull();
+  });
+  test('activation fails after paying: the DKG is kept, and the next run resumes it without paying again', async () => {
+    const agent = PasskiAgent.generate();
+    const log: string[] = [], pending = mem();
+    await expect(agent.setupDWallet({ curve: 'ed25519', ops: fakeOps(log, { acceptFails: true }), pending, pay: async () => ({ digest: 'D2' }) })).rejects.toThrow(/network timeout.*run it again/s);
+    expect(pending.get()).toBe('D2');
+    const log2: string[] = [];
+    const r = await agent.setupDWallet({ curve: 'ed25519', ops: fakeOps(log2), pending, pay: async () => { throw new Error('must not pay twice'); } });
+    expect(log2).toEqual(['accept D2', 'addresses 0xd1']);
+    expect(r.digest).toBe('D2');
+    expect(pending.get()).toBeNull();
+  });
+});
+
+describe('dWallet funding is checked before the 30s DKG, in plain words', () => {
+  test('no SUI: says how much SUI it needs and where to send it', async () => {
+    const { dwalletFundingProblem } = await import('./index.js');
+    expect(dwalletFundingProblem({ suiMist: 0n, ikaMist: 0n, usdcMicro: 0n }, '0xabc')).toMatch(/0\.25 SUI.*0xabc/s);
+    expect(dwalletFundingProblem({ suiMist: 300_000_000n, ikaMist: 0n, usdcMicro: 0n }, '0xabc')).toMatch(/4 IKA or about 0\.10 USDC/);
+    expect(dwalletFundingProblem({ suiMist: 300_000_000n, ikaMist: 4_000_000_000n, usdcMicro: 0n }, '0xabc')).toBeNull();
+    expect(dwalletFundingProblem({ suiMist: 300_000_000n, ikaMist: 0n, usdcMicro: 100_000n }, '0xabc')).toBeNull();
+  });
+  test('setupDWallet runs the check before preparing (a fake pay skips the network check)', async () => {
+    const agent = PasskiAgent.generate();
+    let prepared = false;
+    await expect(agent.setupDWallet({ curve: 'ed25519', funds: async () => ({ suiMist: 0n, ikaMist: 0n, usdcMicro: 0n }), ops: { prepare: async () => { prepared = true; return { dkg: DKG }; }, accept: async () => ({ dwalletId: 'x' }), addresses: async () => ({}) } })).rejects.toThrow(/SUI/);
+    expect(prepared).toBe(false);
+  });
+});

@@ -66,19 +66,22 @@ and `POST /api/ens/claim` with `grantId`.
 
 ## dWallets (the agent pays for its own)
 
-An agent creates its own cross-chain IKA dWallet in one Sui transaction that it signs and pays for: about
-0.06 SUI of gas, plus 4 IKA or a few cents of USDC, which the same transaction swaps for IKA on DeepBook
-(and for the 0.1 SUI DKG fee if the agent is low on SUI). The agent runs the DKG locally, so nobody else
-ever sees its secret share. Passki holds no keys and no funds for this.
+One command gives an agent its cross-chain IKA dWallets: BTC + ETH (secp256k1) and Solana (ed25519).
+The agent prepares the DKG locally (about 30 seconds, nobody else ever sees its secret share), pays for it in one
+Sui transaction it signs, accepts its encrypted share and waits until the dWallet is active (a few minutes).
+Passki holds no keys and pays nothing.
+
+First send the agent's Sui address, per dWallet: about **0.25 SUI** (gas plus the 0.1 SUI DKG fee, partly
+refunded) and **4 IKA**, or about **0.10 USDC** on Sui that the same transaction swaps for IKA on DeepBook.
 
 ```bash
-passki-agent dwallet create scout --dkg-file dkg.json --curve ed25519
+passki-agent dwallet create scout                  # both: BTC/ETH and Solana
+passki-agent dwallet create scout --curve ed25519  # Solana only
 ```
 
-In code: `agent.createDWallet(dkg, { curve })`, or `agent.buildDWalletTransaction(dkg, held, opts)` for the
-unbuilt transaction. ML-DSA-65 signatures are hedged, so the agent's share-encryption seed comes from
-`agent.ikaEncryptionSeed()` (HKDF of its key): run `prepareDKG` with that seed and the agent's own
-address as the DKG sender. To bring USDC from another chain first, use the bridge below.
+It checks the balance first and says what is missing. If anything fails after paying, run the same command again:
+the paid-for DKG is remembered next to the key file and resumed, never paid twice.
+In code: `await agent.setupDWallet({ curve: 'ed25519' })` returns `{ digest, dwalletId, addresses }`.
 
 ## USDC bridge (Circle CCTP V2)
 

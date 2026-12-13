@@ -23,6 +23,26 @@ import {
 } from '../../../src/persona-grant-message.js';
 import { normalizeCurve, type IkaCurveName } from '../../../src/ika-curve.js';
 import { buildSelfPaidDkgTransaction, type DkgPayload, type HeldCoins } from '../../../src/ika-dkg-tx.js';
+
+export interface DWalletFunds { suiMist: bigint; ikaMist: bigint; usdcMicro: bigint }
+
+/**
+ * What is missing for one self-paid dWallet, in plain words, or null when the wallet can pay. SUI covers gas for the
+ * DKG and the share accept plus the 0.1 SUI DKG fee (partly refunded); the IKA fee is 4 IKA, or USDC swapped in the tx.
+ */
+export function dwalletFundingProblem(f: DWalletFunds, address: string): string | null {
+  const missing: string[] = [];
+  if (f.suiMist < 200_000_000n) missing.push(`about 0.25 SUI (it has ${(Number(f.suiMist) / 1e9).toFixed(3)})`);
+  if (f.ikaMist < 4_000_000_000n && f.usdcMicro < 50_000n) missing.push('4 IKA or about 0.10 USDC on Sui');
+  return missing.length ? `To create a dWallet, send ${missing.join(' and ')} to ${address}. Each dWallet (BTC/ETH, Solana) needs this once.` : null;
+}
+
+/** The IKA network steps of setupDWallet (the default runs the IKA SDK in Node; tests pass fakes). */
+export interface DWalletIkaOps {
+  prepare(p: { curve: IkaCurveName; seed: Uint8Array; sender: string }): Promise<{ dkg: DkgPayload }>;
+  accept(p: { digest: string; curve: IkaCurveName; seed: Uint8Array; sender: string; execute: (tx: unknown) => Promise<string> }): Promise<{ dwalletId: string }>;
+  addresses(p: { dwalletId: string; curve: IkaCurveName }): Promise<Record<string, string>>;
+}
 import { seedFromLocalSecret } from '../../../src/client/ika-user-seed.js';
 import { Transaction } from '@mysten/sui/transactions';
 import { SuiGrpcClient } from '@mysten/sui/grpc';
@@ -310,12 +330,71 @@ export class PasskiAgent {
       fetchAsks('IKA_USDC'), fetchAsks('SUI_USDC'),
     ]);
     const tx = this.buildDWalletTransaction(dkg, { ikaCoins, usdcCoins, suiMist: BigInt(sui.balance.balance) }, { curve: opts.curve, ikaAsks, suiAsks });
+    return { digest: await this.executeTransaction(tx, { fullnodeUrl: opts.fullnodeUrl }) };
+  }
+
+  /** This agent's SUI, IKA and Sui USDC balances. */
+  async dwalletFunds(opts: { fullnodeUrl?: string } = {}): Promise<DWalletFunds> {
+    const { IKA_TYPE, SUI_USDC_TYPE } = await import('../../../src/client/ika-buy.js');
+    const client = new SuiGrpcClient({ baseUrl: opts.fullnodeUrl ?? SUI_FULLNODE['sui:mainnet'], network: 'mainnet' });
+    const bal = async (coinType?: string) => BigInt(((await client.getBalance({ owner: this.address, ...(coinType ? { coinType } : {}) })) as { balance: { balance: string } }).balance.balance);
+    const [suiMist, ikaMist, usdcMicro] = await Promise.all([bal(), bal(IKA_TYPE), bal(SUI_USDC_TYPE)]);
+    return { suiMist, ikaMist, usdcMicro };
+  }
+
+  /** Build, sign (ML-DSA-65) and execute a transaction this agent sends and pays for; waits until it is indexed. */
+  async executeTransaction(tx: Transaction, opts: { fullnodeUrl?: string } = {}): Promise<string> {
+    const client = new SuiGrpcClient({ baseUrl: opts.fullnodeUrl ?? SUI_FULLNODE['sui:mainnet'], network: 'mainnet' });
+    tx.setSenderIfNotSet(this.address);
     const bytes = await tx.build({ client: client as never });
     const { signature } = this.signTransaction(bytes);
-    const exec = await client.executeTransaction({ transaction: bytes, signatures: [signature] }) as { Transaction?: { digest: string }; FailedTransaction?: { digest: string } };
-    if (!exec.Transaction) throw new Error(`dWallet transaction failed (${exec.FailedTransaction?.digest ?? 'no digest'})`);
-    await client.waitForTransaction({ digest: exec.Transaction.digest, timeout: 30_000 });
-    return { digest: exec.Transaction.digest };
+    const exec = await client.executeTransaction({ transaction: bytes, signatures: [signature] }) as { Transaction?: { digest: string; effects?: { status?: { success?: boolean; error?: unknown } } }; FailedTransaction?: { digest: string; effects?: { status?: { error?: unknown } } } };
+    if (!exec.Transaction) throw new Error(`Transaction failed (${exec.FailedTransaction?.digest ?? 'no digest'}): ${JSON.stringify(exec.FailedTransaction?.effects?.status?.error ?? 'unknown')}`);
+    await client.waitForTransaction({ digest: exec.Transaction.digest, timeout: 60_000 });
+    return exec.Transaction.digest;
+  }
+
+  /**
+   * From nothing to an active dWallet in one call, paid by this agent: prepare the DKG locally (its own seed and
+   * address), pay for it, accept the encrypted share, wait until active, and return the new addresses. The DKG's
+   * digest is remembered in `pending` the moment it is paid for, so a failure later resumes instead of paying twice.
+   */
+  async setupDWallet(opts: {
+    curve?: IkaCurveName;
+    pending?: { get(): string | null; set(digest: string): void; clear(): void };
+    ops?: DWalletIkaOps;
+    pay?: (dkg: DkgPayload) => Promise<{ digest: string }>;
+    /** Balances checked before the DKG is prepared (default: read from chain when `pay` is the real one). */
+    funds?: () => Promise<DWalletFunds>;
+    onStatus?: (msg: string) => void;
+  } = {}): Promise<{ digest: string; dwalletId: string; addresses: Record<string, string> }> {
+    const curve = normalizeCurve(opts.curve ?? 'secp256k1', null);
+    if (!curve) throw new Error("curve must be 'secp256k1' or 'ed25519'");
+    const log = opts.onStatus ?? (() => {});
+    const ops = opts.ops ?? (await import('./dwallet-ika.js')).nodeIkaOps();
+    let memo: string | null = null;
+    const pending = opts.pending ?? { get: () => memo, set: (d: string) => { memo = d; }, clear: () => { memo = null; } };
+    const seed = this.ikaEncryptionSeed();
+    let digest = pending.get();
+    if (digest) log(`Resuming the dWallet paid for in ${digest}`);
+    else {
+      const funds = opts.funds ?? (opts.pay ? null : () => this.dwalletFunds());
+      if (funds) { const problem = dwalletFundingProblem(await funds(), this.address); if (problem) throw new Error(problem); }
+      log('Preparing the DKG locally (about 30s)…');
+      const { dkg } = await ops.prepare({ curve, seed, sender: this.address });
+      log('Paying for the dWallet…');
+      digest = (await (opts.pay ?? ((d) => this.createDWallet(d, { curve })))(dkg)).digest;
+      pending.set(digest);
+    }
+    let dwalletId: string;
+    try {
+      log('Waiting for the IKA network, then accepting the share (a few minutes)…');
+      ({ dwalletId } = await ops.accept({ digest, curve, seed, sender: this.address, execute: (tx) => this.executeTransaction(tx as Transaction) }));
+    } catch (e) {
+      throw new Error(`${e instanceof Error ? e.message : String(e)}. The dWallet is paid for (${digest}): run it again to finish, it will not pay twice.`);
+    }
+    pending.clear();
+    return { digest, dwalletId, addresses: await ops.addresses({ dwalletId, curve }) };
   }
 
   /** Sign Sui TransactionData bytes (built elsewhere, e.g. with @mysten/sui). */

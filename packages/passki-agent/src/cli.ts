@@ -15,7 +15,7 @@
  *   passki-agent persona grant --owner 0x… --delegate scout          (Grok Build operator: uses the operator token)
  *   passki-agent persona create scout scout-research --grant pg_…     (scout claims scout-research.passki.eth)
  *   passki-agent persona list brando                                  (or an 0x… owner address)
- *   passki-agent dwallet create <agent> --dkg-file dkg.json --curve ed25519   (the agent pays: a few cents of USDC + SUI gas)
+ *   passki-agent dwallet create <agent> [--curve both]   (the agent pays ~0.25 SUI + 4 IKA or ~0.10 USDC per dWallet; BTC/ETH and Solana)
  *   passki-agent persona revoke brando pg_… --cascade
  *
  * USDC bridge (Circle CCTP V2, native 1:1 between Ethereum, Base, Solana and Sui):
@@ -146,16 +146,26 @@ async function dwallet() {
   const sub = positional[1];
   switch (sub) {
     case 'create': {
-      const agent = load(positional[2]);
-      const file = flag('dkg-file');
-      if (!file) die('usage: passki-agent dwallet create <agent> --dkg-file dkg.json [--curve secp256k1|ed25519]');
-      const dkg = JSON.parse(readFileSync(file, 'utf8'));
-      const r = await agent.createDWallet(dkg, { curve: (flag('curve') ?? 'secp256k1') as 'secp256k1' | 'ed25519' });
-      out({ ok: true, digest: r.digest, owner: agent.address });
+      const label = positional[2];
+      const agent = load(label);
+      const want = flag('curve') ?? 'both';
+      if (!['secp256k1', 'ed25519', 'both'].includes(want)) die('--curve must be secp256k1 (BTC + ETH), ed25519 (Solana) or both');
+      const curves = (want === 'both' ? ['secp256k1', 'ed25519'] : [want]) as Array<'secp256k1' | 'ed25519'>;
+      // The paid-for DKG digest is kept next to the key file until the dWallet is active, so a rerun resumes it.
+      const base = label && !existsSync(label) ? keyPath(label) : (label ?? join(dir, agent.address));
+      const pendingFile = (c: string) => `${base}.dwallet-${c}.pending`;
+      const results: Record<string, unknown> = {};
+      for (const curve of curves) {
+        const f = pendingFile(curve);
+        const pending = { get: () => (existsSync(f) ? readFileSync(f, 'utf8').trim() || null : null), set: (d: string) => writeFileSync(f, d + '\n', { mode: 0o600 }), clear: () => { if (existsSync(f)) unlinkSync(f); } };
+        const r = await agent.setupDWallet({ curve, pending, onStatus: (m) => process.stderr.write(`[${curve}] ${m}\n`) });
+        results[curve] = r;
+      }
+      out({ ok: true, owner: agent.address, dwallets: results });
       return;
     }
     default:
-      die('usage: passki-agent dwallet create <agent> --dkg-file dkg.json [--curve secp256k1|ed25519]   (run passki-agent with no arguments for help)');
+      die('usage: passki-agent dwallet create <agent> [--curve secp256k1|ed25519|both]   (run passki-agent with no arguments for help)');
   }
 }
 
@@ -337,7 +347,7 @@ async function main() {
   persona list <owner|0x…>                      grants + persona names for an owner
   persona revoke <owner> <id> [--cascade]       stop new claims (cascade: mark its names revoked)
 
-  dwallet create <agent> --dkg-file F [--curve ed25519]
+  dwallet create <agent> [--curve secp256k1|ed25519|both]
                                                 the agent creates (and pays for) its own dWallet from its locally prepared DKG:
                                                 ~0.06 SUI gas plus 4 IKA or a few cents of USDC (bought in the same tx)
 
