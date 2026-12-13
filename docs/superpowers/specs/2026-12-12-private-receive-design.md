@@ -1,6 +1,6 @@
 # Private Receiving — a Fresh Address for Every Payer
 
-**Status:** draft — awaiting approval
+**Status:** Layer 1 built and live (2026-12-12). Layer 2 (PQ stealth) is a design.
 **Pitch:** Share one name. Every payer gets a different address, so nobody can link your
 payments together or to your main wallet — and every address is post-quantum.
 
@@ -60,3 +60,22 @@ Chosen: **1 now**, with 2 as a later "server-blind" mode for users who prefer th
 - Rate-limit `intent=pay` per IP (reuse `rpcRateCheck`) so a scraper can't drain a pool.
 - Whether ENS (CCIP-read) `addr(sui)` should also rotate — default: no, ENS keeps the main
   address until the owner opts in.
+
+## As built (Layer 1)
+- `src/receive-pool.ts`: derivation (`passki/sui-mldsa65/v1/receive/<i>`), the signed upload message (commits to every `index:address` via SHA-256), and choosing which addresses pay for a send (fewest addresses, never a part below the 0.01 fee-free minimum).
+- `src/server/receive-pool-store.ts`: the `receive_pool` table in the `ens-registry` hub. Each address is issued once, a payer gets the same address for 10 min, and an exhausted pool reuses its least-recently-issued address, never the public main one.
+- `POST /api/ens/receive-pool`: owner-only, ML-DSA (or alias) signature, ≤100 addresses per call.
+- Pay surfaces that hand out pool addresses: `/api/agent/resolve/<name>?intent=pay&session=` (rate-limited, `no-store`), `/u/<name>`, `/u/<name>/<amount>`, `<name>.passki.xyz`, `/tv/<name>[/<amount>]`. In-app sends to a name pass `intent=pay` with a random per-tab session.
+- Wallet: the "Private receiving" panel on the Passki PQ card turns the pool on, shows the USDC total, offers "Add 20 more" when 5 or fewer addresses are unused, and sends straight from pool addresses (all transfers built first, one passkey prompt signs every one, $0 fees).
+- Why it stays private: pool addresses never receive SUI, because fee-free USDC needs none, so nothing funds two of them from a common source.
+
+Known leaks (accepted for Layer 1):
+- passki's server knows the pool.
+- A send paid from several pool addresses at once can be linked by timing.
+- The ENS `addr(sui)` record stays the main address.
+
+## Layer 2: PQ stealth (server-blind), design
+- The recipient publishes an **ML-KEM-768** encapsulation key as ENS text record `passki.kem`, derived from the same PRF secret with HKDF info `passki/mlkem768/v1`.
+- The payer encapsulates to it, giving `(ct, ss)`. The payer sends USDC into a shared `StealthDrop` escrow object keyed by `tag = H(ss)`, and posts `ct` plus a 1-byte view tag as an event.
+- The recipient scans events, decapsulates, and claims to a fresh pool address with a commit-reveal: commit `H(dest ‖ ss)`, then reveal. The reveal binds the destination, so nobody can front-run the claim.
+- **Unsolved:** claims cost gas, and a pool address has no SUI. Funding it from the main wallet would link them. Acceptable answers under the First Commandment: a declared third-party paymaster, or letting the escrow pay its own claim once Sui allows paying gas from a withdrawn balance. Until one exists, Layer 2 stays a design.

@@ -61,7 +61,7 @@ Some authenticators don't support PRF. On those, passki creates a **classic** wa
 A fingerprint creates a Sui account that holds USDC and other tokens and is safe against both today's attackers and tomorrow's quantum ones. There are no 24 words to lose and nothing to write down. An optional export (`suiprivkey1…` plus a 24-word phrase) exists for people who want a paper backup, and it's generated in the browser on demand.
 
 ### 3.2 Unlimited private accounts from one passkey
-Because the PRF output is a secret only your device can reproduce, passki can derive **as many independent PQ accounts as it needs** from one fingerprint, each from its own HKDF label. One prompt yields twenty addresses. This is the engine behind **private receiving**: every payer gets a fresh, unlinkable, quantum-safe address (see `docs/superpowers/specs/2026-12-12-private-receive-design.md`). Classic passkeys can't do this, because each new P-256 key needs its own passkey.
+Because the PRF output is a secret only your device can reproduce, passki can derive **as many independent PQ accounts as it needs** from one fingerprint, each from its own HKDF label. One prompt yields twenty addresses. This powers **private receiving (live)**: every payer gets a fresh, unlinkable, quantum-safe address, and the addresses never need SUI because USDC moves fee-free, so no gas top-up ever links them (see `docs/superpowers/specs/2026-12-12-private-receive-design.md`). Classic passkeys can't do this, because each new P-256 key needs its own passkey.
 
 ### 3.3 Free, quantum-safe stablecoin payments
 Sui's fee-free stablecoin transfers (`enable_gasless`) and ML-DSA-65 accounts (`mldsa65_auth`) are both live. A passki PQ wallet holding only USDC can pay anyone with no SUI, sponsor or server key involved. (First live two-device run pending. If the network turns out to reject `0x07` signatures on gasless transactions, passki falls back to standard passkey signing for those sends.)
@@ -90,13 +90,13 @@ The `passki-alias` contract lets PQ logins act as controllers of a wallet's IKA 
 
 Classic stealth addresses (EIP-5564) let a payer compute a one-time address for the recipient that only the recipient can find, so no server learns the link. They rely on elliptic-curve key addition (`spend_pub + H(shared)·G`), and **ML-DSA has no such property.** So today the choice is:
 
-1. **PQ receive-address pool (building first):** quantum-safe and unlinkable to the public, but passki's server knows which addresses belong to a name.
+1. **PQ receive-address pool (live):** quantum-safe and unlinkable to the public, but passki's server knows which addresses belong to a name.
 2. **Classic stealth:** server-blind, but not quantum-safe.
 3. **PQ stealth (research):** the payer encapsulates to the recipient's **ML-KEM** public key and posts the ciphertext as an announcement. The recipient scans announcements, and funds are claimed into a fresh address from the PQ pool. This would be quantum-safe *and* server-blind. It needs a small Move escrow, so it costs gas (not fee-free), plus a scanner. It's the long-term target.
 
 ## 6. Roadmap
 
-1. Private receiving: PQ address pool.
+1. ~~Private receiving: PQ address pool.~~ Live 2026-12-12.
 2. ML-KEM-768 hybrid wrapping for Thunder message keys.
 3. A classic-to-PQ wallet upgrade flow with a fee-free USDC move.
 4. PQ stealth: ML-KEM announcements plus escrow claim into the pool.
