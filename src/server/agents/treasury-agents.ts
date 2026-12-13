@@ -334,7 +334,7 @@ export class TreasuryAgents extends Agent<Env, TreasuryAgentsState> {
     // All mutating requests from the Worker must include x-treasury-auth.
     // Read-only endpoints (status, squid-stats, shade-list, deposit-status,
     // deposit-addresses, quest-bounties, kamino-positions) are exempt.
-    const readOnlyParams = ['cache-state', 'squid-stats', 'shade-list', 'deposit-status', 'deposit-addresses', 'quest-bounties', 'kamino-positions', 'iusd-sol-mint'];
+    const readOnlyParams = ['cache-state', 'squid-stats', 'shade-list', 'deposit-status', 'deposit-addresses', 'quest-bounties', 'kamino-positions'];
     const isReadOnly = readOnlyParams.some(p => url.searchParams.has(p));
     const isWebSocket = request.headers.get('upgrade') === 'websocket';
     if (!isReadOnly && !isWebSocket && !this.verifyInternalAuth(request)) {
@@ -1472,7 +1472,7 @@ export class TreasuryAgents extends Agent<Env, TreasuryAgentsState> {
     });
 
     try {
-      // Every tick: scan for arb + retry open Quests + deliberate Shades + sweep NS
+      // Every tick: SOL/USDC deposit watchers, retry open Quests and stranded registrations, deliberate Shades, expire IOUs.
       // SOL deposits: primary path is Helius webhook, but poll as
       // fallback in case the webhook didn't fire (key expired, outage).
       await this._watchSolDeposits();
@@ -1486,10 +1486,6 @@ export class TreasuryAgents extends Agent<Env, TreasuryAgentsState> {
       // watcher's match set stays small.
       await this._purgeStaleIntents();
       await this._watchSuiUsdcDeposits();
-      // OpenCLOB bundle scanner — Phase 3b (Porygon-Z Lv. 80).
-      // Lists shared OrderBundle objects and LOGS which ones would
-      // be settled / force-refunded. No on-chain writes yet; Phase 3c
-      // adds the actual settle_bundle + force_refund_bundle calls.
       // IOU expiry sweep — Rhydon Lv.35, issue #74. Runs on a
       // 5-minute throttle, redundant with the Cloudflare cron
       // `*/10 * * * *`. Both call the same idempotent
@@ -1500,7 +1496,7 @@ export class TreasuryAgents extends Agent<Env, TreasuryAgentsState> {
     } catch (err) {
       console.error('[TreasuryAgents] tick error:', err);
     } finally {
-      // Re-tick every 15 seconds for arb scanning
+      // Re-tick every 15 seconds (deposit watchers, quests, Shades)
       this._scheduleNext(15_000);
     }
   }
@@ -3579,7 +3575,7 @@ export class TreasuryAgents extends Agent<Env, TreasuryAgentsState> {
   private static readonly DB_NS_USDC_POOL_INITIAL_SHARED_VERSION = 414947421;
   private static readonly USDC_TYPE = '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC';
   private static readonly NS_TYPE = '0x5145494a5f5100e645e4b0aa950fa6b68f614e8c59e17bc5ded3495123a79178::ns::NS';
-  private static readonly IUSD_TYPE = `${TreasuryAgents.IUSD_PKG}::iusd::IUSD`; // 500 DEEP (6 decimals)
+  private static readonly IUSD_TYPE = `${TreasuryAgents.IUSD_PKG}::iusd::IUSD`;
   private static readonly AGG_URL = 'https://aggregator.api.sui-prod.bluefin.io';
   private static readonly AGG_SOURCES = 'deepbook_v3,bluefin,cetus,aftermath,flowx,flowx_v3,kriya,kriya_v3,turbos';
   private static readonly CETUS_GLOBAL_CONFIG = '0xdaa46292632c3c4d8f31f23ea0f9b36a28ff3677e9684980e4438403a67a3d8f';

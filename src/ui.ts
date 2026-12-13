@@ -14798,7 +14798,7 @@ function bindEvents() {
         }
       }
 
-      // iUSD panel — $ quick button toggles panel, shows treasury stats + mint/burn/ignite
+      // Idle-screen quick actions
       _idleOverlay.querySelector('#ski-idle-quick-actions')?.addEventListener('click', async (e) => {
         // Green circle — reset everything to primary
         const greenBtn = (e.target as HTMLElement).closest('[data-action="green"]');

@@ -29,3 +29,15 @@ describe('no client code calls a removed route', () => {
     for (const f of files) { const t = read(f); for (const r of REMOVED_ROUTES) expect(t.includes(`'${r}'`) || t.includes(`\`${r}`)).toBe(false); }
   });
 });
+
+describe('no leftover references to removed routes', () => {
+  test('admin gate and public-write allow-lists only name routes that exist', () => {
+    const index = read('src/server/index.ts');
+    const lists = index.slice(index.indexOf('const ADMIN_ROUTES'), index.indexOf('const READ_METHODS'));
+    for (const r of REMOVED_ROUTES) expect(lists).not.toContain(`'${r}'`);
+    for (const r of ['/api/cache/send-iusd-v2', '/api/cache/bam-mint-v2', '/api/iusd/swap', '/api/ignite']) expect(lists).not.toContain(`'${r}'`);
+  });
+  test('the treasury DO does not exempt a removed key from its auth gate', () => {
+    expect(read('src/server/agents/treasury-agents.ts')).not.toContain("'iusd-sol-mint'");
+  });
+});

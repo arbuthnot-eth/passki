@@ -186,18 +186,10 @@ app.use('/api/*', async (c, next) => {
 // Ultron-only routes require x-treasury-auth header matching the keeper-derived token.
 // This prevents external callers from triggering treasury operations directly.
 // Admin-only: treasury management, minting, pool creation, ultron operations.
-// User-facing routes (/api/sponsor-gas, /api/iusd/swap, /api/infer, etc.) are NOT gated.
+// User-facing routes (/api/sponsor-gas, /api/infer, etc.) are NOT gated.
 const ADMIN_ROUTES = [
-  '/api/cache/start', '/api/cache/yield-rotate', '/api/cache/sweep-fees', '/api/cache/refill-sui',
-  '/api/iusd/attest', '/api/iusd/mint', '/api/iusd/mint-deposit',
-  '/api/swap-sui-for-deep', '/api/rumble-ultron',
-  '/api/create-iusd-pool', '/api/seed-iusd-pool',
-  '/api/create-iusd-sol-mint', '/api/bam-mint-iusd-sol',
-  '/api/lend-usdc', '/api/kamino-deposit', '/api/kamino-deposit-usdc', '/api/migrate',
-  // Pay out from ultron on client-claimed amounts (swap pre-sends SUI/USDC
-  // before receiving iUSD; ignite trusts `iusdBurned`). Admin-only until
-  // they verify the user's payment on-chain first.
-  '/api/iusd/swap', '/api/ignite',
+  '/api/cache/start', '/api/cache/refill-sui',
+  '/api/rumble-ultron', '/api/migrate',
   // Make ultron's IKA dWallets sign an arbitrary caller-chosen message
   // (an ETH/SOL tx hash, say) and spend IKA on every call.
   '/api/ultron/sign', '/api/ultron/accept-share',
@@ -205,8 +197,7 @@ const ADMIN_ROUTES = [
 // Default-deny for treasury writes: every non-GET /api/cache/* route is
 // admin-only unless listed here. These are the browser-facing flows, plus
 // routes that authenticate themselves (requireUltronSig, or a signed
-// Vector intent). Several treasury routes (migrate, send-iusd,
-// ultron-transfer-iusd, ...) were previously reachable by anyone, because
+// Vector intent). Several treasury routes (migrate, ...) were previously reachable by anyone, because
 // authedTreasuryStub attaches the internal token server-side.
 const PUBLIC_CACHE_WRITES = new Set([
   // browser flows
@@ -215,7 +206,6 @@ const PUBLIC_CACHE_WRITES = new Set([
   // self-authenticating (signature / signed intent checked in the handler)
   '/api/cache/pre-rumble', '/api/cache/rumble-ultron-seed', '/api/cache/sweep-sol-ultron',
   '/api/cache/whelm-ultron-fungibles', '/api/cache/whelm-ultron-objects',
-  '/api/cache/send-iusd-v2', '/api/cache/bam-mint-v2',
   '/api/cache/debug-mint', '/api/cache/debug-sol-watch', '/api/cache/reset-sol-cursor',
   // NOT force-dispatch-sol: it trusts a caller-supplied lamports figure (admin-only).
 ]);
