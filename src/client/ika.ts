@@ -18,6 +18,8 @@ import { buildIkaRedeemMessage } from '../ika-voucher-message.js';
 
 // ─── Timing constants ────────────────────────────────────────────────
 const TX_INDEX_WAIT_MS = 2_000;
+/** At or above this SUI the DKG fee is split from the wallet's own SUI (0.1 fee + 0.06 gas); below it, USDC buys the fee. Real DKG txs cost 0.065–0.145 SUI. */
+const DKG_SUI_NEEDED_MIST = 160_000_000n;
 const ACTIVATION_POLL_MS = 5_000;
 import type { DWalletCap } from '@ika.xyz/sdk';
 import { Transaction } from '@mysten/sui/transactions';
@@ -321,14 +323,12 @@ export interface ProvisionCallbacks {
 /**
  * Provision a dWallet for the user.
  *
- * Flow:
+ * Flow (keyless: the user's wallet pays; no server key funds, sponsors or signs):
  *   1. Check for existing dWallet of the requested curve — skip if found
- *   2. Check /api/ika/provision for SuiNS gate + keeper info
- *   3. Run DKG WASM in browser (prepareDKG)
- *   4. Build PTB: DKG request with keeper as gas sponsor
- *   5. User signs as sender, keeper signs as gas owner via /api/sponsor-gas
- *   6. Submit with both signatures
- *   7. Poll for dWallet to reach Active state
+ *   2. Run DKG WASM in browser (prepareDKG)
+ *   3. One tx: swap a few cents of the user's USDC → IKA if they hold under 4 IKA, register the key, request DKG
+ *   4. User signs and executes it (own gas, ~0.15 SUI incl. the 0.1 SUI DKG fee, part refunded)
+ *   5. Accept the share, poll for the dWallet to reach Active state
  *
  * Returns the CrossChainStatus once the dWallet is active.
  */
@@ -339,7 +339,7 @@ export async function provisionDWallet(
   const log = callbacks.onStatus ?? (() => {});
   const curve = callbacks.requestedCurve ?? Curve.SECP256K1;
   const curveLabel = curve === Curve.ED25519 ? 'ed25519' : 'secp256k1';
-  console.log('[ika:dkg] provisionDWallet called for', userAddress, 'curve:', curveLabel, 'isWaap:', callbacks.isWaap);
+  console.log('[ika:dkg] provisionDWallet called for', userAddress, 'curve:', curveLabel);
 
   // Step 0: Check if the RECIPIENT of the DWalletCap already has a dWallet
   // of this curve. When targetOwner is set (e.g. rumble-for-ultron) the
@@ -359,26 +359,6 @@ export async function provisionDWallet(
     return existing;
   }
 
-  // Step 1: Check eligibility + get keeper info
-  log('Checking...');
-  console.log('[ika:dkg] Step 1: /api/ika/provision...');
-  const provRes = await fetch('/api/ika/provision', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ address: userAddress }),
-  });
-  if (!provRes.ok) {
-    const err = await provRes.json().catch(() => ({ error: 'Provision check failed' })) as { error?: string };
-    throw new Error(err.error ?? 'Not eligible for sponsored DKG');
-  }
-  const { keeperAddress, suiCoins } = await provRes.json() as {
-    keeperAddress: string;
-    suiCoins: Array<{ objectId: string; version: string; digest: string }>;
-    ikaCoins: Array<{ objectId: string; version: string; digest: string }>;
-  };
-  console.log('[ika:dkg] Step 1: OK — keeper:', keeperAddress, 'suiCoins:', suiCoins.length);
-
-  if (!suiCoins.length) throw new Error('Keeper has no SUI for gas');
 
   // Step 2: Prepare DKG crypto
   // Split into sub-steps so we can see exactly where it hangs:
@@ -445,263 +425,85 @@ export async function provisionDWallet(
   const encKey = { id: IKA_ENC_KEY.id };
   console.log('[ika:dkg] Step 3: encKey id:', encKey.id);
 
-  // Step 4: Build the PTB — unified path for ALL wallets (WaaP + Phantom + Backpack)
+  // Step 4: One transaction for every wallet, paid by the user: (swap USDC → IKA if needed) + register key + DKG.
+  // No server key funds, sponsors or signs anything.
   log('Building...');
-  console.log('[ika:dkg] Step 4: building transactions...');
-  const IKA_TYPE = '0x7262fb2f7a3a14c888c438a3cd9b912469a58cf60f367352c46584262e8299aa::ika::IKA';
-
-  // Check if user already has IKA
-  const userIkaCheck = await getLocalJsonRpc().getCoins({ owner: userAddress, coinType: IKA_TYPE });
-  let userIkaCoinId = (userIkaCheck as any)?.data?.find((c: any) => BigInt(c.balance || '0') > 0n)?.coinObjectId;
-  console.log('[ika:dkg] Step 4: user IKA coin:', userIkaCoinId ?? 'none');
-
-  if (!userIkaCoinId) {
-    log('Funding...');
-    console.log('[ika:dkg] Step 4: requesting IKA funding...');
-    const fundRes = await fetch('/api/ika/fund', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ address: userAddress }),
-    });
-    if (!fundRes.ok) {
-      const err = await fundRes.json().catch(() => ({ error: 'Fund failed' })) as { error?: string };
-      throw new Error(err.error ?? 'IKA funding failed');
-    }
-    await new Promise(r => setTimeout(r, TX_INDEX_WAIT_MS));
-    const recheck = await getLocalJsonRpc().getCoins({ owner: userAddress, coinType: IKA_TYPE });
-    userIkaCoinId = (recheck as any)?.data?.find((c: any) => BigInt(c.balance || '0') > 0n)?.coinObjectId;
-    if (!userIkaCoinId) throw new Error('IKA funding succeeded but coin not found yet — try again');
-    console.log('[ika:dkg] Step 4: funded, IKA coin:', userIkaCoinId);
-  }
-
-  // SUI for DKG gas reimbursement — use user's own SUI
-  const userSuiCheck = await getLocalJsonRpc().getCoins({ owner: userAddress, coinType: '0x2::sui::SUI' });
-  const userSuiCoinId = (userSuiCheck as any)?.data?.[0]?.coinObjectId;
-  if (!userSuiCoinId) throw new Error('No SUI coins found');
-  console.log('[ika:dkg] Step 4: user SUI coin:', userSuiCoinId);
-
-  if (callbacks.isWaap) {
-    // ── WaaP: combine reg + DKG into single tx (one signAndExecuteTransaction call) ──
-    // WaaP's signAndExecuteTransaction is intermittently broken (re-serialization bug).
-    // Combining into one tx avoids: separate reg tx failing + indexer timing + coin staleness.
-    log('Building tx...');
-    console.log('[ika:dkg] Step 4: WaaP — building combined reg+DKG transaction...');
-
-    const dkgTx = new Transaction();
-    dkgTx.setSender(userAddress);
-
-    const ikaCoin2 = dkgTx.object(userIkaCoinId);
-    // Split from gas coin — don't reference the SUI coin explicitly or builder
-    // can't also use it for gas (only 1 SUI coin, causes "insufficient balance")
-    const suiCoin2 = dkgTx.splitCoins(dkgTx.gas, [dkgTx.pure.u64(100_000_000)]);
-
-    const ikaTx2 = new IkaTransaction({ ikaClient: client, transaction: dkgTx, userShareEncryptionKeys });
-
-    // Check whether an encryption key for this curve already exists for the
-    // caller. If a prior DKG attempt failed AFTER register_encryption_key ran
-    // (e.g. the accept-share step was never completed and the dWallet got
-    // stuck in AwaitingKeyHolderSignature), the on-chain table already holds
-    // the exact encryption key bytes we'd re-register — trying again aborts
-    // with `0x2::dynamic_field::add` code 0 ("field already exists"). The
-    // IkaClient's `getActiveEncryptionKey(address)` simulates the coordinator
-    // read and returns silently if a key is registered. We use it as a
-    // presence probe — if it throws, we include register; if it returns,
-    // we skip to avoid the collision.
-    let skipRegisterEncryptionKey = false;
-    try {
-      // Encryption keys are indexed by the seed-derived signer address,
-      // not the user's Sui address.
-      await client.getActiveEncryptionKey(userShareEncryptionKeys.getSuiAddress());
-      skipRegisterEncryptionKey = true;
-      console.log('[ika:dkg] encryption key already registered for', userAddress.slice(0, 10), '— skipping registerEncryptionKey');
-    } catch {
-      console.log('[ika:dkg] no existing encryption key, will include registerEncryptionKey');
-    }
-    if (!skipRegisterEncryptionKey) {
-      await ikaTx2.registerEncryptionKey({ curve });
-    }
-
-    const dkgResult = await ikaTx2.requestDWalletDKG({
-      curve,
-      dkgRequestInput: dkgInput,
-      sessionIdentifier: ikaTx2.registerSessionIdentifier(sessionIdentifier),
-      ikaCoin: ikaCoin2,
-      suiCoin: suiCoin2,
-      dwalletNetworkEncryptionKeyId: encKey.id,
-    });
-    const _capOwner = callbacks.targetOwner ?? userAddress;
-    dkgTx.transferObjects([dkgResult[0]], dkgTx.pure.address(_capOwner));
-    dkgTx.transferObjects([suiCoin2], dkgTx.pure.address(userAddress));
-
-    log(_capOwner !== userAddress ? `Signing (cap → ${_capOwner.slice(0, 8)}…)...` : 'Signing...');
-    console.log('[ika:dkg] Step 5: WaaP — building + signAndExecuteTransaction...');
-    // Match working WaaP tx pattern: gRPC first, GraphQL fallback
-    let txBytes: Uint8Array;
-    try {
-      txBytes = await dkgTx.build({ client: grpcClient as never });
-    } catch {
-      txBytes = await dkgTx.build({ client: gqlClient as never });
-    }
-    const execResult = await callbacks.signAndExecuteTransaction(txBytes);
-    const digest = execResult.digest ?? '';
-    console.log('[ika:dkg] Step 5: WaaP exec result digest:', digest);
-
-    if (!digest) {
-      console.error('[ika:dkg] DKG tx failed — no digest');
-      throw new Error('DKG transaction failed — no digest returned');
-    }
-
-    if (selfOwned) {
-      await finishUserDkg({ client, keys: userShareEncryptionKeys, userAddress, digest, curve, userPublicOutput: dkgInput.userPublicOutput, callbacks, log });
-    }
-
-    log('Activating...');
-    const checkField = curve === Curve.ED25519 ? 'solAddress' : 'btcAddress';
-    for (let i = 0; i < 24; i++) {
-      await new Promise(r => setTimeout(r, ACTIVATION_POLL_MS));
-      const status = await getCrossChainStatus(userAddress);
-      if (status.ika && status[checkField]) {
-        log('Active!');
-        return status;
-      }
-      log(`Activating (${i + 1}/24)`);
-    }
-    return getCrossChainStatus(userAddress);
-  }
-
-  // ── Phantom/Backpack: separate reg tx (sponsored) then DKG tx ──
-  log('Registering key...');
-  console.log('[ika:dkg] Step 4a: register encryption key tx...');
-  {
-    const regTx = new Transaction();
-    regTx.setSender(userAddress);
-    regTx.setGasOwner(keeperAddress);
-    regTx.setGasPayment(suiCoins.slice(0, 1));
-    const regIkaTx = new IkaTransaction({ ikaClient: client, transaction: regTx, userShareEncryptionKeys });
-    await regIkaTx.registerEncryptionKey({ curve });
-    const regBytes = await regTx.build({ client: grpcClient as any });
-    const regB64 = btoa(String.fromCharCode(...regBytes));
-    const regSponsorRes = await fetch('/api/sponsor-gas', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ txBytes: regB64, senderAddress: userAddress }),
-    });
-    if (regSponsorRes.ok) {
-      const { sponsorSig: regSponsorSig } = await regSponsorRes.json() as { sponsorSig: string };
-      const { signature: regUserSig } = await callbacks.signTransaction(regBytes);
-      try {
-        await getLocalJsonRpc().executeTransactionBlock({
-          transactionBlock: regB64,
-          signature: [regUserSig, regSponsorSig],
-          options: { showEffects: true },
-          requestType: 'WaitForLocalExecution',
-        });
-      } catch (regErr) {
-        console.warn('[ika:dkg] Step 4a: registration tx failed (may already exist):', regErr);
-      }
-      await new Promise(r => setTimeout(r, TX_INDEX_WAIT_MS));
-    }
-  }
-
-  // ── Build the DKG transaction (Phantom/Backpack) ──
-  log('Building DKG tx...');
-  console.log('[ika:dkg] Step 4b: building DKG transaction...');
-
-  const userSuiCheck2 = await getLocalJsonRpc().getCoins({ owner: userAddress, coinType: '0x2::sui::SUI' });
-  const userSuiCoinId2 = (userSuiCheck2 as any)?.data?.[0]?.coinObjectId;
-  const userIkaCheck2 = await getLocalJsonRpc().getCoins({ owner: userAddress, coinType: IKA_TYPE });
-  const userIkaCoinId2 = (userIkaCheck2 as any)?.data?.find((c: any) => BigInt(c.balance || '0') > 0n)?.coinObjectId;
+  const { planIkaBuy, planSuiBuy, addUsdcToIkaSwap, addUsdcToSuiSwap, mergeUsdcCoins, fetchAsks, IKA_TYPE, SUI_USDC_TYPE, IKA_FOR_DKG_MIST, DKG_SUI_FEE_MIST } = await import('./ika-buy.js');
+  const rpc = getLocalJsonRpc();
+  const [ikaRes, usdcRes, suiBal] = await Promise.all([
+    rpc.getCoins({ owner: userAddress, coinType: IKA_TYPE }),
+    rpc.getCoins({ owner: userAddress, coinType: SUI_USDC_TYPE }),
+    rpc.getBalance({ owner: userAddress }),
+  ]);
+  const ikaCoins = ((ikaRes as any)?.data ?? []) as Array<{ coinObjectId: string; balance: string }>;
+  const usdcCoins = ((usdcRes as any)?.data ?? []) as Array<{ coinObjectId: string; balance: string }>;
+  const ownIka = ikaCoins.find((c) => BigInt(c.balance) >= IKA_FOR_DKG_MIST);
+  const suiMist = BigInt((suiBal as any)?.totalBalance ?? 0);
+  const usdcHeld = usdcCoins.reduce((t, c) => t + BigInt(c.balance), 0n);
+  const buy = ownIka ? null : planIkaBuy({ ikaHeldMist: 0n, usdcHeldMicro: usdcHeld, asks: await fetchAsks('IKA_USDC') });
+  // Low on SUI: the DKG's 0.1 SUI fee comes from USDC too (gas itself must already be in the wallet).
+  const suiBuy = planSuiBuy({ suiHeldMist: suiMist, usdcSpareMicro: usdcHeld - (buy?.usdcInMicro ?? 0n), asks: suiMist >= DKG_SUI_NEEDED_MIST ? [] : await fetchAsks('SUI_USDC') });
 
   const dkgTx = new Transaction();
   dkgTx.setSender(userAddress);
-  const refreshProv = await fetch('/api/ika/provision', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ address: userAddress }),
-  });
-  const refreshData = await refreshProv.json() as any;
-  dkgTx.setGasOwner(keeperAddress);
-  dkgTx.setGasPayment((refreshData.suiCoins ?? suiCoins).slice(0, 3));
+  const usdc = buy || suiBuy ? mergeUsdcCoins(dkgTx, usdcCoins.map((c) => c.coinObjectId)) : null;
+  const ikaCoin2 = buy
+    ? addUsdcToIkaSwap(dkgTx, { usdcCoin: usdc!, usdcInMicro: buy.usdcInMicro, minIkaOutMist: buy.minIkaOutMist, owner: userAddress })
+    : dkgTx.object(ownIka!.coinObjectId);
+  // The DKG's SUI fee coin: bought with USDC, or split from the gas coin (so the builder can still use it for gas).
+  const suiCoin2 = suiBuy
+    ? addUsdcToSuiSwap(dkgTx, { usdcCoin: usdc!, usdcInMicro: suiBuy.usdcInMicro, minSuiOutMist: suiBuy.minSuiOutMist, owner: userAddress })
+    : dkgTx.splitCoins(dkgTx.gas, [dkgTx.pure.u64(DKG_SUI_FEE_MIST)]);
+  if (buy || suiBuy) log(`Paying the network fees with $${(Number((buy?.usdcInMicro ?? 0n) + (suiBuy?.usdcInMicro ?? 0n)) / 1e6).toFixed(2)} USDC in the same transaction...`);
+  const ikaTx2 = new IkaTransaction({ ikaClient: client, transaction: dkgTx as never, userShareEncryptionKeys });
 
-  const ikaCoin2 = dkgTx.object(userIkaCoinId2 || userIkaCoinId);
-  const suiCoin2 = dkgTx.splitCoins(dkgTx.object(userSuiCoinId2 || userSuiCoinId), [dkgTx.pure.u64(100_000_000)]);
-
-  const ikaTx2 = new IkaTransaction({ ikaClient: client, transaction: dkgTx, userShareEncryptionKeys });
+  // A failed earlier attempt may have registered this encryption key already; registering it again aborts
+  // (dynamic_field::add code 0). getActiveEncryptionKey returns iff it is registered.
+  let skipRegisterEncryptionKey = false;
+  try {
+    await client.getActiveEncryptionKey(userShareEncryptionKeys.getSuiAddress());
+    skipRegisterEncryptionKey = true;
+  } catch { /* not registered yet */ }
+  if (!skipRegisterEncryptionKey) await ikaTx2.registerEncryptionKey({ curve });
 
   const dkgResult = await ikaTx2.requestDWalletDKG({
     curve,
     dkgRequestInput: dkgInput,
     sessionIdentifier: ikaTx2.registerSessionIdentifier(sessionIdentifier),
-    ikaCoin: ikaCoin2,
-    suiCoin: suiCoin2,
+    ikaCoin: ikaCoin2 as never,
+    suiCoin: suiCoin2 as never,
     dwalletNetworkEncryptionKeyId: encKey.id,
   });
-  const _capOwner2 = callbacks.targetOwner ?? userAddress;
-  dkgTx.transferObjects([dkgResult[0]], dkgTx.pure.address(_capOwner2));
-  dkgTx.transferObjects([suiCoin2], dkgTx.pure.address(userAddress));
+  const capOwner = callbacks.targetOwner ?? userAddress;
+  dkgTx.transferObjects([dkgResult[0]], dkgTx.pure.address(capOwner));
+  dkgTx.transferObjects(buy ? [suiCoin2, ikaCoin2] : [suiCoin2], dkgTx.pure.address(userAddress));
 
-  // Step 5: Sign and submit (Phantom/Backpack — sponsored)
-  log(_capOwner2 !== userAddress ? `Signing (cap → ${_capOwner2.slice(0, 8)}…)...` : 'Signing...');
-  let digest: string;
-  {
-    // Phantom/Backpack: sponsored tx (two signatures)
-    console.log('[ika:dkg] Step 5: building sponsored tx bytes...');
-    const txBytes = await dkgTx.build({ client: grpcClient as any });
-    const b64Tx = btoa(String.fromCharCode(...txBytes));
-
-    console.log('[ika:dkg] Step 5: requesting sponsor sig...');
-    const sponsorRes = await fetch('/api/sponsor-gas', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ txBytes: b64Tx, senderAddress: userAddress }),
-    });
-    if (!sponsorRes.ok) {
-      const err = await sponsorRes.json().catch(() => ({ error: 'Sponsor signing failed' })) as { error?: string };
-      throw new Error(err.error ?? 'Gas sponsorship failed');
-    }
-    const { sponsorSig } = await sponsorRes.json() as { sponsorSig: string };
-
-    console.log('[ika:dkg] Step 5: requesting user sig...');
-    const { signature: userSig } = await callbacks.signTransaction(txBytes);
-    console.log('[ika:dkg] Step 5: user signed, sig length:', userSig.length);
-
-    log('Submitting...');
-    console.log('[ika:dkg] Step 5: submitting with both sigs...');
-    const rpcSubmit = getLocalJsonRpc();
-    const execResult = await rpcSubmit.executeTransactionBlock({
-      transactionBlock: b64Tx,
-      signature: [userSig, sponsorSig],
-      options: { showEffects: true },
-      requestType: 'WaitForLocalExecution',
-    }) as any;
-    digest = execResult?.digest ?? '';
-    console.log('[ika:dkg] Step 5: exec result digest:', digest, 'status:', execResult?.effects?.status?.status);
+  log(capOwner !== userAddress ? `Signing (cap → ${capOwner.slice(0, 8)}…)...` : 'Signing...');
+  let txBytes: Uint8Array;
+  try {
+    txBytes = await dkgTx.build({ client: grpcClient as never });
+  } catch {
+    txBytes = await dkgTx.build({ client: gqlClient as never });
   }
-
-  if (!digest) {
-    console.error('[ika:dkg] DKG tx failed — no digest');
-    throw new Error('DKG transaction failed — no digest returned');
-  }
+  const execResult = await callbacks.signAndExecuteTransaction(txBytes);
+  const digest = execResult.digest ?? '';
+  if (!digest) throw new Error('DKG transaction failed — no digest returned');
 
   if (selfOwned) {
     await finishUserDkg({ client, keys: userShareEncryptionKeys, userAddress, digest, curve, userPublicOutput: dkgInput.userPublicOutput, callbacks, log });
   }
 
   log('Activating...');
-
-  // Step 6: Poll for dWallet to become active
-  const checkField2 = curve === Curve.ED25519 ? 'solAddress' : 'btcAddress';
+  const checkField = curve === Curve.ED25519 ? 'solAddress' : 'btcAddress';
   for (let i = 0; i < 24; i++) { // 2 minutes max
     await new Promise(r => setTimeout(r, ACTIVATION_POLL_MS));
     const status = await getCrossChainStatus(userAddress);
-    if (status.ika && status[checkField2]) {
+    if (status.ika && status[checkField]) {
       log('Active!');
       return status;
     }
     log(`Activating (${i + 1}/24)`);
   }
-
-  // Return whatever we have even if not fully active yet
   return getCrossChainStatus(userAddress);
 }
 
