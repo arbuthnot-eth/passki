@@ -74,3 +74,10 @@ describe('presignMode (matches the IKA SDK guard for ECDSA secp256k1)', () => {
     expect(() => presignMode({ is_imported_key_dwallet: false, state: { AwaitingKeyHolderSignature: {} } })).toThrow(/not active/i);
   });
 });
+
+describe('presignMode for ed25519 (EdDSA)', () => {
+  test('EdDSA always uses a global presign, even for a v1 dWallet', () => {
+    expect(presignMode({ is_imported_key_dwallet: false, state: { Active: { public_output: [1] } } }, 'ed25519')).toBe('global');
+    expect(presignMode({ is_imported_key_dwallet: true, state: { Active: { public_output: [1] } } }, 'ed25519')).toBe('global');
+  });
+});

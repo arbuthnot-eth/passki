@@ -172,7 +172,7 @@ export async function deriveATA(
 
 // ── Instruction builders ──────────────────────────────────────────────
 
-interface SolInstruction {
+export interface SolInstruction {
   programId: Uint8Array;
   accounts: Array<{ pubkey: Uint8Array; isSigner: boolean; isWritable: boolean }>;
   data: Uint8Array;
@@ -336,7 +336,7 @@ function mintToIx(
 
 // ── Transaction builder ───────────────────────────────────────────────
 
-function buildMessage(
+export function buildMessage(
   payer: Uint8Array,
   instructions: SolInstruction[],
   recentBlockhash: Uint8Array, // 32 bytes

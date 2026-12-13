@@ -1976,6 +1976,34 @@ const _sweepToUsdc = async (chain: 'base' | 'ethereum' = 'base') => {
 };
 (window as unknown as { sweepToUsdc: typeof _sweepToUsdc }).sweepToUsdc = _sweepToUsdc;
 
+// ── sweepSolToSui — Sweep to USDC, Phase 2 (USDC on your Solana dWallet → USDC on your Sui address) ──
+// Usage (browser console on passki.xyz, signed in with the Sui wallet that owns your dWallets): sweepSolToSui()
+// Your IKA ed25519 dWallet signs Circle's burn (Solana fee from its own SOL); you approve 2 IKA txs, then 1 claim on Sui.
+const _sweepSolToSui = async () => {
+  const sender = getState().address;
+  if (!sender) { showToast('Sign in with your Sui wallet first'); return { ok: false, error: 'not signed in' }; }
+  try {
+    const { getCrossChainStatus, createUserDWalletSignBackend } = await import('./client/ika.js');
+    const st = await getCrossChainStatus(sender);
+    if (!st.solDWalletId || !st.solAddress) throw new Error('No Solana dWallet on this Sui wallet');
+    const [{ sweepSolUsdcToSui, createSolSweepReader }, { pollUsdcBridgeComplete, mintUsdcOnSuiFromWallet }] = await Promise.all([import('./client/sol-sweep.js'), import('./client/ika-voucher.js')]);
+    const backend = await createUserDWalletSignBackend({ sender, dwalletId: st.solDWalletId, curve: 'ed25519', signAndExecute: (b) => signAndExecuteTransaction(b), signPersonalMessage });
+    const r = await sweepSolUsdcToSui({
+      solAddress: st.solAddress, suiAddress: sender, reader: createSolSweepReader(), backend, onStatus: (m) => showToast(m),
+      confirm: (q) => window.confirm(`Send ${(Number(q.burnMicro) / 1e6).toFixed(2)} USDC from your Solana dWallet (${st.solAddress.slice(0, 6)}\u2026) to your Sui address via Circle?`),
+      claim: (sig) => pollUsdcBridgeComplete('solana', sig, undefined, { mint: (m, a) => mintUsdcOnSuiFromWallet(m, a, sender, (b) => signAndExecuteTransaction(b)) }),
+    });
+    showToast(`\u2713 ${(Number(r.burnMicro) / 1e6).toFixed(2)} USDC now on Sui`);
+    console.log('[sweepSolToSui]', r);
+    return { ok: true, ...r };
+  } catch (e) {
+    const error = e instanceof Error ? e.message : String(e);
+    showToast(error); console.error('[sweepSolToSui]', e);
+    return { ok: false, error };
+  }
+};
+(window as unknown as { sweepSolToSui: typeof _sweepSolToSui }).sweepSolToSui = _sweepSolToSui;
+
 // ── publishStealthMeta — Weavile Razor Claw (#198) ──────────────────
 //
 // Publish a Weavile stealth meta-address as an ENS text record on the

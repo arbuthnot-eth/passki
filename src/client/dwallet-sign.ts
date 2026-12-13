@@ -61,9 +61,10 @@ export { toHex as bytesToHexLower };
  * Which presign an ECDSA secp256k1 dWallet needs, mirroring the IKA SDK guard: imported-key or v1 zero-trust
  * dWallets take a per-dWallet presign (requestPresign); newer zero-trust ones take a global presign.
  */
-export function presignMode(dWallet: { is_imported_key_dwallet?: boolean; state: Record<string, any> }): 'dwallet' | 'global' {
+export function presignMode(dWallet: { is_imported_key_dwallet?: boolean; state: Record<string, any> }, curve: 'secp256k1' | 'ed25519' = 'secp256k1'): 'dwallet' | 'global' {
   const out = dWallet.state?.Active?.public_output;
   if (!out) throw new Error('This dWallet is not active yet, so it cannot sign');
+  if (curve === 'ed25519') return 'global'; // the SDK allows per-dWallet presigns only for ECDSA
   if (dWallet.is_imported_key_dwallet) return 'dwallet';
   return Number(out[0]) === 1 ? 'dwallet' : 'global';
 }

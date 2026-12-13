@@ -278,6 +278,8 @@ export interface CrossChainStatus {
   dwalletId: string;
   /** The secp256k1 dWallet behind ethAddress (signs EVM txs). */
   ethDWalletId?: string;
+  /** The ed25519 dWallet behind solAddress (signs Solana txs). */
+  solDWalletId?: string;
   /** Object IDs of every DWalletCap the wallet currently owns. Populated
    *  for the SUIAMI Roster's `dwallet_caps: vector<address>` field —
    *  non-empty caps flip `IdentityRecord.verified` to true on-chain. */
@@ -995,6 +997,7 @@ export async function getCrossChainStatus(address: string): Promise<CrossChainSt
   let addresses: Array<{ chain: string; name: string; address: string }> = [];
   let dwalletId = '';
   let ethDWalletId = '';
+  let solDWalletId = '';
   const dwalletCaps: string[] = [];
   let hasDWallet = false;
   let dwalletCount = 0;
@@ -1070,6 +1073,7 @@ export async function getCrossChainStatus(address: string): Promise<CrossChainSt
           const rawKey = await extractEd25519Pubkey(output);
           const addr = deriveAddress('solana', rawKey);
           if (!solAddress) solAddress = addr;
+          if (!solDWalletId && stateVariant === 'Active' && addr === solAddress) solDWalletId = capDwalletId;
           addresses.push({ chain: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp', name: 'Solana', address: addr });
         } catch (e) {
           console.warn('[ika:status] Could not derive addresses for dWallet', capDwalletId, e);
@@ -1083,6 +1087,7 @@ export async function getCrossChainStatus(address: string): Promise<CrossChainSt
     dwalletCount,
     dwalletId,
     ethDWalletId,
+    solDWalletId,
     dwalletCaps,
     btcAddress,
     ethAddress,
@@ -1381,6 +1386,8 @@ async function latestSentDigest(sender: string): Promise<string | null> {
 export async function createUserDWalletSignBackend(opts: {
   sender: string;
   dwalletId: string;
+  /** secp256k1 → ECDSA/KECCAK256 (EVM); ed25519 → EdDSA/SHA512 (Solana). */
+  curve?: 'secp256k1' | 'ed25519';
   signAndExecute: (bytes: Uint8Array & { tx?: unknown }) => Promise<{ digest: string }>;
   signPersonalMessage?: (message: Uint8Array) => Promise<{ signature: string }>;
 }): Promise<import('./dwallet-sign.js').DWalletSignBackend> {
@@ -1388,7 +1395,11 @@ export async function createUserDWalletSignBackend(opts: {
   const { parseSignatureFromSignOutput, SignatureAlgorithm, Hash } = await import('@ika.xyz/sdk');
   const client = await getClient();
   const sender = opts.sender;
-  const keys = await loadUserShareEncryptionKeys(sender, Curve.SECP256K1, opts.signPersonalMessage);
+  const ed = opts.curve === 'ed25519';
+  const CURVE = ed ? Curve.ED25519 : Curve.SECP256K1;
+  const ALGO = (ed ? SignatureAlgorithm.EdDSA : SignatureAlgorithm.ECDSASecp256k1) as never;
+  const HASH = (ed ? Hash.SHA512 : Hash.KECCAK256) as never;
+  const keys = await loadUserShareEncryptionKeys(sender, CURVE, opts.signPersonalMessage);
   const dWallet = await client.getDWallet(opts.dwalletId);
   const tableId = (dWallet as any).encrypted_user_secret_key_shares?.id?.id ?? (dWallet as any).encrypted_user_secret_key_shares?.id;
   const shares = await gqlQuery<{ address: { dynamicFields: { nodes: Array<{ value: { address: string; contents: { json: any } } }> } } }>(
@@ -1414,7 +1425,7 @@ export async function createUserDWalletSignBackend(opts: {
   const decrypted = async () => {
     if (!secret) {
       const share = await client.getEncryptedUserSecretKeyShare(shareId);
-      const pp = await getProtocolPublicParametersDirect(client, Curve.SECP256K1);
+      const pp = await getProtocolPublicParametersDirect(client, CURVE);
       secret = await keys.decryptUserShare(dWallet as never, share as never, pp) as never;
     }
     return secret!;
@@ -1425,10 +1436,10 @@ export async function createUserDWalletSignBackend(opts: {
       const tx = new Transaction();
       const ikaTx = new IkaTransaction({ ikaClient: client, transaction: tx as never, userShareEncryptionKeys: keys });
       const coin = tx.object(await ikaCoin());
-      const mode = presignMode(dWallet as never);
+      const mode = presignMode(dWallet as never, ed ? 'ed25519' : 'secp256k1');
       const caps = Array.from({ length: n }, () => mode === 'dwallet'
-        ? ikaTx.requestPresign({ dWallet: dWallet as never, signatureAlgorithm: SignatureAlgorithm.ECDSASecp256k1 as never, ikaCoin: coin, suiCoin: tx.gas })
-        : ikaTx.requestGlobalPresign({ dwalletNetworkEncryptionKeyId: (dWallet as any).dwallet_network_encryption_key_id, curve: Curve.SECP256K1 as never, signatureAlgorithm: SignatureAlgorithm.ECDSASecp256k1 as never, ikaCoin: coin, suiCoin: tx.gas }));
+        ? ikaTx.requestPresign({ dWallet: dWallet as never, signatureAlgorithm: ALGO, ikaCoin: coin, suiCoin: tx.gas })
+        : ikaTx.requestGlobalPresign({ dwalletNetworkEncryptionKeyId: (dWallet as any).dwallet_network_encryption_key_id, curve: CURVE as never, signatureAlgorithm: ALGO, ikaCoin: coin, suiCoin: tx.gas }));
       tx.transferObjects(caps as never, tx.pure.address(sender));
       return presignPairsFromCaps((await send(tx, (t) => presignPairsFromCaps(t.created as never).length === n)).created);
     },
@@ -1441,9 +1452,9 @@ export async function createUserDWalletSignBackend(opts: {
       const ikaTx = new IkaTransaction({ ikaClient: client, transaction: tx as never, userShareEncryptionKeys: keys });
       const coin = tx.object(await ikaCoin());
       for (const it of items) {
-        const messageApproval = ikaTx.approveMessage({ dWalletCap: (dWallet as any).dwallet_cap_id, curve: Curve.SECP256K1 as never, signatureAlgorithm: SignatureAlgorithm.ECDSASecp256k1 as never, hashScheme: Hash.KECCAK256 as never, message: it.message });
+        const messageApproval = ikaTx.approveMessage({ dWalletCap: (dWallet as any).dwallet_cap_id, curve: CURVE as never, signatureAlgorithm: ALGO, hashScheme: HASH, message: it.message });
         const verifiedPresignCap = ikaTx.verifyPresignCap({ unverifiedPresignCap: it.presign.capId });
-        await ikaTx.requestSign({ dWallet: dWallet as never, messageApproval, hashScheme: Hash.KECCAK256 as never, verifiedPresignCap, presign: it.presign.presign as never, secretShare, publicOutput: verifiedPublicOutput, message: it.message, signatureScheme: SignatureAlgorithm.ECDSASecp256k1 as never, ikaCoin: coin, suiCoin: tx.gas });
+        await ikaTx.requestSign({ dWallet: dWallet as never, messageApproval, hashScheme: HASH, verifiedPresignCap, presign: it.presign.presign as never, secretShare, publicOutput: verifiedPublicOutput, message: it.message, signatureScheme: ALGO, ikaCoin: coin, suiCoin: tx.gas });
       }
       const byMsg = signIdsByMessage((await send(tx, (t) => signIdsByMessage(t.events as never).size === items.length)).events);
       return items.map((it) => {
@@ -1454,8 +1465,8 @@ export async function createUserDWalletSignBackend(opts: {
     },
     async waitSignatures(ids) {
       return Promise.all(ids.map(async (id) => {
-        const s = await client.getSignInParticularState(id, Curve.SECP256K1, SignatureAlgorithm.ECDSASecp256k1 as never, 'Completed', { timeout: 120_000 });
-        return parseSignatureFromSignOutput(Curve.SECP256K1, SignatureAlgorithm.ECDSASecp256k1 as never, Uint8Array.from((s.state as any).Completed.signature));
+        const s = await client.getSignInParticularState(id, CURVE, ALGO, 'Completed', { timeout: 120_000 });
+        return parseSignatureFromSignOutput(CURVE as never, ALGO, Uint8Array.from((s.state as any).Completed.signature));
       }));
     },
   };
