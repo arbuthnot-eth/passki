@@ -197,6 +197,9 @@ async function fetchActiveRosterForAddress(suiAddr: string, primaryLabel: string
   return names;
 }
 
+/** Sui-blue QR for a payment address (used when swapping in a private receive address). */
+export function suiQrSvg(text: string): Promise<string> { return makeQrSvg(text, '#4da2ff'); }
+
 async function makeQrSvg(text: string, darkColor: string): Promise<string> {
   try {
     return await QRCode.toString(text, {

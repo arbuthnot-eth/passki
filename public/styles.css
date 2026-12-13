@@ -10826,3 +10826,12 @@ body:not(.ski-has-wallet) .passki-quick-dock { z-index: 13001; }
 .ski-legend-scroll:has(> .ski-legend-row--create-waap:only-child) { display: none; }
 /* Squid tab beside the QR: shown instead of BTC/SOL/ETH until Rumble has made those addresses. */
 .wk-dd-network-opt--squid .wk-dd-squid-icon { display: inline-flex; align-items: center; justify-content: center; font-size: 22px; line-height: 1; }
+/* Private receiving panel (Passki PQ wallet card) */
+.ski-private-receive:empty { display: none; }
+.ski-pr { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; padding: 8px 10px; border-radius: 10px; background: rgba(34, 197, 94, 0.07); border: 1px solid rgba(134, 239, 172, 0.25); font-size: 12px; }
+.ski-pr-t { font-weight: 700; color: #bbf7d0; }
+.ski-pr-s { color: rgba(226, 232, 240, 0.75); }
+.ski-pr-btn { align-self: flex-start; margin-top: 2px; padding: 4px 10px; border-radius: 8px; border: 1px solid rgba(134, 239, 172, 0.5); background: rgba(34, 197, 94, 0.18); color: #dcfce7; font-weight: 700; cursor: pointer; }
+.ski-pr-btn:disabled { opacity: 0.5; cursor: wait; }
+.ski-pr-send { display: flex; gap: 4px; flex-wrap: wrap; }
+.ski-pr-send input { flex: 1 1 90px; min-width: 0; padding: 4px 6px; border-radius: 6px; border: 1px solid rgba(148, 163, 184, 0.35); background: rgba(2, 6, 23, 0.6); color: #e2e8f0; font-size: 12px; }

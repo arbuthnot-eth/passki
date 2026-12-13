@@ -216,11 +216,8 @@ function extractPrfFirst(cred: PublicKeyCredential | null): Uint8Array | null {
   return new Uint8Array(first);
 }
 
-/** Request a live WebAuthn PRF assertion to ephemerally derive the user's ML-DSA-65 keypair. */
-async function assertPqKeypairFromPasskey(credentialId?: Uint8Array): Promise<{
-  keypair: MlDsa65KeypairMaterial;
-  credentialId: Uint8Array;
-} | null> {
+/** One live WebAuthn PRF assertion: the raw 32-byte PRF secret (caller wipes it). */
+async function assertPqPrf(credentialId?: Uint8Array): Promise<{ prf: Uint8Array; credentialId: Uint8Array } | null> {
   const salt = await getPqPrfSalt();
   const challenge = new Uint8Array(32);
   crypto.getRandomValues(challenge);
@@ -238,8 +235,20 @@ async function assertPqKeypairFromPasskey(credentialId?: Uint8Array): Promise<{
     },
   })) as PublicKeyCredential | null;
 
-  const prfRaw = extractPrfFirst(assertion);
-  if (!assertion || !prfRaw) return null;
+  const prf = extractPrfFirst(assertion);
+  if (!assertion || !prf) return null;
+  return { prf: Uint8Array.from(prf), credentialId: new Uint8Array(assertion.rawId) };
+}
+
+/** Request a live WebAuthn PRF assertion to ephemerally derive the user's ML-DSA-65 keypair. */
+async function assertPqKeypairFromPasskey(credentialId?: Uint8Array): Promise<{
+  keypair: MlDsa65KeypairMaterial;
+  credentialId: Uint8Array;
+} | null> {
+  const got = await assertPqPrf(credentialId);
+  if (!got) return null;
+  const prfRaw = got.prf;
+  const assertion = { rawId: got.credentialId };
   const seed = await derivePqSeedFromPrf(prfRaw);
   prfRaw.fill(0);
   try {
@@ -1039,4 +1048,31 @@ export function addPqAliasAccount(walletAddress: string, pqAddress: string, labe
 
 export function findPqAliasAccount(walletAddress: string): StoredPasskeyCred | null {
   return loadStoredBravePasskeys().find((c) => !!c.signerAddress && c.address.toLowerCase() === walletAddress.toLowerCase()) ?? null;
+}
+
+
+/**
+ * One passkey prompt for a Passki PQ wallet: `fn` receives the raw PRF secret and the
+ * main ML-DSA-65 keypair (checked against the wallet). Both are wiped afterwards.
+ * Used by private receiving to derive receive addresses and sign for them.
+ */
+export function pqPasskeySecretFor(walletAddress: string) {
+  return async <T>(fn: (s: { prf: Uint8Array; main: MlDsa65KeypairMaterial }) => Promise<T>): Promise<T> => {
+    const cred = loadStoredBravePasskeys().find((c) => c.scheme === 'MLDSA65' && c.address.toLowerCase() === walletAddress.toLowerCase());
+    if (!cred) throw new Error('Private receiving needs a post-quantum Passki wallet');
+    const got = await assertPqPrf(cred.credentialIdB64 ? fromBase64(cred.credentialIdB64) : undefined);
+    if (!got) throw new Error("This passkey doesn't support the post-quantum option");
+    const seed = await derivePqSeedFromPrf(got.prf);
+    const main = deriveMlDsa65Keypair(seed);
+    seed.fill(0);
+    try {
+      if (main.address.toLowerCase() !== (cred.signerAddress ?? cred.address).toLowerCase()) {
+        throw new Error('Wrong passkey for this wallet');
+      }
+      return await fn({ prf: got.prf, main });
+    } finally {
+      main.wipe();
+      got.prf.fill(0);
+    }
+  };
 }

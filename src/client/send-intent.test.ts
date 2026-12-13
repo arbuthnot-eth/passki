@@ -38,7 +38,7 @@ describe('send links', () => {
 
   test('name resolution uses the registered Sui address only', async () => {
     const f = (async (url: string) => {
-      if (url.endsWith('/demo-agent')) return new Response(JSON.stringify({ registered: true, ensName: 'demo-agent.passki.eth', chains: { sui: AGENT } }));
+      if (new URL(url, 'https://x').pathname.endsWith('/demo-agent')) return new Response(JSON.stringify({ registered: true, ensName: 'demo-agent.passki.eth', chains: { sui: AGENT } }));
       return new Response(JSON.stringify({ registered: false, chains: { sui: null } }));
     }) as typeof fetch;
     expect(await resolveSendTarget('demo-agent.passki.eth', f)).toEqual({ address: AGENT, name: 'demo-agent.passki.eth' });

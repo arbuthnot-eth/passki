@@ -1374,6 +1374,13 @@ app.get('/api/agent/resolve/:handle', async (c) => {
   if (!data) {
     return c.json({ ok: false, error: 'Invalid handle' }, 400, { 'access-control-allow-origin': '*' });
   }
+  // intent=pay: the payer gets a fresh private receive address when the owner has a pool.
+  let paySui: string | null = null;
+  if (c.req.query('intent') === 'pay') {
+    const limited = await rpcRateCheck(c, 'receive-pool');
+    if (limited) return limited;
+    paySui = (await privatePay(c, data)).address;
+  }
   return c.json({
     ok: true,
     handle: data.label,
@@ -1383,7 +1390,7 @@ app.get('/api/agent/resolve/:handle', async (c) => {
     xHandle: data.xHandle,
     paidInbox: data.paidInbox,
     chains: {
-      sui: data.suiAddress,
+      sui: paySui ?? data.suiAddress,
       eth: data.ethAddress,
       base: data.ethAddress,
       optimism: data.ethAddress,
@@ -1409,7 +1416,7 @@ app.get('/api/agent/resolve/:handle', async (c) => {
     },
   }, 200, {
     'access-control-allow-origin': '*',
-    'cache-control': 'public, max-age=60, s-maxage=180',
+    'cache-control': c.req.query('intent') === 'pay' ? 'no-store' : 'public, max-age=60, s-maxage=180',
   });
 });
 
@@ -1623,7 +1630,7 @@ app.get('/tv/:handle/:amount', async (c) => {
     const stub = c.env.PASSKI_X402_HUB.get(c.env.PASSKI_X402_HUB.idFromName('tv-sessions'));
     await stub.tvCreateSession({ sessionId, handle: data.label, amountUsd: payment.slug }).catch(() => {});
   }
-  const html = await renderTvPayScreenHtml(data, {
+  const html = await renderTvPayScreenHtml((await privatePay(c, data)).data, {
     payment,
     sessionId,
     obs: c.req.query('obs') === '1',
@@ -1646,7 +1653,7 @@ app.get('/tv/:handle', async (c) => {
     const stub = c.env.PASSKI_X402_HUB.get(c.env.PASSKI_X402_HUB.idFromName('tv-sessions'));
     await stub.tvCreateSession({ sessionId, handle: data.label, amountUsd: null }).catch(() => {});
   }
-  const html = await renderTvPayScreenHtml(data, {
+  const html = await renderTvPayScreenHtml((await privatePay(c, data)).data, {
     payment: null,
     sessionId,
     obs: c.req.query('obs') === '1',
@@ -1728,12 +1735,13 @@ app.get('/u/:handle/:amount', async (c) => {
   if (!payment) return c.redirect(`/u/${encodeURIComponent(c.req.param('handle'))}`, 302);
   const data = await resolveHandleProfile(c.req.param('handle'), c.env);
   if (!data) return c.redirect('/', 302);
+  const priv = await privatePay(c, data);
   const tvSessionId = c.req.query('tv') || null;
-  return new Response(renderHandleProfileHtml(data, payment, { tvSessionId }), {
+  return new Response(renderHandleProfileHtml(priv.data, payment, { tvSessionId }), {
     status: 200,
     headers: {
       'content-type': 'text/html; charset=utf-8',
-      'cache-control': tvSessionId ? 'no-store' : 'public, max-age=60, s-maxage=180',
+      'cache-control': tvSessionId || priv.private ? 'no-store' : 'public, max-age=60, s-maxage=180',
     },
   });
 });
@@ -1742,12 +1750,13 @@ app.get('/u/:handle', async (c) => {
   const { resolveHandleProfile, renderHandleProfileHtml } = await import('./handle-profile.js');
   const data = await resolveHandleProfile(c.req.param('handle'), c.env);
   if (!data) return c.redirect('/', 302);
+  const priv = await privatePay(c, data);
   const tvSessionId = c.req.query('tv') || null;
-  return new Response(renderHandleProfileHtml(data, null, { tvSessionId }), {
+  return new Response(renderHandleProfileHtml(priv.data, null, { tvSessionId }), {
     status: 200,
     headers: {
       'content-type': 'text/html; charset=utf-8',
-      'cache-control': tvSessionId ? 'no-store' : 'public, max-age=60, s-maxage=180',
+      'cache-control': tvSessionId || priv.private ? 'no-store' : 'public, max-age=60, s-maxage=180',
     },
   });
 });
@@ -1844,11 +1853,12 @@ app.get('/', async (c) => {
   if (!data) {
     return c.env.ASSETS.fetch(c.req.raw);
   }
-  return new Response(renderHandleProfileHtml(data), {
+  const priv = await privatePay(c, data);
+  return new Response(renderHandleProfileHtml(priv.data), {
     status: 200,
     headers: {
       'content-type': 'text/html; charset=utf-8',
-      'cache-control': 'public, max-age=60, s-maxage=180',
+      'cache-control': priv.private ? 'no-store' : 'public, max-age=60, s-maxage=180',
     },
   });
 });
@@ -1897,6 +1907,14 @@ const SUI_RPC_URLS = [
 // RPC proxies get their own, roomier limiter: the browser routes all Sui
 // JSON-RPC through /api/rpc, and building one transaction can take a burst
 // of calls. ENS_RATE_LIMITER is the fallback if RPC_RATE_LIMITER isn't bound.
+/** Private receiving: show this payer a fresh pool address instead of the public main one. */
+async function privatePay<T extends import('./handle-profile.js').HandleProfileData>(c: Context, data: T): Promise<{ data: T; private: boolean; address: string | null }> {
+  const { privatizePaySurface, payerSessionKey } = await import('./private-pay.js');
+  const { suiQrSvg } = await import('./handle-profile.js');
+  const session = await payerSessionKey(c.req.query('session'), c.req.header('cf-connecting-ip') || '', data.ensName || data.label);
+  return privatizePaySurface(data, c.env as never, session, suiQrSvg);
+}
+
 async function rpcRateCheck(c: Context, scope: string): Promise<Response | null> {
   const rl = ((c.env as any).RPC_RATE_LIMITER ?? (c.env as any).ENS_RATE_LIMITER) as
     | { limit: (opts: { key: string }) => Promise<{ success: boolean }> }

@@ -10,6 +10,7 @@
  * First Commandment: zero raw private keys are ever held here.
  */
 
+import { ReceivePoolStore } from '../receive-pool-store.js';
 import { DurableObject } from 'cloudflare:workers';
 import {
   SqlStorageReplayStore,
@@ -84,6 +85,7 @@ export class PasskiX402Hub extends DurableObject<PasskiHubEnv> {
   private _replayStore: SqlStorageReplayStore | null = null;
   private _emailEngine: EmailPaywallEngine | null = null;
   private _ensSubnames: PasskiEnsSubnameStore | null = null;
+  private _receivePool?: ReceivePoolStore;
   private _aliasVaults: PasskiAliasVaultStore | null = null;
 
   private aliasVaults(): PasskiAliasVaultStore {
@@ -103,6 +105,13 @@ export class PasskiX402Hub extends DurableObject<PasskiHubEnv> {
       this._ensSubnames.ensureSchema();
     }
     return this._ensSubnames;
+  }
+
+  private receivePool(): ReceivePoolStore {
+    if (!this._receivePool) {
+      this._receivePool = new ReceivePoolStore(this.ctx.storage.sql as unknown as EnsSqlStorageLike);
+    }
+    return this._receivePool;
   }
 
   private replayStore(): SqlStorageReplayStore {
@@ -287,6 +296,15 @@ export class PasskiX402Hub extends DurableObject<PasskiHubEnv> {
   }
 
   // ── ENS Subname Registry RPC methods (`*.passki.eth`) ───────────────
+
+  // ── Private receiving: per-name PQ receive-address pool ──
+  async receivePoolAdd(fullName: string, entries: { index: number; address: string }[]): Promise<{ nextIndex: number; unused: number; total: number }> {
+    return this.receivePool().addAddresses(fullName, entries, Date.now());
+  }
+
+  async receivePoolIssue(fullName: string, session: string): Promise<string | null> {
+    return this.receivePool().issue(fullName, session, Date.now());
+  }
 
   async ensLookupSubname(parent: string, label: string): Promise<EnsSubnameRecord | null> {
     return this.ensSubnames().lookup(parent, label);

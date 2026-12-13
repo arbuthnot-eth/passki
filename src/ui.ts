@@ -1420,14 +1420,24 @@ function showKeyDetail(w: Wallet, detailEl: HTMLElement, connectedAddr: string) 
 
   // Render the shared split row (QR / diamond on the LEFT, .sui name + symbol/multi-chain balance + LOCKIN on the RIGHT)
   // just above the legend rows so the QR aligns over the shape column and name/symbol align over the row names.
+  const showPrivate = Boolean(addr0 && w.name === BRAVE_PASSKEY_WALLET_NAME && isBravePasskeyPQ(addr0));
+  const privateSlotHtml = showPrivate ? `<div class="ski-private-receive" id="ski-private-receive-slot"></div>` : '';
   const qrSplitSlot = document.getElementById('ski-qr-split-slot');
   if (qrSplitSlot) {
     const cachedBal = addr0 ? _detailMultiBalCache.get(addr0.toLowerCase()) : undefined;
     const initBalHtml = cachedBal ? _formatDetailMultiBalHtml(cachedBal) : '';
     const badgesHtml = `<div class="ski-qr-split-badges">${splitBadgesInnerHtml}<div class="ski-detail-multi-bal" id="ski-detail-multi-bal" data-bal-addr="${esc(addr0)}">${initBalHtml}</div></div>`;
     qrSplitSlot.innerHTML = activeQrHtml
-      ? `<div class="ski-qr-split${bareName0 ? '' : ' ski-qr-split--black'}">${activeQrHtml}<div class="ski-qr-split-left">${bigNameHtml}${badgesHtml}${lockInBtnHtml}</div></div>`
+      ? `<div class="ski-qr-split${bareName0 ? '' : ' ski-qr-split--black'}">${activeQrHtml}<div class="ski-qr-split-left">${bigNameHtml}${badgesHtml}${lockInBtnHtml}${privateSlotHtml}</div></div>`
       : '';
+    const prSlot = showPrivate ? document.getElementById('ski-private-receive-slot') : null;
+    if (prSlot && addr0) {
+      const owner = addr0;
+      void Promise.all([import('./client/private-receive.js'), import('./brave-passkey.js')]).then(([pr, bp]) => {
+        if (!prSlot.isConnected) return;
+        pr.mountPrivateReceive(prSlot, { owner, ensName: app.passkiEthName || '', withSecret: bp.pqPasskeySecretFor(owner), toast: showToast });
+      }).catch(() => {});
+    }
     const nameEl = qrSplitSlot.querySelector<HTMLElement>('.ski-detail-name-big');
     if (nameEl) {
       const fit = () => fitOneLine(nameEl, 11);
