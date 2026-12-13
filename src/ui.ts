@@ -1433,7 +1433,7 @@ function showKeyDetail(w: Wallet, detailEl: HTMLElement, connectedAddr: string) 
     const initBalHtml = cachedBal ? _formatDetailMultiBalHtml(cachedBal) : '';
     const badgesHtml = `<div class="ski-qr-split-badges">${splitBadgesInnerHtml}<div class="ski-detail-multi-bal" id="ski-detail-multi-bal" data-bal-addr="${esc(addr0)}">${initBalHtml}</div></div>`;
     qrSplitSlot.innerHTML = activeQrHtml
-      ? `<div class="ski-qr-split${bareName0 ? '' : ' ski-qr-split--black'}">${activeQrHtml}<div class="ski-qr-split-left">${bigNameHtml}${badgesHtml}${lockInBtnHtml}${privateSlotHtml}${bareName0 ? subnameColHtml(addr0, true) : ''}</div></div>`
+      ? `<div class="ski-qr-split${bareName0 ? '' : ' ski-qr-split--black'}">${activeQrHtml}<div class="ski-qr-split-left">${bigNameHtml}${badgesHtml}${lockInBtnHtml}${bareName0 ? subnameColHtml(addr0, true) : ''}</div>${privateSlotHtml}</div>`
       : '';
     const prSlot = showPrivate ? document.getElementById('ski-private-receive-slot') : null;
     if (prSlot && addr0) {

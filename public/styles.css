@@ -10908,3 +10908,7 @@ body:not(.ski-has-wallet) .passki-shipped a { pointer-events: auto; }
 @media (max-width: 540px) {
   .passki-shipped-grid { grid-template-columns: 1fr; }
 }
+/* Private receiving sits under the QR/name split as its own full-width row; the card grows to fit it. */
+.ski-qr-split:has(> .ski-private-receive:not(:empty)) { height: auto; min-height: 184px; grid-template-rows: 162px auto; }
+.ski-qr-split > .ski-private-receive { grid-column: 1 / -1; }
+.ski-qr-split > .ski-private-receive .ski-pr { margin-top: 0; }
