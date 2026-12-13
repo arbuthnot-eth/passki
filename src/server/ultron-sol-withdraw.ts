@@ -27,6 +27,27 @@ import {
 } from '../solana-cctp.js';
 import { constantTimeEqual } from './ultron-key.js';
 
+/**
+ * Build-time client for ultron's Sui txs: the same GraphQL client, minus its own resolveTransactionPlugin.
+ *
+ * SuiGraphQLClient resolves a tx by asking the server to simulate it and decoding the server's re-encoded
+ * TransactionData. Mainnet now returns an expiration variant (index 3) that @mysten/sui 2.16's BCS doesn't know,
+ * so tx.build() dies with "Unknown value 3 for enum TransactionExpiration" (graphql/core.mjs resolveTransactionData).
+ * Hiding the plugin makes Transaction#build fall back to the SDK's generic core resolver, which resolves objects,
+ * gas price and budget locally via the same client's core API and never decodes server-built tx bytes. With explicit
+ * gas coins the expiration stays None.
+ */
+export function coreResolvingClient<C extends { core: object }>(client: C): C {
+  const core = new Proxy(client.core, {
+    get(target, prop) {
+      if (prop === 'resolveTransactionPlugin') return () => undefined;
+      const v = Reflect.get(target, prop, target);
+      return typeof v === 'function' ? v.bind(target) : v;
+    },
+  });
+  return { core } as unknown as C;
+}
+
 export const ULTRON_SOL_ADDRESS = 'GfVzGHiSPyTnX6bawnahJnUPXeASF6qKPd224VQws1DW';
 export const ULTRON_SOL_USDC_ATA = 'EMBEoDpKMkR6DUVMM1iVTuhZ5oC5fuXP2CkppzWM3Rsf';
 export const USDC_DECIMALS = 6;

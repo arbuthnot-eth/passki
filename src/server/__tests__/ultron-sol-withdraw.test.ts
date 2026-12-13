@@ -385,3 +385,18 @@ describe('address balance → coin redeem (SUI sent to ultron can land in its ad
     await expect(buildRedeemAddressBalanceTransaction({ owner: OWNER, amountMist: 1n, gasCoins: [] })).rejects.toThrow('no SUI coin');
   });
 });
+
+describe('coreResolvingClient', () => {
+  test('hides the GraphQL resolver so Transaction#build uses the generic core resolver, other core methods stay bound', async () => {
+    const { coreResolvingClient } = await import('../ultron-sol-withdraw.js');
+    class FakeCore {
+      #secret = 'ok';
+      resolveTransactionPlugin() { throw new Error('graphql resolver must not be used'); }
+      getChainIdentifier() { return this.#secret; }
+    }
+    const wrapped = coreResolvingClient({ core: new FakeCore() });
+    const core = wrapped.core as unknown as FakeCore;
+    expect(core.resolveTransactionPlugin()).toBeUndefined();
+    expect(core.getChainIdentifier()).toBe('ok');
+  });
+});
