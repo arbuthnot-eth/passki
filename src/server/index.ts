@@ -7,6 +7,7 @@ import { ultronKeypair, hasUltronKey, requireUltronSig, internalAuthToken, const
 import { evaluateSponsorTx, enforceSponsorInputOwnership, rpcOwnerLookup, isIkaCoordinatorOnlyTx } from './sponsor-policy.js';
 import { createIkaVoucherApp, durableVoucherBackend, verifyIkaCreateAuth, IKA_COORDINATOR, VOUCHER_PAY_TO } from './ika-voucher-routes.js';
 import { isIkaVoucherId } from '../ika-voucher-message.js';
+import { createUsdcBridgeApp } from './cctp-v2.js';
 import { handleSuiJsonRpc, handleSuiJsonRpcBody } from './sui-jsonrpc-shim.js';
 import { reserveSponsorBudget, sponsorSpentToday, reserveDailyBudgets } from './agents/sponsor-quota.js';
 import { installSuiJsonRpcRedirect } from '../sui-jsonrpc-redirect.js';
@@ -121,6 +122,8 @@ app.route('/api/x', createXOAuthSubnameApp());
 app.route('/api/alias', createAliasRoutesApp());
 // USDC-paid sponsored dWallets (vouchers): /api/ika/voucher, /api/ika/voucher/:id, /api/ika/redeem
 app.route('/api/ika', createIkaVoucherApp());
+// Circle CCTP V2 native USDC bridge (Ethereum, Base, Solana <-> Sui): /api/bridge/usdc/chains|quote|status|complete
+app.route('/api/bridge/usdc', createUsdcBridgeApp());
 // Passki Streamable HTTP MCP endpoint (Brave Search x402, SuiNS, Mint, Brave Pay, MVR)
 app.route('/mcp', createPasskiMcpApp());
 

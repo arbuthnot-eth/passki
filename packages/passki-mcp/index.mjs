@@ -16,6 +16,8 @@
  *   - passki_persona_list            List an owner's persona grants and the names claimed under them
  *   - passki_dwallet_sponsor         Sponsor an IKA dWallet for a Sui address, paid in USDC (QR / pay URL)
  *   - passki_dwallet_voucher_status  Check a sponsored dWallet voucher (pending / funded / redeemed / expired)
+ *   - passki_usdc_bridge_quote       Circle CCTP V2 quote + burn payload (native USDC: Ethereum, Base, Solana, Sui)
+ *   - passki_usdc_bridge_status      Circle Iris attestation status for a CCTP burn
  */
 
 import readline from 'node:readline';
@@ -114,6 +116,7 @@ export const TOOLS = [
         recipient: { type: 'string', description: 'Sui address that will own the dWallet (0x + 64 hex)' },
         curve: { type: 'string', enum: ['secp256k1', 'ed25519'], description: "secp256k1 (BTC + ETH, default) or ed25519 (Solana)" },
         sponsor: { type: 'string', description: 'Optional: sponsor Sui address (for attribution and per-sponsor caps)' },
+        sourceChain: { type: 'string', enum: ['sui', 'base', 'ethereum', 'solana'], description: 'Chain the USDC comes from (default sui). base/ethereum: Circle CCTP V2 burn to the Sui treasury; solana: Solana Pay URI.' },
       },
       required: ['recipient'],
     },
@@ -125,6 +128,33 @@ export const TOOLS = [
       type: 'object',
       properties: { voucherId: { type: 'string', description: 'Voucher id (iv_…)' } },
       required: ['voucherId'],
+    },
+  },
+  {
+    name: 'passki_usdc_bridge_quote',
+    description: 'Quote a native 1:1 USDC transfer over Circle CCTP V2 between Sui, Base, Ethereum and Solana. Returns the Fast/Standard fee (from Circle, with a capped fallback), worst-case amount received, ETA and a ready-to-sign burn payload (EVM approve + depositForBurn calldata, Solana deposit_for_burn params, or the Sui PTB plan). When the destination is Sui, Passki completes the mint and pays the SUI gas.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        fromChain: { type: 'string', enum: ['sui', 'base', 'ethereum', 'solana'] },
+        toChain: { type: 'string', enum: ['sui', 'base', 'ethereum', 'solana'] },
+        amountUsdc: { type: 'string', description: 'USDC amount, e.g. "2.5" (6 decimals max)' },
+        recipient: { type: 'string', description: 'Recipient on the destination chain (0x… EVM/Sui address or Solana base58)' },
+        fast: { type: 'boolean', description: 'Fast Transfer when the source supports it (default true)' },
+      },
+      required: ['fromChain', 'toChain', 'amountUsdc', 'recipient'],
+    },
+  },
+  {
+    name: 'passki_usdc_bridge_status',
+    description: 'Check Circle Iris V2 attestation status for a CCTP burn (not_found / pending / complete), the decoded amount, recipient and destination, and whether the Sui mint is ready.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        sourceChain: { type: 'string', enum: ['sui', 'base', 'ethereum', 'solana'] },
+        txHash: { type: 'string', description: 'Burn transaction hash / signature / digest on the source chain' },
+      },
+      required: ['sourceChain', 'txHash'],
     },
   },
   {
@@ -211,11 +241,13 @@ async function executeDWalletTool(name, args, fetchImpl) {
   const curve = args.curve === undefined ? 'secp256k1' : String(args.curve);
   if (curve !== 'secp256k1' && curve !== 'ed25519') throw new Error("curve must be 'secp256k1' or 'ed25519'.");
   const sponsor = args.sponsor ? suiAddress(args.sponsor, 'sponsor') : undefined;
+  const sourceChain = args.sourceChain === undefined ? 'sui' : String(args.sourceChain);
+  if (!BRIDGE_CHAINS.includes(sourceChain)) throw new Error('sourceChain must be sui, base, ethereum or solana.');
   const token = (process.env.PASSKI_OPERATOR_TOKEN || '').trim();
   const res = await fetchImpl(`${PASSKI_ORIGIN}/api/ika/voucher`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', ...(token ? { 'x-passki-operator': token } : {}) },
-    body: JSON.stringify({ recipient, curve, ...(sponsor ? { sponsor } : {}) }),
+    body: JSON.stringify({ recipient, curve, ...(sponsor ? { sponsor } : {}), ...(sourceChain !== 'sui' ? { sourceChain } : {}) }),
   });
   const json = await res.json();
   if (!json.ok || (res.status !== 402 && !res.ok)) throw new Error(json.error || `Voucher failed (HTTP ${res.status})`);
@@ -227,7 +259,47 @@ async function executeDWalletTool(name, args, fetchImpl) {
   };
 }
 
+const BRIDGE_CHAINS = ['sui', 'base', 'ethereum', 'solana'];
+
+function usdcToMicro(raw) {
+  const s = String(raw ?? '').trim();
+  if (!/^\d+(\.\d{1,6})?$/.test(s)) throw new Error('amountUsdc must be a USDC amount like "2.5" (max 6 decimals).');
+  const [w, d = ''] = s.split('.');
+  const micro = BigInt(w) * 1000000n + BigInt((d + '000000').slice(0, 6));
+  if (micro <= 0n) throw new Error('amountUsdc must be positive.');
+  return micro.toString();
+}
+
+async function executeBridgeTool(name, args, fetchImpl) {
+  if (name === 'passki_usdc_bridge_status') {
+    const chain = String(args.sourceChain || '');
+    if (!BRIDGE_CHAINS.includes(chain)) throw new Error('sourceChain must be sui, base, ethereum or solana.');
+    const tx = String(args.txHash || '').trim();
+    if (!/^[0-9A-Za-z]{32,90}$/.test(tx)) throw new Error('txHash looks invalid.');
+    const res = await fetchImpl(`${PASSKI_ORIGIN}/api/bridge/usdc/status/${chain}/${encodeURIComponent(tx)}`);
+    const json = await res.json();
+    if (!res.ok || !json.ok) throw new Error(json.error || `Bridge status failed (HTTP ${res.status})`);
+    return json;
+  }
+  // passki_usdc_bridge_quote
+  const fromChain = String(args.fromChain || '');
+  const toChain = String(args.toChain || '');
+  if (!BRIDGE_CHAINS.includes(fromChain) || !BRIDGE_CHAINS.includes(toChain)) throw new Error('fromChain and toChain must be sui, base, ethereum or solana.');
+  if (fromChain === toChain) throw new Error('fromChain and toChain must differ.');
+  const res = await fetchImpl(`${PASSKI_ORIGIN}/api/bridge/usdc/quote`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ fromChain, toChain, amountUsdcMicro: usdcToMicro(args.amountUsdc), recipient: String(args.recipient || ''), ...(args.fast === undefined ? {} : { fast: !!args.fast }) }),
+  });
+  const json = await res.json();
+  if (!res.ok || !json.ok) throw new Error(json.error || `Bridge quote failed (HTTP ${res.status})`);
+  return json;
+}
+
 export async function executeTool(name, args = {}, fetchImpl = fetch) {
+  if (name === 'passki_usdc_bridge_quote' || name === 'passki_usdc_bridge_status') {
+    return executeBridgeTool(name, args, fetchImpl);
+  }
   if (name === 'passki_persona_create' || name === 'passki_persona_list') {
     return executePersonaTool(name, args, fetchImpl);
   }

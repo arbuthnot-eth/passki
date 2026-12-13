@@ -30,6 +30,8 @@ Add to your MCP config (Claude Desktop / Cursor / Claude Code):
 | `passki_persona_list` | List an owner's persona grants (active / revoked / expired / exhausted) and the names claimed under them |
 | `passki_dwallet_sponsor` | Sponsor an IKA dWallet (secp256k1 BTC/ETH or ed25519 Solana) for a Sui address, paid in USDC — returns the exact amount, treasury address and a 1-tap pay URL (funded at once with `PASSKI_OPERATOR_TOKEN`) |
 | `passki_dwallet_voucher_status` | Check a sponsored dWallet voucher: pending / funded / redeemed / expired |
+| `passki_usdc_bridge_quote` | Quote a native 1:1 USDC transfer over Circle CCTP V2 between Sui, Base, Ethereum and Solana — fee, ETA and a ready-to-sign burn payload |
+| `passki_usdc_bridge_status` | Circle Iris V2 attestation status for a CCTP burn: not_found / pending / complete, plus Sui mint readiness |
 
 ## Live Links
 - Interactive Workbench: https://passki.xyz/brave

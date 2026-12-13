@@ -18,7 +18,7 @@ import type { IkaVoucherCurve } from '../ika-voucher-message.js';
 export interface SqlCursorLike { toArray(): Record<string, unknown>[] }
 export interface SqlStorageLike { exec(query: string, ...bindings: unknown[]): SqlCursorLike }
 
-export type PaymentRail = 'sui' | 'base' | 'operator';
+export type PaymentRail = 'sui' | 'base' | 'operator' | 'cctp' | 'solana';
 export type VoucherStatus = 'pending' | 'funded' | 'redeeming' | 'redeemed' | 'expired';
 
 export interface SponsorVoucher {

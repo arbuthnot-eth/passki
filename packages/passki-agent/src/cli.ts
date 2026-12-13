@@ -18,6 +18,11 @@
  *   passki-agent dwallet sponsor 0x… --curve ed25519                   (USDC-paid sponsored dWallet voucher)
  *   passki-agent persona revoke brando pg_… --cascade
  *
+ * USDC bridge (Circle CCTP V2, native 1:1 between Ethereum, Base, Solana and Sui):
+ *   passki-agent bridge quote --from base --to sui --amount 2.5 --recipient 0x…
+ *   passki-agent bridge status base 0x<burn tx hash>
+ *   passki-agent bridge complete base 0x<burn tx hash> [--voucher iv_…]   (Passki mints on Sui, pays the gas)
+ *
  * Keys live in ~/.passki/agents/<name>.json (mode 600), or PASSKI_AGENT_DIR.
  * Operator token (skips the daily name limits): PASSKI_OPERATOR_TOKEN env var or
  * --operator-token-file <path>. Never pass the token itself as an argument.
@@ -29,8 +34,12 @@ import {
   DEFAULT_API,
   PasskiAgent,
   createOperatorPersonaGrant,
+  completeUsdcBridge,
   getDWalletVoucher,
+  getUsdcBridgeStatus,
   listPersonas,
+  quoteUsdcBridge,
+  type UsdcBridgeChain,
   sponsorDWallet,
   revokeOperatorPersonaGrant,
 } from './index.js';
@@ -80,6 +89,48 @@ function parseDuration(raw: string | undefined): number | undefined {
   if (!m) die(`bad duration "${raw}" (use e.g. 30d, 12h, 3600)`);
   const mult = { '': 1, s: 1, m: 60, h: 3600, d: 86400 }[m[2].toLowerCase() as '' | 's' | 'm' | 'h' | 'd'];
   return Number(m[1]) * mult;
+}
+
+function usdcMicro(raw: string | undefined): bigint {
+  if (!raw || !/^\d+(\.\d{1,6})?$/.test(raw)) die('--amount must be a USDC amount like 2.5 (max 6 decimals)');
+  const [w, d = ''] = raw!.split('.');
+  return BigInt(w) * 1_000_000n + BigInt((d + '000000').slice(0, 6));
+}
+
+const BRIDGE_CHAIN_NAMES = ['sui', 'base', 'ethereum', 'solana'] as const;
+function bridgeChain(raw: string | undefined, what: string): UsdcBridgeChain {
+  if (!raw || !(BRIDGE_CHAIN_NAMES as readonly string[]).includes(raw)) die(`${what} must be one of ${BRIDGE_CHAIN_NAMES.join(', ')}`);
+  return raw as UsdcBridgeChain;
+}
+
+async function bridge() {
+  const sub = positional[1];
+  switch (sub) {
+    case 'quote': {
+      const fromChain = bridgeChain(flag('from'), '--from');
+      const toChain = bridgeChain(flag('to'), '--to');
+      const recipient = flag('recipient');
+      if (!recipient) die('usage: passki-agent bridge quote --from base --to sui --amount 2.5 --recipient <address> [--standard]');
+      out(await quoteUsdcBridge({ fromChain, toChain, amountUsdcMicro: usdcMicro(flag('amount')), recipient: recipient!, fast: !args.includes('--standard') }, { api }));
+      return;
+    }
+    case 'status': {
+      const chain = bridgeChain(positional[2], 'source chain');
+      const tx = positional[3];
+      if (!tx) die('usage: passki-agent bridge status <base|ethereum|solana|sui> <txHash>');
+      out(await getUsdcBridgeStatus(chain, tx!, { api }));
+      return;
+    }
+    case 'complete': {
+      const chain = bridgeChain(positional[2], 'source chain');
+      const tx = positional[3];
+      if (!tx || chain === 'sui') die('usage: passki-agent bridge complete <base|ethereum|solana> <txHash> [--voucher iv_…]');
+      out(await completeUsdcBridge({ sourceChain: chain as 'base' | 'ethereum' | 'solana', txHash: tx!, voucherId: flag('voucher') }, { api }));
+      return;
+    }
+    default:
+      die('usage: passki-agent bridge <quote|status|complete> …   (run passki-agent with no arguments for help)');
+  }
 }
 
 async function dwallet() {
@@ -256,6 +307,9 @@ async function main() {
     case 'dwallet':
       await dwallet();
       return;
+    case 'bridge':
+      await bridge();
+      return;
     case 'ai-usage': {
       const agent = load(positional[1]);
       const res = await fetch(`${api}/api/ai/v1/usage`, { headers: await agent.aiHeaders('') });
@@ -284,6 +338,11 @@ async function main() {
                                                 USDC-paid sponsored dWallet voucher (operator token: funded now)
   dwallet voucher <voucherId>                   voucher status (pending / funded / redeemed / expired)
   dwallet redeem <agent> <voucherId> --dkg-file F   recipient redeems with its locally prepared DKG
+
+  bridge quote --from <chain> --to <chain> --amount 2.5 --recipient <addr> [--standard]
+                                                Circle CCTP V2 quote + burn payload (sui, base, ethereum, solana)
+  bridge status <chain> <txHash>                Iris attestation status for a burn
+  bridge complete <chain> <txHash> [--voucher iv_…]   Passki mints on Sui (pays gas); funds the voucher
 
   Keys: ${dir} (PASSKI_AGENT_DIR), or PASSKI_AGENT_KEY=suiprivkey…
   Operator: PASSKI_OPERATOR_TOKEN or --operator-token-file (skips daily name limits)

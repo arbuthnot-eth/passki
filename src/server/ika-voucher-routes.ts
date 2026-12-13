@@ -5,6 +5,12 @@
  *                                  or a funded voucher (operator token / x402 Base EIP-3009 header)
  *   GET  /api/ika/voucher/:id      status; auto-detects the Sui USDC payment (pending → funded)
  *   POST /api/ika/voucher/:id/pay  { digest } — verify a specific Sui USDC payment right away
+ *                                  { chain: 'solana', signature } — verify a Solana Pay USDC transfer
+ *
+ *   sourceChain ('sui' | 'base' | 'ethereum' | 'solana', default 'sui') on POST /voucher and
+ *   ?chain= on GET /voucher/:id pick the payment instructions: Sui QR (?ikaPay=), Base x402 or
+ *   Circle CCTP V2 burn (Base/Ethereum -> Sui treasury, completed via POST /api/bridge/usdc/complete),
+ *   or a Solana Pay USDC URI (auto-detected through its reference key).
  *   POST /api/ika/redeem           recipient-signed redeem: ultron fronts SUI gas + 0.1 SUI DKG fee
  *                                  + IKA fee and submits request_dwallet_dkg; the recipient receives
  *                                  the DWalletCap. The recipient ran prepareDKG locally and only
@@ -39,6 +45,20 @@ import {
 } from './ika-voucher-store.js';
 import { evaluateVoucherDkgTx, IKA_DKG_FEE_SUI_MIST } from './sponsor-policy.js';
 import { isOperatorRequest } from './ens-subname-routes.js';
+import { base58 } from '@scure/base';
+import { sha256 } from '@noble/hashes/sha2.js';
+import {
+  CCTP_V2,
+  FALLBACK_FAST_FEE_BPS,
+  FINALITY_FAST,
+  buildEvmBurn,
+  buildSolanaBurn,
+  grossUpForFee,
+  isCctpChain,
+  maxFeeFor,
+  solanaPayUri,
+  type CctpChain,
+} from '../cctp-v2.js';
 
 // ── Constants ─────────────────────────────────────────────────────────
 
@@ -47,6 +67,11 @@ export const BASE_USDC = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
 export const IKA_COIN_TYPE = '0x7262fb2f7a3a14c888c438a3cd9b912469a58cf60f367352c46584262e8299aa::ika::IKA';
 /** Canonical ultron treasury address — where voucher USDC lands. */
 export const VOUCHER_PAY_TO = '0x9872c1f5edf4daffbdcf5f577567ce997a00db9d63a8a8fac4feb8b135b285f7';
+/** ultron's Solana treasury (same address treasury-agents watches) — Solana Pay voucher payments land here. */
+export const VOUCHER_PAY_TO_SOLANA = 'GfVzGHiSPyTnX6bawnahJnUPXeASF6qKPd224VQws1DW';
+const SOL_USDC_MINT = CCTP_V2.solana.usdc;
+const SUI_GQL = 'https://graphql.mainnet.sui.io/graphql';
+const DEFAULT_SOL_RPC = 'https://solana-rpc.publicnode.com';
 
 export const IKA_COORDINATOR = {
   package: '0x23b5bd96051923f800c3a2150aacdcdd8d39e1df2dce4dac69a00d2d8c7f7e77',
@@ -108,6 +133,7 @@ export interface IkaVoucherEnv {
   IKA_VOUCHER_CAP_IKA_TOTAL_MIST?: string;
   IKA_VOUCHER_CAP_IKA_PER_SPONSOR_MIST?: string;
   IKA_VOUCHER_CAP_IKA_PER_RECIPIENT_MIST?: string;
+  HELIUS_API_KEY?: string;
   [k: string]: unknown;
 }
 
@@ -121,7 +147,13 @@ export interface IkaVoucherDeps {
   verifySuiDigest?: (digest: string, v: SponsorVoucher) => Promise<FoundPayment | null>;
   settleBasePayment?: (env: IkaVoucherEnv, header: string, v: SponsorVoucher) => Promise<{ ref: string; paidMicro: number }>;
   executeDkg?: (env: IkaVoucherEnv, v: SponsorVoucher, dkg: RedeemDkgPayload) => Promise<{ digest: string }>;
+  /** Find a Solana Pay USDC transfer for v (by its reference key). */
+  detectSolanaPayment?: (env: IkaVoucherEnv, v: SponsorVoucher) => Promise<FoundSolanaPayment | null>;
+  /** Verify one Solana transaction signature pays v. */
+  verifySolanaSignature?: (env: IkaVoucherEnv, signature: string, v: SponsorVoucher) => Promise<FoundSolanaPayment | null>;
 }
+
+export interface FoundSolanaPayment { signature: string; amountMicro: number }
 
 // ── Helpers ───────────────────────────────────────────────────────────
 
@@ -150,7 +182,52 @@ export const formatUsdc = (micro: number) => (micro / 1_000_000).toFixed(6);
 /** 1-tap pay link: opens passki.xyz with the voucher's pay sheet (amount + destination prefilled). */
 export const voucherPayUrl = (origin: string, id: string) => `${origin}/?ikaPay=${id}`;
 
-function publicVoucher(v: SponsorVoucher, origin: string) {
+export type VoucherSourceChain = CctpChain;
+
+/** Solana Pay reference key for a voucher: sha256('passki:ika-voucher:' + id) as a base58 pubkey. */
+export function voucherSolanaReference(voucherId: string): string {
+  return base58.encode(sha256(new TextEncoder().encode('passki:ika-voucher:' + voucherId)));
+}
+
+/**
+ * Chain-specific payment instructions. CCTP burns gross up the amount so the
+ * worst-case Fast Transfer fee still leaves the voucher price on Sui.
+ */
+export function voucherPaymentInstructions(v: SponsorVoucher, origin: string, chain: VoucherSourceChain) {
+  const payUrl = voucherPayUrl(origin, v.voucherId);
+  const price = BigInt(v.usdcPriceMicro);
+  const completeUrl = origin + '/api/bridge/usdc/complete';
+  const cctpFor = (from: 'base' | 'ethereum' | 'solana') => {
+    const amount = grossUpForFee(price, FALLBACK_FAST_FEE_BPS);
+    const maxFee = maxFeeFor(amount, FALLBACK_FAST_FEE_BPS);
+    const args = { fromChain: from, toChain: 'sui' as const, amountMicro: amount, recipient: v.payTo, maxFeeMicro: maxFee, minFinalityThreshold: FINALITY_FAST };
+    return {
+      protocol: 'circle-cctp-v2', sourceDomain: CCTP_V2[from].domain, destinationDomain: CCTP_V2.sui.domain,
+      amountMicro: amount.toString(), maxFeeMicro: maxFee.toString(), mintRecipient: v.payTo,
+      burn: from === 'solana' ? buildSolanaBurn(args) : buildEvmBurn(args),
+      complete: { method: 'POST', url: completeUrl, body: { sourceChain: from, txHash: '<burn tx>', voucherId: v.voucherId } },
+    };
+  };
+  switch (chain) {
+    case 'sui':
+      return { chain, method: 'sui-transfer' as const, amountMicro: String(v.usdcPriceMicro), payTo: v.payTo, coinType: SUI_USDC_TYPE, payUrl, qrPayload: payUrl };
+    case 'base':
+      return { chain, method: 'x402-or-cctp' as const, payUrl: payUrl + '&chain=base', qrPayload: payUrl + '&chain=base',
+        x402: { network: 'eip155:8453', asset: BASE_USDC, amountMicro: String(v.usdcPriceMicro), header: 'X-PAYMENT (EIP-3009) on POST /api/ika/voucher with voucherId' },
+        cctp: cctpFor('base') };
+    case 'ethereum':
+      return { chain, method: 'cctp' as const, payUrl: payUrl + '&chain=ethereum', qrPayload: payUrl + '&chain=ethereum', cctp: cctpFor('ethereum') };
+    case 'solana': {
+      const reference = voucherSolanaReference(v.voucherId);
+      const uri = solanaPayUri({ recipient: VOUCHER_PAY_TO_SOLANA, amountMicro: price, reference, label: 'Passki', message: 'Sponsored dWallet', memo: v.voucherId });
+      return { chain, method: 'solana-pay' as const, amountMicro: String(v.usdcPriceMicro), payTo: VOUCHER_PAY_TO_SOLANA, mint: SOL_USDC_MINT,
+        reference, solanaPayUri: uri, qrPayload: uri, payUrl: payUrl + '&chain=solana', cctp: cctpFor('solana') };
+    }
+  }
+}
+
+function publicVoucher(v: SponsorVoucher, origin: string, chain: VoucherSourceChain = 'sui') {
+  const pay = voucherPaymentInstructions(v, origin, chain);
   return {
     voucherId: v.voucherId,
     status: v.status,
@@ -166,7 +243,9 @@ function publicVoucher(v: SponsorVoucher, origin: string) {
     chain: 'sui' as const,
     coinType: SUI_USDC_TYPE,
     payUrl: voucherPayUrl(origin, v.voucherId),
-    qrPayload: voucherPayUrl(origin, v.voucherId),
+    qrPayload: pay.qrPayload,
+    sourceChain: chain,
+    pay,
     statusUrl: `${origin}/api/ika/voucher/${v.voucherId}`,
     createdAt: v.createdAt,
     payBy: v.payBy,
@@ -298,11 +377,32 @@ export function paymentMatches(v: SponsorVoucher, amountMicro: number, timestamp
   return true;
 }
 
+/**
+ * Recent treasury transactions from Sui GraphQL, in TxBlock shape. Public Sui
+ * JSON-RPC is gone and the in-process shim has no suix_queryTransactionBlocks,
+ * so the #211 JSON-RPC query silently never matched in production.
+ */
+export async function recentTreasuryTxs(payTo: string, f: typeof fetch = fetch): Promise<TxBlock[]> {
+  const query = 'query($a: SuiAddress!) { transactions(last: 50, filter: { affectedAddress: $a }) { nodes { digest effects { status timestamp balanceChanges(first: 50) { nodes { owner { address } amount coinType { repr } } } } } } }';
+  const res = await f(SUI_GQL, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ query, variables: { a: payTo } }) });
+  const j = (await res.json()) as { data?: { transactions?: { nodes?: Array<{ digest: string; effects?: { status?: string; timestamp?: string; balanceChanges?: { nodes?: Array<{ owner?: { address?: string }; amount: string; coinType?: { repr?: string } }> } } }> } } };
+  const nodes = j.data?.transactions?.nodes ?? [];
+  const norm = (t: string) => t.replace(/^0x0*/, '0x');
+  return nodes.reverse().map((n) => ({
+    digest: n.digest,
+    timestampMs: n.effects?.timestamp ? String(Date.parse(n.effects.timestamp)) : undefined,
+    effects: { status: { status: n.effects?.status === 'SUCCESS' ? 'success' : 'failure' } },
+    balanceChanges: (n.effects?.balanceChanges?.nodes ?? []).map((b) => ({
+      owner: { AddressOwner: b.owner?.address },
+      coinType: norm(b.coinType?.repr ?? '') === norm(SUI_USDC_TYPE) ? SUI_USDC_TYPE : (b.coinType?.repr ?? ''),
+      amount: b.amount,
+    })),
+  }));
+}
+
 async function defaultDetectSuiPayment(v: SponsorVoucher): Promise<FoundPayment | null> {
-  const page = await rpc<{ data: TxBlock[] }>('suix_queryTransactionBlocks', [
-    { filter: { ToAddress: v.payTo }, options: { showBalanceChanges: true, showEffects: true } }, null, 50, true,
-  ]);
-  for (const tx of page.data ?? []) {
+  const txs = await recentTreasuryTxs(v.payTo);
+  for (const tx of txs) {
     const ts = tx.timestampMs ? Number(tx.timestampMs) : undefined;
     if (ts !== undefined && ts < v.createdAt - 60_000) break; // descending: older from here on
     const amt = usdcCredited(tx, v.payTo);
@@ -325,6 +425,57 @@ async function defaultSettleBase(env: IkaVoucherEnv, header: string, v: SponsorV
   const verified = await verifyPayment(payload, BigInt(v.usdcPriceMicro));
   await settleViaIka(env as never, verified, payload.payload.signature as `0x${string}`);
   return { ref: `base:${verified.nonce.toLowerCase()}`, paidMicro: Number(verified.amount_usdc) };
+}
+
+// ── Solana Pay voucher payments ───────────────────────────────────────
+
+const solRpcUrl = (env: IkaVoucherEnv) => env.HELIUS_API_KEY ? 'https://mainnet.helius-rpc.com/?api-key=' + encodeURIComponent(env.HELIUS_API_KEY) : DEFAULT_SOL_RPC;
+
+async function solRpc<T>(env: IkaVoucherEnv, method: string, params: unknown[], f: typeof fetch = fetch): Promise<T> {
+  const res = await f(solRpcUrl(env), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
+  const j = (await res.json()) as { result?: T; error?: { message?: string } };
+  if (j.error) throw new Error(j.error.message ?? method + ' failed');
+  return j.result as T;
+}
+
+export interface SolanaParsedTx {
+  blockTime?: number | null;
+  meta?: { err?: unknown; preTokenBalances?: Array<{ owner?: string; mint?: string; uiTokenAmount?: { amount?: string } }>; postTokenBalances?: Array<{ owner?: string; mint?: string; uiTokenAmount?: { amount?: string } }> } | null;
+  transaction?: { message?: { accountKeys?: Array<string | { pubkey?: string }> } };
+}
+
+/** USDC (micro) a confirmed Solana tx credited to the treasury, if it carries this voucher's reference key. */
+export function solanaUsdcCredited(tx: SolanaParsedTx | null, v: SponsorVoucher, treasury = VOUCHER_PAY_TO_SOLANA): number {
+  if (!tx || !tx.meta || tx.meta.err) return 0;
+  const keys = (tx.transaction?.message?.accountKeys ?? []).map((k) => typeof k === 'string' ? k : k.pubkey ?? '');
+  if (!keys.includes(voucherSolanaReference(v.voucherId))) return 0;
+  if (tx.blockTime != null && (tx.blockTime * 1000 < v.createdAt - 60_000 || tx.blockTime * 1000 > v.payBy + 60_000)) return 0;
+  type TokenRow = { owner?: string; mint?: string; uiTokenAmount?: { amount?: string } };
+  const sum = (rows: TokenRow[] | undefined) => {
+    let t = 0n;
+    for (const r of rows ?? []) {
+      if (r.owner === treasury && r.mint === SOL_USDC_MINT) { try { t += BigInt(r.uiTokenAmount?.amount ?? '0'); } catch { /* skip */ } }
+    }
+    return t;
+  };
+  const delta = sum(tx.meta.postTokenBalances) - sum(tx.meta.preTokenBalances);
+  return delta > 0n ? Number(delta) : 0;
+}
+
+async function defaultVerifySolanaSignature(env: IkaVoucherEnv, signature: string, v: SponsorVoucher): Promise<FoundSolanaPayment | null> {
+  const tx = await solRpc<SolanaParsedTx | null>(env, 'getTransaction', [signature, { encoding: 'jsonParsed', maxSupportedTransactionVersion: 0, commitment: 'confirmed' }]);
+  const amt = solanaUsdcCredited(tx, v);
+  return amt >= v.usdcPriceMicro ? { signature, amountMicro: amt } : null;
+}
+
+async function defaultDetectSolanaPayment(env: IkaVoucherEnv, v: SponsorVoucher): Promise<FoundSolanaPayment | null> {
+  const sigs = await solRpc<Array<{ signature: string; err?: unknown }>>(env, 'getSignaturesForAddress', [voucherSolanaReference(v.voucherId), { limit: 10, commitment: 'confirmed' }]);
+  for (const s of sigs ?? []) {
+    if (s.err) continue;
+    const found = await defaultVerifySolanaSignature(env, s.signature, v).catch(() => null);
+    if (found) return found;
+  }
+  return null;
 }
 
 export interface ObjectRefLike { objectId: string; version: string; digest: string }
@@ -483,6 +634,9 @@ export function createIkaVoucherApp(deps: IkaVoucherDeps = {}) {
   const verifyDigest = deps.verifySuiDigest ?? defaultVerifySuiDigest;
   const settleBase = deps.settleBasePayment ?? defaultSettleBase;
   const executeDkg = deps.executeDkg ?? defaultExecuteDkg;
+  const detectSolana = deps.detectSolanaPayment ?? defaultDetectSolanaPayment;
+  const verifySolana = deps.verifySolanaSignature ?? defaultVerifySolanaSignature;
+  const chainParam = (v: unknown): VoucherSourceChain | null => v === undefined || v === null || v === '' ? 'sui' : isCctpChain(v) ? v : null;
   const randomId = deps.randomId ?? (() => `iv_${randomHex(16)}`);
   const randomTail = deps.randomTail ?? (() => { const b = new Uint16Array(1); crypto.getRandomValues(b); return b[0] % 10_000; });
 
@@ -497,6 +651,8 @@ export function createIkaVoucherApp(deps: IkaVoucherDeps = {}) {
     if (!recipient) return c.json({ ok: false, error: 'recipient must be a Sui address (0x + 64 hex)' }, 400);
     const curve = normalizeCurve(body.curve);
     if (!curve) return c.json({ ok: false, error: "curve must be 'secp256k1' or 'ed25519'" }, 400);
+    const chain = chainParam(body.sourceChain);
+    if (!chain) return c.json({ ok: false, error: "sourceChain must be 'sui', 'base', 'ethereum' or 'solana'" }, 400);
     const sponsor = body.sponsor === undefined || body.sponsor === null || body.sponsor === '' ? null : normalizeSuiAddr(body.sponsor);
     if (sponsor === null && body.sponsor) return c.json({ ok: false, error: 'sponsor must be a Sui address' }, 400);
     const expRaw = body.expiresInSec === undefined ? DEFAULT_EXPIRY_S : Number(body.expiresInSec);
@@ -543,7 +699,7 @@ export function createIkaVoucherApp(deps: IkaVoucherDeps = {}) {
     if (operator && voucher.status === 'pending') {
       const funded = await backend.fund(voucher.voucherId, { rail: 'operator', ref: `operator:${voucher.voucherId}`, paidMicro: 0 });
       if (!funded.ok) return c.json({ ok: false, error: funded.error }, STATUS_FOR[funded.code] ?? 400);
-      return c.json({ ok: true, ...publicVoucher(funded.voucher, origin), voucher: publicVoucher(funded.voucher, origin) }, 201);
+      return c.json({ ok: true, ...publicVoucher(funded.voucher, origin, chain), voucher: publicVoucher(funded.voucher, origin, chain) }, 201);
     }
 
     if (payHeader && voucher.status === 'pending') {
@@ -553,14 +709,14 @@ export function createIkaVoucherApp(deps: IkaVoucherDeps = {}) {
       }
       const funded = await backend.fund(voucher.voucherId, { rail: 'base', ref: settled.ref, paidMicro: settled.paidMicro });
       if (!funded.ok) return c.json({ ok: false, error: funded.error }, STATUS_FOR[funded.code] ?? 400);
-      return c.json({ ok: true, ...publicVoucher(funded.voucher, origin), voucher: publicVoucher(funded.voucher, origin) }, 201);
+      return c.json({ ok: true, ...publicVoucher(funded.voucher, origin, chain), voucher: publicVoucher(funded.voucher, origin, chain) }, 201);
     }
 
-    if (voucher.status !== 'pending') return c.json({ ok: true, ...publicVoucher(voucher, origin), voucher: publicVoucher(voucher, origin) });
+    if (voucher.status !== 'pending') return c.json({ ok: true, ...publicVoucher(voucher, origin, chain), voucher: publicVoucher(voucher, origin, chain) });
 
     const reqs = paymentRequirements(voucher, origin);
     c.header('PAYMENT-REQUIRED', b64(JSON.stringify(reqs)));
-    return c.json({ ok: true, ...publicVoucher(voucher, origin), voucher: publicVoucher(voucher, origin), ...reqs }, 402);
+    return c.json({ ok: true, ...publicVoucher(voucher, origin, chain), voucher: publicVoucher(voucher, origin, chain), ...reqs }, 402);
   });
 
   app.get('/voucher/:id', async (c) => {
@@ -568,6 +724,7 @@ export function createIkaVoucherApp(deps: IkaVoucherDeps = {}) {
     if (!isIkaVoucherId(id)) return c.json({ ok: false, error: 'Invalid voucher id' }, 400);
     let backend: VoucherBackend;
     try { backend = backendOf(c.env); } catch { return c.json({ ok: false, error: 'Voucher store unavailable' }, 503); }
+    const chain = chainParam(c.req.query('chain')) ?? 'sui';
     let v = await backend.get(id);
     if (!v) return c.json({ ok: false, error: 'Voucher not found' }, 404);
     if (v.status === 'pending') {
@@ -577,13 +734,35 @@ export function createIkaVoucherApp(deps: IkaVoucherDeps = {}) {
         if (funded.ok) v = funded.voucher;
       }
     }
-    return c.json({ ok: true, ...publicVoucher(v, originOf(c.req.url)) });
+    if (v.status === 'pending' && chain === 'solana') {
+      const found = await detectSolana(c.env, v).catch(() => null);
+      if (found) {
+        const funded = await backend.fund(id, { rail: 'solana', ref: 'solana:' + found.signature, paidMicro: found.amountMicro });
+        if (funded.ok) v = funded.voucher;
+      }
+    }
+    return c.json({ ok: true, ...publicVoucher(v, originOf(c.req.url), chain) });
   });
 
   app.post('/voucher/:id/pay', async (c) => {
     const id = c.req.param('id');
     if (!isIkaVoucherId(id)) return c.json({ ok: false, error: 'Invalid voucher id' }, 400);
-    const { digest } = await c.req.json<{ digest?: unknown }>().catch(() => ({ digest: undefined }));
+    const payBody = await c.req.json<{ digest?: unknown; chain?: unknown; signature?: unknown }>().catch(() => ({} as { digest?: unknown; chain?: unknown; signature?: unknown }));
+    const { digest } = payBody;
+    if (payBody.chain === 'solana') {
+      const sig = payBody.signature;
+      if (typeof sig !== 'string' || !/^[1-9A-HJ-NP-Za-km-z]{64,90}$/.test(sig)) return c.json({ ok: false, error: 'signature must be a Solana transaction signature' }, 400);
+      let sb: VoucherBackend;
+      try { sb = backendOf(c.env); } catch { return c.json({ ok: false, error: 'Voucher store unavailable' }, 503); }
+      const sv = await sb.get(id);
+      if (!sv) return c.json({ ok: false, error: 'Voucher not found' }, 404);
+      if (sv.status !== 'pending') return c.json({ ok: sv.status === 'funded' || sv.status === 'redeemed', ...publicVoucher(sv, originOf(c.req.url), 'solana') }, sv.status === 'expired' ? 410 : 200);
+      const found = await verifySolana(c.env, sig, sv).catch(() => null);
+      if (!found) return c.json({ ok: false, error: "That Solana transaction did not send this voucher's USDC (with its reference) to the treasury" }, 402);
+      const funded = await sb.fund(id, { rail: 'solana', ref: 'solana:' + found.signature, paidMicro: found.amountMicro });
+      if (!funded.ok) return c.json({ ok: false, error: funded.error }, STATUS_FOR[funded.code] ?? 400);
+      return c.json({ ok: true, ...publicVoucher(funded.voucher, originOf(c.req.url), 'solana') });
+    }
     if (typeof digest !== 'string' || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(digest)) return c.json({ ok: false, error: 'digest must be a Sui transaction digest' }, 400);
     let backend: VoucherBackend;
     try { backend = backendOf(c.env); } catch { return c.json({ ok: false, error: 'Voucher store unavailable' }, 503); }
