@@ -10,6 +10,13 @@
  *   passki-agent ai-usage scout
  *   passki-agent pay scout https://passki.xyz/api/license/brando/ep-1-notes   (pays real SUI; capped by --max-mist, default 0.1 SUI)
  *
+ * Personas (one owner, many free agent names):
+ *   passki-agent persona grant brando --delegate scout --prefix scout- --max-claims 5 --expires-in 30d
+ *   passki-agent persona grant --owner 0x… --delegate scout          (Grok Build operator: uses the operator token)
+ *   passki-agent persona create scout scout-research --grant pg_…     (scout claims scout-research.passki.eth)
+ *   passki-agent persona list brando                                  (or an 0x… owner address)
+ *   passki-agent persona revoke brando pg_… --cascade
+ *
  * Keys live in ~/.passki/agents/<name>.json (mode 600), or PASSKI_AGENT_DIR.
  * Operator token (skips the daily name limits): PASSKI_OPERATOR_TOKEN env var or
  * --operator-token-file <path>. Never pass the token itself as an argument.
@@ -17,7 +24,13 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { DEFAULT_API, PasskiAgent } from './index.js';
+import {
+  DEFAULT_API,
+  PasskiAgent,
+  createOperatorPersonaGrant,
+  listPersonas,
+  revokeOperatorPersonaGrant,
+} from './index.js';
 
 const args = process.argv.slice(2);
 const cmd = args[0];
@@ -49,6 +62,85 @@ function operatorToken(): string | undefined {
   const file = flag('operator-token-file');
   if (file) return readFileSync(file, 'utf8').trim();
   return process.env.PASSKI_OPERATOR_TOKEN?.trim() || undefined;
+}
+
+const SUI_ADDR = /^0x[0-9a-fA-F]{64}$/;
+/** An 0x… address as-is, or the address of a saved agent. */
+function addressOf(ref: string | undefined, what: string): string {
+  if (!ref) die(`missing ${what} (an 0x… address or a saved agent name)`);
+  return SUI_ADDR.test(ref) ? ref.toLowerCase() : load(ref).address;
+}
+/** "30d", "12h", "45m" or plain seconds. */
+function parseDuration(raw: string | undefined): number | undefined {
+  if (!raw) return undefined;
+  const m = raw.trim().match(/^(\d+)([smhd]?)$/i);
+  if (!m) die(`bad duration "${raw}" (use e.g. 30d, 12h, 3600)`);
+  const mult = { '': 1, s: 1, m: 60, h: 3600, d: 86400 }[m[2].toLowerCase() as '' | 's' | 'm' | 'h' | 'd'];
+  return Number(m[1]) * mult;
+}
+
+async function persona() {
+  const sub = positional[1];
+  switch (sub) {
+    case 'grant': {
+      const owner = flag('owner');
+      const delegate = addressOf(flag('delegate'), '--delegate');
+      const terms = {
+        delegate,
+        prefix: flag('prefix'),
+        maxClaims: flag('max-claims') ? Number(flag('max-claims')) : undefined,
+        expiresInSeconds: parseDuration(flag('expires-in')),
+        api,
+      };
+      if (owner) {
+        const token = operatorToken();
+        if (!token) die('--owner needs the operator token (PASSKI_OPERATOR_TOKEN or --operator-token-file); otherwise pass the owner agent name to sign');
+        out({ ok: true, grant: await createOperatorPersonaGrant(addressOf(owner, '--owner'), { ...terms, operatorToken: token }) });
+        return;
+      }
+      if (!positional[2]) die('usage: passki-agent persona grant <owner-agent> --delegate <0x…|agent> [--prefix p] [--max-claims N] [--expires-in 30d]');
+      out({ ok: true, grant: await load(positional[2]).grantPersonas(terms) });
+      return;
+    }
+    case 'create': {
+      const grantId = flag('grant');
+      const [agentRef, label] = [positional[2], positional[3]];
+      if (!agentRef || !label || !grantId) die('usage: passki-agent persona create <delegate-agent> <label> --grant <grantId> [--description ..]');
+      const agent = load(agentRef);
+      const r = await agent.claimName(label, {
+        api,
+        grantId,
+        operatorToken: operatorToken(),
+        description: flag('description'),
+        url: flag('url'),
+      });
+      const path = existsSync(agentRef) ? agentRef : keyPath(agentRef);
+      if (existsSync(path)) save(path, agent); // keeps the primary name; records it if the agent had none
+      out({ ok: true, name: r.fullName, address: agent.address, profile: r.profile, persona: r.persona ?? null });
+      return;
+    }
+    case 'list': {
+      out(await listPersonas(addressOf(positional[2] || flag('owner'), 'owner'), { api }));
+      return;
+    }
+    case 'revoke': {
+      const owner = flag('owner');
+      const cascade = args.includes('--cascade');
+      if (owner) {
+        const grantId = positional[2];
+        const token = operatorToken();
+        if (!grantId || !token) die('usage: passki-agent persona revoke --owner 0x… <grantId> [--cascade]   (needs the operator token)');
+        out({ ok: true, ...(await revokeOperatorPersonaGrant(addressOf(owner, '--owner'), grantId, { operatorToken: token, cascade, api })) });
+        return;
+      }
+      const [ownerRef, grantId] = [positional[2], positional[3]];
+      if (!ownerRef || !grantId) die('usage: passki-agent persona revoke <owner-agent> <grantId> [--cascade]');
+      out({ ok: true, ...(await load(ownerRef).revokePersonaGrant(grantId, { cascade, api })) });
+      return;
+    }
+    default:
+      die('usage: passki-agent persona <grant|create|list|revoke> …   (run passki-agent with no arguments for help)');
+  }
 }
 
 async function main() {
@@ -122,6 +214,9 @@ async function main() {
       out({ status: r.status, paidWith: r.digest, ...r.data });
       return;
     }
+    case 'persona':
+      await persona();
+      return;
     case 'ai-usage': {
       const agent = load(positional[1]);
       const res = await fetch(`${api}/api/ai/v1/usage`, { headers: await agent.aiHeaders('') });
@@ -138,6 +233,13 @@ async function main() {
   ai <name> "<prompt>" [--model id] [--json]    open-model chat, metered under the name
   ai-usage <name>                               today's tokens + receipts
   pay <name> <url> [--max-mist N]               pay an x402 price in SUI (cap: 0.1 SUI), get the item
+
+  persona grant <owner> --delegate <0x…|agent> [--prefix p] [--max-claims N] [--expires-in 30d]
+                                                owner lets a delegate claim free names (10/day pool)
+  persona grant --owner 0x… --delegate …        same, authorized by the operator token (Grok Build)
+  persona create <agent> <label> --grant <id>   delegate claims <label>.passki.eth under the grant
+  persona list <owner|0x…>                      grants + persona names for an owner
+  persona revoke <owner> <id> [--cascade]       stop new claims (cascade: mark its names revoked)
 
   Keys: ${dir} (PASSKI_AGENT_DIR), or PASSKI_AGENT_KEY=suiprivkey…
   Operator: PASSKI_OPERATOR_TOKEN or --operator-token-file (skips daily name limits)

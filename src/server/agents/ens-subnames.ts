@@ -12,6 +12,22 @@
  */
 
 import { ROLE_RESERVED_LABELS, isBrandReserved } from '../reserved-names.js';
+import {
+  isPersonaGrantId,
+  normalizePersonaGrantTerms,
+  type PersonaGrantTerms,
+} from '../../persona-grant-message.js';
+
+export {
+  PERSONA_GRANT_MAX_CLAIMS,
+  PERSONA_GRANT_MAX_TTL_MS,
+  buildPersonaGrantMessage,
+  buildPersonaRevokeMessage,
+  normalizePersonaGrantTerms,
+  normalizePersonaPrefix,
+  personaGrantId,
+  type PersonaGrantTerms,
+} from '../../persona-grant-message.js';
 
 export interface SqlStorageCursorLike {
   toArray(): Record<string, unknown>[];
@@ -65,6 +81,31 @@ export interface OAuthPkceStateRecord {
   expiresAt: number;
 }
 
+export type PersonaGrantStatus = 'active' | 'revoked' | 'expired' | 'exhausted';
+
+export interface PersonaGrantRecord extends PersonaGrantTerms {
+  grantId: string;
+  /** 'signature' = owner wallet signed it; 'operator' = created with PASSKI_OPERATOR_TOKEN (Grok Build). */
+  authMode: 'signature' | 'operator';
+  claimed: number;
+  remaining: number;
+  status: PersonaGrantStatus;
+  createdAt: number;
+  revokedAt: number | null;
+}
+
+export interface PersonaNameRecord {
+  grantId: string;
+  ownerSui: string;
+  delegateSui: string;
+  parent: string;
+  label: string;
+  fullName: string;
+  status: 'active' | 'revoked';
+  createdAt: number;
+  revokedAt: number | null;
+}
+
 export const DEFAULT_ENS_SUBNAME_PARENT = 'passki.eth';
 
 export const ALLOWED_SUBNAME_PARENTS = new Set<string>([
@@ -99,6 +140,11 @@ const RESERVED_LABELS = new Set<string>([
 /** New free Passki-signature claims allowed per wallet / per client per day (re-claims are free). */
 export const CLAIMS_PER_OWNER_PER_DAY = 3;
 export const CLAIMS_PER_CLIENT_PER_DAY = 10;
+/**
+ * New free names per day for a bonded owner: a SuiNS holder claiming its own label, or a
+ * persona-grant owner (pooled across every delegate of every grant that owner made).
+ */
+export const CLAIMS_PER_BONDED_OWNER_PER_DAY = 10;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
@@ -208,6 +254,8 @@ export function buildEnsClaimMessage(params: {
   timestamp: number;
   chains?: EnsSubnameChains;
   texts?: EnsSubnameTexts;
+  /** Claiming under a persona grant: binds the signature to that grant. */
+  grantId?: string;
 }): string {
   const lines = [
     `Passki ENS ${params.action === 'claim' ? 'Claim' : 'Record Update'}`,
@@ -215,6 +263,7 @@ export function buildEnsClaimMessage(params: {
     `Owner: ${params.ownerSui.toLowerCase()}`,
     `Timestamp: ${params.timestamp}`,
   ];
+  if (params.grantId) lines.push(`Grant: ${params.grantId}`);
   const chains = params.chains ?? {};
   const chainEntries = Object.entries(chains)
     .filter(([, v]) => Boolean(v))
@@ -303,6 +352,39 @@ export class PasskiEnsSubnameStore {
       CREATE INDEX IF NOT EXISTS idx_ens_subnames_x_user
       ON ens_subnames (parent, x_user_id)
     `);
+    // Persona grants: an owner lets a delegate claim several free names. Lazily created
+    // in the existing hub SQLite, so no Durable Object migration is needed.
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS persona_grants (
+        grant_id TEXT PRIMARY KEY,
+        owner_sui TEXT NOT NULL,
+        delegate_sui TEXT NOT NULL,
+        prefix TEXT,
+        max_claims INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        nonce TEXT NOT NULL,
+        auth_mode TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        revoked_at INTEGER,
+        UNIQUE (owner_sui, nonce)
+      )
+    `);
+    this.sql.exec(`CREATE INDEX IF NOT EXISTS idx_persona_grants_owner ON persona_grants (owner_sui, created_at)`);
+    this.sql.exec(`CREATE INDEX IF NOT EXISTS idx_persona_grants_delegate ON persona_grants (delegate_sui)`);
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS persona_names (
+        parent TEXT NOT NULL,
+        label TEXT NOT NULL,
+        grant_id TEXT NOT NULL,
+        owner_sui TEXT NOT NULL,
+        delegate_sui TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        revoked_at INTEGER,
+        PRIMARY KEY (parent, label)
+      )
+    `);
+    this.sql.exec(`CREATE INDEX IF NOT EXISTS idx_persona_names_grant ON persona_names (grant_id)`);
+    this.sql.exec(`CREATE INDEX IF NOT EXISTS idx_persona_names_owner ON persona_names (owner_sui, created_at)`);
     this.sql.exec(`
       CREATE TABLE IF NOT EXISTS ens_oauth_pkce (
         state TEXT PRIMARY KEY,
@@ -447,6 +529,10 @@ export class PasskiEnsSubnameStore {
     clientKey?: string;
     /** Operator-authorized claim (PASSKI_OPERATOR_TOKEN): skips the daily limits, not brand protection. */
     bypassLimits?: boolean;
+    /** Per-wallet daily limit override (CLAIMS_PER_BONDED_OWNER_PER_DAY for SuiNS holders). */
+    ownerDailyLimit?: number;
+    /** Persona-grant claims are capped by the grant owner's pool instead of the wallet limit (network limit still applies). */
+    skipOwnerLimit?: boolean;
     now?: number;
   }): EnsSubnameRecord {
     this.ensureSchema();
@@ -467,11 +553,14 @@ export class PasskiEnsSubnameStore {
     }
     if (!existing && !params.bypassLimits) {
       const since = now - DAY_MS;
-      const byOwner = Number(this.sql.exec(
-        `SELECT COUNT(*) AS n FROM ens_claim_log WHERE owner_sui = ? AND created_at > ?`, ownerSui, since,
-      ).toArray()[0]?.n ?? 0);
-      if (byOwner >= CLAIMS_PER_OWNER_PER_DAY) {
-        throw new Error(`Limit reached: ${CLAIMS_PER_OWNER_PER_DAY} new names per wallet per day. Try again tomorrow.`);
+      if (!params.skipOwnerLimit) {
+        const limit = params.ownerDailyLimit ?? CLAIMS_PER_OWNER_PER_DAY;
+        const byOwner = Number(this.sql.exec(
+          `SELECT COUNT(*) AS n FROM ens_claim_log WHERE owner_sui = ? AND created_at > ?`, ownerSui, since,
+        ).toArray()[0]?.n ?? 0);
+        if (byOwner >= limit) {
+          throw new Error(`Limit reached: ${limit} new names per wallet per day. Try again tomorrow.`);
+        }
       }
       if (params.clientKey) {
         const byClient = Number(this.sql.exec(
@@ -603,6 +692,204 @@ export class PasskiEnsSubnameStore {
       label,
     );
     return this.lookup(parent, label)!;
+  }
+
+  // ── Persona grants (owner-delegated multi-name claims) ──────────────
+
+  private personaGrantFromRow(row: Record<string, unknown>, now: number): PersonaGrantRecord {
+    const grantId = String(row.grant_id);
+    const claimed = Number(this.sql.exec(
+      `SELECT COUNT(*) AS n FROM persona_names WHERE grant_id = ?`, grantId,
+    ).toArray()[0]?.n ?? 0);
+    const maxClaims = Number(row.max_claims || 0);
+    const expiresAt = Number(row.expires_at || 0);
+    const revokedAt = row.revoked_at == null ? null : Number(row.revoked_at);
+    const status: PersonaGrantStatus = revokedAt != null
+      ? 'revoked'
+      : expiresAt <= now ? 'expired' : claimed >= maxClaims ? 'exhausted' : 'active';
+    return {
+      grantId,
+      ownerSui: String(row.owner_sui),
+      delegateSui: String(row.delegate_sui),
+      prefix: row.prefix ? String(row.prefix) : null,
+      maxClaims,
+      expiresAt,
+      nonce: String(row.nonce),
+      authMode: String(row.auth_mode) === 'operator' ? 'operator' : 'signature',
+      claimed,
+      remaining: Math.max(0, maxClaims - claimed),
+      status,
+      createdAt: Number(row.created_at || 0),
+      revokedAt,
+    };
+  }
+
+  /**
+   * Store a persona grant. Caller must already have authenticated the owner
+   * (owner wallet signature over buildPersonaGrantMessage, or the operator token).
+   */
+  createPersonaGrant(params: Partial<PersonaGrantTerms> & {
+    grantId: string;
+    authMode: 'signature' | 'operator';
+    now?: number;
+  }): PersonaGrantRecord {
+    this.ensureSchema();
+    const now = params.now ?? Date.now();
+    if (!isPersonaGrantId(params.grantId)) throw new Error('Invalid persona grant id');
+    const t = normalizePersonaGrantTerms(params, now);
+    const dupe = this.sql.exec(
+      `SELECT grant_id FROM persona_grants WHERE grant_id = ? OR (owner_sui = ? AND nonce = ?) LIMIT 1`,
+      params.grantId, t.ownerSui, t.nonce,
+    ).toArray();
+    if (dupe.length > 0) throw new Error('This grant nonce was already used — sign a new grant');
+    this.sql.exec(
+      `INSERT INTO persona_grants
+        (grant_id, owner_sui, delegate_sui, prefix, max_claims, expires_at, nonce, auth_mode, created_at, revoked_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+      params.grantId, t.ownerSui, t.delegateSui, t.prefix, t.maxClaims, t.expiresAt, t.nonce,
+      params.authMode === 'operator' ? 'operator' : 'signature', now,
+    );
+    return this.getPersonaGrant(params.grantId, now)!;
+  }
+
+  getPersonaGrant(grantId: string, now = Date.now()): PersonaGrantRecord | null {
+    this.ensureSchema();
+    const rows = this.sql.exec(`SELECT * FROM persona_grants WHERE grant_id = ? LIMIT 1`, grantId).toArray();
+    return rows.length > 0 ? this.personaGrantFromRow(rows[0], now) : null;
+  }
+
+  /** New persona names claimed under all of an owner's grants in the last 24 h. */
+  personaClaimsToday(ownerSui: string, now = Date.now()): number {
+    this.ensureSchema();
+    return Number(this.sql.exec(
+      `SELECT COUNT(*) AS n FROM persona_names WHERE owner_sui = ? AND created_at > ?`,
+      ownerSui.trim().toLowerCase(), now - DAY_MS,
+    ).toArray()[0]?.n ?? 0);
+  }
+
+  /**
+   * Delegate claims a free name under an owner's grant. Checks the grant (delegate,
+   * revoked, expiry, max_claims, prefix) and the owner's pooled 10/day limit, then
+   * claims through claimViaPasski (brand + network limits still apply) and records it.
+   * Re-claiming a name the delegate already holds is a free record update.
+   */
+  claimViaPersonaGrant(params: {
+    grantId: string;
+    parent?: string;
+    label: string;
+    delegateSui: string;
+    chains?: Partial<EnsSubnameChains>;
+    texts?: Partial<EnsSubnameTexts>;
+    clientKey?: string;
+    /** Operator token on the claim: skips the daily limits (grant terms still apply). */
+    bypassLimits?: boolean;
+    now?: number;
+  }): { record: EnsSubnameRecord; grant: PersonaGrantRecord } {
+    this.ensureSchema();
+    const now = params.now ?? Date.now();
+    const parent = normalizeParent(params.parent);
+    const label = normalizeEnsSubnameLabel(params.label);
+    const delegateSui = params.delegateSui.trim().toLowerCase();
+    const grant = this.getPersonaGrant(params.grantId, now);
+    if (!grant) throw new Error('Persona grant not found');
+    if (grant.delegateSui !== delegateSui) throw new Error('This persona grant was issued to a different delegate');
+    if (grant.status === 'revoked') throw new Error('This persona grant was revoked by its owner');
+    if (grant.status === 'expired') throw new Error('This persona grant has expired');
+
+    const existing = this.lookup(parent, label);
+    if (existing && existing.ownerSui === delegateSui) {
+      // Already held by this delegate: a free update, no grant quota used.
+      const record = this.claimViaPasski({ parent, label, ownerSui: delegateSui, chains: params.chains, texts: params.texts, bypassLimits: true, now });
+      return { record, grant };
+    }
+    if (grant.status === 'exhausted') throw new Error(`This persona grant is used up (${grant.maxClaims} names)`);
+    if (grant.prefix && !label.startsWith(grant.prefix)) {
+      throw new Error(`Names under this grant must start with "${grant.prefix}"`);
+    }
+    if (!params.bypassLimits && this.personaClaimsToday(grant.ownerSui, now) >= CLAIMS_PER_BONDED_OWNER_PER_DAY) {
+      throw new Error(`Limit reached: ${CLAIMS_PER_BONDED_OWNER_PER_DAY} new persona names per owner per day. Try again tomorrow.`);
+    }
+    const record = this.claimViaPasski({
+      parent,
+      label,
+      ownerSui: delegateSui,
+      chains: params.chains,
+      texts: params.texts,
+      clientKey: params.clientKey,
+      bypassLimits: params.bypassLimits,
+      skipOwnerLimit: true,
+      now,
+    });
+    this.sql.exec(
+      `INSERT OR REPLACE INTO persona_names (parent, label, grant_id, owner_sui, delegate_sui, created_at, revoked_at)
+       VALUES (?, ?, ?, ?, ?, ?, NULL)`,
+      parent, label, grant.grantId, grant.ownerSui, delegateSui, now,
+    );
+    return { record, grant: this.getPersonaGrant(grant.grantId, now)! };
+  }
+
+  /**
+   * Revoke a grant: no new claims under it. `cascade` also marks its persona names
+   * revoked (the ENS records themselves stay with the delegate; nothing is deleted,
+   * so the change is auditable and reversible). Caller must have authenticated the owner.
+   */
+  revokePersonaGrant(params: { grantId: string; ownerSui: string; cascade?: boolean; now?: number }): {
+    grant: PersonaGrantRecord;
+    revokedNames: number;
+  } {
+    this.ensureSchema();
+    const now = params.now ?? Date.now();
+    const grant = this.getPersonaGrant(params.grantId, now);
+    if (!grant) throw new Error('Persona grant not found');
+    if (grant.ownerSui !== params.ownerSui.trim().toLowerCase()) {
+      throw new Error('Only the grant owner can revoke this persona grant');
+    }
+    if (grant.revokedAt == null) {
+      this.sql.exec(`UPDATE persona_grants SET revoked_at = ? WHERE grant_id = ?`, now, grant.grantId);
+    }
+    let revokedNames = 0;
+    if (params.cascade) {
+      revokedNames = Number(this.sql.exec(
+        `SELECT COUNT(*) AS n FROM persona_names WHERE grant_id = ? AND revoked_at IS NULL`, grant.grantId,
+      ).toArray()[0]?.n ?? 0);
+      this.sql.exec(`UPDATE persona_names SET revoked_at = ? WHERE grant_id = ? AND revoked_at IS NULL`, now, grant.grantId);
+    }
+    return { grant: this.getPersonaGrant(grant.grantId, now)!, revokedNames };
+  }
+
+  /** Every grant an owner made (newest first) and every persona name claimed under them. */
+  listPersonas(ownerSui: string, now = Date.now()): {
+    grants: PersonaGrantRecord[];
+    names: PersonaNameRecord[];
+    claimsToday: number;
+    dailyLimit: number;
+  } {
+    this.ensureSchema();
+    const owner = ownerSui.trim().toLowerCase();
+    const grants = this.sql
+      .exec(`SELECT * FROM persona_grants WHERE owner_sui = ? ORDER BY created_at DESC`, owner)
+      .toArray()
+      .map((r) => this.personaGrantFromRow(r, now));
+    const names = this.sql
+      .exec(`SELECT * FROM persona_names WHERE owner_sui = ? ORDER BY created_at DESC`, owner)
+      .toArray()
+      .map((r): PersonaNameRecord => {
+        const parent = String(r.parent);
+        const label = String(r.label);
+        const revokedAt = r.revoked_at == null ? null : Number(r.revoked_at);
+        return {
+          grantId: String(r.grant_id),
+          ownerSui: String(r.owner_sui),
+          delegateSui: String(r.delegate_sui),
+          parent,
+          label,
+          fullName: `${label}.${parent}`,
+          status: revokedAt == null ? 'active' : 'revoked',
+          createdAt: Number(r.created_at || 0),
+          revokedAt,
+        };
+      });
+    return { grants, names, claimsToday: this.personaClaimsToday(owner, now), dailyLimit: CLAIMS_PER_BONDED_OWNER_PER_DAY };
   }
 
   // ── OAuth 2.0 PKCE state store ──────────────────────────────────────

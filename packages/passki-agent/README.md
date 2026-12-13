@@ -37,3 +37,29 @@ const result = await verifySignIn(login, { domain: 'example.com', nonce: siteNon
 Free names are capped at 3 new names per wallet and 10 per network per day. Brand names (Brave, Coinbase, Sui, …) are reserved for the brand's own X account, and role names (`postmaster`, `abuse`, `noreply`, …) for the operator.
 
 An operator can skip the daily caps with `PASSKI_OPERATOR_TOKEN` (env) or `--operator-token-file <path>`. The token is never accepted as a command-line argument. It skips the caps only; brand protection still applies.
+
+## Personas: one owner, many agent names
+
+An owner (a human passkey / Sui wallet, or a Grok Build operator) can let a delegate agent
+claim several free names under one revocable grant. New persona names come out of the
+owner's pooled allowance of **10 per day** (standalone wallets keep 3 per day).
+
+```sh
+passki-agent persona grant brando --delegate scout --prefix scout- --max-claims 5 --expires-in 30d
+passki-agent persona create scout scout-research --grant pg_…   # scout claims scout-research.passki.eth
+passki-agent persona list brando
+passki-agent persona revoke brando pg_… --cascade               # stop new claims, mark its names revoked
+
+# Grok Build operator (token from PASSKI_OPERATOR_TOKEN or --operator-token-file, no owner key needed):
+passki-agent persona grant --owner 0x… --delegate scout
+```
+
+```ts
+const grant = await owner.grantPersonas({ delegate: scout, prefix: 'scout-', maxClaims: 5 });
+await scout.claimName('scout-research', { grantId: grant.grantId });
+await listPersonas(owner.address);
+await owner.revokePersonaGrant(grant.grantId, { cascade: true });
+```
+
+HTTP: `POST /api/ens/persona/grant`, `POST /api/ens/persona/revoke`, `GET /api/ens/personas/:owner`,
+and `POST /api/ens/claim` with `grantId`.

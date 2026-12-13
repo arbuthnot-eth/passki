@@ -49,6 +49,7 @@ import {
   type EnsSubnameChains,
   type EnsSubnameRecord,
   type EnsSubnameTexts,
+  type PersonaGrantRecord,
   type OAuthPkceStateRecord,
   type SqlStorageLike as EnsSqlStorageLike,
 } from './ens-subnames.js';
@@ -337,8 +338,26 @@ export class PasskiX402Hub extends DurableObject<PasskiHubEnv> {
     texts?: Partial<EnsSubnameTexts>;
     clientKey?: string;
     bypassLimits?: boolean;
+    ownerDailyLimit?: number;
   }): Promise<EnsSubnameRecord> {
     return this.ensSubnames().claimViaPasski(params);
+  }
+
+  // ── Persona grants (owner-delegated multi-name claims) ──
+  async ensCreatePersonaGrant(params: Parameters<PasskiEnsSubnameStore['createPersonaGrant']>[0]): Promise<PersonaGrantRecord> {
+    return this.ensSubnames().createPersonaGrant(params);
+  }
+
+  async ensRevokePersonaGrant(params: { grantId: string; ownerSui: string; cascade?: boolean }): Promise<{ grant: PersonaGrantRecord; revokedNames: number }> {
+    return this.ensSubnames().revokePersonaGrant(params);
+  }
+
+  async ensListPersonas(ownerSui: string): Promise<ReturnType<PasskiEnsSubnameStore['listPersonas']>> {
+    return this.ensSubnames().listPersonas(ownerSui);
+  }
+
+  async ensClaimViaPersona(params: Parameters<PasskiEnsSubnameStore['claimViaPersonaGrant']>[0]): Promise<{ record: EnsSubnameRecord; grant: PersonaGrantRecord }> {
+    return this.ensSubnames().claimViaPersonaGrant(params);
   }
 
   async ensUpdateRecords(params: {
