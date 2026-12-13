@@ -4,7 +4,25 @@
  *   createIkaVoucher   → payment intent (exact USDC amount, pay URL for the QR)
  *   pollIkaVoucher     → resolves once the USDC lands (pending → funded)
  *   payIkaVoucherFromWallet → 1-tap fee-free USDC send from the connected wallet
+ *   payIkaVoucherWithEvm    → Base / Ethereum USDC via Circle CCTP V2 (approve + depositForBurn in
+ *                             Brave Wallet or any injected EVM wallet), then auto-complete the Sui mint
  */
+
+export type IkaPayChain = 'sui' | 'base' | 'ethereum' | 'solana';
+export const IKA_PAY_CHAINS: IkaPayChain[] = ['sui', 'base', 'solana', 'ethereum'];
+
+export interface EvmStep { chainId: number; to: string; data: string; value: string; description: string }
+export interface IkaPayInstructions {
+  chain: IkaPayChain;
+  method: string;
+  qrPayload: string;
+  payUrl?: string;
+  amountMicro?: string;
+  payTo?: string;
+  solanaPayUri?: string;
+  reference?: string;
+  cctp?: { amountMicro: string; maxFeeMicro: string; burn: { kind: string; steps?: EvmStep[]; chainId?: number } };
+}
 
 export type IkaVoucherCurve = 'secp256k1' | 'ed25519';
 
@@ -23,6 +41,8 @@ export interface IkaVoucherView {
   payBy: number;
   expiresAt: number;
   redeemDigest: string | null;
+  sourceChain?: IkaPayChain;
+  pay?: IkaPayInstructions;
 }
 
 async function json<T>(res: Response): Promise<T> {
@@ -32,13 +52,69 @@ async function json<T>(res: Response): Promise<T> {
   return data;
 }
 
-export async function createIkaVoucher(recipient: string, curve: IkaVoucherCurve, f: typeof fetch = fetch): Promise<IkaVoucherView> {
-  const res = await f('/api/ika/voucher', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ recipient, curve }) });
+export async function createIkaVoucher(recipient: string, curve: IkaVoucherCurve, f: typeof fetch = fetch, sourceChain: IkaPayChain = 'sui'): Promise<IkaVoucherView> {
+  const res = await f('/api/ika/voucher', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ recipient, curve, sourceChain }) });
   return json<IkaVoucherView>(res);
 }
 
-export async function getIkaVoucher(id: string, f: typeof fetch = fetch): Promise<IkaVoucherView> {
-  return json<IkaVoucherView>(await f(`/api/ika/voucher/${encodeURIComponent(id)}`));
+export async function getIkaVoucher(id: string, f: typeof fetch = fetch, chain?: IkaPayChain): Promise<IkaVoucherView> {
+  const q = chain && chain !== 'sui' ? `?chain=${chain}` : '';
+  return json<IkaVoucherView>(await f(`/api/ika/voucher/${encodeURIComponent(id)}${q}`));
+}
+
+/** Ask Passki to finish a CCTP burn: verify Circle's attestation, mint on Sui (Passki pays gas) and fund the voucher. */
+export async function completeUsdcBridge(sourceChain: IkaPayChain, txHash: string, voucherId?: string, f: typeof fetch = fetch): Promise<{ ok: boolean; status: string; voucher?: IkaVoucherView; error?: string }> {
+  const res = await f('/api/bridge/usdc/complete', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sourceChain, txHash, voucherId }) });
+  const data = (await res.json().catch(() => ({}))) as { ok?: boolean; status?: string; voucher?: IkaVoucherView; error?: string };
+  if (!data.ok) throw new Error(data.error || `Bridge completion failed (HTTP ${res.status})`);
+  return { ok: true, status: data.status ?? 'unknown', voucher: data.voucher };
+}
+
+/** Keep calling /complete until the attestation lands and the mint funds the voucher. */
+export async function pollUsdcBridgeComplete(sourceChain: IkaPayChain, txHash: string, voucherId: string, opts: { intervalMs?: number; signal?: AbortSignal; fetch?: typeof fetch } = {}): Promise<void> {
+  for (;;) {
+    if (opts.signal?.aborted) throw new Error('cancelled');
+    const r = await completeUsdcBridge(sourceChain, txHash, voucherId, opts.fetch).catch((e) => { if (/not cover|expired|not found|does not/i.test(String(e))) throw e; return null; });
+    if (r && (r.status === 'minted' || r.status === 'already_minted')) return;
+    await new Promise((res) => setTimeout(res, opts.intervalMs ?? 5_000));
+  }
+}
+
+type Eip1193 = { request(a: { method: string; params?: unknown[] }): Promise<unknown> };
+
+/**
+ * Pay a voucher with Base / Ethereum USDC through Circle CCTP V2: the injected
+ * wallet (Brave Wallet, MetaMask, ...) signs approve + depositForBurn, the USDC
+ * is minted natively on Sui to the treasury, and the voucher funds itself.
+ */
+export async function payIkaVoucherWithEvm(v: IkaVoucherView, opts: { ethereum?: Eip1193; signal?: AbortSignal; onStatus?: (m: string) => void } = {}): Promise<string> {
+  const eth = opts.ethereum ?? (globalThis as { ethereum?: Eip1193 }).ethereum;
+  if (!eth) throw new Error('No EVM wallet found — open this in Brave or install an EVM wallet');
+  const steps = v.pay?.cctp?.burn.steps;
+  const chain = v.pay?.chain;
+  if (!steps || steps.length !== 2 || (chain !== 'base' && chain !== 'ethereum')) throw new Error('No CCTP burn payload for this voucher');
+  const [from] = (await eth.request({ method: 'eth_requestAccounts' })) as string[];
+  if (!from) throw new Error('Wallet returned no account');
+  const chainHex = '0x' + steps[0].chainId.toString(16);
+  await eth.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: chainHex }] });
+  const send = (s: EvmStep) => eth.request({ method: 'eth_sendTransaction', params: [{ from, to: s.to, data: s.data, value: '0x0' }] }) as Promise<string>;
+  const mined = async (hash: string) => {
+    for (let i = 0; i < 120; i++) {
+      if (opts.signal?.aborted) throw new Error('cancelled');
+      const r = (await eth.request({ method: 'eth_getTransactionReceipt', params: [hash] }).catch(() => null)) as { status?: string } | null;
+      if (r?.status) { if (r.status !== '0x1') throw new Error('Transaction reverted'); return; }
+      await new Promise((res) => setTimeout(res, 2_000));
+    }
+    throw new Error('Timed out waiting for the transaction');
+  };
+  opts.onStatus?.('Approve USDC in your wallet\u2026');
+  await mined(await send(steps[0]));
+  opts.onStatus?.('Confirm the CCTP burn\u2026');
+  const burnHash = await send(steps[1]);
+  await mined(burnHash);
+  opts.onStatus?.('Burned \u2014 waiting for Circle to attest, then minting on Sui\u2026');
+  await pollUsdcBridgeComplete(chain, burnHash, v.voucherId, { signal: opts.signal });
+  return burnHash;
 }
 
 export async function reportIkaVoucherPayment(id: string, digest: string, f: typeof fetch = fetch): Promise<IkaVoucherView> {
@@ -49,12 +125,12 @@ export async function reportIkaVoucherPayment(id: string, digest: string, f: typ
 /** Poll until funded (or a terminal state). `signal` cancels; `onTick` sees every status. */
 export async function pollIkaVoucher(
   id: string,
-  opts: { intervalMs?: number; signal?: AbortSignal; onTick?: (v: IkaVoucherView) => void; fetch?: typeof fetch } = {},
+  opts: { intervalMs?: number; signal?: AbortSignal; onTick?: (v: IkaVoucherView) => void; fetch?: typeof fetch; chain?: () => IkaPayChain } = {},
 ): Promise<IkaVoucherView> {
   const interval = opts.intervalMs ?? 4_000;
   for (;;) {
     if (opts.signal?.aborted) throw new Error('cancelled');
-    const v = await getIkaVoucher(id, opts.fetch).catch(() => null);
+    const v = await getIkaVoucher(id, opts.fetch, opts.chain?.()).catch(() => null);
     if (v) {
       opts.onTick?.(v);
       if (v.status !== 'pending') return v;

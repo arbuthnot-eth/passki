@@ -10,17 +10,34 @@
  *
  * Payer mode (someone opened passki.xyz/?ikaPay=<voucherId> from the QR):
  *   amount + destination prefilled; one "Pay" tap from their connected wallet.
+ *
+ * Chain pills (Sui | Base | Solana | Ethereum) let the payer use USDC wherever
+ * they hold it: Sui transfer, Solana Pay QR, or Base/Ethereum via Circle CCTP V2
+ * (native burn on the source chain, 1:1 mint on Sui, Passki pays the Sui gas).
  */
 
 import {
+  IKA_PAY_CHAINS,
   createIkaVoucher,
   getIkaVoucher,
   payIkaVoucherFromWallet,
+  payIkaVoucherWithEvm,
   pollIkaVoucher,
   usdcBalanceMicro,
+  type IkaPayChain,
   type IkaVoucherCurve,
   type IkaVoucherView,
 } from './ika-voucher.js';
+
+const CHAIN_LABEL: Record<IkaPayChain, string> = { sui: 'Sui', base: 'Base', solana: 'Solana', ethereum: 'Ethereum' };
+const hasEvmWallet = () => typeof (globalThis as { ethereum?: unknown }).ethereum === 'object' && !!(globalThis as { ethereum?: unknown }).ethereum;
+
+const pills = (active: IkaPayChain) => `<div class="ika-pay-chains" role="tablist" style="display:flex;gap:6px;justify-content:center;margin:2px 0 10px">${
+  IKA_PAY_CHAINS.map((c) => `<button type="button" role="tab" data-chain="${c}" aria-selected="${c === active}" style="padding:5px 10px;border-radius:999px;border:1px solid ${c === active ? '#22c55e' : '#334155'};background:${c === active ? '#052e16' : 'transparent'};color:${c === active ? '#86efac' : '#cbd5e1'};font-size:12px;cursor:pointer">${CHAIN_LABEL[c]}</button>`).join('')
+}</div>`;
+
+/** Amount the payer actually sends on the selected chain (CCTP burns include the max Fast fee). */
+const chainAmount = (v: IkaVoucherView) => v.pay?.cctp && (v.pay.chain === 'base' || v.pay.chain === 'ethereum') ? (Number(v.pay.cctp.amountMicro) / 1e6).toFixed(6) : v.usdcAmount;
 
 export interface IkaPaySheetDeps {
   /** Renders a QR SVG for a URL (ui.ts getQrSvg — reuses the bundled qrcode lib). */
@@ -73,36 +90,68 @@ export async function openIkaPaySheet(
   let v: IkaVoucherView;
   try { v = await createIkaVoucher(recipient, curve); } catch (e) { sheet.close(); throw e; }
 
-  const [qr, balance] = await Promise.all([
-    deps.qrSvg(v.payUrl).catch(() => ''),
-    usdcBalanceMicro(recipient, v.coinType).catch(() => 0n),
-  ]);
-  const canPayHere = balance >= BigInt(v.usdcAmountMicro);
   const label = curve === 'ed25519' ? 'Solana' : 'BTC + ETH';
-
-  sheet.body.innerHTML = `
-    <h3 style="margin:4px 0 6px;font-size:16px">Create your ${label} dWallet</h3>
-    <p style="margin:0 0 10px;color:#94a3b8">One-time ${esc(dollars(v))} USDC. Passki covers the SUI gas and IKA fees.</p>
-    ${canPayHere ? btn('ika-pay-here', `Pay ${dollars(v)} USDC from this wallet`) + '<p style="margin:12px 0 6px;color:#64748b">or scan to pay from another wallet / a friend</p>' : '<p style="margin:6px 0;color:#94a3b8">Scan to pay from any wallet \u2014 amount is prefilled</p>'}
-    <div class="ika-pay-qr" style="width:200px;height:200px;margin:8px auto;background:#fff;border-radius:12px;padding:6px">${qr}</div>
-    <div style="font:12px ui-monospace,monospace;color:#cbd5e1;word-break:break-all">${esc(v.usdcAmount)} USDC \u2192 ${esc(short(v.payTo))}</div>
-    <p class="ika-pay-status" style="margin:12px 0 0;color:#60a5fa">Waiting for payment\u2026</p>
-    ${opts.onFreePath ? btn('ika-pay-free', 'Have a SuiNS name? Create free', false) : ''}`;
+  const balance = await usdcBalanceMicro(recipient, v.coinType).catch(() => 0n);
+  let chain: IkaPayChain = 'sui';
   const status = (msg: string) => { const el = sheet.body.querySelector('.ika-pay-status'); if (el) el.textContent = msg; };
 
-  sheet.body.querySelector('#ika-pay-free')?.addEventListener('click', () => { sheet.close(); opts.onFreePath?.(); });
-  sheet.body.querySelector('#ika-pay-here')?.addEventListener('click', async (e) => {
-    const b = e.currentTarget as HTMLButtonElement;
-    b.disabled = true; b.textContent = 'Paying\u2026';
-    try { await payIkaVoucherFromWallet(v, recipient, deps.signAndExecute); status('Payment sent \u2014 confirming\u2026'); }
-    catch (err) { b.disabled = false; b.textContent = `Pay ${dollars(v)} USDC from this wallet`; deps.toast(err instanceof Error ? err.message : 'Payment failed'); }
-  });
+  const render = async () => {
+    const qr = await deps.qrSvg(v.qrPayload || v.payUrl).catch(() => '');
+    const canPayHere = chain === 'sui' && balance >= BigInt(v.usdcAmountMicro);
+    const amt = chainAmount(v);
+    let action = '';
+    let hint = '';
+    if (chain === 'sui') {
+      action = canPayHere ? btn('ika-pay-here', `Pay ${dollars(v)} USDC from this wallet`) : '';
+      hint = canPayHere ? 'or scan to pay from another wallet / a friend' : 'Scan to pay from any Sui wallet \u2014 amount is prefilled';
+    } else if (chain === 'solana') {
+      action = v.pay?.solanaPayUri ? `<a href="${esc(v.pay.solanaPayUri)}" style="display:block;text-decoration:none">${btn('ika-pay-sol', `Open in Solana wallet (${dollars(v)} USDC)`)}</a>` : '';
+      hint = 'Scan with Phantom, Brave or any Solana wallet (Solana Pay)';
+    } else {
+      action = hasEvmWallet() ? btn('ika-pay-evm', `Pay ${amt} USDC on ${CHAIN_LABEL[chain]} (Brave Wallet)`) : '';
+      hint = `Native USDC via Circle CCTP: burned on ${CHAIN_LABEL[chain]}, minted 1:1 on Sui. Scan to open on a device with an EVM wallet.`;
+    }
+    const dest = chain === 'solana' ? (v.pay?.payTo ?? v.payTo) : v.payTo;
+    sheet.body.innerHTML = `
+      <h3 style="margin:4px 0 6px;font-size:16px">Create your ${label} dWallet</h3>
+      <p style="margin:0 0 8px;color:#94a3b8">One-time ${esc(dollars(v))} USDC. Passki covers the SUI gas and IKA fees.</p>
+      ${pills(chain)}
+      ${action}
+      <p style="margin:12px 0 6px;color:#64748b">${esc(hint)}</p>
+      <div class="ika-pay-qr" style="width:200px;height:200px;margin:8px auto;background:#fff;border-radius:12px;padding:6px">${qr}</div>
+      <div style="font:12px ui-monospace,monospace;color:#cbd5e1;word-break:break-all">${esc(amt)} USDC (${CHAIN_LABEL[chain]}) \u2192 ${esc(short(dest))}</div>
+      <p class="ika-pay-status" style="margin:12px 0 0;color:#60a5fa">Waiting for payment\u2026</p>
+      ${opts.onFreePath ? btn('ika-pay-free', 'Have a SuiNS name? Create free', false) : ''}`;
 
-  const funded = await pollIkaVoucher(v.voucherId, { signal: ctl.signal }).catch((e) => { throw e; });
+    sheet.body.querySelectorAll<HTMLButtonElement>('.ika-pay-chains button').forEach((b) => b.addEventListener('click', async () => {
+      const next = b.dataset.chain as IkaPayChain;
+      if (next === chain) return;
+      chain = next;
+      v = await getIkaVoucher(v.voucherId, fetch, chain).catch(() => v);
+      await render();
+    }));
+    sheet.body.querySelector('#ika-pay-free')?.addEventListener('click', () => { sheet.close(); opts.onFreePath?.(); });
+    sheet.body.querySelector('#ika-pay-here')?.addEventListener('click', async (e) => {
+      const b = e.currentTarget as HTMLButtonElement;
+      b.disabled = true; b.textContent = 'Paying\u2026';
+      try { await payIkaVoucherFromWallet(v, recipient, deps.signAndExecute); status('Payment sent \u2014 confirming\u2026'); }
+      catch (err) { b.disabled = false; b.textContent = `Pay ${dollars(v)} USDC from this wallet`; deps.toast(err instanceof Error ? err.message : 'Payment failed'); }
+    });
+    sheet.body.querySelector('#ika-pay-sol')?.addEventListener('click', () => status('Approve in your Solana wallet \u2014 detected automatically\u2026'));
+    sheet.body.querySelector('#ika-pay-evm')?.addEventListener('click', async (e) => {
+      const b = e.currentTarget as HTMLButtonElement;
+      b.disabled = true; b.textContent = 'Opening wallet\u2026';
+      try { await payIkaVoucherWithEvm(v, { signal: ctl.signal, onStatus: status }); status('Bridged \u2014 confirming\u2026'); }
+      catch (err) { b.disabled = false; b.textContent = `Pay ${amt} USDC on ${CHAIN_LABEL[chain]} (Brave Wallet)`; deps.toast(err instanceof Error ? err.message : 'Payment failed'); }
+    });
+  };
+  await render();
+
+  const funded = await pollIkaVoucher(v.voucherId, { signal: ctl.signal, chain: () => chain }).catch((e) => { throw e; });
   if (funded.status === 'expired') { status('Payment window expired \u2014 close and try again.'); return; }
   const qrEl = sheet.body.querySelector('.ika-pay-qr') as HTMLElement | null;
   if (qrEl) qrEl.style.display = 'none';
-  sheet.body.querySelectorAll('#ika-pay-here,#ika-pay-free').forEach((n) => n.remove());
+  sheet.body.querySelectorAll('#ika-pay-here,#ika-pay-free,#ika-pay-sol,#ika-pay-evm,.ika-pay-chains').forEach((n) => n.remove());
   status('Paid! Creating your dWallet\u2026');
   try {
     await onFunded(funded.voucherId, status);
@@ -119,7 +168,9 @@ export async function openIkaPayerSheet(voucherId: string, deps: IkaPaySheetDeps
   const sheet = openSheet();
   sheet.body.innerHTML = '<p style="margin:24px 0">Loading payment\u2026</p>';
   let v: IkaVoucherView;
-  try { v = await getIkaVoucher(voucherId); } catch (e) { sheet.body.innerHTML = `<p>${esc(e instanceof Error ? e.message : 'Voucher not found')}</p>`; return; }
+  const urlChain = (() => { try { return new URLSearchParams(location.search).get('chain'); } catch { return null; } })();
+  const payerChain: IkaPayChain = urlChain === 'base' || urlChain === 'ethereum' || urlChain === 'solana' ? urlChain : 'sui';
+  try { v = await getIkaVoucher(voucherId, fetch, payerChain); } catch (e) { sheet.body.innerHTML = `<p>${esc(e instanceof Error ? e.message : 'Voucher not found')}</p>`; return; }
   const render = () => {
     if (v.status !== 'pending') {
       sheet.body.innerHTML = `<h3 style="margin:4px 0 8px">${v.status === 'expired' ? 'This payment link expired' : 'Already paid \u2713'}</h3>
@@ -131,8 +182,18 @@ export async function openIkaPayerSheet(voucherId: string, deps: IkaPaySheetDeps
       <h3 style="margin:4px 0 6px;font-size:16px">Sponsor a dWallet</h3>
       <p style="margin:0 0 4px;color:#94a3b8">for ${esc(short(v.recipient))} (${v.curve === 'ed25519' ? 'Solana' : 'BTC + ETH'})</p>
       <div style="font-size:28px;font-weight:700;margin:10px 0">${esc(dollars(v))} <span style="font-size:14px;color:#94a3b8">USDC</span></div>
-      ${who ? btn('ika-payer-pay', `Pay ${dollars(v)} USDC`) : '<p style="color:#fbbf24">Connect a Sui wallet to pay in one tap.</p>'}
+      ${payerChain === 'sui'
+        ? (who ? btn('ika-payer-pay', `Pay ${dollars(v)} USDC`) : '<p style="color:#fbbf24">Connect a Sui wallet to pay in one tap.</p>')
+        : payerChain === 'solana'
+          ? (v.pay?.solanaPayUri ? `<a href="${esc(v.pay.solanaPayUri)}" style="display:block;text-decoration:none">${btn('ika-payer-sol', 'Pay with a Solana wallet')}</a>` : '')
+          : (hasEvmWallet() ? btn('ika-payer-evm', `Pay ${chainAmount(v)} USDC on ${CHAIN_LABEL[payerChain]}`) : '<p style="color:#fbbf24">Open in Brave or a browser with an EVM wallet to pay.</p>')}
       <div style="margin-top:10px;font:12px ui-monospace,monospace;color:#64748b;word-break:break-all">or send exactly ${esc(v.usdcAmount)} USDC to ${esc(v.payTo)}</div>`;
+    sheet.body.querySelector('#ika-payer-evm')?.addEventListener('click', async (e) => {
+      const b = e.currentTarget as HTMLButtonElement;
+      b.disabled = true; b.textContent = 'Opening wallet\u2026';
+      try { await payIkaVoucherWithEvm(v, { onStatus: (m) => { b.textContent = m; } }); v = await getIkaVoucher(v.voucherId, fetch, payerChain); render(); deps.toast('Paid \u2014 their dWallet is being created'); }
+      catch (err) { b.disabled = false; b.textContent = `Pay ${chainAmount(v)} USDC on ${CHAIN_LABEL[payerChain]}`; deps.toast(err instanceof Error ? err.message : 'Payment failed'); }
+    });
     sheet.body.querySelector('#ika-payer-pay')?.addEventListener('click', async (e) => {
       const b = e.currentTarget as HTMLButtonElement;
       b.disabled = true; b.textContent = 'Paying\u2026';

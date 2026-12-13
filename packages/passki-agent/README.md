@@ -81,3 +81,20 @@ In code: `sponsorDWallet(recipient, opts)`, `getDWalletVoucher(id)`, and
 `agent.redeemSponsoredDWallet(id, dkg)`. ML-DSA-65 signatures are hedged, so the agent's
 share-encryption seed comes from `agent.ikaEncryptionSeed()` (HKDF of its key) — run
 `prepareDKG` with that seed and the treasury address as the DKG sender.
+
+## USDC bridge (Circle CCTP V2)
+
+Native 1:1 USDC between Sui, Base, Ethereum and Solana — burned on the source chain, minted on the
+destination. When the destination is Sui, Passki verifies Circle's attestation and completes the mint,
+paying the SUI gas itself.
+
+```bash
+passki-agent bridge quote --from base --to sui --amount 2.5 --recipient 0x…   # fee + burn payload to sign
+passki-agent bridge status base 0x<burn tx hash>                              # Iris attestation: not_found / pending / complete
+passki-agent bridge complete base 0x<burn tx hash> [--voucher iv_…]            # Passki mints on Sui; --voucher funds a dWallet voucher
+```
+
+In code: `quoteUsdcBridge(p, opts)`, `getUsdcBridgeStatus(chain, txHash, opts)`,
+`completeUsdcBridge({ sourceChain, txHash, voucherId }, opts)`. `sponsorDWallet(recipient, { sourceChain })`
+accepts `sui`, `base`, `ethereum` or `solana` and returns that chain's payment instructions
+(Sui pay URL, Base/Ethereum CCTP burn, or a Solana Pay USDC URI). Dev and test personas use `whelm.eth`.

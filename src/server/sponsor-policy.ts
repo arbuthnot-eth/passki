@@ -415,3 +415,94 @@ export function isIkaCoordinatorOnlyTx(txBytes: Uint8Array, coordinatorPackage: 
   return cmds.length > 0 && cmds.every((c) => c.$kind === 'MoveCall'
       && normalizeSuiAddress(c.MoveCall.package) === pkg && c.MoveCall.module === 'coordinator');
 }
+
+// ── Circle CCTP V2 sponsored Sui mint (PR 3) ──────────────────────────
+
+export interface CctpMintScope {
+  sponsor: string;
+  messageTransmitterPackage: string;
+  tokenMessengerMinterPackage: string;
+  stablecoinHandlerPackage: string;
+  usdcType: string;
+  /** Shared objects the mint may touch: MT state, TMM state, handler state, USDC treasury, deny list, clock. */
+  allowedSharedObjects: string[];
+  maxBudgetMist?: bigint;
+}
+
+/**
+ * Allow ultron to pay gas for exactly one CCTP V2 receive on Sui:
+ *   receive_message(message, attestation, mt_state)
+ *   -> prepare_mint<USDC>(receipt, tmm_state, clock)
+ *   -> handler::mint(handler_state, mint_receipt, tmm_state, treasury, deny_list)
+ *   -> complete_mint<USDC, handler::Auth>(ticket, tmm_state, mt_state)
+ * Nothing else: no owned inputs (ultron's coins can never enter), no splits,
+ * merges or transfers, the gas coin is never an argument, every package and
+ * shared object is pinned to Circle's verified mainnet IDs. The minted USDC
+ * goes to the mintRecipient the attested message names (enforced on chain).
+ */
+export function evaluateCctpMintTx(txBytes: Uint8Array, scope: CctpMintScope): { ok: true; budgetMist: bigint } | { ok: false; reason: string } {
+  let data: TxData;
+  try { data = Transaction.from(txBytes).getData(); } catch { return { ok: false, reason: 'Unparseable transaction' }; }
+  const sponsor = normalizeSuiAddress(scope.sponsor);
+  const maxBudget = scope.maxBudgetMist ?? 50_000_000n;
+  if (!data.sender || normalizeSuiAddress(data.sender) !== sponsor) return { ok: false, reason: 'CCTP mint must be sent by the sponsor' };
+  const owner = data.gasData.owner ? normalizeSuiAddress(data.gasData.owner) : sponsor;
+  if (owner !== sponsor) return { ok: false, reason: 'Gas owner is not the sponsor' };
+  let budget: bigint;
+  try { budget = BigInt(data.gasData.budget ?? -1); } catch { budget = -1n; }
+  if (budget < 0n || budget > maxBudget) return { ok: false, reason: 'Gas budget missing or over the CCTP mint limit' };
+
+  const allowedShared = new Set(scope.allowedSharedObjects.map((x) => normalizeSuiAddress(x)));
+  const inputs = data.inputs as Array<InputEntry & { Pure?: { bytes: string } }>;
+  for (const inp of inputs) {
+    if (inp?.$kind === 'Pure') continue;
+    if (inp?.$kind === 'Object' && inp.Object?.$kind === 'SharedObject') {
+      if (!allowedShared.has(normalizeSuiAddress(inp.Object.SharedObject.objectId))) return { ok: false, reason: 'Shared object is not a verified CCTP object' };
+      continue;
+    }
+    return { ok: false, reason: 'CCTP mint may not take owned or receiving objects' };
+  }
+
+  const MT = normalizeSuiAddress(scope.messageTransmitterPackage);
+  const TMM = normalizeSuiAddress(scope.tokenMessengerMinterPackage);
+  const H = normalizeSuiAddress(scope.stablecoinHandlerPackage);
+  const normType = (t: string) => t.replace(/^0x[0-9a-fA-F]+/, (a) => normalizeSuiAddress(a));
+  const USDC = normType(scope.usdcType);
+  const AUTH = H + '::handler::Auth';
+  const expected: Array<{ target: string; types: string[]; argc: number }> = [
+    { target: MT + '::receive_message::receive_message', types: [], argc: 3 },
+    { target: TMM + '::handle_receive_message::prepare_mint', types: [USDC], argc: 3 },
+    { target: H + '::handler::mint', types: [], argc: 5 },
+    { target: TMM + '::handle_receive_message::complete_mint', types: [USDC, AUTH], argc: 3 },
+  ];
+  const cmds = data.commands as Array<Record<string, any>>;
+  if (cmds.length !== expected.length) return { ok: false, reason: 'CCTP mint must be exactly receive_message, prepare_mint, handler::mint, complete_mint' };
+  const isPure = (a: Arg | undefined) => !!a && a.$kind === 'Input' && a.Input !== undefined && inputs[a.Input]?.$kind === 'Pure';
+  const isShared = (a: Arg | undefined) => !!a && a.$kind === 'Input' && a.Input !== undefined && inputs[a.Input]?.$kind === 'Object';
+  const resultOf = (a: Arg | undefined): number | null => {
+    if (!a) return null;
+    if (a.$kind === 'Result' && a.Result !== undefined) return a.Result;
+    if (a.$kind === 'NestedResult' && a.NestedResult) return a.NestedResult[0];
+    return null;
+  };
+  for (let i = 0; i < cmds.length; i++) {
+    const cmd = cmds[i];
+    if (cmd.$kind !== 'MoveCall') return { ok: false, reason: 'CCTP mint may only contain Move calls' };
+    const mc = cmd.MoveCall;
+    const target = normalizeSuiAddress(mc.package) + '::' + mc.module + '::' + mc.function;
+    const want = expected[i];
+    if (target !== want.target) return { ok: false, reason: 'Unexpected Move call ' + target };
+    const types = ((mc.typeArguments ?? []) as string[]).map(normType);
+    if (types.length !== want.types.length || types.some((t, k) => t !== want.types[k])) return { ok: false, reason: 'Unexpected type arguments for ' + mc.function };
+    const a = (mc.arguments ?? []) as Arg[];
+    if (a.length !== want.argc || a.some(isGas)) return { ok: false, reason: 'Malformed ' + mc.function };
+    if (i === 0 && !(isPure(a[0]) && isPure(a[1]) && isShared(a[2]))) return { ok: false, reason: 'receive_message must take message, attestation and the MT state' };
+    if (i > 0) {
+      // Each step consumes the previous step's hot-potato result; every other argument is a pinned shared object.
+      const chained = i === 2 ? a[1] : a[0];
+      if (resultOf(chained) !== i - 1) return { ok: false, reason: mc.function + ' must consume the previous CCTP step' };
+      if (a.some((x) => x !== chained && !isShared(x))) return { ok: false, reason: mc.function + ' arguments must be verified CCTP objects' };
+    }
+  }
+  return { ok: true, budgetMist: budget };
+}

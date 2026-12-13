@@ -502,7 +502,7 @@ export interface SponsoredDkgPayload {
  */
 export async function sponsorDWallet(
   recipient: string,
-  opts: { curve?: IkaVoucherCurve; sponsor?: string; expiresInSec?: number; operatorToken?: string; api?: string; fetch?: typeof fetch } = {},
+  opts: { curve?: IkaVoucherCurve; sponsor?: string; expiresInSec?: number; operatorToken?: string; api?: string; fetch?: typeof fetch; sourceChain?: UsdcBridgeChain } = {},
 ): Promise<DWalletVoucher> {
   const curve = normalizeCurve(opts.curve ?? 'secp256k1', null);
   if (!curve) throw new Error("curve must be 'secp256k1' or 'ed25519'");
@@ -510,7 +510,7 @@ export async function sponsorDWallet(
   const res = await (opts.fetch ?? fetch)(`${api}/api/ika/voucher`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', ...(opts.operatorToken ? { 'x-passki-operator': opts.operatorToken } : {}) },
-    body: JSON.stringify({ recipient: recipient.toLowerCase(), curve, ...(opts.sponsor ? { sponsor: opts.sponsor.toLowerCase() } : {}), ...(opts.expiresInSec ? { expiresInSec: opts.expiresInSec } : {}) }),
+    body: JSON.stringify({ recipient: recipient.toLowerCase(), curve, ...(opts.sponsor ? { sponsor: opts.sponsor.toLowerCase() } : {}), ...(opts.expiresInSec ? { expiresInSec: opts.expiresInSec } : {}), ...(opts.sourceChain ? { sourceChain: opts.sourceChain } : {}) }),
   });
   const data = (await res.json().catch(() => ({}))) as DWalletVoucher & { ok?: boolean; error?: string };
   if (!data.ok || (res.status !== 402 && !res.ok)) throw new Error(data.error || `Voucher failed (HTTP ${res.status})`);
@@ -524,6 +524,75 @@ export async function getDWalletVoucher(voucherId: string, opts: { api?: string;
   const data = (await res.json().catch(() => ({}))) as DWalletVoucher & { ok?: boolean; error?: string };
   if (!res.ok || !data.ok) throw new Error(data.error || `Voucher lookup failed (HTTP ${res.status})`);
   return data;
+}
+
+// ── Circle CCTP V2 USDC bridge (Ethereum, Base, Solana <-> Sui) ───────
+
+export type UsdcBridgeChain = 'sui' | 'base' | 'ethereum' | 'solana';
+const BRIDGE_CHAINS: UsdcBridgeChain[] = ['sui', 'base', 'ethereum', 'solana'];
+
+export interface UsdcBridgeQuote {
+  quote: {
+    fromChain: UsdcBridgeChain; toChain: UsdcBridgeChain; sourceDomain: number; destinationDomain: number;
+    mode: 'fast' | 'standard'; minFinalityThreshold: number; amountMicro: string; feeBps: number;
+    estFeeMicro: string; maxFeeMicro: string; minReceivedMicro: string; estReceivedMicro: string;
+    feeSource: 'circle' | 'fallback'; etaSeconds: number; note?: string;
+  };
+  /** Ready-to-sign burn: EVM steps (approve + depositForBurn), Solana deposit_for_burn params, or the Sui PTB plan. */
+  burn: Record<string, unknown>;
+  amountUsdc: string;
+  minReceivedUsdc: string;
+  next: string;
+}
+
+/** Quote a native USDC move between CCTP V2 chains and get the burn payload to sign. */
+export async function quoteUsdcBridge(
+  p: { fromChain: UsdcBridgeChain; toChain: UsdcBridgeChain; amountUsdcMicro: bigint | number | string; recipient: string; fast?: boolean; sender?: string },
+  opts: { api?: string; fetch?: typeof fetch } = {},
+): Promise<UsdcBridgeQuote> {
+  if (!BRIDGE_CHAINS.includes(p.fromChain) || !BRIDGE_CHAINS.includes(p.toChain)) throw new Error('chains must be sui, base, ethereum or solana');
+  const api = (opts.api ?? DEFAULT_API).replace(/\/$/, '');
+  const data = await postJson<UsdcBridgeQuote & { ok?: boolean; error?: string }>(opts.fetch ?? fetch, `${api}/api/bridge/usdc/quote`, {
+    fromChain: p.fromChain, toChain: p.toChain, amountUsdcMicro: String(p.amountUsdcMicro), recipient: p.recipient,
+    ...(p.fast === undefined ? {} : { fast: p.fast }), ...(p.sender ? { sender: p.sender } : {}),
+  });
+  return data;
+}
+
+export interface UsdcBridgeStatus {
+  status: 'not_found' | 'pending' | 'complete';
+  sourceChain: UsdcBridgeChain;
+  txHash: string;
+  suiMintReady: boolean;
+  messages: Array<{ status: 'pending' | 'complete'; toChain: UsdcBridgeChain | null; mintRecipient: string | null; amountMicro: string | null; receivedMicro: string | null; valid: boolean; message: string | null; attestation: string | null }>;
+}
+
+/** Circle Iris V2 attestation status for a burn. */
+export async function getUsdcBridgeStatus(sourceChain: UsdcBridgeChain, txHash: string, opts: { api?: string; fetch?: typeof fetch } = {}): Promise<UsdcBridgeStatus> {
+  const api = (opts.api ?? DEFAULT_API).replace(/\/$/, '');
+  const res = await (opts.fetch ?? fetch)(`${api}/api/bridge/usdc/status/${encodeURIComponent(sourceChain)}/${encodeURIComponent(txHash)}`);
+  const data = (await res.json().catch(() => ({}))) as UsdcBridgeStatus & { ok?: boolean; error?: string };
+  if (!res.ok || !data.ok) throw new Error(data.error || `Bridge status failed (HTTP ${res.status})`);
+  return data;
+}
+
+/**
+ * Finish a burn that mints on Sui: Passki verifies Circle's attestation and mints with
+ * its own SUI gas. With voucherId (burn paid to the Passki treasury) the voucher funds.
+ * status 'pending' / 'not_found' (HTTP 202) means call again in a few seconds.
+ */
+export async function completeUsdcBridge(
+  p: { sourceChain: Exclude<UsdcBridgeChain, 'sui'>; txHash: string; voucherId?: string },
+  opts: { api?: string; fetch?: typeof fetch } = {},
+): Promise<{ status: 'minted' | 'already_minted' | 'pending' | 'not_found'; digest?: string | null; receivedMicro?: string; voucher?: DWalletVoucher }> {
+  const api = (opts.api ?? DEFAULT_API).replace(/\/$/, '');
+  const res = await (opts.fetch ?? fetch)(`${api}/api/bridge/usdc/complete`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ sourceChain: p.sourceChain, txHash: p.txHash, ...(p.voucherId ? { voucherId: p.voucherId } : {}) }),
+  });
+  const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; status?: string; digest?: string | null; receivedMicro?: string; voucher?: DWalletVoucher };
+  if (!data.ok) throw new Error(data.error || `Bridge completion failed (HTTP ${res.status})`);
+  return { status: (data.status ?? 'pending') as 'minted', digest: data.digest, receivedMicro: data.receivedMicro, voucher: data.voucher };
 }
 
 /** Check a Sign in with Passki login (for sites and agents receiving logins). */
