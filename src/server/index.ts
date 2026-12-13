@@ -88,6 +88,7 @@ interface Env {
   SHADE_KEEPER_PRIVATE_KEY?: string; // ultron.sui signing key (legacy name — consume via ultronKeypair(env))
   ULTRON_PRIVATE_KEY?: string; // ultron.sui signing key (preferred name — consume via ultronKeypair(env))
   HELIUS_API_KEY?: string; // Solana RPC (Helius)
+  WITHDRAW_SOL_TOKEN?: string; // optional one-time operator token for /api/cache/withdraw-sol-ultron (>= 32 chars; delete after use)
   HELIUS_WEBHOOK_SECRET?: string; // Validates incoming Helius webhook requests
   ALCHEMY_WEBHOOK_SECRET?: string; // Validates incoming Alchemy Address Activity webhooks
   ALCHEMY_ETH_URL?: string; // Alchemy ETH mainnet HTTPS endpoint (viem transport)
@@ -200,7 +201,7 @@ const PUBLIC_CACHE_WRITES = new Set([
   '/api/cache/deposit-intent', '/api/cache/initiate', '/api/cache/quest-bounty',
   '/api/cache/shade-cancel', '/api/cache/shade-cancel-stable',
   // self-authenticating (signature / signed intent checked in the handler)
-  '/api/cache/pre-rumble', '/api/cache/rumble-ultron-seed', '/api/cache/sweep-sol-ultron',
+  '/api/cache/pre-rumble', '/api/cache/rumble-ultron-seed', '/api/cache/sweep-sol-ultron', '/api/cache/withdraw-sol-ultron',
   '/api/cache/whelm-ultron-fungibles', '/api/cache/whelm-ultron-objects',
   '/api/cache/debug-mint', '/api/cache/debug-sol-watch', '/api/cache/reset-sol-cursor',
   // NOT force-dispatch-sol: it trusts a caller-supplied lamports figure (admin-only).
@@ -4051,6 +4052,66 @@ app.post('/api/cache/sweep-sol-ultron', async (c) => {
   } catch (err) {
     console.error('[sweep-sol-ultron] error:', err);
     return c.json({ error: String(err) }, 500);
+  }
+});
+
+// ── withdrawSolUltron — move USDC off sol@ultron (ultron's ed25519 IKA dWallet) ──
+// Body: { recipient, amount: "all" | amountMicro: <int>, dryRun?, adminAddress?, signature?, message? }
+// Auth (either):
+//   - an allowlisted admin's personal-message signature over
+//     "withdraw-sol-ultron:<recipient>:<all|amountMicro>:<YYYY-MM-DD UTC>" (binds recipient + amount + day), or
+//   - x-withdraw-token matching WITHDRAW_SOL_TOKEN (only when that secret is set and >= 32 chars; meant to be
+//     set for one operator run and deleted right after).
+// Simulates on Solana before spending any IKA; dryRun stops there. See src/server/ultron-sol-withdraw.ts.
+app.post('/api/cache/withdraw-sol-ultron', async (c) => {
+  const { parseWithdrawBody, withdrawTokenOk, withdrawAdminMessage, executeWithdraw, createSolanaWithdrawRpc, WithdrawError } =
+    await import('./ultron-sol-withdraw.js');
+  const body = await c.req.json().catch(() => null) as Record<string, unknown> | null;
+  const parsed = parseWithdrawBody(body);
+  if (!parsed.ok) return c.json({ ok: false, error: parsed.error }, 400);
+  const { req } = parsed;
+  if (!withdrawTokenOk(c.req.header('x-withdraw-token'), c.env.WITHDRAW_SOL_TOKEN)) {
+    const denied = await requireUltronAdmin(c, { ...(body ?? {}), adminAddress: String(body?.adminAddress ?? ''), signature: String(body?.signature ?? ''), message: String(body?.message ?? '') }, {
+      context: 'withdraw-sol-ultron',
+      messageFor: () => withdrawAdminMessage(req.recipient, req.amountParam, todayUtc()),
+    });
+    if (denied) return denied;
+  }
+  const solRpc = c.env.HELIUS_API_KEY
+    ? `https://mainnet.helius-rpc.com/?api-key=${c.env.HELIUS_API_KEY}`
+    : 'https://api.mainnet-beta.solana.com';
+  const stub = c.env.UltronSigningAgent.get(c.env.UltronSigningAgent.idFromName('ultron-spike'));
+  const callDo = async (path: string, payload?: unknown) => {
+    const res = await stub.fetch(new Request(`https://ultron-signer/${path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-partykit-room': 'ultron' },
+      body: JSON.stringify(payload ?? {}),
+    }));
+    const j = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` })) as Record<string, unknown>;
+    if (!j.ok) throw new WithdrawError(`${path}: ${String(j.error ?? 'failed')}`, 502);
+    return j;
+  };
+  const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+  try {
+    const result = await executeWithdraw(req, {
+      rpc: createSolanaWithdrawRpc(solRpc),
+      signer: {
+        async ensureFunds() { const j = await callDo('sol-withdraw-funds'); return { mode: String(j.mode), swapDigest: j.swapDigest as string | undefined }; },
+        async presign() { const j = await callDo('sol-withdraw-presign'); return { presignId: String(j.presignId), capId: String(j.capId), digest: j.digest as string | undefined }; },
+        async sign(p, message) {
+          const j = await callDo('sol-withdraw-sign', { ...p, messageHex: hex(message) });
+          const sh = String(j.signatureHex ?? '');
+          return { signature: Uint8Array.from((sh.match(/.{2}/g) ?? []).map((h) => parseInt(h, 16))), signId: j.signId as string | undefined, digest: j.digest as string | undefined };
+        },
+      },
+      log: (m) => console.log('[withdraw-sol-ultron] ' + m),
+    });
+    return c.json(result);
+  } catch (err) {
+    const status = err instanceof WithdrawError ? err.status : 500;
+    const extra = err instanceof WithdrawError ? err.extra : {};
+    console.error('[withdraw-sol-ultron] error:', err);
+    return c.json({ ok: false, error: err instanceof Error ? err.message : String(err), ...extra }, status as 400);
   }
 });
 
