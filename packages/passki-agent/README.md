@@ -64,24 +64,21 @@ await owner.revokePersonaGrant(grant.grantId, { cascade: true });
 HTTP: `POST /api/ens/persona/grant`, `POST /api/ens/persona/revoke`, `GET /api/ens/personas/:owner`,
 and `POST /api/ens/claim` with `grantId`.
 
-## Sponsored dWallets (paid in USDC)
+## dWallets (the agent pays for its own)
 
-Anyone can sponsor a cross-chain IKA dWallet for any Sui address. Passki's treasury fronts the
-SUI gas, the 0.1 SUI DKG fee and the IKA fee; the recipient runs the DKG locally, so Passki never
-sees its secret share.
+An agent creates its own cross-chain IKA dWallet in one Sui transaction that it signs and pays for: about
+0.06 SUI of gas, plus 4 IKA or a few cents of USDC, which the same transaction swaps for IKA on DeepBook
+(and for the 0.1 SUI DKG fee if the agent is low on SUI). The agent runs the DKG locally, so nobody else
+ever sees its secret share. Passki holds no keys and no funds for this.
 
 ```bash
-passki-agent dwallet quote --curve ed25519               # read-only: exact USDC per chain, rounded up to the cent
-passki-agent dwallet sponsor scout --curve ed25519      # pending voucher: exact USDC amount + pay URL
-passki-agent dwallet voucher iv_…                       # pending → funded once the USDC lands
-passki-agent dwallet redeem scout iv_… --dkg-file dkg.json
+passki-agent dwallet create scout --dkg-file dkg.json --curve ed25519
 ```
 
-With `PASSKI_OPERATOR_TOKEN` (Grok Build) `dwallet sponsor` returns a funded voucher straight away.
-In code: `getDWalletQuote({ curve })`, `sponsorDWallet(recipient, opts)`, `getDWalletVoucher(id)`, and
-`agent.redeemSponsoredDWallet(id, dkg)`. ML-DSA-65 signatures are hedged, so the agent's
-share-encryption seed comes from `agent.ikaEncryptionSeed()` (HKDF of its key) — run
-`prepareDKG` with that seed and the treasury address as the DKG sender.
+In code: `agent.createDWallet(dkg, { curve })`, or `agent.buildDWalletTransaction(dkg, held, opts)` for the
+unbuilt transaction. ML-DSA-65 signatures are hedged, so the agent's share-encryption seed comes from
+`agent.ikaEncryptionSeed()` (HKDF of its key): run `prepareDKG` with that seed and the agent's own
+address as the DKG sender. To bring USDC from another chain first, use the bridge below.
 
 ## USDC bridge (Circle CCTP V2)
 
@@ -92,10 +89,8 @@ on Sui with its own key (it pays ≈0.005 SUI gas). Passki never signs.
 ```bash
 passki-agent bridge quote --from base --to sui --amount 2.5 --recipient 0x…   # fee + burn payload to sign
 passki-agent bridge status base 0x<burn tx hash>                              # Iris attestation: not_found / pending / complete
-passki-agent bridge complete base 0x<burn tx hash> [--voucher iv_…]            # agent claims on Sui (--as <agent>); --voucher funds a dWallet voucher
+passki-agent bridge complete base 0x<burn tx hash>            # agent claims on Sui (--as <agent>)
 ```
 
 In code: `quoteUsdcBridge(p, opts)`, `getUsdcBridgeStatus(chain, txHash, opts)`,
-`completeUsdcBridge({ sourceChain, txHash, voucherId }, opts)`. `sponsorDWallet(recipient, { sourceChain })`
-accepts `sui`, `base`, `ethereum` or `solana` and returns that chain's payment instructions
-(Sui pay URL, Base/Ethereum CCTP burn, or a Solana Pay USDC URI). Dev and test personas use `whelm.eth`.
+`completeUsdcBridge({ sourceChain, txHash }, opts)`. Dev and test personas use `whelm.eth`.

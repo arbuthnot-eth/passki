@@ -58,26 +58,9 @@ describe('Passki Streamable HTTP MCP (/mcp)', () => {
     });
     expect(listRes.status).toBe(200);
     const listJson = (await listRes.json()) as { result: { tools: Array<{ name: string }> } };
-    expect(listJson.result.tools.length).toBe(8);
+    expect(listJson.result.tools.length).toBe(7);
     expect(listJson.result.tools.map((t) => t.name)).toContain('passki_mvr_resolve');
-    expect(listJson.result.tools.map((t) => t.name)).toContain('passki_dwallet_quote');
-  });
-
-  it('passki_dwallet_quote returns the read-only cent-rounded price for all four chains', async () => {
-    const call = async (args: Record<string, unknown>) => {
-      const res = await mcp.request('https://passki.xyz/', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'passki_dwallet_quote', arguments: args } }),
-      });
-      return (await res.json()) as { result: { isError?: boolean; content: Array<{ text: string }> } };
-    };
-    const ok = await call({ curve: 'ed25519' });
-    const q = JSON.parse(ok.result.content[0].text);
-    expect(q).toMatchObject({ ok: true, curve: 'ed25519', usdcAmount: '1.60', usdcAmountMicro: 1_600_000 });
-    expect(Object.keys(q.chains)).toEqual(['sui', 'solana', 'base', 'ethereum']);
-    expect((await call({ curve: 'p256' })).result.isError).toBe(true);
-    expect(JSON.parse((await call({})).result.content[0].text).curve).toBe('secp256k1');
+    expect(listJson.result.tools.map((t) => t.name)).not.toContain('passki_dwallet_quote');
   });
 
   it('resolves SuiNS identity and parses Passki email identity', async () => {

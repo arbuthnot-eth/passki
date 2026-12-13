@@ -8,7 +8,6 @@
  *   - `brave_search_x402`            — Brave Search API over x402 (`search.agent.s.brave.app`)
  *   - `passki_resolve_suins`         — Resolve `<name>.sui` → address + `.passki.xyz` + `@passki.xyz`
  *   - `passki_mint_quote`            — Live SuiNS mint quote + dual-rail x402 v2 requirements
- *   - `passki_dwallet_quote`         — Read-only cent-rounded USDC price to sponsor a dWallet from Sui, Solana, Base or Ethereum
  *   - `passki_plan_brave_pay_sweep`  — Plan non-custodial EIP-5564 stealth / Sui USDC sweep to Brave Pay
  *   - `passki_email_identity`        — Parse `<handle>@passki.xyz` unified Passki identity
  *   - `passki_mvr_resolve`           — Resolve Move (`@org/pkg`) & ENS (`pkg.org.eth`) multichain contracts
@@ -94,17 +93,6 @@ export const PASSKI_MCP_TOOLS = [
         years: { type: 'integer', minimum: 1, maximum: 5, description: 'Registration years (default 1).' },
       },
       required: ['name'],
-    },
-  },
-  {
-    name: 'passki_dwallet_quote',
-    description:
-      'Read-only: the exact USDC (rounded up to the nearest cent, e.g. "1.60") to sponsor a cross-chain IKA dWallet from Sui, Solana, Base or Ethereum, with the pay method and treasury address per chain. Creates no voucher; use the REST POST /api/ika/voucher to get a pay link / QR.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        curve: { type: 'string', enum: ['secp256k1', 'ed25519'], description: 'secp256k1 (BTC + ETH, default) or ed25519 (Solana).' },
-      },
     },
   },
   {
@@ -220,8 +208,6 @@ export interface PasskiMcpDependencies {
   ensHub?: EnsLookupHub | null;
   ethRpcUrl?: string;
   heliusApiKey?: string;
-  /** IKA_VOUCHER_PRICE_USDC_MICRO override for passki_dwallet_quote. */
-  ikaVoucherPriceMicro?: string;
 }
 
 const DEFAULT_SUI_RECEIVER =
@@ -413,18 +399,6 @@ export async function handleMcpJsonRpc(
             paidInbox: `${bare}@passki.xyz`,
           }),
         },
-      };
-    }
-
-    if (toolName === 'passki_dwallet_quote') {
-      const curve = args.curve === undefined || args.curve === '' ? 'secp256k1' : args.curve;
-      if (curve !== 'secp256k1' && curve !== 'ed25519') {
-        return { status: 200, body: { jsonrpc: '2.0', id, result: mcpTextResult("curve must be 'secp256k1' or 'ed25519'", true) } };
-      }
-      const { ikaQuote } = await import('./ika-voucher-routes.js');
-      return {
-        status: 200,
-        body: { jsonrpc: '2.0', id, result: mcpTextResult(ikaQuote({ IKA_VOUCHER_PRICE_USDC_MICRO: deps.ikaVoucherPriceMicro }, curve, Date.now())) },
       };
     }
 
@@ -630,7 +604,6 @@ export function createPasskiMcpApp(deps: PasskiMcpDependencies = {}) {
       BRAVE_SEARCH_API_KEY?: string;
       ALCHEMY_ETH_URL?: string;
       HELIUS_API_KEY?: string;
-      IKA_VOUCHER_PRICE_USDC_MICRO?: string;
       PASSKI_X402_HUB?: DurableObjectNamespace & { get(id: DurableObjectId): EnsLookupHub };
     };
   }>();
@@ -683,7 +656,6 @@ export function createPasskiMcpApp(deps: PasskiMcpDependencies = {}) {
       ensHub,
       ethRpcUrl: deps.ethRpcUrl ?? c.env?.ALCHEMY_ETH_URL,
       heliusApiKey: deps.heliusApiKey ?? c.env?.HELIUS_API_KEY,
-      ikaVoucherPriceMicro: deps.ikaVoucherPriceMicro ?? c.env?.IKA_VOUCHER_PRICE_USDC_MICRO,
     });
     if (body === null) {
       return new Response(null, { status, headers: corsHeaders });

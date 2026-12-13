@@ -4,9 +4,7 @@ import { limitReverseNames } from './name-index-privacy.js';
 import { Hono } from 'hono';
 import { agentsMiddleware } from 'hono-agents';
 import { ultronKeypair, hasUltronKey, requireUltronSig, internalAuthToken, constantTimeEqual } from './ultron-key.js';
-import { evaluateSponsorTx, enforceSponsorInputOwnership, rpcOwnerLookup, isIkaCoordinatorOnlyTx } from './sponsor-policy.js';
-import { createIkaVoucherApp, durableVoucherBackend, verifyIkaCreateAuth, IKA_COORDINATOR, VOUCHER_PAY_TO } from './ika-voucher-routes.js';
-import { isIkaVoucherId } from '../ika-voucher-message.js';
+import { evaluateSponsorTx, enforceSponsorInputOwnership, rpcOwnerLookup } from './sponsor-policy.js';
 import { createUsdcBridgeApp } from './cctp-v2.js';
 import { handleSuiJsonRpc, handleSuiJsonRpcBody } from './sui-jsonrpc-shim.js';
 import { reserveSponsorBudget, sponsorSpentToday, reserveDailyBudgets } from './agents/sponsor-quota.js';
@@ -120,8 +118,6 @@ app.route('/api/search/brave', createBraveSearchRouteApp());
 app.route('/api/ens', createEnsSubnameApp());
 app.route('/api/x', createXOAuthSubnameApp());
 app.route('/api/alias', createAliasRoutesApp());
-// USDC-paid sponsored dWallets (vouchers): /api/ika/voucher, /api/ika/voucher/:id, /api/ika/redeem
-app.route('/api/ika', createIkaVoucherApp());
 // Circle CCTP V2 native USDC bridge (Ethereum, Base, Solana <-> Sui): /api/bridge/usdc/chains|quote|status|complete
 app.route('/api/bridge/usdc', createUsdcBridgeApp());
 // Passki Streamable HTTP MCP endpoint (Brave Search x402, SuiNS, Mint, Brave Pay, MVR)
@@ -2169,7 +2165,7 @@ app.post('/api/sponsor-gas', async (c) => {
   if (await overBudget(`ip:${ip}`)) return c.json({ error: 'Too many sponsorship requests — try again in a minute' }, 429);
 
   try {
-    const { txBytes, senderAddress, voucherId } = await c.req.json<{ txBytes: string; senderAddress?: string; voucherId?: string }>();
+    const { txBytes, senderAddress } = await c.req.json<{ txBytes: string; senderAddress?: string }>();
     if (!txBytes) return c.json({ error: 'Missing txBytes' }, 400);
 
     const keypair = ultronKeypair(c.env);
@@ -2185,25 +2181,12 @@ app.post('/api/sponsor-gas', async (c) => {
     // Never co-sign a tx that spends any other sponsor-owned object (IKA, SUI, caps…).
     const ownership = await enforceSponsorInputOwnership(
       bytes,
-      [keypair.toSuiAddress(), VOUCHER_PAY_TO, '0xa84cebfde3f0522cd893263d5208a633cd226a1585249b32f02d77438094b3c3'],
+      [keypair.toSuiAddress(), '0x9872c1f5edf4daffbdcf5f577567ce997a00db9d63a8a8fac4feb8b135b285f7', '0xa84cebfde3f0522cd893263d5208a633cd226a1585249b32f02d77438094b3c3'],
       rpcOwnerLookup(SUI_RPC_URLS[1]),
     );
     if (!ownership.ok) {
       console.warn('[sponsor-gas] refused:', ownership.reason);
       return c.json({ error: `Sponsorship refused: ${ownership.reason}` }, ownership.status);
-    }
-
-    // Voucher follow-up (accepting the encrypted share of a redeemed sponsored
-    // dWallet): the recipient may not hold a SuiNS name, so a redeemed voucher
-    // for this exact sender stands in for the SuiNS gate — coordinator calls only.
-    let voucherGate = false;
-    if (voucherId !== undefined) {
-      if (!isIkaVoucherId(voucherId)) return c.json({ error: 'Invalid voucherId' }, 400);
-      const v = await durableVoucherBackend(c.env as any).get(voucherId).catch(() => null);
-      const fresh = !!v && v.status === 'redeemed' && v.redeemedAt !== null && Date.now() - v.redeemedAt < 24 * 60 * 60 * 1000;
-      if (!fresh || v!.recipientAddress !== decision.sender) return c.json({ error: 'Sponsorship refused: voucher not redeemed for this sender' }, 403);
-      if (!isIkaCoordinatorOnlyTx(bytes, IKA_COORDINATOR.package)) return c.json({ error: 'Sponsorship refused: voucher only covers IKA coordinator calls' }, 403);
-      voucherGate = true;
     }
 
     // Per-sender budget, keyed on the sender decoded from the tx bytes (not
@@ -2213,7 +2196,7 @@ app.post('/api/sponsor-gas', async (c) => {
     }
 
     // SuiNS gate: the (verified) tx sender must own a SuiNS registration NFT.
-    if (decision.gated && !voucherGate) {
+    if (decision.gated) {
       const hasNft = await hasSuinsNft(decision.sender);
       if (!hasNft) return c.json({ error: 'SuiNS name required for gas sponsorship' }, 403);
     }
@@ -2284,13 +2267,9 @@ app.get('/api/sponsor-info', async (c) => {
   }
 });
 
-// ── IKA token funding (ultron → user) ────────────────────────────────
-
 import { Transaction } from '@mysten/sui/transactions';
 import { SuiGraphQLClient } from '@mysten/sui/graphql';
 
-const IKA_COIN_TYPE = '0x7262fb2f7a3a14c888c438a3cd9b912469a58cf60f367352c46584262e8299aa::ika::IKA';
-const IKA_FUND_AMOUNT = 5_000_000_000n; // 5 IKA (9 decimals)
 
 // ── SUI gas drip (ultron → user) for WaaP thunder claims ──────────────
 // WaaP's signTransaction is broken (iframe re-serializes bytes), so the
@@ -2441,338 +2420,6 @@ app.post('/api/fund-gas', async (c) => {
 
     _gasDripLog.set(addrLower, Date.now());
     return c.json({ success: true, digest, amountMist: GAS_DRIP_MIST.toString() });
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
-
-/**
- * POST /api/ika/fund
- * Body: { address: string }
- *
- * Transfers a small amount of IKA from ultron to the user.
- * SuiNS-gated. Called before DKG so the user has IKA for the DKG fee.
- * Ultron signs and submits directly (no user signature needed).
- */
-app.post('/api/ika/fund', async (c) => {
-  if (!hasUltronKey(c.env)) return c.json({ error: 'Not configured' }, 503);
-
-  try {
-    const { address } = await c.req.json<{ address: string }>();
-    if (!address) return c.json({ error: 'Missing address' }, 400);
-
-    // SuiNS gate
-    const hasNft = await hasSuinsNft(address);
-    if (!hasNft) return c.json({ error: 'SuiNS name required' }, 403);
-
-    const capped = await giveawayGuard(c, 'ika-fund', address);
-    if (capped) return capped;
-
-    const keypair = ultronKeypair(c.env);
-    const ultronAddress = keypair.toSuiAddress();
-
-    // Find ultron's IKA coin
-    const coinRes = await fetch(SUINS_GQL_URL, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        query: `query($a:SuiAddress!,$t:String!){
-          address(address:$a){
-            objects(filter:{type:$t},first:1){
-              nodes{ address version digest contents { json } }
-            }
-          }
-        }`,
-        variables: { a: ultronAddress, t: `0x2::coin::Coin<${IKA_COIN_TYPE}>` },
-      }),
-    });
-    const coinJson = await coinRes.json() as any;
-    const ikaCoinObj = coinJson?.data?.address?.objects?.nodes?.[0];
-    if (!ikaCoinObj) return c.json({ error: 'Ultron has no IKA' }, 503);
-
-    // Build tx: split IKA and transfer to user
-    const tx = new Transaction();
-    tx.setSender(ultronAddress);
-    const ikaSplit = tx.splitCoins(tx.object(ikaCoinObj.address), [tx.pure.u64(IKA_FUND_AMOUNT.toString())]);
-    tx.transferObjects([ikaSplit], tx.pure.address(address));
-
-    // Sign and submit via RPC
-    const txBytes = await tx.build({ client: { url: SUI_RPC_URLS[0] } as any });
-
-    // Use JSON-RPC for submission since we're server-side
-    const { signature } = await keypair.signTransaction(txBytes);
-    const b64 = btoa(String.fromCharCode(...txBytes));
-
-    const submitRes = await fetch(SUI_RPC_URLS[0], {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        jsonrpc: '2.0', id: 1,
-        method: 'sui_executeTransactionBlock',
-        params: [b64, [signature], { showEffects: true }, 'WaitForLocalExecution'],
-      }),
-    });
-    const submitJson = await submitRes.json() as any;
-    const digest = submitJson?.result?.digest;
-
-    if (!digest) return c.json({ error: 'Fund tx failed', detail: submitJson?.error }, 500);
-    return c.json({ success: true, digest });
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
-
-// ── IKA dWallet creation (ultron-submitted, for WaaP) ────────────────
-
-/**
- * POST /api/ika/create
- * Body: { address, authSignature, authTimestamp, dkgData }
- *
- * WaaP path: user can't sign transactions, so ultron submits the DKG tx.
- * The user proves intent via signPersonalMessage over buildIkaCreateMessage
- * (address, curve, sha256(userPublicOutput), timestamp ±5 min) — 401 otherwise.
- * Browser runs WASM prepareDKGAsync and sends the results as dkgData.
- * Ultron builds + signs + submits the tx, transfers DWalletCap to user.
- *
- * Uses requestDWalletDKGWithPublicUserShare (shared dWallet).
- */
-app.post('/api/ika/create', async (c) => {
-  if (!hasUltronKey(c.env)) return c.json({ error: 'Not configured' }, 503);
-
-  try {
-    const body = await c.req.json<{
-      address: string;
-      authSignature: string;
-      authTimestamp: number;
-      dkgData: {
-        userDKGMessage: number[];
-        userSecretKeyShare: number[];
-        userPublicOutput: number[];
-        sessionIdentifier: number[];
-        encryptionKeyBytes: number[];
-        signingPublicKeyBytes: number[];
-        encryptionKeySignature: number[];
-        curve: number;
-      };
-    }>();
-    const { authSignature, dkgData } = body;
-    if (!body.address || !authSignature || !dkgData) return c.json({ error: 'Missing params' }, 400);
-
-    // Cryptographic proof of intent: a fresh personal-message signature from
-    // `address` over the canonical create message, bound to this DKG.
-    const auth = await verifyIkaCreateAuth(body, Date.now());
-    if (!auth.ok) return c.json({ error: auth.error }, auth.status);
-    const address = body.address.toLowerCase();
-
-    // SuiNS gate
-    const hasNft = await hasSuinsNft(address);
-    if (!hasNft) return c.json({ error: 'SuiNS name required' }, 403);
-
-    const capped = await giveawayGuard(c, 'ika-dkg', address);
-    if (capped) return capped;
-
-    const keypair = ultronKeypair(c.env);
-    const ultronAddress = keypair.toSuiAddress();
-
-    // Fetch ultron's coins
-    const GQL = 'https://graphql.mainnet.sui.io/graphql';
-    const IKA_COIN_TYPE = '0x7262fb2f7a3a14c888c438a3cd9b912469a58cf60f367352c46584262e8299aa::ika::IKA';
-
-    const coinQuery = (coinType: string, limit: number) => fetch(GQL, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        query: `query($a:SuiAddress!,$t:String!){ address(address:$a){ objects(filter:{type:$t},first:${limit}){ nodes{ address version digest } } } }`,
-        variables: { a: ultronAddress, t: `0x2::coin::Coin<${coinType}>` },
-      }),
-    }).then(r => r.json()) as Promise<any>;
-
-    const [suiRes, ikaRes] = await Promise.all([
-      coinQuery('0x2::sui::SUI', 5),
-      coinQuery(IKA_COIN_TYPE, 3),
-    ]);
-    const mapCoins = (res: any) => (res?.data?.address?.objects?.nodes ?? []).map((n: any) => ({
-      objectId: n.address, version: String(n.version), digest: n.digest,
-    }));
-    const suiCoins = mapCoins(suiRes);
-    const ikaCoins = mapCoins(ikaRes);
-
-    if (!suiCoins.length) return c.json({ error: 'Ultron has no SUI' }, 503);
-    if (!ikaCoins.length) return c.json({ error: 'Ultron has no IKA' }, 503);
-
-    // Build the DKG transaction — ultron is sender
-    const tx = new Transaction();
-    tx.setSender(ultronAddress);
-    tx.setGasPayment(suiCoins.slice(0, 3));
-
-    const ikaCoin = tx.object(ikaCoins[0].objectId);
-    const suiCoin = tx.splitCoins(tx.gas, [tx.pure.u64(100_000_000)]);
-
-    // IKA package constants
-    const IKA_CONFIG = {
-      packages: {
-        ikaDwallet2pcMpcPackage: '0x23b5bd96051923f800c3a2150aacdcdd8d39e1df2dce4dac69a00d2d8c7f7e77',
-      },
-    };
-    const COORDINATOR_ID = '0x5ea59bce034008a006425df777da925633ef384ce25761657ea89e2a08ec75f3';
-
-    const { bcs } = await import('@mysten/sui/bcs');
-    const coordRef = tx.sharedObjectRef({ objectId: COORDINATOR_ID, initialSharedVersion: 595876492, mutable: true });
-
-    // Register encryption key
-    tx.moveCall({
-      target: `${IKA_CONFIG.packages.ikaDwallet2pcMpcPackage}::coordinator::register_encryption_key`,
-      arguments: [
-        coordRef,
-        tx.pure.u32(dkgData.curve),
-        tx.pure(bcs.vector(bcs.u8()).serialize(new Uint8Array(dkgData.encryptionKeyBytes))),
-        tx.pure(bcs.vector(bcs.u8()).serialize(new Uint8Array(dkgData.encryptionKeySignature))),
-        tx.pure(bcs.vector(bcs.u8()).serialize(new Uint8Array(dkgData.signingPublicKeyBytes))),
-      ],
-    });
-
-    // Register session identifier
-    const [sessionId] = tx.moveCall({
-      target: `${IKA_CONFIG.packages.ikaDwallet2pcMpcPackage}::coordinator::register_session_identifier`,
-      arguments: [
-        coordRef,
-        tx.pure(bcs.vector(bcs.u8()).serialize(new Uint8Array(dkgData.sessionIdentifier))),
-      ],
-    });
-
-    // Fetch latest encryption key ID from coordinator
-    const encKeyRes = await fetch(SUI_RPC_URLS[0], {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        jsonrpc: '2.0', id: 1,
-        method: 'suix_getDynamicFields',
-        params: [COORDINATOR_ID, null, 1],
-      }),
-    });
-    const encKeyJson = await encKeyRes.json() as any;
-    const encKeyObjId = encKeyJson?.result?.data?.[0]?.objectId;
-    if (!encKeyObjId) return c.json({ error: 'Could not find encryption key on coordinator' }, 500);
-
-    // Build Option::none for signDuringDKGRequest
-    const [noneOpt] = tx.moveCall({
-      target: '0x1::option::none',
-      typeArguments: [`${IKA_CONFIG.packages.ikaDwallet2pcMpcPackage}::coordinator_inner::SignDuringDKGRequest`],
-    });
-
-    // Request shared dWallet DKG (public user secret key share)
-    const [dWalletCap] = tx.moveCall({
-      target: `${IKA_CONFIG.packages.ikaDwallet2pcMpcPackage}::coordinator::request_dwallet_dkg_with_public_user_secret_key_share`,
-      arguments: [
-        coordRef,
-        tx.pure.id(encKeyObjId),
-        tx.pure.u32(dkgData.curve),
-        tx.pure(bcs.vector(bcs.u8()).serialize(new Uint8Array(dkgData.userDKGMessage))),
-        tx.pure(bcs.vector(bcs.u8()).serialize(new Uint8Array(dkgData.userSecretKeyShare))),
-        tx.pure(bcs.vector(bcs.u8()).serialize(new Uint8Array(dkgData.userPublicOutput))),
-        sessionId,
-        noneOpt,
-        ikaCoin,
-        suiCoin,
-      ],
-    });
-
-    // Transfer DWalletCap to the user + return leftover coins to ultron
-    tx.transferObjects([dWalletCap], tx.pure.address(address));
-    tx.transferObjects([suiCoin], tx.pure.address(ultronAddress));
-
-    // Build with a real JSON-RPC client (Workers can't use gRPC)
-    const { SuiJsonRpcClient: BuildClient } = await import('@mysten/sui/jsonRpc');
-    const buildClient = new BuildClient({ url: SUI_RPC_URLS[0], network: 'mainnet' });
-    const txBytes = await tx.build({ client: buildClient as any });
-    const { signature } = await keypair.signTransaction(txBytes);
-    const b64 = btoa(String.fromCharCode(...txBytes));
-
-    const submitRes = await fetch(SUI_RPC_URLS[0], {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        jsonrpc: '2.0', id: 1,
-        method: 'sui_executeTransactionBlock',
-        params: [b64, [signature], { showEffects: true }, 'WaitForLocalExecution'],
-      }),
-    });
-    const submitJson = await submitRes.json() as any;
-    const digest = submitJson?.result?.digest;
-
-    if (!digest) return c.json({ error: 'DKG tx failed', detail: submitJson?.error }, 500);
-    return c.json({ success: true, digest });
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
-
-// ── IKA dWallet provisioning ─────────────────────────────────────────
-
-/**
- * POST /api/ika/provision
- * Body: { address: string }
- * Returns: { success, ultronAddress, suiCoins, ikaCoins }
- *
- * SuiNS-gated. Returns ultron wallet info so the client can build
- * a DKG transaction with ultron as gas sponsor. The DKG WASM
- * runs in the browser. Once built, the client sends the tx bytes
- * to /api/sponsor-gas for ultron's gas signature (which also
- * has the SuiNS gate), then co-signs and submits.
- */
-app.post('/api/ika/provision', async (c) => {
-  if (!hasUltronKey(c.env)) return c.json({ error: 'Not configured' }, 503);
-
-  try {
-    const { address } = await c.req.json<{ address: string }>();
-    if (!address) return c.json({ error: 'Missing address' }, 400);
-
-    // SuiNS gate
-    const hasNft = await hasSuinsNft(address);
-    if (!hasNft) return c.json({ error: 'SuiNS name required' }, 403);
-
-    const capped = await giveawayGuard(c, 'ika-dkg', address);
-    if (capped) return capped;
-
-    const keypair = ultronKeypair(c.env);
-    const ultronAddress = keypair.toSuiAddress();
-
-    // Fetch ultron's gas coins + IKA coins via GraphQL
-    const GQL = 'https://graphql.mainnet.sui.io/graphql';
-    const IKA_TYPE = '0x7262fb2f7a3a14c888c438a3cd9b912469a58cf60f367352c46584262e8299aa::ika::IKA';
-
-    const coinQuery = (coinType: string, limit: number) => fetch(GQL, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        query: `query($a:SuiAddress!,$t:String!){
-          address(address:$a){
-            objects(filter:{type:$t},first:${limit}){
-              nodes{ address version digest }
-            }
-          }
-        }`,
-        variables: { a: ultronAddress, t: `0x2::coin::Coin<${coinType}>` },
-      }),
-    }).then(r => r.json()) as Promise<any>;
-
-    const [suiRes, ikaRes] = await Promise.all([
-      coinQuery('0x2::sui::SUI', 5),
-      coinQuery(IKA_TYPE, 3),
-    ]);
-
-    const mapCoins = (res: any) => (res?.data?.address?.objects?.nodes ?? []).map((n: any) => ({
-      objectId: n.address, version: String(n.version), digest: n.digest,
-    }));
-    const suiCoins = mapCoins(suiRes);
-    const ikaCoins = mapCoins(ikaRes);
-
-    return c.json({
-      success: true,
-      ultronAddress,
-      suiCoins,
-      ikaCoins,
-    });
   } catch (err) {
     return c.json({ error: String(err) }, 500);
   }

@@ -44,10 +44,5 @@ describe('@passki/mcp USDC bridge tools', () => {
     expect(r.calls[0].url).toBe('https://passki.xyz/api/bridge/usdc/status/solana/' + '5'.repeat(87));
     expect((await call('passki_usdc_bridge_status', { sourceChain: 'moon', txHash: 'x' }, r.f)).result.isError).toBe(true);
   });
-  test('dwallet sponsor forwards sourceChain', async () => {
-    const r = recorder({ ok: true, voucherId: 'iv_' + '1'.repeat(32), status: 'pending' }, 402);
-    await call('passki_dwallet_sponsor', { recipient: '0x' + 'cc'.repeat(32), sourceChain: 'solana' }, r.f);
-    expect(JSON.parse(String(r.calls[0].init!.body)).sourceChain).toBe('solana');
-    expect((await call('passki_dwallet_sponsor', { recipient: '0x' + 'cc'.repeat(32), sourceChain: 'tron' }, r.f)).result.isError).toBe(true);
-  });
+
 });

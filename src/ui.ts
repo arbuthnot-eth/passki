@@ -8027,100 +8027,42 @@ function renderSkiMenu() {
     const btn = e.currentTarget as HTMLButtonElement;
     btn.disabled = true;
     btn.querySelector('.wk-dd-address-text')!.textContent = 'Creating\u2026';
-    // Ika button → USDC sheet (1-tap pay or QR) → auto local DKG on payment.
+    // Ika button → create sheet: the user's own wallet pays (optionally after bringing USDC over from Solana).
+    const setLabel = (msg: string) => { const t = btn.querySelector('.wk-dd-address-text'); if (t) t.textContent = msg; };
+    let active = false;
     try {
-      const { sponsoredProvision, Curve } = await import('./client/ika.js');
-      const { openIkaPaySheet } = await import('./client/ika-pay-modal.js');
-      const { getIkaVoucher } = await import('./client/ika-voucher.js');
-      const wallet = await import('./wallet.js');
+      const [{ provisionDWallet, Curve }, { openIkaCreateSheet }, wallet] = await Promise.all([
+        import('./client/ika.js'), import('./client/ika-create-sheet.js'), import('./wallet.js'),
+      ]);
       const isWaap = /waap/i.test(getState().walletName);
       const isSolana = _netView() === 'sol';
-      const address = getState().address;
-      const curveName = isSolana ? 'ed25519' : 'secp256k1';
-      const requestedCurve = isSolana ? Curve.ED25519 : Curve.SECP256K1;
-      const onStatus = (msg: string) => { const txt = btn.querySelector('.wk-dd-address-text'); if (txt) txt.textContent = msg; };
-      let active = false;
-      const applyStatus = (status: Awaited<ReturnType<typeof sponsoredProvision>>) => {
-        if (!status.ika) return;
-        active = true;
-        updateAppState({ ikaWalletId: status.dwalletId, btcAddress: status.btcAddress, ethAddress: status.ethAddress, solAddress: status.solAddress });
-        showToast(isSolana ? 'dWallet active \u2014 Solana address ready' : 'dWallet active \u2014 BTC + ETH addresses ready');
-      };
-      const runDkg = async (voucherId: string, status: (m: string) => void) => {
-        applyStatus(await sponsoredProvision(address, {
-          voucherId,
+      // provisionDWallet gets the wallet's address exactly as later signing uses it (it keys the share-encryption seed);
+      // only the bridge recipient is normalized to the full 0x + 64 hex form.
+      const rawAddress = getState().address;
+      if (!rawAddress) throw new Error('Connect a Sui wallet first');
+      await openIkaCreateSheet(normalizeSuiAddress(rawAddress), isSolana ? 'ed25519' : 'secp256k1', {
+        address: () => getState().address,
+        signAndExecute: (txBytes) => wallet.signAndExecuteTransaction(txBytes),
+        toast: (m: string) => showToast(m),
+      }, async (sheetStatus) => {
+        const status = await provisionDWallet(rawAddress, {
           signTransaction: (txBytes: Uint8Array) => wallet.signTransaction(txBytes),
           signAndExecuteTransaction: (txBytes: Uint8Array) => wallet.signAndExecuteTransaction(txBytes),
           isWaap,
-          requestedCurve,
-          onStatus: (m: string) => { status(m); onStatus(m); },
-        }));
-        try { localStorage.removeItem(`ski:ika-voucher:${address}:${curveName}`); } catch {}
-      };
-      // A paid voucher whose DKG didn't finish: resume straight into the DKG.
-      const saved = (() => { try { return localStorage.getItem(`ski:ika-voucher:${address}:${curveName}`); } catch { return null; } })();
-      const savedV = saved ? await getIkaVoucher(saved).catch(() => null) : null;
-      if (savedV?.status === 'funded') {
-        await runDkg(savedV.voucherId, onStatus);
-      } else {
-        await openIkaPaySheet(address, curveName, {
-          qrSvg: (url: string) => getQrSvg(url, '#16a34a'),
-          address: () => getState().address,
-          signAndExecute: (txBytes) => wallet.signAndExecuteTransaction(txBytes),
-          toast: (m: string) => showToast(m),
-        }, runDkg, { onFreePath: () => void legacyFree() });
-      }
-      btn.disabled = false;
-      const t = btn.querySelector('.wk-dd-address-text');
-      if (t && !active) t.textContent = 'Create \u2192';
-    } catch (err) {
-      console.error('[ika:voucher] FAILED:', err);
-      showToast(err instanceof Error ? err.message : 'Failed');
-      btn.disabled = false;
-      const txt = btn.querySelector('.wk-dd-address-text');
-      if (txt) txt.textContent = 'Create \u2192';
-    }
-
-    // Wallet-paid path: the user's own tx buys the IKA (and, if low on SUI, the SUI fee) with USDC and creates the dWallet.
-    async function legacyFree() {
-    btn.disabled = true;
-    try {
-      const { provisionDWallet, Curve } = await import('./client/ika.js');
-      const wallet = await import('./wallet.js');
-      const isWaap = /waap/i.test(getState().walletName);
-      const isSolana = _netView() === 'sol';
-      const status = await provisionDWallet(getState().address, {
-        signTransaction: (txBytes: Uint8Array) => wallet.signTransaction(txBytes),
-        signAndExecuteTransaction: (txBytes: Uint8Array) => wallet.signAndExecuteTransaction(txBytes),
-        isWaap,
-        requestedCurve: isSolana ? Curve.ED25519 : Curve.SECP256K1,
-        onStatus: (msg: string) => {
-          const txt = btn.querySelector('.wk-dd-address-text');
-          if (txt) txt.textContent = msg;
-        },
-      });
-      if (status.ika) {
-        updateAppState({
-          ikaWalletId: status.dwalletId,
-          btcAddress: status.btcAddress,
-          ethAddress: status.ethAddress,
-          solAddress: status.solAddress,
+          requestedCurve: isSolana ? Curve.ED25519 : Curve.SECP256K1,
+          onStatus: (msg: string) => { sheetStatus(msg); setLabel(msg); },
         });
-        if (isSolana && status.solAddress) {
-          showToast('dWallet active \u2014 Solana address ready');
-        } else if (status.btcAddress) {
-          showToast('dWallet active \u2014 BTC + ETH addresses ready');
-        }
-      }
+        if (!status.ika) { showToast('Your dWallet was created and is still activating: it will show up here shortly.'); return; }
+        active = true;
+        updateAppState({ ikaWalletId: status.dwalletId, btcAddress: status.btcAddress, ethAddress: status.ethAddress, solAddress: status.solAddress });
+        showToast(isSolana ? 'dWallet active \u2014 Solana address ready' : 'dWallet active \u2014 BTC + ETH addresses ready');
+      });
     } catch (err) {
       console.error('[ika:dkg] FAILED:', err);
-      const msg = err instanceof Error ? err.message : 'Failed';
-      showToast(msg);
-      btn.disabled = false;
-      const txt = btn.querySelector('.wk-dd-address-text');
-      if (txt) txt.textContent = 'Create \u2192';
+      showToast(err instanceof Error ? err.message : 'Failed');
     }
-    }
+    btn.disabled = false;
+    if (!active) setLabel('Create \u2192');
   });
   document.getElementById('wk-dd-switch')?.addEventListener('click', menuLockin);
   document.getElementById('wk-dd-thunder')?.addEventListener('click', (e) => {
@@ -19864,19 +19806,6 @@ export function initUI() {
 
   bindEvents();
 
-  // 1-tap sponsor link from an Ika QR: passki.xyz/?ikaPay=<voucherId>
-  try {
-    const ikaPay = new URLSearchParams(location.search).get('ikaPay');
-    if (ikaPay && /^iv_[0-9a-f]{32}$/.test(ikaPay)) {
-      void Promise.all([import('./client/ika-pay-modal.js'), import('./wallet.js')]).then(([m, wallet]) =>
-        m.openIkaPayerSheet(ikaPay, {
-          qrSvg: (url: string) => getQrSvg(url, '#16a34a'),
-          address: () => getState().address,
-          signAndExecute: (txBytes) => wallet.signAndExecuteTransaction(txBytes),
-          toast: (msg: string) => showToast(msg),
-        }));
-    }
-  } catch {}
 
   // Tools panel toggle (Splash + Sign Message)
   const _toolsToggle = document.getElementById('ski-tools-toggle');

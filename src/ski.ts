@@ -1956,14 +1956,14 @@ const _sweepToUsdc = async (chain: 'base' | 'ethereum' = 'base') => {
     const { getCrossChainStatus, createUserDWalletSignBackend } = await import('./client/ika.js');
     const st = await getCrossChainStatus(sender);
     if (!st.ethDWalletId || !st.ethAddress) throw new Error('No ETH dWallet on this Sui wallet');
-    const [{ sweepEthToUsdc, createViemSweepReader }, { pollUsdcBridgeComplete, mintUsdcOnSuiFromWallet }] = await Promise.all([import('./client/eth-sweep.js'), import('./client/ika-voucher.js')]);
+    const [{ sweepEthToUsdc, createViemSweepReader }, { pollUsdcBridgeComplete, mintUsdcOnSuiFromWallet }] = await Promise.all([import('./client/eth-sweep.js'), import('./client/usdc-bridge.js')]);
     const reader = await createViemSweepReader(chain);
     const backend = await createUserDWalletSignBackend({ sender, dwalletId: st.ethDWalletId, signAndExecute: (b) => signAndExecuteTransaction(b), signPersonalMessage });
     const fmt = (v: bigint, d: number, p: number) => (Number(v) / 10 ** d).toFixed(p);
     const r = await sweepEthToUsdc({
       chain, ethAddress: st.ethAddress, suiAddress: sender, reader, backend, onStatus: (m) => showToast(m),
       confirm: (q) => window.confirm(`Sweep ${fmt(q.swapWei, 18, 6)} ETH on ${chain} (keeping ${fmt(q.reserveWei, 18, 6)} ETH for gas) to at least ${fmt(q.burnMicro, 6, 2)} USDC on your Sui address?`),
-      claim: (h) => pollUsdcBridgeComplete(chain, h, undefined, { mint: (m, a) => mintUsdcOnSuiFromWallet(m, a, sender, (b) => signAndExecuteTransaction(b)) }),
+      claim: (h) => pollUsdcBridgeComplete(chain, h, { mint: (m, a) => mintUsdcOnSuiFromWallet(m, a, sender, (b) => signAndExecuteTransaction(b)) }),
     });
     showToast(`\u2713 Swept to ${fmt(r.burnMicro, 6, 2)} USDC on Sui`);
     console.log('[sweepToUsdc]', r);
@@ -1987,12 +1987,12 @@ const _sweepSolToSui = async (resumeSignature?: string) => {
     const { getCrossChainStatus, createUserDWalletSignBackend } = await import('./client/ika.js');
     const st = await getCrossChainStatus(sender);
     if (!st.solDWalletId || !st.solAddress) throw new Error('No Solana dWallet on this Sui wallet');
-    const [{ sweepSolUsdcToSui, createSolSweepReader }, { pollUsdcBridgeComplete, mintUsdcOnSuiFromWallet }] = await Promise.all([import('./client/sol-sweep.js'), import('./client/ika-voucher.js')]);
+    const [{ sweepSolUsdcToSui, createSolSweepReader }, { pollUsdcBridgeComplete, mintUsdcOnSuiFromWallet }] = await Promise.all([import('./client/sol-sweep.js'), import('./client/usdc-bridge.js')]);
     const backend = await createUserDWalletSignBackend({ sender, dwalletId: st.solDWalletId, curve: 'ed25519', signAndExecute: (b) => signAndExecuteTransaction(b), signPersonalMessage });
     const r = await sweepSolUsdcToSui({
       solAddress: st.solAddress, suiAddress: sender, reader: createSolSweepReader(), backend, resumeSignature, onStatus: (m) => showToast(m),
       confirm: (q) => window.confirm(`Send ${(Number(q.burnMicro) / 1e6).toFixed(2)} USDC from your Solana dWallet (${st.solAddress.slice(0, 6)}\u2026) to your Sui address via Circle?`),
-      claim: (sig) => pollUsdcBridgeComplete('solana', sig, undefined, { mint: (m, a) => mintUsdcOnSuiFromWallet(m, a, sender, (b) => signAndExecuteTransaction(b)) }),
+      claim: (sig) => pollUsdcBridgeComplete('solana', sig, { mint: (m, a) => mintUsdcOnSuiFromWallet(m, a, sender, (b) => signAndExecuteTransaction(b)) }),
     });
     showToast(`\u2713 ${(Number(r.burnMicro) / 1e6).toFixed(2)} USDC now on Sui`);
     console.log('[sweepSolToSui]', r);

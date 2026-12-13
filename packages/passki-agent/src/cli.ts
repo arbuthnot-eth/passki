@@ -15,14 +15,13 @@
  *   passki-agent persona grant --owner 0x… --delegate scout          (Grok Build operator: uses the operator token)
  *   passki-agent persona create scout scout-research --grant pg_…     (scout claims scout-research.passki.eth)
  *   passki-agent persona list brando                                  (or an 0x… owner address)
- *   passki-agent dwallet quote --curve ed25519                         (exact cent-rounded USDC per chain; read-only)
- *   passki-agent dwallet sponsor 0x… --curve ed25519                   (USDC-paid sponsored dWallet voucher)
+ *   passki-agent dwallet create <agent> --dkg-file dkg.json --curve ed25519   (the agent pays: a few cents of USDC + SUI gas)
  *   passki-agent persona revoke brando pg_… --cascade
  *
  * USDC bridge (Circle CCTP V2, native 1:1 between Ethereum, Base, Solana and Sui):
  *   passki-agent bridge quote --from base --to sui --amount 2.5 --recipient 0x…
  *   passki-agent bridge status base 0x<burn tx hash>
- *   passki-agent bridge complete base 0x<burn tx hash> [--voucher iv_…] [--as <agent>]   (the agent claims on Sui with its own key)
+ *   passki-agent bridge complete base 0x<burn tx hash> [--as <agent>]   (the agent claims on Sui with its own key)
  *
  * Keys live in ~/.passki/agents/<name>.json (mode 600), or PASSKI_AGENT_DIR.
  * Operator token (skips the daily name limits): PASSKI_OPERATOR_TOKEN env var or
@@ -38,13 +37,10 @@ import {
   parseAgentName,
   createOperatorPersonaGrant,
   completeUsdcBridge,
-  getDWalletQuote,
-  getDWalletVoucher,
   getUsdcBridgeStatus,
   listPersonas,
   quoteUsdcBridge,
   type UsdcBridgeChain,
-  sponsorDWallet,
   revokeOperatorPersonaGrant,
 } from './index.js';
 
@@ -133,8 +129,8 @@ async function bridge() {
     case 'complete': {
       const chain = bridgeChain(positional[2], 'source chain');
       const tx = positional[3];
-      if (!tx || chain === 'sui') die('usage: passki-agent bridge complete <base|ethereum|solana> <txHash> [--voucher iv_…] [--as <agent>]');
-      const p = { sourceChain: chain as 'base' | 'ethereum' | 'solana', txHash: tx!, voucherId: flag('voucher') };
+      if (!tx || chain === 'sui') die('usage: passki-agent bridge complete <base|ethereum|solana> <txHash> [--as <agent>]');
+      const p = { sourceChain: chain as 'base' | 'ethereum' | 'solana', txHash: tx! };
       const r = await completeUsdcBridge(p, { api });
       // Passki never signs the Sui claim: the agent does, with its own key, when Circle has attested.
       if (r.status !== 'ready_to_mint') { out(r); return; }
@@ -149,40 +145,17 @@ async function bridge() {
 async function dwallet() {
   const sub = positional[1];
   switch (sub) {
-    case 'sponsor': {
-      const recipient = addressOf(positional[2], 'recipient');
-      const curve = (flag('curve') ?? 'secp256k1') as 'secp256k1' | 'ed25519';
-      const v = await sponsorDWallet(recipient, { curve, sponsor: flag('sponsor'), expiresInSec: parseDuration(flag('expires-in')), operatorToken: operatorToken(), api });
-      out(v.status === 'pending'
-        ? { ...v, next: `Pay exactly ${v.usdcAmount} USDC on Sui to ${v.payTo} (or open ${v.payUrl}); then: passki-agent dwallet voucher ${v.voucherId}` }
-        : { ...v, next: `Recipient redeems: passki-agent dwallet redeem <agent> ${v.voucherId} --dkg-file dkg.json` });
-      return;
-    }
-    case 'quote': {
-      const curve = (flag('curve') ?? 'secp256k1') as 'secp256k1' | 'ed25519';
-      const q = await getDWalletQuote({ curve, api });
-      const { chains } = q;
-      out({ ...q, next: `Sui $${chains.sui.usdcAmount} · Solana $${chains.solana.usdcAmount} · Base $${chains.base.usdcAmount} (CCTP $${chains.base.cctp?.usdcAmount}) · Ethereum CCTP $${chains.ethereum.cctp?.usdcAmount}. Run: passki-agent dwallet sponsor 0x… --curve ${curve} for a pay link + QR.` });
-      return;
-    }
-    case 'voucher': {
-      const id = positional[2];
-      if (!id) die('usage: passki-agent dwallet voucher <voucherId>');
-      out(await getDWalletVoucher(id, { api }));
-      return;
-    }
-    case 'redeem': {
+    case 'create': {
       const agent = load(positional[2]);
-      const id = positional[3];
       const file = flag('dkg-file');
-      if (!id || !file) die('usage: passki-agent dwallet redeem <agent> <voucherId> --dkg-file dkg.json [--curve secp256k1|ed25519]');
+      if (!file) die('usage: passki-agent dwallet create <agent> --dkg-file dkg.json [--curve secp256k1|ed25519]');
       const dkg = JSON.parse(readFileSync(file, 'utf8'));
-      const r = await agent.redeemSponsoredDWallet(id, dkg, { curve: (flag('curve') ?? 'secp256k1') as 'secp256k1' | 'ed25519', api });
-      out({ ok: true, digest: r.digest, voucher: r.voucher, owner: agent.address });
+      const r = await agent.createDWallet(dkg, { curve: (flag('curve') ?? 'secp256k1') as 'secp256k1' | 'ed25519' });
+      out({ ok: true, digest: r.digest, owner: agent.address });
       return;
     }
     default:
-      die('usage: passki-agent dwallet <quote|sponsor|voucher|redeem> …   (run passki-agent with no arguments for help)');
+      die('usage: passki-agent dwallet create <agent> --dkg-file dkg.json [--curve secp256k1|ed25519]   (run passki-agent with no arguments for help)');
   }
 }
 
@@ -364,16 +337,14 @@ async function main() {
   persona list <owner|0x…>                      grants + persona names for an owner
   persona revoke <owner> <id> [--cascade]       stop new claims (cascade: mark its names revoked)
 
-  dwallet quote [--curve secp256k1|ed25519]     read-only: exact USDC (rounded up to the cent) to sponsor a dWallet from Sui / Solana / Base / Ethereum
-  dwallet sponsor <0x…|agent> [--curve ed25519] [--sponsor 0x…] [--expires-in 7d]
-                                                USDC-paid sponsored dWallet voucher (operator token: funded now)
-  dwallet voucher <voucherId>                   voucher status (pending / funded / redeemed / expired)
-  dwallet redeem <agent> <voucherId> --dkg-file F   recipient redeems with its locally prepared DKG
+  dwallet create <agent> --dkg-file F [--curve ed25519]
+                                                the agent creates (and pays for) its own dWallet from its locally prepared DKG:
+                                                ~0.06 SUI gas plus 4 IKA or a few cents of USDC (bought in the same tx)
 
   bridge quote --from <chain> --to <chain> --amount 2.5 --recipient <addr> [--standard]
                                                 Circle CCTP V2 quote + burn payload (sui, base, ethereum, solana)
   bridge status <chain> <txHash>                Iris attestation status for a burn
-  bridge complete <chain> <txHash> [--voucher iv_…] [--as <agent>]   agent claims the USDC on Sui (pays ≈0.005 SUI gas); funds the voucher
+  bridge complete <chain> <txHash> [--as <agent>]   agent claims the USDC on Sui (pays ≈0.005 SUI gas)
 
   Keys: ${dir} (PASSKI_AGENT_DIR), or PASSKI_AGENT_KEY=suiprivkey…
   Operator: PASSKI_OPERATOR_TOKEN or --operator-token-file (skips daily name limits)

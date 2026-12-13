@@ -258,33 +258,6 @@ export function ephemeralKeypair(): Ed25519Pair {
   return { seed, publicKey: base58.encode(ed25519.getPublicKey(seed)) };
 }
 
-/**
- * Parse a Solana signer from an env secret. Accepts a base58 64-byte keypair (Phantom export), a JSON byte array
- * (solana-keygen file, 64 or 32 bytes), or a 32-byte seed / 64-byte keypair as hex or base64. Returns null on garbage;
- * a 64-byte keypair whose public half does not match its seed is rejected.
- */
-export function parseSolanaSigner(raw: unknown): Ed25519Pair | null {
-  if (typeof raw !== 'string') return null;
-  const s = raw.trim();
-  if (!s) return null;
-  const cands: Uint8Array[] = [];
-  if (s.startsWith('[')) { try { const a = JSON.parse(s) as unknown; if (Array.isArray(a) && a.every((x) => Number.isInteger(x) && x >= 0 && x < 256)) cands.push(Uint8Array.from(a as number[])); } catch { /* not json */ } }
-  else {
-    const hex = s.replace(/^0x/, '');
-    if (/^[0-9a-fA-F]+$/.test(hex) && (hex.length === 64 || hex.length === 128)) cands.push(Uint8Array.from(hex.match(/../g)!.map((h) => parseInt(h, 16))));
-    if (/^[1-9A-HJ-NP-Za-km-z]+$/.test(s)) { try { cands.push(base58.decode(s)); } catch { /* not base58 */ } }
-    if (/^[A-Za-z0-9+/]+={0,2}$/.test(s)) { try { cands.push(base64.decode(s)); } catch { /* not base64 */ } }
-  }
-  for (const b of cands) {
-    if (b.length !== 32 && b.length !== 64) continue;
-    const seed = b.slice(0, 32);
-    const pub = ed25519.getPublicKey(seed);
-    if (b.length === 64 && !eq(pub, b.slice(32))) continue;
-    return { seed, publicKey: base58.encode(pub) };
-  }
-  return null;
-}
-
 export const signMessage = (seed: Uint8Array, message: Uint8Array) => ed25519.sign(message, seed);
 export const verifySignature = (sig: Uint8Array, message: Uint8Array, pubkey: string) => {
   try { return ed25519.verify(sig, message, pk(pubkey)); } catch { return false; }
@@ -319,7 +292,7 @@ export interface SolanaCctpBurnBuild {
 
 /**
  * Build the unsigned-by-owner deposit_for_burn transaction. The ephemeral message_sent_event_data key is
- * generated here and pre-signs its slot; the owner (and, when sponsored, the fee payer) sign afterwards.
+ * generated here and pre-signs its slot; the owner (who is also the fee payer) signs afterwards.
  */
 export function buildSolanaCctpBurnTx(p: {
   owner: string; feePayer: string; eventRentPayer: string; recentBlockhash: string;
@@ -362,20 +335,17 @@ export interface SolanaCctpPolicyOk {
   eventRentPayer: string;
   messageSentEventData: string;
   params: DepositForBurnParams;
-  /** True when the fee payer is the sponsor (its signature slot is still empty and must be co-signed). */
-  sponsored: boolean;
 }
 export type SolanaCctpPolicyResult = SolanaCctpPolicyOk | { ok: false; error: string };
 
 /**
- * Decide whether a submitted Solana transaction is exactly one CCTP V2 USDC burn to Sui that Passki may
- * broadcast (and, when sponsorPubkey is given and is the fee payer, co-sign). Anything else is rejected.
+ * Decide whether a submitted Solana transaction is exactly one CCTP V2 USDC burn to Sui, fully signed and paid
+ * for by its owner, that Passki may broadcast. Passki never signs or pays on Solana. Anything else is rejected.
  */
-export function evaluateSolanaCctpSponsorTx(txBytes: Uint8Array, opts: { sponsorPubkey?: string | null; expectMintRecipient?: Uint8Array; expectAmountMicro?: bigint } = {}): SolanaCctpPolicyResult {
+export function evaluateSolanaCctpBurnTx(txBytes: Uint8Array, opts: { expectMintRecipient?: Uint8Array; expectAmountMicro?: bigint } = {}): SolanaCctpPolicyResult {
   const no = (error: string): SolanaCctpPolicyResult => ({ ok: false, error });
   let p: ParsedTransaction;
   try { p = parseTransaction(txBytes); } catch (e) { return no('Unparseable transaction: ' + (e instanceof Error ? e.message : String(e))); }
-  const sponsor = opts.sponsorPubkey ?? null;
   const prog = (ix: ParsedTransaction['instructions'][number]) => p.accountKeys[ix.programIdIndex];
 
   let burnIx: ParsedTransaction['instructions'][number] | null = null;
@@ -405,7 +375,7 @@ export function evaluateSolanaCctpSponsorTx(txBytes: Uint8Array, opts: { sponsor
   if (params.mintRecipient.every((x) => x === 0)) return no('mint_recipient is empty');
   if (params.minFinalityThreshold !== 1000 && params.minFinalityThreshold !== 2000) return no('min_finality_threshold must be 1000 or 2000');
   if (opts.expectMintRecipient && !eq(params.mintRecipient, opts.expectMintRecipient)) return no('Burn does not mint to the expected Sui recipient');
-  if (opts.expectAmountMicro !== undefined && params.amount !== opts.expectAmountMicro) return no('Burn amount does not match the voucher');
+  if (opts.expectAmountMicro !== undefined && params.amount !== opts.expectAmountMicro) return no('Burn amount does not match the expected amount');
 
   if (burnIx.accountIndexes.length !== 18) return no('deposit_for_burn must list exactly 18 accounts');
   const at = (i: number) => p.accountKeys[burnIx!.accountIndexes[i]];
@@ -426,30 +396,12 @@ export function evaluateSolanaCctpSponsorTx(txBytes: Uint8Array, opts: { sponsor
   const allowedSigners = new Set([feePayer, owner, eventRentPayer, messageSentEventData]);
   for (let i = 0; i < p.header.numRequiredSignatures; i++) if (!allowedSigners.has(p.accountKeys[i])) return no('Unexpected signer ' + p.accountKeys[i]);
 
-  let sponsored = false;
-  if (sponsor && feePayer === sponsor) {
-    sponsored = true;
-    if (eventRentPayer !== sponsor) return no('Sponsored burns must use the sponsor as event_rent_payer');
-    if (owner === sponsor) return no('Sponsor cannot be the burn owner');
-    if (at(3) === sponsor || at(3) === associatedTokenAddress(sponsor)) return no('Sponsor token account cannot be burned');
-    // The sponsor may appear only as the fee payer (index 0): nowhere else in any instruction but event_rent_payer.
-    for (const ix of p.instructions) ix.accountIndexes.forEach((gi, j) => {
-      if (gi === 0 && !(ix === burnIx && j === 1)) sponsored = false;
-    });
-    if (!sponsored) return no('Sponsor key appears in an unexpected position');
-  } else {
-    if (sponsor && p.accountKeys.includes(sponsor)) return no('Sponsor key may only appear as the fee payer');
-    if (feePayer !== owner || eventRentPayer !== owner) return no('Unsponsored burns must be paid by the owner (fee payer and event_rent_payer)');
-  }
+  if (feePayer !== owner || eventRentPayer !== owner) return no('The burn owner must pay the fee and the event rent (Passki never pays Solana fees)');
 
-  // Every signature except the sponsor's (still empty) must be present and valid over the message bytes.
+  // Every signature must be present and valid over the message bytes.
   for (let i = 0; i < p.header.numRequiredSignatures; i++) {
     const k = p.accountKeys[i];
-    if (sponsored && k === sponsor) {
-      if (!p.signatures[i].every((x) => x === 0) && !verifySignature(p.signatures[i], p.message, k)) return no('Bad sponsor signature slot');
-      continue;
-    }
     if (!verifySignature(p.signatures[i], p.message, k)) return no('Missing or invalid signature for ' + (k === owner ? 'owner' : k === messageSentEventData ? 'message_sent_event_data' : k));
   }
-  return { ok: true, parsed: p, owner, feePayer, eventRentPayer, messageSentEventData, params, sponsored };
+  return { ok: true, parsed: p, owner, feePayer, eventRentPayer, messageSentEventData, params };
 }

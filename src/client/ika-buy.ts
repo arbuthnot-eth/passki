@@ -1,6 +1,6 @@
 /**
  * Buy the IKA a dWallet needs with the user's own USDC, inside the same Sui transaction that creates the dWallet
- * (DeepBook IKA_USDC pool, no BalanceManager, no DEEP fee). Replaces the server-funded /api/ika/fund.
+ * (DeepBook IKA_USDC pool, no BalanceManager, no DEEP fee). Passki funds nothing: the user pays.
  * Mainnet simulation 2026-12-13: 0.029 USDC → 60 IKA, no DEEP needed.
  */
 import type { Transaction, TransactionObjectArgument } from '@mysten/sui/transactions';

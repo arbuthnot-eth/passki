@@ -21,7 +21,8 @@ import {
   normalizePersonaPrefix,
   personaGrantId,
 } from '../../../src/persona-grant-message.js';
-import { buildIkaRedeemMessage, normalizeCurve, type IkaVoucherCurve } from '../../../src/ika-voucher-message.js';
+import { normalizeCurve, type IkaCurveName } from '../../../src/ika-curve.js';
+import { buildSelfPaidDkgTransaction, type DkgPayload, type HeldCoins } from '../../../src/ika-dkg-tx.js';
 import { seedFromLocalSecret } from '../../../src/client/ika-user-seed.js';
 import { Transaction } from '@mysten/sui/transactions';
 import { SuiGrpcClient } from '@mysten/sui/grpc';
@@ -287,22 +288,34 @@ export class PasskiAgent {
   }
 
   /**
-   * Redeem a funded sponsored-dWallet voucher. Run prepareDKG locally first (with the
-   * treasury address as DKG sender) and pass only the encrypted share; Passki fronts the
-   * SUI gas, the 0.1 SUI DKG fee and the IKA fee, and this agent receives the DWalletCap.
+   * The self-paid dWallet transaction for this agent (unbuilt): the agent is sender and gas payer and receives the
+   * DWalletCap; when it lacks IKA (or SUI for the 0.1 SUI DKG fee) they are bought with its own USDC in the same tx.
+   * `dkg` comes from prepareDKG run locally with this agent's address as sender; never the secret share.
    */
-  async redeemSponsoredDWallet(
-    voucherId: string,
-    dkg: SponsoredDkgPayload,
-    opts: { curve?: IkaVoucherCurve; api?: string; fetch?: typeof fetch; now?: number } = {},
-  ): Promise<{ digest: string; voucher: DWalletVoucher }> {
+  buildDWalletTransaction(dkg: SponsoredDkgPayload, held: HeldCoins, opts: { curve?: IkaCurveName; ikaAsks: Array<[string, string]>; suiAsks: Array<[string, string]> }) {
     const curve = normalizeCurve(opts.curve ?? 'secp256k1', null);
     if (!curve) throw new Error("curve must be 'secp256k1' or 'ed25519'");
-    if ('userSecretKeyShare' in (dkg as object)) throw new Error('Never send the user secret share');
-    const timestamp = opts.now ?? Date.now();
-    const { signature } = this.signPersonalMessage(buildIkaRedeemMessage({ voucherId, recipient: this.address, curve, timestamp }));
-    const api = (opts.api ?? DEFAULT_API).replace(/\/$/, '');
-    return postJson(opts.fetch ?? fetch, `${api}/api/ika/redeem`, { voucherId, recipient: this.address, curve, timestamp, signature, dkg });
+    return buildSelfPaidDkgTransaction({ owner: this.address, curve, dkg, held, ikaAsks: opts.ikaAsks, suiAsks: opts.suiAsks });
+  }
+
+  /** Create a dWallet paid entirely by this agent: reads its coins and DeepBook asks, builds, signs and executes. */
+  async createDWallet(dkg: SponsoredDkgPayload, opts: { curve?: IkaCurveName; fullnodeUrl?: string } = {}): Promise<{ digest: string }> {
+    const { fetchAsks, IKA_TYPE, SUI_USDC_TYPE } = await import('../../../src/client/ika-buy.js');
+    const client = new SuiGrpcClient({ baseUrl: opts.fullnodeUrl ?? SUI_FULLNODE['sui:mainnet'], network: 'mainnet' });
+    const coins = async (coinType: string) => ((await client.listCoins({ owner: this.address, coinType })) as { objects: Array<{ objectId: string; balance: string }> })
+      .objects.map((c) => ({ coinObjectId: c.objectId, balance: String(c.balance) }));
+    const [ikaCoins, usdcCoins, sui, ikaAsks, suiAsks] = await Promise.all([
+      coins(IKA_TYPE), coins(SUI_USDC_TYPE),
+      client.getBalance({ owner: this.address }) as Promise<{ balance: { balance: string } }>,
+      fetchAsks('IKA_USDC'), fetchAsks('SUI_USDC'),
+    ]);
+    const tx = this.buildDWalletTransaction(dkg, { ikaCoins, usdcCoins, suiMist: BigInt(sui.balance.balance) }, { curve: opts.curve, ikaAsks, suiAsks });
+    const bytes = await tx.build({ client: client as never });
+    const { signature } = this.signTransaction(bytes);
+    const exec = await client.executeTransaction({ transaction: bytes, signatures: [signature] }) as { Transaction?: { digest: string }; FailedTransaction?: { digest: string } };
+    if (!exec.Transaction) throw new Error(`dWallet transaction failed (${exec.FailedTransaction?.digest ?? 'no digest'})`);
+    await client.waitForTransaction({ digest: exec.Transaction.digest, timeout: 30_000 });
+    return { digest: exec.Transaction.digest };
   }
 
   /** Sign Sui TransactionData bytes (built elsewhere, e.g. with @mysten/sui). */
@@ -381,14 +394,14 @@ export class PasskiAgent {
    * signs the Sui claim with its own key (it pays ≈0.005 SUI gas). Polls until Sui has received the message.
    */
   async claimUsdcBridge(
-    p: { sourceChain: Exclude<UsdcBridgeChain, 'sui'>; txHash: string; voucherId?: string },
+    p: { sourceChain: Exclude<UsdcBridgeChain, 'sui'>; txHash: string },
     opts: { api?: string; fetch?: typeof fetch; fullnodeUrl?: string; intervalMs?: number; maxPolls?: number; submitMint?: (message: string, attestation: string) => Promise<string> } = {},
-  ): Promise<{ status: 'minted'; digest: string | null; voucher?: DWalletVoucher; receivedMicro?: string }> {
+  ): Promise<{ status: 'minted'; digest: string | null; receivedMicro?: string }> {
     const submit = opts.submitMint ?? ((m: string, a: string) => this.submitSuiMint(m, a, opts.fullnodeUrl));
     let digest: string | null = null;
     for (let i = 0; i < (opts.maxPolls ?? 120); i++) {
       const r = await completeUsdcBridge(p, opts);
-      if (r.status === 'minted') return { status: 'minted', digest, voucher: r.voucher, receivedMicro: r.receivedMicro };
+      if (r.status === 'minted') return { status: 'minted', digest, receivedMicro: r.receivedMicro };
       if (r.status === 'ready_to_mint' && digest === null) {
         if (!r.message || !r.attestation) throw new Error('Bridge returned no attestation to claim');
         // If someone else mints first, our receive aborts on the used nonce: keep polling, /complete will say minted.
@@ -571,101 +584,10 @@ export async function listPersonas(
 
 export { personaGrantId };
 
-// ── USDC-paid sponsored dWallets ─────────────────────────────────────
-
-/** A sponsored-dWallet voucher as the server reports it. */
-export interface DWalletVoucher {
-  voucherId: string;
-  status: 'pending' | 'funded' | 'redeeming' | 'redeemed' | 'expired';
-  recipient: string;
-  curve: IkaVoucherCurve;
-  usdcAmountMicro: number;
-  usdcAmount: string;
-  payTo: string;
-  payUrl: string;
-  qrPayload: string;
-  statusUrl: string;
-  payBy: number;
-  expiresAt: number;
-  redeemDigest: string | null;
-  /** x402 v2 payment options (present while pending). */
-  accepts?: unknown[];
-}
+// ── dWallets ──────────────────────────────────────────────────────────
 
 /** Locally prepared DKG material (base64) — never contains the secret share. */
-export interface SponsoredDkgPayload {
-  userDKGMessage: string;
-  encryptedUserShareAndProof: string;
-  userPublicOutput: string;
-  signerPublicKey: string;
-  encryptionKeyAddress: string;
-  sessionIdentifier: string;
-  encryptionKey?: string;
-  encryptionKeySignature?: string;
-}
-
-/**
- * Sponsor a dWallet for `recipient`. Without an operator token this returns a
- * pending voucher (HTTP 402) with the exact USDC amount + pay URL; it funds as
- * soon as that USDC lands. With PASSKI_OPERATOR_TOKEN (Grok Build) it's funded at once.
- */
-export async function sponsorDWallet(
-  recipient: string,
-  opts: { curve?: IkaVoucherCurve; sponsor?: string; expiresInSec?: number; operatorToken?: string; api?: string; fetch?: typeof fetch; sourceChain?: UsdcBridgeChain } = {},
-): Promise<DWalletVoucher> {
-  const curve = normalizeCurve(opts.curve ?? 'secp256k1', null);
-  if (!curve) throw new Error("curve must be 'secp256k1' or 'ed25519'");
-  const api = (opts.api ?? DEFAULT_API).replace(/\/$/, '');
-  const res = await (opts.fetch ?? fetch)(`${api}/api/ika/voucher`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', ...(opts.operatorToken ? { 'x-passki-operator': opts.operatorToken } : {}) },
-    body: JSON.stringify({ recipient: recipient.toLowerCase(), curve, ...(opts.sponsor ? { sponsor: opts.sponsor.toLowerCase() } : {}), ...(opts.expiresInSec ? { expiresInSec: opts.expiresInSec } : {}), ...(opts.sourceChain ? { sourceChain: opts.sourceChain } : {}) }),
-  });
-  const data = (await res.json().catch(() => ({}))) as DWalletVoucher & { ok?: boolean; error?: string };
-  if (!data.ok || (res.status !== 402 && !res.ok)) throw new Error(data.error || `Voucher failed (HTTP ${res.status})`);
-  return data;
-}
-
-/** One source chain's line in the read-only DKG quote. */
-export interface DWalletQuoteChain {
-  usdcAmount: string;
-  usdcAmountMicro: number;
-  method: 'sui-transfer' | 'solana-pay' | 'x402-or-cctp' | 'cctp';
-  payTo: string | null;
-  howToPay: string;
-  /** Non-Sui chains: the CCTP burn that covers the price plus the worst-case Fast fee, rounded up to the cent. */
-  cctp?: { amountMicro: number; usdcAmount: string; maxFeeMicro: number };
-}
-
-/** GET /api/ika/quote: the cent-rounded USDC price to sponsor a dWallet, per source chain. */
-export interface DWalletQuote {
-  ok: true;
-  curve: IkaVoucherCurve;
-  usdcAmount: string;
-  usdcAmountMicro: number;
-  quotedAt: number;
-  chains: Record<'sui' | 'solana' | 'base' | 'ethereum', DWalletQuoteChain>;
-}
-
-/** Read-only quote for the USDC (rounded up to the nearest cent) a sponsored dWallet costs on each chain. Creates no voucher. */
-export async function getDWalletQuote(opts: { curve?: IkaVoucherCurve; api?: string; fetch?: typeof fetch } = {}): Promise<DWalletQuote> {
-  const curve = normalizeCurve(opts.curve ?? 'secp256k1', null);
-  if (!curve) throw new Error("curve must be 'secp256k1' or 'ed25519'");
-  const api = (opts.api ?? DEFAULT_API).replace(/\/$/, '');
-  const res = await (opts.fetch ?? fetch)(`${api}/api/ika/quote?curve=${curve}`);
-  const data = (await res.json().catch(() => ({}))) as Partial<DWalletQuote> & { error?: string };
-  if (!res.ok || !data.ok) throw new Error(data.error || `Quote failed (HTTP ${res.status})`);
-  return data as DWalletQuote;
-}
-
-/** Voucher status (pending → funded → redeemed, or expired). Polling also detects the USDC payment. */
-export async function getDWalletVoucher(voucherId: string, opts: { api?: string; fetch?: typeof fetch } = {}): Promise<DWalletVoucher> {
-  const api = (opts.api ?? DEFAULT_API).replace(/\/$/, '');
-  const res = await (opts.fetch ?? fetch)(`${api}/api/ika/voucher/${encodeURIComponent(voucherId)}`);
-  const data = (await res.json().catch(() => ({}))) as DWalletVoucher & { ok?: boolean; error?: string };
-  if (!res.ok || !data.ok) throw new Error(data.error || `Voucher lookup failed (HTTP ${res.status})`);
-  return data;
-}
+export type SponsoredDkgPayload = DkgPayload;
 
 // ── Circle CCTP V2 USDC bridge (Ethereum, Base, Solana <-> Sui) ───────
 
@@ -720,21 +642,21 @@ export async function getUsdcBridgeStatus(sourceChain: UsdcBridgeChain, txHash: 
 /**
  * Ask Passki about a burn that mints on Sui. Passki verifies Circle's attestation and never signs:
  * 'ready_to_mint' carries the message + attestation for your own wallet to claim (PasskiAgent.claimUsdcBridge
- * does it with the agent's key); 'minted' once Sui has it. With voucherId (burn paid to the treasury) the voucher funds.
+ * does it with the agent's key); 'minted' once Sui has it.
  * status 'pending' / 'not_found' (HTTP 202) means call again in a few seconds.
  */
 export async function completeUsdcBridge(
-  p: { sourceChain: Exclude<UsdcBridgeChain, 'sui'>; txHash: string; voucherId?: string },
+  p: { sourceChain: Exclude<UsdcBridgeChain, 'sui'>; txHash: string },
   opts: { api?: string; fetch?: typeof fetch } = {},
-): Promise<{ status: 'minted' | 'ready_to_mint' | 'pending' | 'not_found'; message?: string; attestation?: string; mintRecipient?: string; receivedMicro?: string; voucher?: DWalletVoucher }> {
+): Promise<{ status: 'minted' | 'ready_to_mint' | 'pending' | 'not_found'; message?: string; attestation?: string; mintRecipient?: string; receivedMicro?: string }> {
   const api = (opts.api ?? DEFAULT_API).replace(/\/$/, '');
   const res = await (opts.fetch ?? fetch)(`${api}/api/bridge/usdc/complete`, {
     method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ sourceChain: p.sourceChain, txHash: p.txHash, ...(p.voucherId ? { voucherId: p.voucherId } : {}) }),
+    body: JSON.stringify({ sourceChain: p.sourceChain, txHash: p.txHash }),
   });
-  const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; status?: string; message?: string; attestation?: string; mintRecipient?: string; receivedMicro?: string; voucher?: DWalletVoucher };
+  const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; status?: string; message?: string; attestation?: string; mintRecipient?: string; receivedMicro?: string };
   if (!data.ok) throw new Error(data.error || `Bridge completion failed (HTTP ${res.status})`);
-  return { status: (data.status ?? 'pending') as 'minted', message: data.message, attestation: data.attestation, mintRecipient: data.mintRecipient, receivedMicro: data.receivedMicro, voucher: data.voucher };
+  return { status: (data.status ?? 'pending') as 'minted', message: data.message, attestation: data.attestation, mintRecipient: data.mintRecipient, receivedMicro: data.receivedMicro };
 }
 
 /** Check a Sign in with Passki login (for sites and agents receiving logins). */

@@ -13,10 +13,9 @@ import {
   depositForBurnAccounts,
   encodeDepositForBurnData,
   ephemeralKeypair,
-  evaluateSolanaCctpSponsorTx,
+  evaluateSolanaCctpBurnTx,
   findProgramAddress,
   isOnCurve,
-  parseSolanaSigner,
   parseTransaction,
   serializeTransaction,
   signMessage,
@@ -104,8 +103,8 @@ const signAs = (txB64: string, k: Ed25519Pair) => {
   return withSignature(tx, k.publicKey, signMessage(k.seed, parseTransaction(tx).message));
 };
 
-/** Hand-assembled variants for the policy (each fully signed except the sponsor). */
-function custom(o: { owner: Ed25519Pair; payer: Ed25519Pair; extra?: Instruction[]; mutate?: (ix: Instruction) => void; data?: Partial<Parameters<typeof encodeDepositForBurnData>[0]>; skipOwnerSig?: boolean }) {
+/** Hand-assembled variants for the policy (owner and event key signed; a third-party payer only with signPayer). */
+function custom(o: { owner: Ed25519Pair; payer: Ed25519Pair; extra?: Instruction[]; mutate?: (ix: Instruction) => void; data?: Partial<Parameters<typeof encodeDepositForBurnData>[0]>; skipOwnerSig?: boolean; signPayer?: boolean }) {
   const ev = key();
   const accounts = depositForBurnAccounts({ owner: o.owner.publicKey, eventRentPayer: o.payer.publicKey, messageSentEventData: ev.publicKey, destinationDomain: 8 });
   const ix: Instruction = { programId: TMM, accounts, data: encodeDepositForBurnData({ amount: 1_610_000n, destinationDomain: 8, mintRecipient: suiB32(TREASURY_SUI), destinationCaller: new Uint8Array(32), maxFee: 387n, minFinalityThreshold: 1000, ...o.data }) };
@@ -114,12 +113,12 @@ function custom(o: { owner: Ed25519Pair; payer: Ed25519Pair; extra?: Instruction
   const sigs = Array.from({ length: numRequiredSignatures }, () => new Uint8Array(64));
   const put = (k: Ed25519Pair) => { const i = accountKeys.indexOf(k.publicKey); if (i >= 0 && i < numRequiredSignatures) sigs[i] = signMessage(k.seed, message); };
   put(ev); if (!o.skipOwnerSig) put(o.owner);
-  if (o.payer !== o.owner) { /* sponsor slot left empty */ }
+  if (o.signPayer) put(o.payer);
   return serializeTransaction(sigs, message);
 }
 
 describe('buildSolanaCctpBurnTx', () => {
-  test('fallback: owner pays; pre-signed event key; owner signature completes it', () => {
+  test('owner pays; pre-signed event key; owner signature completes it', () => {
     const owner = key();
     const b = burn({ owner });
     const p = parseTransaction(base64.decode(b.txBase64));
@@ -127,94 +126,60 @@ describe('buildSolanaCctpBurnTx', () => {
     expect(p.header.numRequiredSignatures).toBe(2);
     const ei = p.accountKeys.indexOf(b.messageSentEventData);
     expect(verifySignature(p.signatures[ei], p.message, b.messageSentEventData)).toBe(true);
-    expect(evaluateSolanaCctpSponsorTx(base64.decode(b.txBase64)).ok).toBe(false); // owner has not signed yet
-    const v = evaluateSolanaCctpSponsorTx(signAs(b.txBase64, owner));
+    expect(evaluateSolanaCctpBurnTx(base64.decode(b.txBase64)).ok).toBe(false); // owner has not signed yet
+    const v = evaluateSolanaCctpBurnTx(signAs(b.txBase64, owner), { expectMintRecipient: suiB32(TREASURY_SUI), expectAmountMicro: 1_610_000n });
     expect(v.ok).toBe(true);
-    if (v.ok) { expect(v.sponsored).toBe(false); expect(v.params.amount).toBe(1_610_000n); expect(v.params.destinationDomain).toBe(8); }
-  });
-  test('gasless: sponsor is fee payer + event_rent_payer, owner is a readonly signer', () => {
-    const owner = key(), sponsor = key();
-    const b = burn({ owner, payer: sponsor });
-    const p = parseTransaction(base64.decode(b.txBase64));
-    expect(p.accountKeys[0]).toBe(sponsor.publicKey);
-    expect(p.header.numRequiredSignatures).toBe(3);
-    expect(p.header.numReadonlySigned).toBe(1);
-    const signed = signAs(b.txBase64, owner);
-    const v = evaluateSolanaCctpSponsorTx(signed, { sponsorPubkey: sponsor.publicKey, expectMintRecipient: suiB32(TREASURY_SUI), expectAmountMicro: 1_610_000n });
-    expect(v.ok && v.sponsored).toBe(true);
-    const full = withSignature(signed, sponsor.publicKey, signMessage(sponsor.seed, parseTransaction(signed).message));
-    const fp = parseTransaction(full);
-    fp.signatures.forEach((s, i) => expect(verifySignature(s, fp.message, fp.accountKeys[i])).toBe(true));
+    if (v.ok) { expect(v.params.amount).toBe(1_610_000n); expect(v.params.destinationDomain).toBe(8); }
   });
 });
 
-describe('evaluateSolanaCctpSponsorTx (fail-closed)', () => {
-  const owner = key(), sponsor = key();
-  const ok = (tx: Uint8Array) => evaluateSolanaCctpSponsorTx(tx, { sponsorPubkey: sponsor.publicKey });
-  test('accepts the canonical sponsored burn', () => { expect(ok(custom({ owner, payer: sponsor })).ok).toBe(true); });
-  test('rejects a SOL drain (System transfer from the sponsor)', () => {
-    const transfer: Instruction = { programId: SOL_PROGRAMS.system, accounts: [{ pubkey: sponsor.publicKey, isSigner: true, isWritable: true }, { pubkey: owner.publicKey, isSigner: false, isWritable: true }], data: Uint8Array.of(2, 0, 0, 0, 0, 202, 154, 59, 0, 0, 0, 0) };
-    const r = ok(custom({ owner, payer: sponsor, extra: [transfer] }));
-    expect(r.ok).toBe(false);
+describe('evaluateSolanaCctpBurnTx (fail-closed, owner pays)', () => {
+  const owner = key(), other = key();
+  const ok = (tx: Uint8Array) => evaluateSolanaCctpBurnTx(tx);
+  test('accepts the canonical owner-paid burn', () => { expect(ok(custom({ owner, payer: owner })).ok).toBe(true); });
+  test('rejects any third-party fee payer or event rent payer: Passki never pays Solana fees', () => {
+    expect(ok(custom({ owner, payer: other })).ok).toBe(false);
+    const signedByBoth = custom({ owner, payer: other, signPayer: true });
+    expect(ok(signedByBoth).ok).toBe(false);
   });
-  test('rejects a USDC drain (sponsor as owner / burn_token_account)', () => {
-    expect(ok(custom({ owner: sponsor, payer: sponsor })).ok).toBe(false);
-    const r = ok(custom({ owner, payer: sponsor, mutate: (ix) => { ix.accounts[3] = { ...ix.accounts[3], pubkey: associatedTokenAddress(sponsor.publicKey) }; } }));
-    expect(r.ok).toBe(false);
+  test('rejects a SOL transfer riding along', () => {
+    const transfer: Instruction = { programId: SOL_PROGRAMS.system, accounts: [{ pubkey: owner.publicKey, isSigner: true, isWritable: true }, { pubkey: other.publicKey, isSigner: false, isWritable: true }], data: Uint8Array.of(2, 0, 0, 0, 0, 202, 154, 59, 0, 0, 0, 0) };
+    expect(ok(custom({ owner, payer: owner, extra: [transfer] })).ok).toBe(false);
   });
   test('rejects wrong destination domain', () => {
-    const r = ok(custom({ owner, payer: sponsor, data: { destinationDomain: 6 } }));
-    expect(r.ok).toBe(false);
+    expect(ok(custom({ owner, payer: owner, data: { destinationDomain: 6 } })).ok).toBe(false);
   });
   test('rejects a wrong mint / tampered account list', () => {
     const fake = key().publicKey;
-    expect(ok(custom({ owner, payer: sponsor, mutate: (ix) => { ix.accounts[10] = { ...ix.accounts[10], pubkey: fake }; } })).ok).toBe(false);
-    expect(ok(custom({ owner, payer: sponsor, mutate: (ix) => { ix.accounts.pop(); } })).ok).toBe(false);
+    expect(ok(custom({ owner, payer: owner, mutate: (ix) => { ix.accounts[10] = { ...ix.accounts[10], pubkey: fake }; } })).ok).toBe(false);
+    expect(ok(custom({ owner, payer: owner, mutate: (ix) => { ix.accounts.pop(); } })).ok).toBe(false);
   });
   test('rejects extra instructions, duplicate burns and unknown compute-budget ops', () => {
     const memo: Instruction = { programId: 'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr', accounts: [], data: new TextEncoder().encode('hi') };
-    expect(ok(custom({ owner, payer: sponsor, extra: [memo] })).ok).toBe(false);
+    expect(ok(custom({ owner, payer: owner, extra: [memo] })).ok).toBe(false);
     const heap: Instruction = { programId: SOL_PROGRAMS.computeBudget, accounts: [], data: Uint8Array.of(1, 0, 0, 1, 0) };
-    expect(ok(custom({ owner, payer: sponsor, extra: [heap] })).ok).toBe(false);
+    expect(ok(custom({ owner, payer: owner, extra: [heap] })).ok).toBe(false);
   });
   test('rejects a missing owner signature', () => {
-    const r = ok(custom({ owner, payer: sponsor, skipOwnerSig: true }));
+    const r = ok(custom({ owner, payer: owner, skipOwnerSig: true }));
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.error).toMatch(/owner/);
   });
   test('rejects bad amounts, fees and destination callers', () => {
-    expect(ok(custom({ owner, payer: sponsor, data: { amount: 50_000n, maxFee: 1n } })).ok).toBe(false);
-    expect(ok(custom({ owner, payer: sponsor, data: { maxFee: 1_610_000n } })).ok).toBe(false);
-    expect(ok(custom({ owner, payer: sponsor, data: { destinationCaller: new Uint8Array(32).fill(1) } })).ok).toBe(false);
+    expect(ok(custom({ owner, payer: owner, data: { amount: 50_000n, maxFee: 1n } })).ok).toBe(false);
+    expect(ok(custom({ owner, payer: owner, data: { maxFee: 1_610_000n } })).ok).toBe(false);
+    expect(ok(custom({ owner, payer: owner, data: { destinationCaller: new Uint8Array(32).fill(1) } })).ok).toBe(false);
   });
-  test('rejects a burn that does not match the voucher', () => {
-    const tx = custom({ owner, payer: sponsor });
-    expect(evaluateSolanaCctpSponsorTx(tx, { sponsorPubkey: sponsor.publicKey, expectAmountMicro: 1_620_000n }).ok).toBe(false);
-    expect(evaluateSolanaCctpSponsorTx(tx, { sponsorPubkey: sponsor.publicKey, expectMintRecipient: new Uint8Array(32).fill(9) }).ok).toBe(false);
-  });
-  test('rejects a third-party fee payer when no sponsor is configured, and v0 messages', () => {
-    expect(evaluateSolanaCctpSponsorTx(custom({ owner, payer: sponsor })).ok).toBe(false);
+  test('rejects a burn that does not match the expected amount or recipient', () => {
     const tx = custom({ owner, payer: owner });
-    const p = parseTransaction(tx);
-    const v0 = serializeTransaction(p.signatures, Uint8Array.of(0x80, ...p.message));
-    expect(evaluateSolanaCctpSponsorTx(v0).ok).toBe(false);
+    expect(evaluateSolanaCctpBurnTx(tx, { expectAmountMicro: 1_620_000n }).ok).toBe(false);
+    expect(evaluateSolanaCctpBurnTx(tx, { expectMintRecipient: new Uint8Array(32).fill(9) }).ok).toBe(false);
   });
-});
-
-describe('parseSolanaSigner', () => {
-  const seed = new Uint8Array(32).map((_, i) => i + 1);
-  const pub = ed25519.getPublicKey(seed);
-  const want = base58.encode(pub);
-  test('accepts base58 keypair, JSON array, hex and base64 seeds', () => {
-    expect(parseSolanaSigner(base58.encode(Uint8Array.from([...seed, ...pub])))?.publicKey).toBe(want);
-    expect(parseSolanaSigner(JSON.stringify([...seed, ...pub]))?.publicKey).toBe(want);
-    expect(parseSolanaSigner(Buffer.from(seed).toString('hex'))?.publicKey).toBe(want);
-    expect(parseSolanaSigner(Buffer.from(seed).toString('base64'))?.publicKey).toBe(want);
+  test('rejects v0 messages', () => {
+    const p = parseTransaction(custom({ owner, payer: owner }));
+    expect(evaluateSolanaCctpBurnTx(serializeTransaction(p.signatures, Uint8Array.of(0x80, ...p.message))).ok).toBe(false);
   });
-  test('rejects garbage and mismatched keypairs', () => {
-    expect(parseSolanaSigner(undefined)).toBeNull();
-    expect(parseSolanaSigner('')).toBeNull();
-    expect(parseSolanaSigner('not a key')).toBeNull();
-    expect(parseSolanaSigner(JSON.stringify([...seed, ...new Uint8Array(32)]))).toBeNull();
+  test('no Solana signer can be loaded from a secret', async () => {
+    expect(Object.keys(await import('./solana-cctp.js'))).not.toContain('parseSolanaSigner');
   });
 });

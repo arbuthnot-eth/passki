@@ -11,8 +11,6 @@
 // what ultron can spend per address per UTC day, and in total per day.
 
 import { DurableObject } from 'cloudflare:workers';
-import { IkaVoucherStore, type NewVoucher, type PaymentRail, type SponsorVoucher, type StoreResult, type VoucherCaps } from '../ika-voucher-store.js';
-import type { IkaVoucherCurve } from '../../ika-voucher-message.js';
 
 export interface QuotaState { day: string; spentMist: bigint }
 export type Reservation = { ok: true; spentMist: bigint } | { ok: false; spentMist: bigint };
@@ -54,22 +52,7 @@ export class SponsorQuota extends DurableObject {
     return s && s.day === utcDay() ? s.spentMist.toString() : '0';
   }
 
-  // ── SponsorVoucher store (used only by the 'ika-vouchers' instance) ──
-  // SponsorQuota is already a SQLite-backed class, so the voucher tables are
-  // created lazily with CREATE TABLE IF NOT EXISTS — no DO migration.
-  #vouchers?: IkaVoucherStore;
-  private get vouchers(): IkaVoucherStore {
-    return (this.#vouchers ??= new IkaVoucherStore(this.ctx.storage.sql as never));
-  }
-  async ikaVoucherCreate(v: NewVoucher): Promise<StoreResult> { return this.vouchers.create(v, Date.now()); }
-  async ikaVoucherGet(id: string): Promise<SponsorVoucher | null> { return this.vouchers.get(id, Date.now()); }
-  async ikaVoucherFund(id: string, p: { rail: PaymentRail; ref: string; paidMicro: number }): Promise<StoreResult> { return this.vouchers.fund(id, p, Date.now()); }
-  async ikaVoucherBeginRedeem(id: string, a: { recipient: string; curve: IkaVoucherCurve }, caps: Record<keyof VoucherCaps, string>): Promise<StoreResult> {
-    const c = Object.fromEntries(Object.entries(caps).map(([k, v]) => [k, BigInt(v)])) as unknown as VoucherCaps;
-    return this.vouchers.beginRedeem(id, a, c, Date.now());
-  }
-  async ikaVoucherFinishRedeem(id: string, digest: string): Promise<StoreResult> { return this.vouchers.finishRedeem(id, digest); }
-  async ikaVoucherAbortRedeem(id: string, refund: boolean): Promise<StoreResult> { return this.vouchers.abortRedeem(id, Date.now(), refund); }
+  // (The 'ika-vouchers' instance still holds the old voucher tables in its SQLite storage; nothing reads them.)
 }
 
 // ── Caller helper (used by /api/sponsor-gas and SponsorAgent) ────────────

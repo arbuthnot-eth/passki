@@ -4,22 +4,20 @@
  *   GET  /chains                          supported chains, domains, USDC + CCTP addresses, Forwarding Service status
  *   POST /quote                           { fromChain, toChain, amountUsdcMicro, recipient, fast? } -> quote + ready-to-sign burn payload
  *   GET  /status/:sourceChain/:txHash     Iris V2 attestation status (not_found / pending / complete) + Sui mint readiness
- *   POST /complete                        { sourceChain, txHash, voucherId? } -> verify the Iris attestation; if Sui has not
- *                                         received it yet, return { status: 'ready_to_mint', message, attestation } for the
- *                                         caller's own wallet to mint (it pays ≈0.005 SUI gas). Once Sui's used-nonce table
- *                                         shows it received, report 'minted' and fund the voucher when the burn paid it.
+ *   POST /complete                        { sourceChain, txHash } -> verify the Iris attestation; if Sui has not received it
+ *                                         yet, return { status: 'ready_to_mint', message, attestation } for the caller's own
+ *                                         wallet to mint (it pays ≈0.005 SUI gas); 'minted' once Sui's used-nonce table shows it.
  *                                         The server never signs a Sui transaction: no Sui key on the Worker.
- *   POST /solana/prepare                  { owner, voucherId? | amountMicro + recipientSui } -> a ready-to-sign Solana
- *                                         deposit_for_burn tx (Solana USDC -> native USDC on Sui). Voucher burns are
- *                                         gasless (Passki's SOLANA_SPONSOR_KEY pays fee + event rent) when the key is set;
- *                                         otherwise, and for non-voucher burns, the owner pays (~0.004 SOL rent + fee).
- *   POST /solana/submit                   { signedTxBase64, voucherId? } -> fail-closed policy check, sponsor co-sign
- *                                         (gasless only), broadcast; answers with the /complete call to poll.
+ *   POST /solana/prepare                  { owner, amountMicro, recipientSui } -> a ready-to-sign Solana deposit_for_burn tx
+ *                                         (Solana USDC -> native USDC on the recipient's own Sui address). The owner's wallet
+ *                                         pays the Solana fee and the CCTP event rent (~0.004 SOL); Passki holds no key.
+ *   POST /solana/submit                   { signedTxBase64 } -> fail-closed policy check of the fully signed burn, broadcast;
+ *                                         answers with the /complete call to poll.
  *
  * Attestations are always fetched server-side from Circle's Iris API (never
  * taken from the caller), and the attested message is decoded and checked
  * (source domain, Sui destination, native-USDC burn token, recipient, amount)
- * before anything is minted or a voucher is funded.
+ * before anything is minted.
  *
  * Sources: https://developers.circle.com/api-reference/cctp/all/get-messages-v2
  *          https://developers.circle.com/api-reference/cctp/all/get-burn-usdc-fees
@@ -39,7 +37,6 @@ import {
   chainForDomain,
   decodeCctpMessage,
   formatUsdcMicro,
-  voucherBurnAmountMicro,
   isCctpChain,
   isValidRecipient,
   usdcBytes32,
@@ -47,18 +44,13 @@ import {
   type DecodedCctpMessage,
   type IrisFeeRow,
 } from '../cctp-v2.js';
-import type { SponsorVoucher, StoreResult, PaymentRail } from './ika-voucher-store.js';
-import { isIkaVoucherId } from '../ika-voucher-message.js';
-import { FALLBACK_FAST_FEE_BPS, FINALITY_FAST, maxFeeFor, hexToBytes } from '../cctp-v2.js';
+import { hexToBytes } from '../cctp-v2.js';
 import {
   SUI_CCTP_DOMAIN,
   buildSolanaCctpBurnTx,
-  evaluateSolanaCctpSponsorTx,
+  evaluateSolanaCctpBurnTx,
   isSolanaPubkey,
-  parseSolanaSigner,
-  signMessage,
   txSignature,
-  withSignature,
 } from '../solana-cctp.js';
 import { base64 as b64 } from '@scure/base';
 
@@ -166,8 +158,6 @@ export const CCTP_MINT_SCOPE_BASE = {
 export interface BridgeEnv {
   SPONSOR_RATE_LIMITER?: { limit(o: { key: string }): Promise<{ success: boolean }> };
   PASSKI_OPERATOR_TOKEN?: string;
-  /** Solana fee payer for gasless voucher burns (base58 64-byte keypair, JSON byte array, or hex/base64 seed). */
-  SOLANA_SPONSOR_KEY?: string;
   HELIUS_API_KEY?: string;
   [k: string]: unknown;
 }
@@ -194,13 +184,6 @@ export async function defaultNonceUsedOnSui(nonceHex: string, f: typeof fetch = 
   return !!j.data.address?.dynamicField;
 }
 
-// ── Voucher funding hook ──────────────────────────────────────────────
-
-export interface BridgeVoucherBackend {
-  get(id: string): Promise<SponsorVoucher | null>;
-  fund(id: string, p: { rail: PaymentRail; ref: string; paidMicro: number }): Promise<StoreResult>;
-}
-
 export interface UsdcBridgeDeps {
   now?: () => number;
   fetch?: typeof fetch;
@@ -208,10 +191,6 @@ export interface UsdcBridgeDeps {
   fetchMessages?: (sourceDomain: number, txHash: string) => Promise<IrisLookup>;
   /** Defaults to a GraphQL read of Sui's used-nonce table. */
   nonceUsedOnSui?: (nonceHex: string) => Promise<boolean>;
-  voucherBackend?: (env: BridgeEnv) => BridgeVoucherBackend;
-  /** Voucher treasury on Sui (mintRecipient that funds vouchers). */
-  treasury?: string;
-  publicVoucher?: (v: SponsorVoucher, origin: string) => unknown;
   /** Solana JSON-RPC (getLatestBlockhash, sendTransaction). Defaults to Helius when HELIUS_API_KEY is set, else publicnode. */
   solanaRpc?: (env: BridgeEnv, method: string, params: unknown[]) => Promise<unknown>;
 }
@@ -226,8 +205,6 @@ export async function defaultSolanaRpc(env: BridgeEnv, method: string, params: u
   return j.result;
 }
 
-/** The configured gasless sponsor, or null (never throws, never echoes the secret). */
-export const solanaSponsorOf = (env: BridgeEnv | undefined) => parseSolanaSigner(env?.SOLANA_SPONSOR_KEY);
 /** Largest legacy Solana transaction (packet data size). */
 const SOLANA_TX_MAX_BYTES = 1232;
 
@@ -255,24 +232,11 @@ export function createUsdcBridgeApp(deps: UsdcBridgeDeps = {}) {
   const nonceUsedOnSui = deps.nonceUsedOnSui ?? ((n: string) => defaultNonceUsedOnSui(n, deps.fetch ?? fetch));
   const app = new Hono<{ Bindings: BridgeEnv }>();
 
-  const treasuryOf = async () => deps.treasury ?? (await import('./ika-voucher-routes.js')).VOUCHER_PAY_TO;
-  const backendOf = async (env: BridgeEnv): Promise<BridgeVoucherBackend> => {
-    if (deps.voucherBackend) return deps.voucherBackend(env);
-    const { durableVoucherBackend } = await import('./ika-voucher-routes.js');
-    return durableVoucherBackend(env as never);
-  };
-  const viewOf = async (v: SponsorVoucher, origin: string) => {
-    if (deps.publicVoucher) return deps.publicVoucher(v, origin);
-    const { _publicVoucherForTesting } = await import('./ika-voucher-routes.js');
-    return _publicVoucherForTesting(v, origin);
-  };
-
   const solanaRpc = deps.solanaRpc ?? ((env: BridgeEnv, m: string, p: unknown[]) => defaultSolanaRpc(env, m, p, f));
 
   app.get('/chains', (c) => c.json({
     ok: true,
     protocol: 'Circle CCTP V2',
-    solanaGasless: !!solanaSponsorOf(c.env),
     iris: IRIS_API,
     chains: chainsView(),
     notes: [
@@ -344,40 +308,17 @@ export function createUsdcBridgeApp(deps: UsdcBridgeDeps = {}) {
     if (!isCctpChain(sourceChain) || sourceChain === 'sui') return c.json({ ok: false, error: 'sourceChain must be ethereum, base or solana (Sui mints are completed here)' }, 400);
     const txHash = normalizeTxHash(sourceChain, body.txHash);
     if (!txHash) return c.json({ ok: false, error: 'txHash is not a valid ' + sourceChain + ' transaction id' }, 400);
-    const voucherId = body.voucherId === undefined || body.voucherId === null || body.voucherId === '' ? null : body.voucherId;
-    if (voucherId !== null && !isIkaVoucherId(voucherId)) return c.json({ ok: false, error: 'Invalid voucherId' }, 400);
-    const origin = new URL(c.req.url).origin;
 
     let lookup: IrisLookup;
     try { lookup = await fetchMessages(CCTP_DOMAIN[sourceChain], txHash); } catch (e) { return c.json({ ok: false, error: e instanceof Error ? e.message : String(e) }, 502); }
     if (!lookup.found) return c.json({ ok: true, status: 'not_found', retryAfterSec: 5 }, 202);
 
-    const treasury = await treasuryOf();
-    const treasuryB32 = addressToBytes32('sui', treasury);
     const toSui = lookup.messages.filter((m) => m.decoded && m.decoded.destinationDomain === CCTP_DOMAIN.sui);
     if (!toSui.length) return c.json({ ok: false, error: 'This burn does not mint on Sui; complete it on the destination chain' }, 422);
-    const pick = voucherId ? toSui.find((m) => m.decoded!.burn.mintRecipient.toLowerCase() === treasuryB32) : toSui[0];
-    if (!pick) return c.json({ ok: false, error: 'Burn does not pay the Passki treasury, so it cannot fund a voucher' }, 422);
+    const pick = toSui[0];
     const chk = checkBurnMessage(pick.decoded!, sourceChain);
     if (!chk.ok) return c.json({ ok: false, error: chk.error }, 422);
     if (pick.status !== 'complete' || !pick.message || !pick.attestation) return c.json({ ok: true, status: 'pending', retryAfterSec: 5 }, 202);
-
-    // Price checks first, so an underpaying burn never even gets a ready-to-mint payload for a voucher.
-    let backend: BridgeVoucherBackend | null = null;
-    let voucher: SponsorVoucher | null = null;
-    if (voucherId) {
-      try { backend = await backendOf(c.env); } catch { return c.json({ ok: false, error: 'Voucher store unavailable' }, 503); }
-      voucher = await backend.get(voucherId);
-      if (!voucher) return c.json({ ok: false, error: 'Voucher not found' }, 404);
-      if (voucher.payTo.toLowerCase() !== treasury.toLowerCase()) return c.json({ ok: false, error: 'Voucher is not payable to the treasury' }, 409);
-      if (voucher.status === 'expired') return c.json({ ok: false, error: 'Voucher payment window has expired' }, 410);
-      if (chk.receivedMicro < BigInt(voucher.usdcPriceMicro)) return c.json({ ok: false, error: 'Bridged amount ' + formatUsdcMicro(chk.receivedMicro) + ' USDC does not cover the voucher price ' + formatUsdcMicro(voucher.usdcPriceMicro) }, 402);
-      // Bind the burn to this voucher: it must carry exactly the amount this voucher asked for (the price tail is
-      // unique per voucher), so a public treasury burn made for someone else's voucher cannot fund this one.
-      if (pick.decoded!.burn.amount !== voucherBurnAmountMicro(BigInt(voucher.usdcPriceMicro))) {
-        return c.json({ ok: false, error: 'This burn was not made for this voucher (amount ' + formatUsdcMicro(pick.decoded!.burn.amount) + ' USDC, expected ' + formatUsdcMicro(voucherBurnAmountMicro(BigInt(voucher.usdcPriceMicro))) + ')' }, 409);
-      }
-    }
 
     const base = {
       sourceChain, txHash, toChain: 'sui', mintRecipient: chk.mintRecipient,
@@ -389,71 +330,26 @@ export function createUsdcBridgeApp(deps: UsdcBridgeDeps = {}) {
       return c.json({ ok: true, status: 'ready_to_mint', ...base, message: pick.message, attestation: pick.attestation, gas: 'caller pays Sui gas (≈0.005 SUI)' });
     }
 
-    const result: Record<string, unknown> = { ok: true, status: 'minted', ...base };
-    if (backend && voucher && voucherId) {
-      const ref = 'cctp:' + pick.decoded!.sourceDomain + ':' + pick.decoded!.nonce.toLowerCase();
-      let funded: StoreResult = voucher.status === 'pending'
-        ? await backend.fund(voucherId, { rail: 'cctp', ref, paidMicro: Number(chk.receivedMicro) })
-        : { ok: true, voucher };
-      if (!funded.ok && funded.code === 'bad_state') {
-        const now = await backend.get(voucherId);
-        if (now && now.status !== 'pending' && now.status !== 'expired') funded = { ok: true, voucher: now };
-      }
-      if (!funded.ok) return c.json({ ...result, ok: false, error: funded.error, voucherError: funded.code }, 409);
-      result.voucher = await viewOf(funded.voucher, origin);
-    }
-    return c.json(result);
+    return c.json({ ok: true, status: 'minted', ...base });
   });
 
-  // ── Solana -> Sui deposit_for_burn (1-tap, optionally gasless) ─────
-
-  /** Pending voucher payable to the treasury, or an error response tuple. */
-  const voucherFor = async (env: BridgeEnv, voucherId: unknown): Promise<{ voucher: SponsorVoucher; treasury: string } | { error: string; status: 400 | 404 | 409 | 410 | 503 }> => {
-    if (!isIkaVoucherId(voucherId)) return { error: 'Invalid voucherId', status: 400 };
-    let backend: BridgeVoucherBackend;
-    try { backend = await backendOf(env); } catch { return { error: 'Voucher store unavailable', status: 503 }; }
-    const voucher = await backend.get(voucherId);
-    if (!voucher) return { error: 'Voucher not found', status: 404 };
-    const treasury = await treasuryOf();
-    if (voucher.payTo.toLowerCase() !== treasury.toLowerCase()) return { error: 'Voucher is not payable to the treasury', status: 409 };
-    if (voucher.status === 'expired') return { error: 'Voucher payment window has expired', status: 410 };
-    if (voucher.status !== 'pending') return { error: 'Voucher is already ' + voucher.status, status: 409 };
-    return { voucher, treasury };
-  };
+  // ── Solana -> Sui deposit_for_burn (the owner's wallet signs and pays) ─────
 
   app.post('/solana/prepare', async (c) => {
     const body = await c.req.json<Record<string, unknown>>().catch(() => ({} as Record<string, unknown>));
     const owner = body.owner;
     if (!isSolanaPubkey(owner)) return c.json({ ok: false, error: 'owner must be a Solana public key (base58)' }, 400);
-    const voucherId = body.voucherId === undefined || body.voucherId === null || body.voucherId === '' ? null : body.voucherId;
-
-    let amount: bigint, maxFee: bigint, minFinality: number, recipientSui: string;
-    if (voucherId !== null) {
-      const v = await voucherFor(c.env, voucherId);
-      if ('error' in v) return c.json({ ok: false, error: v.error }, v.status);
-      if (body.recipientSui !== undefined && String(body.recipientSui).toLowerCase() !== v.treasury.toLowerCase()) return c.json({ ok: false, error: 'Voucher burns always mint to the Passki treasury' }, 400);
-      amount = voucherBurnAmountMicro(BigInt(v.voucher.usdcPriceMicro));
-      maxFee = maxFeeFor(amount, FALLBACK_FAST_FEE_BPS);
-      minFinality = FINALITY_FAST;
-      recipientSui = v.treasury;
-      const want = micro(body.amountMicro);
-      if (body.amountMicro !== undefined && want !== amount) return c.json({ ok: false, error: 'Voucher burns must carry exactly ' + formatUsdcMicro(amount) + ' USDC' }, 400);
-    } else {
-      const a = micro(body.amountMicro);
-      if (a === null) return c.json({ ok: false, error: 'amountMicro must be a positive integer (6 decimals)' }, 400);
-      if (!isValidRecipient('sui', body.recipientSui)) return c.json({ ok: false, error: 'recipientSui must be a 0x + 64 hex Sui address' }, 400);
-      const fees = await fetchFees(CCTP_DOMAIN.solana, CCTP_DOMAIN.sui).catch(() => null);
-      let q;
-      try { q = buildQuote({ fromChain: 'solana', toChain: 'sui', amountMicro: a, fast: true, fees }); }
-      catch (e) { return c.json({ ok: false, error: e instanceof Error ? e.message : String(e) }, 400); }
-      amount = a; maxFee = BigInt(q.maxFeeMicro); minFinality = q.minFinalityThreshold; recipientSui = body.recipientSui as string;
-    }
+    const a = micro(body.amountMicro);
+    if (a === null) return c.json({ ok: false, error: 'amountMicro must be a positive integer (6 decimals)' }, 400);
+    if (!isValidRecipient('sui', body.recipientSui)) return c.json({ ok: false, error: 'recipientSui must be a 0x + 64 hex Sui address' }, 400);
+    const fees = await fetchFees(CCTP_DOMAIN.solana, CCTP_DOMAIN.sui).catch(() => null);
+    let q;
+    try { q = buildQuote({ fromChain: 'solana', toChain: 'sui', amountMicro: a, fast: true, fees }); }
+    catch (e) { return c.json({ ok: false, error: e instanceof Error ? e.message : String(e) }, 400); }
+    const amount = a, maxFee = BigInt(q.maxFeeMicro), minFinality = q.minFinalityThreshold, recipientSui = body.recipientSui as string;
     if (amount < 100_000n) return c.json({ ok: false, error: 'Minimum Solana CCTP burn is 0.10 USDC' }, 400);
 
-    const sponsor = solanaSponsorOf(c.env);
-    // Passki pays SOL only for voucher burns (their USDC lands in Passki's treasury), never for arbitrary bridges.
-    const gasless = !!sponsor && voucherId !== null && sponsor.publicKey !== owner;
-    const payer = gasless ? sponsor!.publicKey : owner;
+    const payer = owner;
 
     let bh: { value?: { blockhash?: string; lastValidBlockHeight?: number } };
     try { bh = (await solanaRpc(c.env, 'getLatestBlockhash', [{ commitment: 'confirmed' }])) as typeof bh; }
@@ -466,13 +362,13 @@ export function createUsdcBridgeApp(deps: UsdcBridgeDeps = {}) {
       amountMicro: amount, mintRecipient: hexToBytes(addressToBytes32('sui', recipientSui)), maxFeeMicro: maxFee, minFinalityThreshold: minFinality,
     });
     return c.json({
-      ok: true, gasless, txBase64: built.txBase64, feePayer: built.feePayer, eventRentPayer: built.eventRentPayer, owner,
+      ok: true, txBase64: built.txBase64, feePayer: built.feePayer, eventRentPayer: built.eventRentPayer, owner,
       messageSentEventData: built.messageSentEventData, burnTokenAccount: built.burnTokenAccount,
       amountMicro: amount.toString(), usdcAmount: formatUsdcMicro(amount), maxFeeMicro: maxFee.toString(), minFinalityThreshold: minFinality,
-      destinationDomain: SUI_CCTP_DOMAIN, recipientSui, ...(voucherId ? { voucherId } : {}),
+      destinationDomain: SUI_CCTP_DOMAIN, recipientSui,
       lastValidBlockHeight: bh.value?.lastValidBlockHeight ?? null,
       submitUrl: '/api/bridge/usdc/solana/submit', completeUrl: '/api/bridge/usdc/complete',
-      ...(gasless ? {} : { note: 'Your wallet pays the Solana fee and the CCTP event rent (~0.004 SOL).' }),
+      note: 'Your wallet pays the Solana fee and the CCTP event rent (~0.004 SOL).',
     });
   });
 
@@ -483,37 +379,18 @@ export function createUsdcBridgeApp(deps: UsdcBridgeDeps = {}) {
     let bytes: Uint8Array;
     try { bytes = b64.decode(raw); } catch { return c.json({ ok: false, error: 'signedTxBase64 is not valid base64' }, 400); }
     if (bytes.length > SOLANA_TX_MAX_BYTES) return c.json({ ok: false, error: 'Transaction too large' }, 400);
-    const voucherId = body.voucherId === undefined || body.voucherId === null || body.voucherId === '' ? null : body.voucherId;
-
-    let expect: { expectMintRecipient?: Uint8Array; expectAmountMicro?: bigint } = {};
-    if (voucherId !== null) {
-      const v = await voucherFor(c.env, voucherId);
-      if ('error' in v) return c.json({ ok: false, error: v.error }, v.status);
-      expect = { expectMintRecipient: hexToBytes(addressToBytes32('sui', v.treasury)), expectAmountMicro: voucherBurnAmountMicro(BigInt(v.voucher.usdcPriceMicro)) };
-    }
-    const sponsor = solanaSponsorOf(c.env);
-    const verdict = evaluateSolanaCctpSponsorTx(bytes, { sponsorPubkey: sponsor?.publicKey ?? null, ...expect });
+    const verdict = evaluateSolanaCctpBurnTx(bytes);
     if (!verdict.ok) return c.json({ ok: false, error: verdict.error }, 403);
-
-    let signed = bytes;
-    if (verdict.sponsored) {
-      if (!sponsor) return c.json({ ok: false, error: 'Gasless Solana sponsorship is not configured' }, 403);
-      if (voucherId === null) return c.json({ ok: false, error: 'Passki only sponsors Solana burns that pay a dWallet voucher' }, 403);
-      if (c.env.SPONSOR_RATE_LIMITER) {
-        const { success } = await c.env.SPONSOR_RATE_LIMITER.limit({ key: 'sol-cctp:' + verdict.owner }).catch(() => ({ success: false }));
-        if (!success) return c.json({ ok: false, error: 'Too many sponsored burns; try again shortly' }, 429);
-      }
-      signed = withSignature(bytes, sponsor.publicKey, signMessage(sponsor.seed, verdict.parsed.message));
-    }
+    const signed = bytes;
     const expectedSig = txSignature(signed);
     let sent: unknown;
     try { sent = await solanaRpc(c.env, 'sendTransaction', [b64.encode(signed), { encoding: 'base64', preflightCommitment: 'confirmed', maxRetries: 5 }]); }
     catch (e) { return c.json({ ok: false, error: 'Solana rejected the burn: ' + (e instanceof Error ? e.message : String(e)) }, 502); }
     const signature = typeof sent === 'string' ? sent : expectedSig;
     return c.json({
-      ok: true, signature, gasless: verdict.sponsored,
+      ok: true, signature,
       amountMicro: verdict.params.amount.toString(), usdcAmount: formatUsdcMicro(verdict.params.amount),
-      complete: { method: 'POST', url: '/api/bridge/usdc/complete', body: { sourceChain: 'solana', txHash: signature, ...(voucherId ? { voucherId } : {}) } },
+      complete: { method: 'POST', url: '/api/bridge/usdc/complete', body: { sourceChain: 'solana', txHash: signature } },
     });
   });
 

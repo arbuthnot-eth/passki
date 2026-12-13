@@ -22,7 +22,7 @@ beforeAll(() => {
       if (u.pathname === '/api/bridge/usdc/complete') {
         const b = body as any;
         if (b.txHash === 'pending') return json({ ok: true, status: 'pending', retryAfterSec: 5 }, 202);
-        return json({ ok: true, status: 'minted', voucher: b.voucherId ? { voucherId: b.voucherId, status: 'funded' } : undefined });
+        return json({ ok: true, status: 'minted' });
       }
       return json({ ok: false }, 404);
     },
@@ -44,10 +44,10 @@ describe('passki-agent USDC bridge (Circle CCTP V2)', () => {
     await expect(quoteUsdcBridge({ fromChain: 'sui', toChain: 'sui', amountUsdcMicro: 1, recipient: '0x1' }, { api })).rejects.toThrow(/differ/);
     await expect(quoteUsdcBridge({ fromChain: 'noble' as never, toChain: 'sui', amountUsdcMicro: 1, recipient: '0x1' }, { api })).rejects.toThrow(/chains/);
   });
-  test('SDK status + complete (with voucher funding)', async () => {
+  test('SDK status + complete', async () => {
     expect(await getUsdcBridgeStatus('base', '0x' + 'ab'.repeat(32), { api })).toMatchObject({ status: 'complete', suiMintReady: true });
-    const done = await completeUsdcBridge({ sourceChain: 'solana', txHash: 'sig', voucherId: 'iv_' + '1'.repeat(32) }, { api });
-    expect(done).toMatchObject({ status: 'minted', voucher: { status: 'funded' } });
+    const done = await completeUsdcBridge({ sourceChain: 'solana', txHash: 'sig' }, { api });
+    expect(done).toMatchObject({ status: 'minted' });
     expect((await completeUsdcBridge({ sourceChain: 'base', txHash: 'pending' }, { api })).status).toBe('pending');
   });
   test('CLI bridge quote|status|complete', async () => {
@@ -58,8 +58,8 @@ describe('passki-agent USDC bridge (Circle CCTP V2)', () => {
     expect((await cli('bridge', 'quote', '--from', 'base', '--to', 'sui', '--amount', '1.1234567', '--recipient', 'x')).code).toBe(1);
     const s = await cli('bridge', 'status', 'base', '0x' + 'ab'.repeat(32));
     expect(s.json().status).toBe('complete');
-    const c = await cli('bridge', 'complete', 'base', '0x' + 'ab'.repeat(32), '--voucher', 'iv_' + '2'.repeat(32));
-    expect(c.json()).toMatchObject({ status: 'minted', voucher: { status: 'funded' } });
+    const c = await cli('bridge', 'complete', 'base', '0x' + 'ab'.repeat(32));
+    expect(c.json()).toMatchObject({ status: 'minted' });
     expect((await cli('bridge', 'complete', 'sui', 'x')).code).toBe(1);
     expect((await cli('bridge', 'nope')).code).toBe(1);
   }, 30_000);
