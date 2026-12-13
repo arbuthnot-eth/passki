@@ -15,6 +15,12 @@ import {
 } from '../../../src/sui-pq.js';
 import { buildPasskiLoginMessage } from '../../../src/passki-login-message.js';
 import { buildAiRequestMessage, sha256Hex } from '../../../src/passki-ai-message.js';
+import {
+  buildPersonaGrantMessage,
+  buildPersonaRevokeMessage,
+  normalizePersonaPrefix,
+  personaGrantId,
+} from '../../../src/persona-grant-message.js';
 import { Transaction } from '@mysten/sui/transactions';
 import { SuiGrpcClient } from '@mysten/sui/grpc';
 
@@ -70,7 +76,82 @@ export interface ClaimOptions {
   description?: string;
   url?: string;
   avatar?: string;
+  /** Claim under an owner's persona grant (this agent must be the grant's delegate). */
+  grantId?: string;
   fetch?: typeof fetch;
+}
+
+/** A persona grant as the server reports it. */
+export interface PersonaGrant {
+  grantId: string;
+  ownerSui: string;
+  delegateSui: string;
+  prefix: string | null;
+  maxClaims: number;
+  claimed: number;
+  remaining: number;
+  expiresAt: number;
+  nonce: string;
+  authMode: 'signature' | 'operator';
+  status: 'active' | 'revoked' | 'expired' | 'exhausted';
+  createdAt: number;
+  revokedAt: number | null;
+}
+
+export interface PersonaName {
+  grantId: string;
+  ownerSui: string;
+  delegateSui: string;
+  parent: string;
+  label: string;
+  fullName: string;
+  status: 'active' | 'revoked';
+  createdAt: number;
+  revokedAt: number | null;
+}
+
+export interface PersonaGrantOptions {
+  /** Delegate agent's Sui address (or a PasskiAgent). */
+  delegate: string | { address: string };
+  /** Labels claimed under the grant must start with this. */
+  prefix?: string;
+  /** Default 10, max 100. */
+  maxClaims?: number;
+  /** Default 30 days, max 365 days. */
+  expiresInSeconds?: number;
+  api?: string;
+  fetch?: typeof fetch;
+  now?: number;
+}
+
+const DEFAULT_GRANT_TTL_S = 30 * 24 * 60 * 60;
+
+function randomNonce(): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16))).map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function grantTerms(owner: string, opts: PersonaGrantOptions) {
+  const now = opts.now ?? Date.now();
+  const delegateSui = (typeof opts.delegate === 'string' ? opts.delegate : opts.delegate.address).trim().toLowerCase();
+  return {
+    ownerSui: owner.toLowerCase(),
+    delegateSui,
+    prefix: normalizePersonaPrefix(opts.prefix),
+    maxClaims: opts.maxClaims ?? 10,
+    expiresAt: now + Math.round((opts.expiresInSeconds ?? DEFAULT_GRANT_TTL_S) * 1000),
+    nonce: randomNonce(),
+  };
+}
+
+async function postJson<T>(f: typeof fetch, url: string, body: unknown, operatorToken?: string): Promise<T> {
+  const res = await f(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...(operatorToken ? { 'x-passki-operator': operatorToken } : {}) },
+    body: JSON.stringify(body),
+  });
+  const data = (await res.json().catch(() => ({}))) as T & { ok?: boolean; error?: string };
+  if (!res.ok || !data.ok) throw new Error(data.error || `Request failed (HTTP ${res.status})`);
+  return data;
 }
 
 const enc = new TextEncoder();
@@ -240,8 +321,11 @@ export class PasskiAgent {
     }
   }
 
-  /** Claim <label>.passki.eth for this agent's address. */
-  async claimName(label: string, opts: ClaimOptions = {}): Promise<{ fullName: string; profile: string; email: string }> {
+  /** Claim <label>.passki.eth for this agent's address (opts.grantId: as a persona under an owner's grant). */
+  async claimName(label: string, opts: ClaimOptions = {}): Promise<{
+    fullName: string; profile: string; email: string;
+    persona?: { grantId: string; owner: string; remaining: number; status: string };
+  }> {
     const api = (opts.api ?? DEFAULT_API).replace(/\/$/, '');
     const f = opts.fetch ?? fetch;
     const bare = label.trim().toLowerCase().replace(/\.passki\.eth$/, '');
@@ -257,6 +341,7 @@ export class PasskiAgent {
       `Owner: ${this.address.toLowerCase()}`,
       `Timestamp: ${timestamp}`,
     ];
+    if (opts.grantId) lines.push(`Grant: ${opts.grantId}`);
     const t = Object.entries(texts).filter(([, v]) => v).sort(([a], [b]) => a.localeCompare(b));
     if (t.length) lines.push(`Texts: ${t.map(([k, v]) => `${k}=${v}`).join(',')}`);
     const { signature } = this.signPersonalMessage(lines.join('\n'));
@@ -266,14 +351,86 @@ export class PasskiAgent {
         'content-type': 'application/json',
         ...(opts.operatorToken ? { 'x-passki-operator': opts.operatorToken } : {}),
       },
-      body: JSON.stringify({ label: bare, parent: 'passki.eth', ownerSui: this.address, timestamp, signature, texts }),
+      body: JSON.stringify({ label: bare, parent: 'passki.eth', ownerSui: this.address, timestamp, signature, texts, ...(opts.grantId ? { grantId: opts.grantId } : {}) }),
     });
-    const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; record?: { label: string; fullName: string } };
+    const data = (await res.json().catch(() => ({}))) as {
+      ok?: boolean; error?: string; record?: { label: string; fullName: string };
+      persona?: { grantId: string; owner: string; remaining: number; status: string };
+    };
     if (!res.ok || !data.ok || !data.record) throw new Error(data.error || `Claim failed (HTTP ${res.status})`);
-    this.name = data.record.label;
-    return { fullName: data.record.fullName, profile: `https://${data.record.label}.passki.xyz`, email: `${data.record.label}@passki.xyz` };
+    // A persona name is an extra name: keep the agent's primary name if it already has one.
+    if (!opts.grantId || !this.name) this.name = data.record.label;
+    return {
+      fullName: data.record.fullName,
+      profile: `https://${data.record.label}.passki.xyz`,
+      email: `${data.record.label}@passki.xyz`,
+      ...(data.persona ? { persona: data.persona } : {}),
+    };
+  }
+
+  /**
+   * As an owner, let another agent (the delegate) claim several free names under this
+   * wallet's pooled allowance (10 new names/day across all grants). Signed with this key.
+   */
+  async grantPersonas(opts: PersonaGrantOptions): Promise<PersonaGrant> {
+    const terms = grantTerms(this.address, opts);
+    const timestamp = opts.now ?? Date.now();
+    const { signature } = this.signPersonalMessage(buildPersonaGrantMessage({ ...terms, timestamp }));
+    const api = (opts.api ?? DEFAULT_API).replace(/\/$/, '');
+    const data = await postJson<{ grant: PersonaGrant }>(opts.fetch ?? fetch, `${api}/api/ens/persona/grant`, { ...terms, timestamp, signature });
+    return data.grant;
+  }
+
+  /** Revoke one of this owner's grants. `cascade` also marks its persona names revoked. */
+  async revokePersonaGrant(grantId: string, opts: { cascade?: boolean; api?: string; fetch?: typeof fetch } = {}): Promise<{ grant: PersonaGrant; revokedNames: number }> {
+    const timestamp = Date.now();
+    const cascade = opts.cascade === true;
+    const ownerSui = this.address.toLowerCase();
+    const { signature } = this.signPersonalMessage(buildPersonaRevokeMessage({ ownerSui, grantId, cascade, timestamp }));
+    const api = (opts.api ?? DEFAULT_API).replace(/\/$/, '');
+    return postJson(opts.fetch ?? fetch, `${api}/api/ens/persona/revoke`, { ownerSui, grantId, cascade, timestamp, signature });
   }
 }
+
+/**
+ * Grok Build operator: create a persona grant for `ownerSui` (e.g. the fleet's address)
+ * with PASSKI_OPERATOR_TOKEN instead of an owner signature.
+ */
+export async function createOperatorPersonaGrant(
+  ownerSui: string,
+  opts: PersonaGrantOptions & { operatorToken: string },
+): Promise<PersonaGrant> {
+  if (!opts.operatorToken) throw new Error('operatorToken required');
+  const terms = grantTerms(ownerSui, opts);
+  const api = (opts.api ?? DEFAULT_API).replace(/\/$/, '');
+  const data = await postJson<{ grant: PersonaGrant }>(opts.fetch ?? fetch, `${api}/api/ens/persona/grant`, terms, opts.operatorToken);
+  return data.grant;
+}
+
+/** Grok Build operator: revoke any grant of `ownerSui` with PASSKI_OPERATOR_TOKEN. */
+export async function revokeOperatorPersonaGrant(
+  ownerSui: string,
+  grantId: string,
+  opts: { operatorToken: string; cascade?: boolean; api?: string; fetch?: typeof fetch },
+): Promise<{ grant: PersonaGrant; revokedNames: number }> {
+  if (!opts.operatorToken) throw new Error('operatorToken required');
+  const api = (opts.api ?? DEFAULT_API).replace(/\/$/, '');
+  return postJson(opts.fetch ?? fetch, `${api}/api/ens/persona/revoke`, { ownerSui: ownerSui.toLowerCase(), grantId, cascade: opts.cascade === true }, opts.operatorToken);
+}
+
+/** List an owner's persona grants and the names claimed under them. */
+export async function listPersonas(
+  ownerSui: string,
+  opts: { api?: string; fetch?: typeof fetch } = {},
+): Promise<{ owner: string; grants: PersonaGrant[]; names: PersonaName[]; claimsToday: number; dailyLimit: number }> {
+  const api = (opts.api ?? DEFAULT_API).replace(/\/$/, '');
+  const res = await (opts.fetch ?? fetch)(`${api}/api/ens/personas/${encodeURIComponent(ownerSui.toLowerCase())}`);
+  const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string } & Record<string, unknown>;
+  if (!res.ok || !data.ok) throw new Error(data.error || `List failed (HTTP ${res.status})`);
+  return data as never;
+}
+
+export { personaGrantId };
 
 /** Check a Sign in with Passki login (for sites and agents receiving logins). */
 export async function verifySignIn(

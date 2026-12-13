@@ -14,8 +14,13 @@ import { Hono } from 'hono';
 import { verifyPersonalMessageSignaturePQ, verifySuiPersonalMessageMlDsa65 } from '../sui-pq.js';
 import {
   ALLOWED_SUBNAME_PARENTS,
+  CLAIMS_PER_BONDED_OWNER_PER_DAY,
   DEFAULT_ENS_SUBNAME_PARENT,
   buildEnsClaimMessage,
+  buildPersonaGrantMessage,
+  buildPersonaRevokeMessage,
+  normalizePersonaGrantTerms,
+  personaGrantId,
   buildPqBindMessage,
   normalizeEnsSubnameLabel,
   normalizeParent,
@@ -29,6 +34,25 @@ import { aggregateMultiChainBalances } from './ens-balance.js';
 import { lookupSuinsName, isSuinsHolder } from './suins-lookup.js';
 import { isBrandReserved } from './reserved-names.js';
 import { buildReceivePoolMessage, type PoolEntry } from '../receive-pool.js';
+import { isPersonaGrantId } from '../persona-grant-message.js';
+
+/** True when the owner holds the live `{label}.sui` it is claiming (bonded: higher daily limit). */
+async function isSuinsBonded(parent: string, label: string, ownerSui: string): Promise<boolean> {
+  if (parent !== 'passki.eth') return false;
+  const suins = await lookupSuinsName(label).catch(() => null);
+  return !!suins && isSuinsHolder(suins, ownerSui);
+}
+
+/** Verify a Sui personal-message signature (any scheme Passki accepts) came from `ownerSui`. */
+async function signedBy(message: string, signature: unknown, ownerSui: string): Promise<boolean> {
+  if (!signature || typeof signature !== 'string') return false;
+  try {
+    const pk = await verifyPersonalMessageSignaturePQ(new TextEncoder().encode(message), signature, { aliasOf: ownerSui });
+    return pk.toSuiAddress().toLowerCase() === ownerSui;
+  } catch {
+    return false;
+  }
+}
 
 /** SuiNS owner wins: a live `{label}.sui` can only be claimed under
  *  passki.eth by its owner or target address. Returns an error or null. */
@@ -212,12 +236,20 @@ export function createEnsSubnameApp() {
         signature?: string;
         chains?: Partial<EnsSubnameChains>;
         texts?: Partial<EnsSubnameTexts>;
+        /** Claim under an owner's persona grant (the signer is the grant's delegate). */
+        grantId?: string;
+        grant?: string;
       };
       const parent = normalizeParent(body.parent);
       const label = normalizeEnsSubnameLabel(body.label || '');
       const ownerSui = (body.ownerSui || '').trim().toLowerCase();
       if (!/^0x[0-9a-f]{64}$/.test(ownerSui)) {
         return c.json({ error: 'Valid 64-hex Sui address required' }, 400);
+      }
+      const rawGrant = body.grantId ?? body.grant;
+      const grantId = rawGrant == null || rawGrant === '' ? undefined : String(rawGrant).trim();
+      if (grantId !== undefined && !isPersonaGrantId(grantId)) {
+        return c.json({ error: 'Invalid persona grant id' }, 400);
       }
       const ts = Number(body.timestamp || 0);
       if (!Number.isFinite(ts) || Math.abs(Date.now() - ts) > CLAIM_SIG_MAX_AGE_MS) {
@@ -236,6 +268,7 @@ export function createEnsSubnameApp() {
         timestamp: ts,
         chains,
         texts,
+        grantId,
       });
       const pk = await verifyPersonalMessageSignaturePQ(new TextEncoder().encode(msg), body.signature, { aliasOf: ownerSui });
       if (pk.toSuiAddress().toLowerCase() !== ownerSui) {
@@ -248,6 +281,24 @@ export function createEnsSubnameApp() {
         ? Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`passki-claim:${ip}`))))
             .slice(0, 16).map((b) => b.toString(16).padStart(2, '0')).join('')
         : undefined;
+      const bypassLimits = isOperatorRequest(c.req.header('x-passki-operator'), c.env.PASSKI_OPERATOR_TOKEN);
+      if (grantId) {
+        const { record, grant } = await hub.ensClaimViaPersona({
+          grantId,
+          parent,
+          label,
+          delegateSui: ownerSui,
+          chains,
+          texts,
+          clientKey,
+          bypassLimits,
+        });
+        return c.json({
+          ok: true,
+          record,
+          persona: { grantId: grant.grantId, owner: grant.ownerSui, remaining: grant.remaining, status: grant.status },
+        });
+      }
       const record = await hub.ensClaimViaPasski({
         parent,
         label,
@@ -255,12 +306,86 @@ export function createEnsSubnameApp() {
         chains,
         texts,
         clientKey,
-        bypassLimits: isOperatorRequest(c.req.header('x-passki-operator'), c.env.PASSKI_OPERATOR_TOKEN),
+        bypassLimits,
+        ...(!bypassLimits && (await isSuinsBonded(parent, label, ownerSui)) ? { ownerDailyLimit: CLAIMS_PER_BONDED_OWNER_PER_DAY } : {}),
       });
       return c.json({ ok: true, record });
     } catch (err) {
       return c.json({ error: err instanceof Error ? err.message : 'Claim failed' }, 400);
     }
+  });
+
+  // ── Persona grants: one owner, many free agent names ──────────────
+  // Owner = human passkey/Sui wallet (signs buildPersonaGrantMessage) or a Grok Build
+  // operator (x-passki-operator: PASSKI_OPERATOR_TOKEN). Delegates then claim with
+  // POST /claim { ..., grantId } signed by their own key.
+  router.post('/persona/grant', async (c) => {
+    const hub = getEnsHub(c.env);
+    if (!hub) return c.json({ error: 'ENS subname hub unavailable' }, 503);
+    try {
+      const body = (await c.req.json()) as {
+        ownerSui?: string; delegateSui?: string; prefix?: string | null; maxClaims?: number;
+        expiresAt?: number; nonce?: string; timestamp?: number; signature?: string;
+      };
+      const terms = normalizePersonaGrantTerms(body);
+      const operator = isOperatorRequest(c.req.header('x-passki-operator'), c.env.PASSKI_OPERATOR_TOKEN);
+      let authMode: 'signature' | 'operator' = 'operator';
+      if (body.signature || !operator) {
+        if (!body.signature) return c.json({ error: 'Owner signature (or operator token) required to create a persona grant' }, 401);
+        const ts = Number(body.timestamp || 0);
+        if (!Number.isFinite(ts) || Math.abs(Date.now() - ts) > CLAIM_SIG_MAX_AGE_MS) {
+          return c.json({ error: 'Grant signature timestamp expired — please retry' }, 400);
+        }
+        if (!(await signedBy(buildPersonaGrantMessage({ ...terms, timestamp: ts }), body.signature, terms.ownerSui))) {
+          return c.json({ error: 'Signature does not match owner address' }, 403);
+        }
+        authMode = 'signature';
+      }
+      const grantId = await personaGrantId(terms.ownerSui, terms.nonce);
+      const grant = await hub.ensCreatePersonaGrant({ ...terms, grantId, authMode });
+      return c.json({ ok: true, grant });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Persona grant failed';
+      return c.json({ error: msg }, /already used/.test(msg) ? 409 : 400);
+    }
+  });
+
+  router.post('/persona/revoke', async (c) => {
+    const hub = getEnsHub(c.env);
+    if (!hub) return c.json({ error: 'ENS subname hub unavailable' }, 503);
+    try {
+      const body = (await c.req.json()) as { ownerSui?: string; grantId?: string; cascade?: boolean; timestamp?: number; signature?: string };
+      const ownerSui = (body.ownerSui || '').trim().toLowerCase();
+      if (!/^0x[0-9a-f]{64}$/.test(ownerSui)) return c.json({ error: 'Valid 64-hex owner Sui address required' }, 400);
+      const grantId = String(body.grantId || '').trim();
+      if (!isPersonaGrantId(grantId)) return c.json({ error: 'Invalid persona grant id' }, 400);
+      const cascade = body.cascade === true;
+      const operator = isOperatorRequest(c.req.header('x-passki-operator'), c.env.PASSKI_OPERATOR_TOKEN);
+      if (body.signature || !operator) {
+        if (!body.signature) return c.json({ error: 'Owner signature (or operator token) required to revoke' }, 401);
+        const ts = Number(body.timestamp || 0);
+        if (!Number.isFinite(ts) || Math.abs(Date.now() - ts) > CLAIM_SIG_MAX_AGE_MS) {
+          return c.json({ error: 'Revoke signature timestamp expired — please retry' }, 400);
+        }
+        if (!(await signedBy(buildPersonaRevokeMessage({ ownerSui, grantId, cascade, timestamp: ts }), body.signature, ownerSui))) {
+          return c.json({ error: 'Signature does not match owner address' }, 403);
+        }
+      }
+      const result = await hub.ensRevokePersonaGrant({ grantId, ownerSui, cascade });
+      return c.json({ ok: true, ...result });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Persona revoke failed';
+      return c.json({ error: msg }, /Only the grant owner/.test(msg) ? 403 : /not found/.test(msg) ? 404 : 400);
+    }
+  });
+
+  router.get('/personas/:owner', async (c) => {
+    const hub = getEnsHub(c.env);
+    if (!hub) return c.json({ error: 'ENS subname hub unavailable' }, 503);
+    const owner = c.req.param('owner').trim().toLowerCase();
+    if (!/^0x[0-9a-f]{64}$/.test(owner)) return c.json({ error: 'Valid 64-hex Sui address required' }, 400);
+    const result = await hub.ensListPersonas(owner);
+    return c.json({ ok: true, owner, ...result });
   });
 
   router.post('/records', async (c) => {

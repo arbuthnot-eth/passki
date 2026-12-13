@@ -26,6 +26,8 @@ Add to your MCP config (Claude Desktop / Cursor / Claude Code):
 | `passki_check_availability` | Check if `<name>.passki.eth` is free (`$0` ETH gas) to claim |
 | `passki_check_unclaimed_gifts` | Inspect pending 14-day Sui USDC escrow gifts waiting for an unclaimed handle |
 | `passki_express_onramp` | Generate Apple Pay / Google Pay → **Sui USDC (`$0` gas transfers)** checkout URL (Base optional) |
+| `passki_persona_create` | Create a persona grant so a delegate agent can claim several free `<label>.passki.eth` names (needs `PASSKI_OPERATOR_TOKEN` in the server env, or a grant the owner already signed) |
+| `passki_persona_list` | List an owner's persona grants (active / revoked / expired / exhausted) and the names claimed under them |
 
 ## Live Links
 - Interactive Workbench: https://passki.xyz/brave

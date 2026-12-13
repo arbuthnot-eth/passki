@@ -11,6 +11,9 @@
  *   - passki_check_availability      Check whether <handle>.passki.eth is available to claim free
  *   - passki_check_unclaimed_gifts   Check pending 14-day Sui USDC escrow gifts waiting on a handle
  *   - passki_express_onramp          Generate Apple Pay / Google Pay -> Sui USDC ($0 gas transfers) link
+ *   - passki_persona_create          Create a persona grant: let a delegate agent claim several free names
+ *                                    (operator token via PASSKI_OPERATOR_TOKEN, or a pre-signed owner grant)
+ *   - passki_persona_list            List an owner's persona grants and the names claimed under them
  */
 
 import readline from 'node:readline';
@@ -18,6 +21,8 @@ import readline from 'node:readline';
 const PASSKI_ORIGIN = (process.env.PASSKI_ORIGIN || 'https://passki.xyz').replace(/\/$/, '');
 const SERVER_INFO = { name: '@passki/mcp', version: '0.1.0' };
 const PROTOCOL_VERSION = '2024-11-05';
+const SUI_ADDR = /^0x[0-9a-fA-F]{64}$/;
+const DEFAULT_GRANT_TTL_S = 30 * 24 * 60 * 60;
 
 export const TOOLS = [
   {
@@ -79,7 +84,85 @@ export const TOOLS = [
       required: ['handle'],
     },
   },
+  {
+    name: 'passki_persona_create',
+    description: 'Create a Passki persona grant: an owner (Grok Build operator or human passkey wallet) lets a delegate agent claim several free <label>.passki.eth names (pooled 10 new names/day per owner). Uses PASSKI_OPERATOR_TOKEN from the environment, or pass a grant the owner already signed (nonce, expiresAt, timestamp, signature). The delegate then claims with "passki-agent persona create <agent> <label> --grant <grantId>".',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        owner: { type: 'string', description: 'Owner Sui address (0x + 64 hex)' },
+        delegate: { type: 'string', description: 'Delegate agent Sui address (0x + 64 hex)' },
+        prefix: { type: 'string', description: 'Optional: every label claimed under the grant must start with this (e.g. "scout-")' },
+        maxClaims: { type: 'number', description: 'How many names the delegate may claim (1-100, default 10)' },
+        expiresInSeconds: { type: 'number', description: 'Grant lifetime in seconds (default 30 days, max 365 days)' },
+        nonce: { type: 'string', description: 'Pre-signed grant only: the nonce the owner signed' },
+        expiresAt: { type: 'number', description: 'Pre-signed grant only: the expiry (Unix ms) the owner signed' },
+        timestamp: { type: 'number', description: 'Pre-signed grant only: the timestamp the owner signed' },
+        signature: { type: 'string', description: 'Pre-signed grant only: owner Sui personal-message signature over the Passki Persona Grant message' },
+      },
+      required: ['owner', 'delegate'],
+    },
+  },
+  {
+    name: 'passki_persona_list',
+    description: "List a Passki owner's persona grants (active / revoked / expired / exhausted, with remaining claims) and every persona name claimed under them.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        owner: { type: 'string', description: 'Owner Sui address (0x + 64 hex)' },
+      },
+      required: ['owner'],
+    },
+  },
 ];
+
+function suiAddress(raw, what) {
+  const a = String(raw || '').trim();
+  if (!SUI_ADDR.test(a)) throw new Error(`${what} must be a Sui address (0x + 64 hex).`);
+  return a.toLowerCase();
+}
+
+function randomNonce() {
+  const b = new Uint8Array(16);
+  crypto.getRandomValues(b);
+  return Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+}
+
+async function executePersonaTool(name, args, fetchImpl) {
+  if (name === 'passki_persona_list') {
+    const owner = suiAddress(args.owner, 'owner');
+    const res = await fetchImpl(`${PASSKI_ORIGIN}/api/ens/personas/${owner}`);
+    return await res.json();
+  }
+  // passki_persona_create
+  const ownerSui = suiAddress(args.owner, 'owner');
+  const delegateSui = suiAddress(args.delegate, 'delegate');
+  const signed = typeof args.signature === 'string' && args.signature.length > 0;
+  const token = (process.env.PASSKI_OPERATOR_TOKEN || '').trim();
+  if (!signed && !token) {
+    throw new Error('passki_persona_create needs PASSKI_OPERATOR_TOKEN in the MCP server environment (Grok Build operator), or a grant the owner signed (nonce, expiresAt, timestamp, signature). Owners can also run: passki-agent persona grant <owner-agent> --delegate <address>.');
+  }
+  const body = {
+    ownerSui,
+    delegateSui,
+    prefix: args.prefix ?? null,
+    maxClaims: args.maxClaims ?? 10,
+    expiresAt: signed ? args.expiresAt : Date.now() + Math.round(Number(args.expiresInSeconds ?? DEFAULT_GRANT_TTL_S) * 1000),
+    nonce: signed ? args.nonce : randomNonce(),
+    ...(signed ? { timestamp: args.timestamp, signature: args.signature } : {}),
+  };
+  const res = await fetchImpl(`${PASSKI_ORIGIN}/api/ens/persona/grant`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...(!signed && token ? { 'x-passki-operator': token } : {}) },
+    body: JSON.stringify(body),
+  });
+  const json = await res.json();
+  if (!res.ok || !json.ok) throw new Error(json.error || `Persona grant failed (HTTP ${res.status})`);
+  return {
+    ...json,
+    next: `Delegate claims a name: passki-agent persona create <delegate-agent> <label> --grant ${json.grant.grantId}`,
+  };
+}
 
 function cleanHandle(raw) {
   return String(raw || '')
@@ -91,6 +174,9 @@ function cleanHandle(raw) {
 }
 
 export async function executeTool(name, args = {}, fetchImpl = fetch) {
+  if (name === 'passki_persona_create' || name === 'passki_persona_list') {
+    return executePersonaTool(name, args, fetchImpl);
+  }
   const handle = cleanHandle(args.handle);
   if (!handle || handle.length < 2) {
     throw new Error('Invalid handle — provide at least 2 alphanumeric characters.');
