@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { payerSessionKey, withReceiveAddress } from './private-pay.js';
+import { isPreviewBot, payerSessionKey, withReceiveAddress } from './private-pay.js';
 
 const MAIN = '0x' + 'aa'.repeat(32);
 const POOL = '0x' + 'bb'.repeat(32);
@@ -24,12 +24,18 @@ describe('private pay surfaces', () => {
     await withReceiveAddress(data, POOL, async () => 'x');
     expect(data.chains[0].address).toBe(MAIN);
   });
-  test('payer session: valid client token wins; else hashed IP+name (raw IP never stored)', async () => {
-    expect(await payerSessionKey('abcDEF0123456789_-', '1.2.3.4', 'alice')).toBe('s:abcDEF0123456789_-');
-    const k = await payerSessionKey('bad token!', '1.2.3.4', 'alice');
+  test('payer session: hashed IP+name only — client-chosen tokens cannot enumerate the pool', async () => {
+    const k = await payerSessionKey('1.2.3.4', 'alice');
     expect(k.startsWith('h:')).toBe(true);
     expect(k).not.toContain('1.2.3.4');
-    expect(await payerSessionKey(null, '1.2.3.4', 'alice')).toBe(k);
-    expect(await payerSessionKey(null, '1.2.3.4', 'bob')).not.toBe(k);
+    expect(await payerSessionKey('1.2.3.4', 'ALICE')).toBe(k);
+    expect(await payerSessionKey('1.2.3.4', 'bob')).not.toBe(k);
+    expect(await payerSessionKey('5.6.7.8', 'alice')).not.toBe(k);
+  });
+  test('link-preview bots and crawlers never take a pool address', () => {
+    expect(isPreviewBot('Twitterbot/1.0')).toBe(true);
+    expect(isPreviewBot('Mozilla/5.0 (compatible; Googlebot/2.1)')).toBe(true);
+    expect(isPreviewBot('facebookexternalhit/1.1')).toBe(true);
+    expect(isPreviewBot('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Safari/604.1')).toBe(false);
   });
 });

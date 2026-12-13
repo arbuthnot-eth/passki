@@ -78,7 +78,11 @@ export function pickPoolSources(
   min = 0n,
 ): { address: string; amount: bigint }[] | null {
   const usable = balances.filter((b) => b.amount > 0n && b.amount >= min);
-  const single = usable.filter((b) => b.amount >= amount).sort((a, b) => (a.amount < b.amount ? -1 : a.amount > b.amount ? 1 : 0))[0];
+  const asc = (a: { amount: bigint }, b: { amount: bigint }) => (a.amount < b.amount ? -1 : a.amount > b.amount ? 1 : 0);
+  const covers = usable.filter((b) => b.amount >= amount).sort(asc);
+  // Never strand dust: a remainder below `min` can only move with paid gas (SUI).
+  const clean = (b: { amount: bigint }) => b.amount === amount || b.amount - amount >= min;
+  const single = covers.find(clean) ?? covers[0];
   if (single) return [{ address: single.address, amount }];
   const parts: { address: string; amount: bigint }[] = [];
   let left = amount;

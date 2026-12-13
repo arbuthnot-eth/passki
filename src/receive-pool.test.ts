@@ -75,3 +75,14 @@ describe('PQ receive-address pool: spending sources', () => {
     expect(r).toEqual([{ address: 'big', amount: 15_000n }]);
   });
 });
+
+describe('pickPoolSources — no stranded dust (review minor)', () => {
+  test('prefers a source that is emptied exactly or keeps a sendable remainder', () => {
+    // a: 15_005 would leave 5 base units (< min, unsendable fee-free); b: 40_000 leaves 25_000.
+    const r = pickPoolSources([{ address: 'a', amount: 15_005n }, { address: 'b', amount: 40_000n }], 15_000n, 10_000n);
+    expect(r).toEqual([{ address: 'b', amount: 15_000n }]);
+  });
+  test('exact match is best', () => {
+    expect(pickPoolSources([{ address: 'a', amount: 15_000n }, { address: 'b', amount: 40_000n }], 15_000n, 10_000n)).toEqual([{ address: 'a', amount: 15_000n }]);
+  });
+});

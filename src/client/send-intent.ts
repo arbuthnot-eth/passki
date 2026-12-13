@@ -57,25 +57,11 @@ export function parseSendIntent(params: URLSearchParams): SendIntent | null {
 }
 
 /** Resolve to a Sui address. Names must be claimed .passki.eth names with a Sui address. */
-let _payerSession = '';
-/** Random per-tab token: the payee's private receiving hands this payer one stable address. */
-function payerSession(): string {
-  if (_payerSession) return _payerSession;
-  try { _payerSession = sessionStorage.getItem('ski:payer-session') || ''; } catch {}
-  if (!/^[A-Za-z0-9_-]{16,64}$/.test(_payerSession)) {
-    const b = new Uint8Array(16);
-    crypto.getRandomValues(b);
-    _payerSession = Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
-    try { sessionStorage.setItem('ski:payer-session', _payerSession); } catch {}
-  }
-  return _payerSession;
-}
-
 export async function resolveSendTarget(to: string, f: typeof fetch = fetch): Promise<{ address: string; name: string | null }> {
   const r = parseRecipient(to);
   if (!r) throw new Error('Not a Sui address or .passki.eth name');
   if (r.kind === 'address') return { address: r.address, name: null };
-  const res = await f(`/api/agent/resolve/${encodeURIComponent(r.label)}?intent=pay&session=${payerSession()}`);
+  const res = await f(`/api/agent/resolve/${encodeURIComponent(r.label)}?intent=pay`);
   const j = (await res.json().catch(() => null)) as { registered?: boolean; ensName?: string; chains?: { sui?: string | null } } | null;
   const sui = j?.chains?.sui?.toLowerCase();
   if (!res.ok || !j?.registered || !sui || !ADDR_RE.test(sui)) throw new Error(`${r.label}.passki.eth has no Sui address`);

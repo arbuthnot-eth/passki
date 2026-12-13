@@ -237,7 +237,9 @@ async function assertPqPrf(credentialId?: Uint8Array): Promise<{ prf: Uint8Array
 
   const prf = extractPrfFirst(assertion);
   if (!assertion || !prf) return null;
-  return { prf: Uint8Array.from(prf), credentialId: new Uint8Array(assertion.rawId) };
+  const copy = Uint8Array.from(prf);
+  prf.fill(0); // zero the browser's extension-result buffer too
+  return { prf: copy, credentialId: new Uint8Array(assertion.rawId) };
 }
 
 /** Request a live WebAuthn PRF assertion to ephemerally derive the user's ML-DSA-65 keypair. */
@@ -247,15 +249,13 @@ async function assertPqKeypairFromPasskey(credentialId?: Uint8Array): Promise<{
 } | null> {
   const got = await assertPqPrf(credentialId);
   if (!got) return null;
-  const prfRaw = got.prf;
-  const assertion = { rawId: got.credentialId };
-  const seed = await derivePqSeedFromPrf(prfRaw);
-  prfRaw.fill(0);
+  let seed: Uint8Array | null = null;
   try {
-    const keypair = deriveMlDsa65Keypair(seed);
-    return { keypair, credentialId: new Uint8Array(assertion.rawId) };
+    seed = await derivePqSeedFromPrf(got.prf);
+    return { keypair: deriveMlDsa65Keypair(seed), credentialId: got.credentialId };
   } finally {
-    seed.fill(0);
+    got.prf.fill(0);
+    seed?.fill(0);
   }
 }
 
@@ -1062,16 +1062,19 @@ export function pqPasskeySecretFor(walletAddress: string) {
     if (!cred) throw new Error('Private receiving needs a post-quantum Passki wallet');
     const got = await assertPqPrf(cred.credentialIdB64 ? fromBase64(cred.credentialIdB64) : undefined);
     if (!got) throw new Error("This passkey doesn't support the post-quantum option");
-    const seed = await derivePqSeedFromPrf(got.prf);
-    const main = deriveMlDsa65Keypair(seed);
-    seed.fill(0);
+    let seed: Uint8Array | null = null;
+    let main: MlDsa65KeypairMaterial | null = null;
     try {
+      seed = await derivePqSeedFromPrf(got.prf);
+      main = deriveMlDsa65Keypair(seed);
+      seed.fill(0);
       if (main.address.toLowerCase() !== (cred.signerAddress ?? cred.address).toLowerCase()) {
         throw new Error('Wrong passkey for this wallet');
       }
       return await fn({ prf: got.prf, main });
     } finally {
-      main.wipe();
+      main?.wipe();
+      seed?.fill(0);
       got.prf.fill(0);
     }
   };

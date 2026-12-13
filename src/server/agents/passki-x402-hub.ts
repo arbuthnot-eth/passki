@@ -10,7 +10,7 @@
  * First Commandment: zero raw private keys are ever held here.
  */
 
-import { ReceivePoolStore } from '../receive-pool-store.js';
+import { ReceivePoolStore, issueForName } from '../receive-pool-store.js';
 import { DurableObject } from 'cloudflare:workers';
 import {
   SqlStorageReplayStore,
@@ -298,12 +298,16 @@ export class PasskiX402Hub extends DurableObject<PasskiHubEnv> {
   // ── ENS Subname Registry RPC methods (`*.passki.eth`) ───────────────
 
   // ── Private receiving: per-name PQ receive-address pool ──
-  async receivePoolAdd(fullName: string, entries: { index: number; address: string }[]): Promise<{ nextIndex: number; unused: number; total: number }> {
-    return this.receivePool().addAddresses(fullName, entries, Date.now());
+  async receivePoolAdd(fullName: string, entries: { index: number; address: string }[], ownerSui: string): Promise<{ nextIndex: number; unused: number; total: number }> {
+    return this.receivePool().addAddresses(fullName, entries, Date.now(), ownerSui);
   }
 
-  async receivePoolIssue(fullName: string, session: string): Promise<string | null> {
-    return this.receivePool().issue(fullName, session, Date.now());
+  /** Pool address for a payer — only while the publisher still owns the name and is the displayed Sui address. */
+  async receivePoolIssue(fullName: string, session: string, displayedSui: string | null): Promise<string | null> {
+    const dot = fullName.indexOf('.');
+    if (dot <= 0) return null;
+    const rec = this.ensSubnames().lookup(fullName.slice(dot + 1), fullName.slice(0, dot));
+    return issueForName(this.receivePool(), rec?.ownerSui ?? null, fullName, session, Date.now(), displayedSui);
   }
 
   async ensLookupSubname(parent: string, label: string): Promise<EnsSubnameRecord | null> {

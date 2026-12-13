@@ -1909,9 +1909,10 @@ const SUI_RPC_URLS = [
 // of calls. ENS_RATE_LIMITER is the fallback if RPC_RATE_LIMITER isn't bound.
 /** Private receiving: show this payer a fresh pool address instead of the public main one. */
 async function privatePay<T extends import('./handle-profile.js').HandleProfileData>(c: Context, data: T): Promise<{ data: T; private: boolean; address: string | null }> {
-  const { privatizePaySurface, payerSessionKey } = await import('./private-pay.js');
+  const { privatizePaySurface, payerSessionKey, isPreviewBot } = await import('./private-pay.js');
+  if (isPreviewBot(c.req.header('user-agent'))) return { data, private: false, address: null };
   const { suiQrSvg } = await import('./handle-profile.js');
-  const session = await payerSessionKey(c.req.query('session'), c.req.header('cf-connecting-ip') || '', data.ensName || data.label);
+  const session = await payerSessionKey(c.req.header('cf-connecting-ip') || '', data.ensName || data.label);
   return privatizePaySurface(data, c.env as never, session, suiQrSvg);
 }
 

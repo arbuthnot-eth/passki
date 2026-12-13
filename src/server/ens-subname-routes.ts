@@ -323,12 +323,14 @@ export function createEnsSubnameApp() {
   router.post('/receive-pool', async (c) => {
     const hub = getEnsHub(c.env) as unknown as {
       ensLookupSubname(p: string, l: string): Promise<{ ownerSui: string } | null>;
-      receivePoolAdd(n: string, e: PoolEntry[]): Promise<{ nextIndex: number; unused: number; total: number }>;
+      receivePoolAdd(n: string, e: PoolEntry[], owner: string): Promise<{ nextIndex: number; unused: number; total: number }>;
     } | null;
     if (!hub) return c.json({ error: 'ENS subname hub unavailable' }, 503);
     try {
       const body = (await c.req.json()) as { label?: string; parent?: string; ownerSui?: string; entries?: unknown; timestamp?: number; signature?: string };
       const parent = normalizeParent(body.parent);
+      // Pay surfaces resolve `<label>.passki.eth`; a pool anywhere else would never be served.
+      if (parent !== 'passki.eth') return c.json({ error: 'Private receiving is for .passki.eth names' }, 400);
       const label = normalizeEnsSubnameLabel(body.label || '');
       const fullName = `${label}.${parent}`;
       const ownerSui = (body.ownerSui || '').trim().toLowerCase();
@@ -354,10 +356,13 @@ export function createEnsSubnameApp() {
       let ok = false;
       try { ok = (await verifyPersonalMessageSignaturePQ(msg, body.signature, { aliasOf: ownerSui })).toSuiAddress().toLowerCase() === ownerSui; } catch {}
       if (!ok) return c.json({ error: 'Signature does not match owner address' }, 403);
-      const status = await hub.receivePoolAdd(fullName, entries);
+      const suinsConflict = await suinsClaimConflict(parent, label, ownerSui);
+      if (suinsConflict) return c.json({ error: suinsConflict }, 409);
+      const status = await hub.receivePoolAdd(fullName, entries, ownerSui);
       return c.json({ ok: true, ...status });
     } catch (err) {
-      return c.json({ error: err instanceof Error ? err.message : 'Receive pool update failed' }, 400);
+      const msg = err instanceof Error ? err.message : 'Receive pool update failed';
+      return c.json({ error: msg }, /conflict/i.test(msg) ? 409 : 400);
     }
   });
 

@@ -35,7 +35,11 @@ function savePool(storage: KV, owner: string, pool: StoredPool): void {
   try { storage.setItem(key(owner), JSON.stringify(pool)); } catch {}
 }
 
-/** Turn on (or refill) private receiving. Exactly one passkey prompt. */
+/**
+ * Turn on (or refill) private receiving. Exactly one passkey prompt. The server's pool
+ * is the truth: a new device (or cleared storage) catches up to the server's nextIndex
+ * and refills past it, all while the one PRF secret is in hand.
+ */
 export async function enablePrivateReceiving(o: {
   owner: string;
   ensName: string;
@@ -49,24 +53,35 @@ export async function enablePrivateReceiving(o: {
   const dot = fullName.indexOf('.');
   if (dot <= 0) throw new Error('Claim a .passki.eth name first');
   const existing = loadPool(o.storage, o.owner);
-  const from = existing && existing.ensName === fullName ? Math.max(...existing.entries.map((e) => e.index)) + 1 : 0;
+  const known = existing && existing.ensName === fullName ? existing.entries : [];
+  const from = known.length ? Math.max(...known.map((e) => e.index)) + 1 : 0;
   const timestamp = (o.now ?? Date.now)();
-  const { entries, signature } = await o.withSecret(async ({ prf, main }) => {
-    const entries = await receiveAddressesFromPrf(prf, from, POOL_BATCH);
+
+  const upload = async (prf: Uint8Array, main: MlDsa65KeypairMaterial, start: number) => {
+    const entries = await receiveAddressesFromPrf(prf, start, POOL_BATCH);
     const msg = await buildReceivePoolMessage({ fullName, ownerSui: o.owner, entries, timestamp });
     const { signature } = signSuiPersonalMessageMlDsa65(new TextEncoder().encode(msg), main.secretKey, main.publicKey);
-    return { entries, signature };
+    const res = await f('/api/ens/receive-pool', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ label: fullName.slice(0, dot), parent: fullName.slice(dot + 1), ownerSui: o.owner.toLowerCase(), entries, timestamp, signature }),
+    });
+    const j = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; unused?: number; total?: number; nextIndex?: number };
+    if (!res.ok || !j.ok) throw new Error(j.error || 'Could not turn on private receiving');
+    return { nextIndex: Number(j.nextIndex ?? start + POOL_BATCH), unused: Number(j.unused ?? POOL_BATCH), total: Number(j.total ?? POOL_BATCH) };
+  };
+
+  const { status, entries } = await o.withSecret(async ({ prf, main }) => {
+    let status = await upload(prf, main, from);
+    // Server already had more than this device knew about: catch up, then refill past it.
+    if (status.nextIndex > from + POOL_BATCH && status.unused <= POOL_REFILL_AT) {
+      status = await upload(prf, main, status.nextIndex);
+    }
+    const entries = await receiveAddressesFromPrf(prf, 0, status.nextIndex);
+    return { status, entries };
   });
-  const res = await f('/api/ens/receive-pool', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ label: fullName.slice(0, dot), parent: fullName.slice(dot + 1), ownerSui: o.owner.toLowerCase(), entries, timestamp, signature }),
-  });
-  const j = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; unused?: number; total?: number };
-  if (!res.ok || !j.ok) throw new Error(j.error || 'Could not turn on private receiving');
-  const prior = existing && existing.ensName === fullName ? existing.entries : [];
-  savePool(o.storage, o.owner, { ensName: fullName, entries: [...prior, ...entries] });
-  return { unused: Number(j.unused ?? entries.length), total: Number(j.total ?? entries.length) };
+  savePool(o.storage, o.owner, { ensName: fullName, entries });
+  return { unused: status.unused, total: status.total };
 }
 
 /** Which receive addresses pay `amount` USDC (fee-free minimum respected). */
@@ -88,23 +103,56 @@ export async function poolUsdcBalances(pool: StoredPool): Promise<{ address: str
   }));
 }
 
-/** Pay `to` from the private addresses: build every transfer first, then one passkey prompt signs them all. */
-export async function sendPrivately(o: { owner: string; to: string; amount: bigint; withSecret: WithSecret; storage: KV }): Promise<string[]> {
-  const pool = loadPool(o.storage, o.owner);
-  if (!pool) throw new Error('Private receiving is off');
-  const plan = planPrivateSend(pool, await poolUsdcBalances(pool), o.amount);
-  if (!plan) throw new Error('Not enough USDC in your private addresses');
+/** Some transfers of a multi-address send went through before one failed. Never retry blindly. */
+export class PartialSendError extends Error {
+  constructor(readonly digests: string[], readonly sent: bigint, readonly total: bigint, cause: unknown) {
+    const why = cause instanceof Error ? cause.message : String(cause);
+    super(digests.length
+      ? `${(Number(sent) / 1e6).toFixed(2)} of ${(Number(total) / 1e6).toFixed(2)} USDC sent before a transfer failed: ${why}. Don't resend the full amount.`
+      : why);
+  }
+}
+
+interface SendDeps {
+  balances: (pool: StoredPool) => Promise<{ address: string; amount: bigint }[]>;
+  build: (from: string, to: string, amount: bigint) => Promise<Uint8Array>;
+  execute: (bytes: Uint8Array, signature: string) => Promise<string>;
+}
+
+async function defaultDeps(): Promise<SendDeps> {
   const { grpcClient, raceExecuteTransaction } = await import('../rpc.js');
   const { buildGaslessStableSendTx } = await import('../gasless-send.js');
-  const built = await Promise.all(plan.map(async (p) => ({ ...p, bytes: await buildGaslessStableSendTx(p.address, o.to, GASLESS_USDC_TYPE, p.amount, grpcClient) })));
+  return {
+    balances: poolUsdcBalances,
+    build: (from, to, amount) => buildGaslessStableSendTx(from, to, GASLESS_USDC_TYPE, amount, grpcClient),
+    execute: async (bytes, signature) => (await raceExecuteTransaction(bytes, [signature])).digest,
+  };
+}
+
+/** Pay `to` from the private addresses: build every transfer first, then one passkey prompt signs them all. */
+export async function sendPrivately(o: { owner: string; to: string; amount: bigint; withSecret: WithSecret; storage: KV; deps?: SendDeps }): Promise<string[]> {
+  const pool = loadPool(o.storage, o.owner);
+  if (!pool) throw new Error('Private receiving is off');
+  const deps = o.deps ?? await defaultDeps();
+  const plan = planPrivateSend(pool, await deps.balances(pool), o.amount);
+  if (!plan) throw new Error('Not enough USDC in your private addresses');
+  const built = await Promise.all(plan.map(async (p) => ({ ...p, bytes: await deps.build(p.address, o.to, p.amount) })));
   const signed = await o.withSecret(async ({ prf }) => Promise.all(built.map((b) =>
     withReceiveKeypair(prf, b.index, (kp) => {
       if (kp.address.toLowerCase() !== b.address) throw new Error('Receive address does not match this passkey');
       return signSuiTransactionMlDsa65(b.bytes, kp.secretKey, kp.publicKey).signature;
-    }).then((signature) => ({ bytes: b.bytes, signature })),
+    }).then((signature) => ({ bytes: b.bytes, signature, amount: b.amount })),
   )));
   const digests: string[] = [];
-  for (const s of signed) digests.push((await raceExecuteTransaction(s.bytes, [s.signature])).digest);
+  let sent = 0n;
+  for (const s of signed) {
+    try {
+      digests.push(await deps.execute(s.bytes, s.signature));
+      sent += s.amount;
+    } catch (err) {
+      throw new PartialSendError(digests, sent, o.amount, err);
+    }
+  }
   return digests;
 }
 

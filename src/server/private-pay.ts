@@ -4,13 +4,20 @@
  */
 import type { HandleProfileData } from './handle-profile.js';
 
-const TOKEN_RE = /^[A-Za-z0-9_-]{16,64}$/;
-
-/** Who is paying, for the 10-minute "same payer, same address" hold. Raw IPs are never stored. */
-export async function payerSessionKey(token: string | null | undefined, ip: string, name: string): Promise<string> {
-  if (token && TOKEN_RE.test(token)) return `s:${token}`;
+/**
+ * Who is paying, for the 10-minute "same payer, same address" hold: a hash of IP + name.
+ * Client-chosen tokens are not accepted, so nobody can mint sessions to enumerate a pool.
+ * Raw IPs are never stored.
+ */
+export async function payerSessionKey(ip: string, name: string): Promise<string> {
   const d = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`passki-payer:${ip}:${name.toLowerCase()}`)));
   return 'h:' + Array.from(d.slice(0, 16), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+const BOT_RE = /bot|crawl|spider|slurp|facebookexternalhit|embedly|preview|whatsapp|telegram|discord|slack|curl|wget|python|headless/i;
+/** Link-preview bots and crawlers: never spend a pool address on them. */
+export function isPreviewBot(userAgent: string | null | undefined): boolean {
+  return !userAgent || BOT_RE.test(userAgent);
 }
 
 /** Copy of `data` whose Sui payment entry (address, QR, explorer) points at `address`. */
@@ -34,7 +41,7 @@ interface PoolHubEnv { PASSKI_X402_HUB?: { idFromName(n: string): unknown; get(i
  * Swap in a pool address for this payer if the name has a pool. Returns `private: true`
  * when swapped — callers must then send `cache-control: no-store`.
  */
-export async function privatizePaySurface<T extends Pick<HandleProfileData, 'chains' | 'ensName' | 'registered'>>(
+export async function privatizePaySurface<T extends Pick<HandleProfileData, 'chains' | 'ensName' | 'registered' | 'suiAddress'>>(
   data: T,
   env: PoolHubEnv,
   session: string,
@@ -45,9 +52,9 @@ export async function privatizePaySurface<T extends Pick<HandleProfileData, 'cha
   }
   try {
     const hub = env.PASSKI_X402_HUB.get(env.PASSKI_X402_HUB.idFromName('ens-registry')) as {
-      receivePoolIssue(n: string, s: string): Promise<string | null>;
+      receivePoolIssue(n: string, s: string, displayedSui: string | null): Promise<string | null>;
     };
-    const address = await hub.receivePoolIssue(data.ensName, session);
+    const address = await hub.receivePoolIssue(data.ensName, session, data.suiAddress);
     if (!address) return { data, private: false, address: null };
     return { data: await withReceiveAddress(data, address, qr), private: true, address };
   } catch {
