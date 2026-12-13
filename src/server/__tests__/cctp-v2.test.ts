@@ -83,6 +83,8 @@ function setup(over: { fees?: () => Promise<null> } = {}) {
     detectSolanaPayment: async () => null,
     verifySolanaSignature: async (_e, sig, v) => sig === SOL_SIG ? { signature: sig, amountMicro: v.usdcPriceMicro } : null,
     executeDkg: async () => ({ digest: 'DkgDigest111' }),
+    checkTreasury: async () => ({ ready: true, mode: 'direct', suiMist: '2000000000', ikaMist: '10000000000', usdcMicro: '0', checkedAt: 0 }),
+    ensureTreasuryFunds: async () => ({ mode: 'direct' }),
   });
   const state: { lookup: IrisLookup } = { lookup: { found: false } };
   // Nonces the Sui MessageTransmitter has received (i.e. someone completed the mint on chain).

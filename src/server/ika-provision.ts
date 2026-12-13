@@ -33,7 +33,6 @@ const CETUS_GLOBAL_CONFIG = '0xdaa46292632c3c4d8f31f23ea0f9b36a28ff3677e9684980e
 const CETUS_IKA_SUI_POOL = '0xc23e7e8a74f0b18af4dfb7c3280e2a56916ec4d41e14416f85184a8aab6b7789';
 const SUI_CLOCK = '0x0000000000000000000000000000000000000000000000000000000000000006';
 // sqrt price limits from Cetus CLMM (tick math bounds)
-const MIN_SQRT_PRICE = '4295048016';
 const MAX_SQRT_PRICE = '79226673515401279992447579055';
 
 export interface ProvisionResult {
@@ -117,8 +116,9 @@ export async function buildProvisionTx(
     // Keeper has IKA buffer — use it directly (faster, no swap slippage)
     ikaCoin = tx.object(keeperIkaCoins.objects[0].objectId);
   } else {
-    // No IKA on keeper — swap SUI→IKA via Cetus in this PTB
-    // In the IKA/SUI pool, SUI is coinX and IKA is coinY (SUI→IKA = X→Y = a2b)
+    // No IKA on keeper — swap SUI→IKA via Cetus in this PTB.
+    // The Cetus pool is Pool<IKA, SUI> (verified on-chain): IKA is coin A, SUI is coin B,
+    // so SUI→IKA = B→A = a_to_b false with the max sqrt price limit.
     const swapAmount = tx.splitCoins(tx.gas, [tx.pure.u64(500_000_000)]); // 0.5 SUI
     const swapAmountValue = tx.moveCall({
       target: '0x2::coin::value',
@@ -130,25 +130,24 @@ export async function buildProvisionTx(
       typeArguments: [IKA_TYPE],
     });
     const [receiveA, receiveB] = tx.moveCall({
-      target: `${CETUS_ROUTER}::router::swap`,
-      typeArguments: [SUI_TYPE, IKA_TYPE],
+      target: CETUS_ROUTER + '::router::swap',
+      typeArguments: [IKA_TYPE, SUI_TYPE],
       arguments: [
         tx.object(CETUS_GLOBAL_CONFIG),
         tx.object(CETUS_IKA_SUI_POOL),
-        swapAmount,       // coin A (SUI in)
-        zeroIka,          // coin B (zero — we're swapping A→B)
-        tx.pure.bool(true),   // a_to_b = true (SUI→IKA)
+        zeroIka,          // coin A (zero IKA — we're buying A)
+        swapAmount,       // coin B (SUI in)
+        tx.pure.bool(false),  // a_to_b = false (SUI→IKA)
         tx.pure.bool(true),   // by_amount_in = true (exact input)
         swapAmountValue,      // amount
-        tx.pure.u128(MIN_SQRT_PRICE), // sqrt_price_limit for a→b
+        tx.pure.u128(MAX_SQRT_PRICE), // sqrt_price_limit for b→a
         tx.pure.bool(false),  // is_exact_out
         tx.object(SUI_CLOCK),
       ],
     });
-    // receiveA = leftover SUI (dust), receiveB = IKA output
-    // Return leftover SUI dust to keeper
-    tx.transferObjects([receiveA], tx.pure.address(keeperAddress));
-    ikaCoin = receiveB;
+    // receiveA = IKA output, receiveB = leftover SUI (dust) → back to keeper
+    tx.transferObjects([receiveB], tx.pure.address(keeperAddress));
+    ikaCoin = receiveA;
   }
 
   const suiCoin = tx.splitCoins(tx.gas, [tx.pure.u64(100_000_000)]); // 0.1 SUI for DKG gas reimbursement

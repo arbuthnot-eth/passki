@@ -19,6 +19,9 @@ export interface SqlCursorLike { toArray(): Record<string, unknown>[] }
 export interface SqlStorageLike { exec(query: string, ...bindings: unknown[]): SqlCursorLike }
 
 export type PaymentRail = 'sui' | 'base' | 'operator' | 'cctp' | 'solana';
+/** Chain the payer was told to pay on (persisted so a plain GET /voucher/:id keeps detecting it). */
+export type VoucherSourceChain = 'sui' | 'base' | 'ethereum' | 'solana';
+const SOURCE_CHAINS: readonly VoucherSourceChain[] = ['sui', 'base', 'ethereum', 'solana'];
 export type VoucherStatus = 'pending' | 'funded' | 'redeeming' | 'redeemed' | 'expired';
 
 export interface SponsorVoucher {
@@ -42,6 +45,8 @@ export interface SponsorVoucher {
   redeemedAt: number | null;
   redeemDigest: string | null;
   status: VoucherStatus;
+  /** Source chain chosen at creation (default 'sui'). */
+  sourceChain?: VoucherSourceChain;
 }
 
 export type NewVoucher = Omit<SponsorVoucher, 'usdcPaidMicro' | 'paymentRail' | 'paymentRef' | 'fundedAt' | 'redeemedAt' | 'redeemDigest' | 'status'>;
@@ -100,6 +105,8 @@ export class IkaVoucherStore {
       status TEXT NOT NULL
     )`);
     this.sql.exec('CREATE INDEX IF NOT EXISTS ika_vouchers_pending ON ika_vouchers (status, usdc_price_micro)');
+    // Additive column on the existing table (no DO migration). Throws "duplicate column" once it exists.
+    try { this.sql.exec("ALTER TABLE ika_vouchers ADD COLUMN source_chain TEXT NOT NULL DEFAULT 'sui'"); } catch { /* already added */ }
     this.sql.exec('CREATE TABLE IF NOT EXISTS ika_voucher_payments (payment_ref TEXT PRIMARY KEY, voucher_id TEXT NOT NULL, created_at INTEGER NOT NULL)');
     this.sql.exec('CREATE TABLE IF NOT EXISTS ika_voucher_budget (day TEXT NOT NULL, key TEXT NOT NULL, sui_mist TEXT NOT NULL, ika_mist TEXT NOT NULL, PRIMARY KEY (day, key))');
     this.ready = true;
@@ -128,6 +135,7 @@ export class IkaVoucherStore {
       redeemedAt: r.redeemed_at == null ? null : Number(r.redeemed_at),
       redeemDigest: (r.redeem_digest as string | null) ?? null,
       status: r.status as VoucherStatus,
+      sourceChain: SOURCE_CHAINS.includes(r.source_chain as VoucherSourceChain) ? (r.source_chain as VoucherSourceChain) : 'sui',
     };
   }
 
@@ -157,10 +165,11 @@ export class IkaVoucherStore {
     if (this.row(v.voucherId)) return { ok: false, code: 'duplicate', error: 'Voucher id already exists' };
     if (this.tailInUse(v.usdcPriceMicro, now)) return { ok: false, code: 'duplicate', error: 'Payment amount collides with another pending voucher' };
     this.sql.exec(
-      `INSERT INTO ika_vouchers (voucher_id, sponsor_address, recipient_address, curve, usdc_price_micro, pay_to, max_ika_mist, max_sui_mist, created_at, pay_by, expires_at, status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
+      `INSERT INTO ika_vouchers (voucher_id, sponsor_address, recipient_address, curve, usdc_price_micro, pay_to, max_ika_mist, max_sui_mist, created_at, pay_by, expires_at, status, source_chain)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
       v.voucherId, v.sponsorAddress, v.recipientAddress, v.curve, v.usdcPriceMicro, v.payTo,
       v.maxIkaMist, v.maxSuiMist, v.createdAt, v.payBy, v.expiresAt,
+      v.sourceChain && SOURCE_CHAINS.includes(v.sourceChain) ? v.sourceChain : 'sui',
     );
     return { ok: true, voucher: this.row(v.voucherId)! };
   }

@@ -30,7 +30,9 @@ function harness() {
     finishRedeem: async (id, d) => store.finishRedeem(id, d),
     abortRedeem: async (id, r) => store.abortRedeem(id, Date.now(), r),
   };
-  const app = createIkaVoucherApp({ backend: () => backend, detectSuiPayment: async () => null, executeDkg: async () => ({ digest: 'DkgDigest111' }) });
+  const app = createIkaVoucherApp({ backend: () => backend, detectSuiPayment: async () => null, executeDkg: async () => ({ digest: 'DkgDigest111' }),
+    checkTreasury: async () => ({ ready: true, mode: 'direct', suiMist: '2000000000', ikaMist: '10000000000', usdcMicro: '0', checkedAt: 0 }),
+    ensureTreasuryFunds: async () => ({ mode: 'direct' }) });
   const root = { fetch: (req: Request) => {
     const u = new URL(req.url);
     if (!u.pathname.startsWith('/api/ika')) return new Response('nf', { status: 404 });
