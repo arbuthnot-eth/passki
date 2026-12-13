@@ -75,7 +75,7 @@ jobs:
       - name: Pokemon BST bump
         id: bst
         run: |
-          SINCE=$(git tag --list 'v*' --exclude='suiami-v*' --sort=-v:refname | head -n1)
+          SINCE=$(git tag --list 'v*' --sort=-creatordate | head -n1)
           if [ -z "$SINCE" ]; then SINCE=""; fi
           TIER=$(bun scripts/pokemon-bump.ts --since="$SINCE")
           echo "Selected bump tier: $TIER"
