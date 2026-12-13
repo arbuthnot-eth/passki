@@ -63,3 +63,21 @@ await owner.revokePersonaGrant(grant.grantId, { cascade: true });
 
 HTTP: `POST /api/ens/persona/grant`, `POST /api/ens/persona/revoke`, `GET /api/ens/personas/:owner`,
 and `POST /api/ens/claim` with `grantId`.
+
+## Sponsored dWallets (paid in USDC)
+
+Anyone can sponsor a cross-chain IKA dWallet for any Sui address. Passki's treasury fronts the
+SUI gas, the 0.1 SUI DKG fee and the IKA fee; the recipient runs the DKG locally, so Passki never
+sees its secret share.
+
+```bash
+passki-agent dwallet sponsor scout --curve ed25519      # pending voucher: exact USDC amount + pay URL
+passki-agent dwallet voucher iv_…                       # pending → funded once the USDC lands
+passki-agent dwallet redeem scout iv_… --dkg-file dkg.json
+```
+
+With `PASSKI_OPERATOR_TOKEN` (Grok Build) `dwallet sponsor` returns a funded voucher straight away.
+In code: `sponsorDWallet(recipient, opts)`, `getDWalletVoucher(id)`, and
+`agent.redeemSponsoredDWallet(id, dkg)`. ML-DSA-65 signatures are hedged, so the agent's
+share-encryption seed comes from `agent.ikaEncryptionSeed()` (HKDF of its key) — run
+`prepareDKG` with that seed and the treasury address as the DKG sender.

@@ -14,6 +14,8 @@
  *   - passki_persona_create          Create a persona grant: let a delegate agent claim several free names
  *                                    (operator token via PASSKI_OPERATOR_TOKEN, or a pre-signed owner grant)
  *   - passki_persona_list            List an owner's persona grants and the names claimed under them
+ *   - passki_dwallet_sponsor         Sponsor an IKA dWallet for a Sui address, paid in USDC (QR / pay URL)
+ *   - passki_dwallet_voucher_status  Check a sponsored dWallet voucher (pending / funded / redeemed / expired)
  */
 
 import readline from 'node:readline';
@@ -104,6 +106,28 @@ export const TOOLS = [
     },
   },
   {
+    name: 'passki_dwallet_sponsor',
+    description: 'Sponsor a cross-chain IKA dWallet (BTC/ETH via secp256k1, or Solana via ed25519) for a Sui address, paid in USDC. Returns a voucher with the exact USDC amount, the treasury address and a 1-tap pay URL (good for a QR); it funds automatically once the USDC lands. Passki then covers the SUI gas and IKA fees, and the recipient creates the dWallet locally (Passki never sees its secret share). With PASSKI_OPERATOR_TOKEN in the environment the voucher is funded immediately.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        recipient: { type: 'string', description: 'Sui address that will own the dWallet (0x + 64 hex)' },
+        curve: { type: 'string', enum: ['secp256k1', 'ed25519'], description: "secp256k1 (BTC + ETH, default) or ed25519 (Solana)" },
+        sponsor: { type: 'string', description: 'Optional: sponsor Sui address (for attribution and per-sponsor caps)' },
+      },
+      required: ['recipient'],
+    },
+  },
+  {
+    name: 'passki_dwallet_voucher_status',
+    description: 'Check a sponsored dWallet voucher: pending (waiting for USDC), funded (ready to redeem), redeemed (dWallet created, with the DKG digest) or expired.',
+    inputSchema: {
+      type: 'object',
+      properties: { voucherId: { type: 'string', description: 'Voucher id (iv_…)' } },
+      required: ['voucherId'],
+    },
+  },
+  {
     name: 'passki_persona_list',
     description: "List a Passki owner's persona grants (active / revoked / expired / exhausted, with remaining claims) and every persona name claimed under them.",
     inputSchema: {
@@ -173,9 +197,42 @@ function cleanHandle(raw) {
     .replace(/[^a-z0-9-]/g, '');
 }
 
+async function executeDWalletTool(name, args, fetchImpl) {
+  if (name === 'passki_dwallet_voucher_status') {
+    const id = String(args.voucherId || '').trim();
+    if (!/^iv_[0-9a-f]{32}$/.test(id)) throw new Error('voucherId must look like iv_ + 32 hex.');
+    const res = await fetchImpl(`${PASSKI_ORIGIN}/api/ika/voucher/${id}`);
+    const json = await res.json();
+    if (!res.ok || !json.ok) throw new Error(json.error || `Voucher lookup failed (HTTP ${res.status})`);
+    return json;
+  }
+  // passki_dwallet_sponsor
+  const recipient = suiAddress(args.recipient, 'recipient');
+  const curve = args.curve === undefined ? 'secp256k1' : String(args.curve);
+  if (curve !== 'secp256k1' && curve !== 'ed25519') throw new Error("curve must be 'secp256k1' or 'ed25519'.");
+  const sponsor = args.sponsor ? suiAddress(args.sponsor, 'sponsor') : undefined;
+  const token = (process.env.PASSKI_OPERATOR_TOKEN || '').trim();
+  const res = await fetchImpl(`${PASSKI_ORIGIN}/api/ika/voucher`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...(token ? { 'x-passki-operator': token } : {}) },
+    body: JSON.stringify({ recipient, curve, ...(sponsor ? { sponsor } : {}) }),
+  });
+  const json = await res.json();
+  if (!json.ok || (res.status !== 402 && !res.ok)) throw new Error(json.error || `Voucher failed (HTTP ${res.status})`);
+  return {
+    ...json,
+    next: json.status === 'pending'
+      ? `Pay exactly ${json.usdcAmount} USDC on Sui to ${json.payTo} (or open ${json.payUrl}). Poll passki_dwallet_voucher_status until funded.`
+      : 'Funded. The recipient opens passki.xyz (Ika → Create) or runs: passki-agent dwallet redeem <agent> <voucherId> --dkg-file dkg.json',
+  };
+}
+
 export async function executeTool(name, args = {}, fetchImpl = fetch) {
   if (name === 'passki_persona_create' || name === 'passki_persona_list') {
     return executePersonaTool(name, args, fetchImpl);
+  }
+  if (name === 'passki_dwallet_sponsor' || name === 'passki_dwallet_voucher_status') {
+    return executeDWalletTool(name, args, fetchImpl);
   }
   const handle = cleanHandle(args.handle);
   if (!handle || handle.length < 2) {

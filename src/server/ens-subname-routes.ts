@@ -76,7 +76,7 @@ export interface EnsSubnameRoutesEnv {
 }
 
 /** True when the request carries the operator token (x-passki-operator header). */
-function isOperatorRequest(header: string | undefined, expected: string | undefined): boolean {
+export function isOperatorRequest(header: string | undefined, expected: string | undefined): boolean {
   if (!expected || expected.length < 32 || !header) return false;
   const a = new TextEncoder().encode(header), b = new TextEncoder().encode(expected);
   let diff = a.length ^ b.length;

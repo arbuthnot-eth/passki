@@ -13,7 +13,8 @@ import {
   UserShareEncryptionKeys, createRandomSessionIdentifier, prepareDKG, prepareDKGAsync,
 } from '@ika.xyz/sdk';
 export { Curve } from '@ika.xyz/sdk';
-import { deriveUserEncryptionSeed } from './ika-user-seed.js';
+import { deriveUserEncryptionSeed, resolveUserEncryptionSeed, type UserSeedSource } from './ika-user-seed.js';
+import { buildIkaRedeemMessage } from '../ika-voucher-message.js';
 
 // ─── Timing constants ────────────────────────────────────────────────
 const TX_INDEX_WAIT_MS = 2_000;
@@ -309,6 +310,8 @@ export interface ProvisionCallbacks {
    *  recoverable share-encryption seed when no `encryptionSeed` is given.
    *  Defaults to the connected wallet's signPersonalMessage. */
   signPersonalMessage?: (message: Uint8Array) => Promise<{ signature: string }>;
+  /** Redeemed sponsored-dWallet voucher: follow-up txs (share accept) are gas-sponsored under it, no SuiNS needed. */
+  voucherId?: string;
 }
 
 /**
@@ -711,6 +714,87 @@ export async function provisionDWallet(
 
 const PENDING_ACCEPT_PREFIX = 'ski:ika-pending-accept:';
 
+// ── USDC-paid sponsored dWallet (voucher redeem) ─────────────────────
+
+export interface SponsoredProvisionOptions extends Omit<ProvisionCallbacks, 'targetOwner' | 'encryptionSeed'> {
+  voucherId: string;
+  /** Seed source for wallets that can't sign deterministically (passkey PRF, agent local secret). */
+  seedSource?: UserSeedSource;
+}
+
+const toB64 = (b: Uint8Array) => { let s = ''; for (const x of b) s += String.fromCharCode(x); return btoa(s); };
+
+/**
+ * Redeem a funded voucher: run DKG locally, send only the encrypted share,
+ * and let Passki's treasury front the SUI gas, the 0.1 SUI DKG fee and the
+ * IKA fee. The DWalletCap lands in `userAddress`; then accept the share
+ * (gas sponsored under the same voucher) and wait for the dWallet to go active.
+ */
+export async function sponsoredProvision(userAddress: string, opts: SponsoredProvisionOptions): Promise<CrossChainStatus> {
+  const log = opts.onStatus ?? (() => {});
+  const curve = opts.requestedCurve ?? Curve.SECP256K1;
+  const curveLabel = curve === Curve.ED25519 ? 'ed25519' : 'secp256k1';
+  const callbacks: ProvisionCallbacks = { ...opts };
+
+  log('Preparing...');
+  const [client, sponsorInfo] = await Promise.all([
+    withTimeout(getClient(), 60_000, 'IKA client init'),
+    fetch('/api/sponsor-info').then((r) => r.json() as Promise<{ sponsorAddress?: string; error?: string }>),
+  ]);
+  if (!sponsorInfo.sponsorAddress) throw new Error(sponsorInfo.error ?? 'Sponsor unavailable');
+
+  log('Unlocking key...');
+  const sign = opts.signPersonalMessage ?? (await import('../wallet.js')).signPersonalMessage;
+  const seed = await resolveUserEncryptionSeed(userAddress, opts.seedSource ?? { kind: 'signature', signPersonalMessage: sign }, { verify: true });
+  const keys = await UserShareEncryptionKeys.fromRootSeedKey(seed, curve);
+
+  log('Computing DKG...');
+  const pp = await getProtocolPublicParametersDirect(client, curve);
+  const sessionIdentifier = createRandomSessionIdentifier();
+  // The treasury sends the DKG tx, so the session is registered under its address.
+  const dkg = await prepareDKG(pp, curve, keys.encryptionKey, sessionIdentifier, sponsorInfo.sponsorAddress);
+
+  let needsKey = true;
+  try { await client.getActiveEncryptionKey(keys.getSuiAddress()); needsKey = false; } catch { /* not registered yet */ }
+
+  log('Signing redeem...');
+  const timestamp = Date.now();
+  const message = buildIkaRedeemMessage({ voucherId: opts.voucherId, recipient: userAddress, curve: curveLabel, timestamp });
+  const { signature } = await sign(new TextEncoder().encode(message));
+
+  log('Creating dWallet...');
+  const res = await fetch('/api/ika/redeem', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      voucherId: opts.voucherId, recipient: userAddress, curve: curveLabel, timestamp, signature,
+      dkg: {
+        userDKGMessage: toB64(dkg.userDKGMessage),
+        encryptedUserShareAndProof: toB64(dkg.encryptedUserShareAndProof),
+        userPublicOutput: toB64(dkg.userPublicOutput),
+        signerPublicKey: toB64(keys.getSigningPublicKeyBytes()),
+        encryptionKeyAddress: keys.getSuiAddress(),
+        sessionIdentifier: toB64(sessionIdentifier),
+        ...(needsKey ? { encryptionKey: toB64(keys.encryptionKey), encryptionKeySignature: toB64(await keys.getEncryptionKeySignature()) } : {}),
+      },
+    }),
+  });
+  const out = await res.json().catch(() => ({})) as { ok?: boolean; digest?: string; error?: string };
+  if (!res.ok || !out.ok || !out.digest) throw new Error(out.error ?? 'Sponsored dWallet creation failed');
+
+  await finishUserDkg({ client, keys, userAddress, digest: out.digest, curve, userPublicOutput: dkg.userPublicOutput, callbacks, log });
+
+  log('Activating...');
+  const field = curve === Curve.ED25519 ? 'solAddress' : 'btcAddress';
+  for (let i = 0; i < 24; i++) {
+    await new Promise((r) => setTimeout(r, ACTIVATION_POLL_MS));
+    const status = await getCrossChainStatus(userAddress);
+    if (status.ika && status[field]) { log('Active!'); return status; }
+    log(`Activating (${i + 1}/24)`);
+  }
+  return getCrossChainStatus(userAddress);
+}
+
 function pendingKey(owner: string, curve: string): string {
   return `${PENDING_ACCEPT_PREFIX}${owner.toLowerCase()}:${curve}`;
 }
@@ -781,16 +865,27 @@ async function submitUserTx(
     if (!digest) throw new Error('Accept transaction returned no digest');
     return digest;
   }
-  const prov = await fetch('/api/ika/provision', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ address: userAddress }),
-  });
-  if (!prov.ok) throw new Error('Could not get gas sponsor for activation');
-  const { keeperAddress, suiCoins } = await prov.json() as {
-    keeperAddress: string;
-    suiCoins: Array<{ objectId: string; version: string; digest: string }>;
-  };
+  let keeperAddress: string;
+  let suiCoins: Array<{ objectId: string; version: string; digest: string }>;
+  if (callbacks.voucherId) {
+    // Sponsored dWallet: the recipient may hold no SuiNS name — use the open sponsor info.
+    const info = await fetch('/api/sponsor-info');
+    if (!info.ok) throw new Error('Could not get gas sponsor for activation');
+    const j = await info.json() as { sponsorAddress: string; gasCoins: Array<{ objectId: string; version: string; digest: string }> };
+    keeperAddress = j.sponsorAddress;
+    suiCoins = j.gasCoins;
+  } else {
+    const prov = await fetch('/api/ika/provision', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ address: userAddress }),
+    });
+    if (!prov.ok) throw new Error('Could not get gas sponsor for activation');
+    ({ keeperAddress, suiCoins } = await prov.json() as {
+      keeperAddress: string;
+      suiCoins: Array<{ objectId: string; version: string; digest: string }>;
+    });
+  }
   tx.setGasOwner(keeperAddress);
   tx.setGasPayment(suiCoins.slice(0, 1));
   const txBytes = await tx.build({ client: grpcClient as never });
@@ -798,7 +893,7 @@ async function submitUserTx(
   const sponsorRes = await fetch('/api/sponsor-gas', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ txBytes: b64, senderAddress: userAddress }),
+    body: JSON.stringify({ txBytes: b64, senderAddress: userAddress, ...(callbacks.voucherId ? { voucherId: callbacks.voucherId } : {}) }),
   });
   if (!sponsorRes.ok) throw new Error('Gas sponsorship failed for activation');
   const { sponsorSig } = await sponsorRes.json() as { sponsorSig: string };

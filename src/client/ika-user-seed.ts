@@ -21,9 +21,23 @@
  * DWalletCap, which stays in the user's wallet.
  *
  * The seed is cached in memory only (never localStorage).
+ *
+ * Wallets that can't sign deterministically (WebAuthn passkeys, hedged
+ * ML-DSA-65 agent keys) use a seed source instead of a signature:
+ *
+ *   prf:          seed = HKDF-SHA256(ikm = WebAuthn PRF output,
+ *                                    salt = "passki-ika-user-share-seed:prf:v1",
+ *                                    info = address)
+ *   local-secret: seed = HKDF-SHA256(ikm = local secret / keypair seed,
+ *                                    salt = "passki-ika-user-share-seed:local:v1",
+ *                                    info = address)
+ *
+ * Both are re-derivable from material the wallet already holds, so the
+ * dWallet stays recoverable without ever storing the seed.
  */
 
 import { sha256 } from '@noble/hashes/sha2.js';
+import { hkdf } from '@noble/hashes/hkdf.js';
 import { fromBase64 } from '@mysten/sui/utils';
 
 const SEED_DOMAIN = 'passki-ika-user-share-seed:v1';
@@ -68,6 +82,50 @@ export class NonDeterministicWalletError extends Error {
   }
 }
 
+/** Fixed WebAuthn PRF eval input (`extensions.prf.eval.first`) for the IKA seed. */
+export function ikaPrfSalt(address: string): Uint8Array {
+  return sha256(new TextEncoder().encode(`${SEED_DOMAIN}:prf-input\naddress: ${address.toLowerCase()}`));
+}
+
+export type UserSeedSource =
+  | { kind: 'signature'; signPersonalMessage: SignPersonalMessage }
+  | { kind: 'prf'; prfOutput: Uint8Array }
+  | { kind: 'local-secret'; secret: Uint8Array };
+
+function hkdfSeed(ikm: Uint8Array, salt: string, address: string): Uint8Array {
+  if (!(ikm instanceof Uint8Array) || ikm.length < 32) throw new Error('Seed material must be at least 32 bytes');
+  const enc = new TextEncoder();
+  return hkdf(sha256, ikm, enc.encode(salt), enc.encode(address.toLowerCase()), 32);
+}
+
+/** Seed from a WebAuthn PRF output (passkey wallets). */
+export function seedFromPrf(address: string, prfOutput: Uint8Array): Uint8Array {
+  return hkdfSeed(prfOutput, `${SEED_DOMAIN}:prf:v1`, address);
+}
+
+/** Seed from a local secret, e.g. an ML-DSA-65 agent keypair seed (hedged signatures). */
+export function seedFromLocalSecret(address: string, secret: Uint8Array): Uint8Array {
+  return hkdfSeed(secret, `${SEED_DOMAIN}:local:v1`, address);
+}
+
+/**
+ * Root seed from any supported source. `signature` keeps the original
+ * deterministic-wallet derivation (byte-for-byte backward compatible).
+ */
+export async function resolveUserEncryptionSeed(
+  address: string,
+  source: UserSeedSource,
+  opts: { verify: boolean } = { verify: true },
+): Promise<Uint8Array> {
+  if (source.kind === 'signature') return deriveUserEncryptionSeed(address, source.signPersonalMessage, opts);
+  const key = address.toLowerCase();
+  const cached = cache.get(key);
+  if (cached) return cached;
+  const seed = source.kind === 'prf' ? seedFromPrf(address, source.prfOutput) : seedFromLocalSecret(address, source.secret);
+  cache.set(key, seed);
+  return seed;
+}
+
 /**
  * Derive (or return the cached) root seed for `address`.
  *
@@ -78,7 +136,7 @@ export class NonDeterministicWalletError extends Error {
 export async function deriveUserEncryptionSeed(
   address: string,
   signPersonalMessage: SignPersonalMessage,
-  opts: { verify: boolean },
+  opts: { verify: boolean; fallback?: Exclude<UserSeedSource, { kind: 'signature' }> },
 ): Promise<Uint8Array> {
   const key = address.toLowerCase();
   const cached = cache.get(key);
@@ -88,7 +146,11 @@ export async function deriveUserEncryptionSeed(
   const first = seedFromSignature((await signPersonalMessage(message)).signature);
   if (opts.verify) {
     const second = seedFromSignature((await signPersonalMessage(message)).signature);
-    if (!equalBytes(first, second)) throw new NonDeterministicWalletError();
+    if (!equalBytes(first, second)) {
+      // Passkey / hedged ML-DSA-65 wallet: use its PRF or local secret instead.
+      if (opts.fallback) return resolveUserEncryptionSeed(address, opts.fallback);
+      throw new NonDeterministicWalletError();
+    }
   }
   cache.set(key, first);
   return first;
