@@ -13,3 +13,10 @@ describe('primary card with the private receiving panel', () => {
     expect(css).toMatch(/\.ski-qr-split:has\(>\s*\.ski-private-receive:not\(:empty\)\)\s*\{[^}]*height:\s*auto/);
   });
 });
+
+describe('primary card stays uncluttered', () => {
+  test('no subname minter on the primary card', () => {
+    const line = ui.split('\n').find((l) => l.includes('<div class="ski-qr-split-left">')) ?? '';
+    expect(line).not.toContain('subnameColHtml');
+  });
+});

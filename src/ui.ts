@@ -10,7 +10,6 @@
  */
 
 // @ts-ignore — bun resolves JSON imports at build time
-import { subnameTargetFrom } from './subname-target.js';
 import { version as SKI_VERSION } from '../package.json';
 import { BRAVE_CREATORS_TIP_PATH } from './brave-creators-tip.js';
 import { buildSigninPadHtml, type SigninPadView } from './signin-pad.js';
@@ -1157,12 +1156,8 @@ function keyPfpHtml(addr: string, suinsName: string | null): string {
 }
 
 /** Subname creator column rendered inside each secondary key card. */
-function subnameColHtml(addr: string, withSendTo = false): string {
-  const sendTo = withSendTo
-    ? `<input type="text" class="ski-subname-to" placeholder="send to 0x\u2026 (optional)" maxlength="66" spellcheck="false" autocomplete="off" title="Point the new name at another wallet, such as a passkey on another device. Leave empty for this wallet.">`
-    : '';
+function subnameColHtml(addr: string): string {
   return `<div class="ski-subname-col" data-subname-target="${esc(addr)}">
-    ${sendTo}
     <input type="text" class="ski-subname-input" placeholder="sublabel" maxlength="50" spellcheck="false" autocomplete="off">
     <span class="ski-subname-dot">.</span>
     <select class="ski-subname-select" title="Parent domain"><option value="">\u2026</option></select>
@@ -1433,7 +1428,7 @@ function showKeyDetail(w: Wallet, detailEl: HTMLElement, connectedAddr: string) 
     const initBalHtml = cachedBal ? _formatDetailMultiBalHtml(cachedBal) : '';
     const badgesHtml = `<div class="ski-qr-split-badges">${splitBadgesInnerHtml}<div class="ski-detail-multi-bal" id="ski-detail-multi-bal" data-bal-addr="${esc(addr0)}">${initBalHtml}</div></div>`;
     qrSplitSlot.innerHTML = activeQrHtml
-      ? `<div class="ski-qr-split${bareName0 ? '' : ' ski-qr-split--black'}">${activeQrHtml}<div class="ski-qr-split-left">${bigNameHtml}${badgesHtml}${lockInBtnHtml}${bareName0 ? subnameColHtml(addr0, true) : ''}</div>${privateSlotHtml}</div>`
+      ? `<div class="ski-qr-split${bareName0 ? '' : ' ski-qr-split--black'}">${activeQrHtml}<div class="ski-qr-split-left">${bigNameHtml}${badgesHtml}${lockInBtnHtml}</div>${privateSlotHtml}</div>`
       : '';
     const prSlot = showPrivate ? document.getElementById('ski-private-receive-slot') : null;
     if (prSlot && addr0) {
@@ -1708,13 +1703,7 @@ function showKeyDetail(w: Wallet, detailEl: HTMLElement, connectedAddr: string) 
     if (subnameBtn) {
       e.preventDefault();
       const col = subnameBtn.closest<HTMLElement>('.ski-subname-col');
-      let targetAddr: string;
-      try {
-        targetAddr = subnameTargetFrom(col?.querySelector<HTMLInputElement>('.ski-subname-to')?.value, col?.dataset.subnameTarget ?? '');
-      } catch (err) {
-        showToast(err instanceof Error ? err.message : String(err));
-        return;
-      }
+      const targetAddr = col?.dataset.subnameTarget ?? '';
       const sel = col?.querySelector<HTMLSelectElement>('.ski-subname-select');
       const inp = col?.querySelector<HTMLInputElement>('.ski-subname-input');
       const parentId = sel?.value ?? '';
@@ -1933,7 +1922,7 @@ function showKeyDetail(w: Wallet, detailEl: HTMLElement, connectedAddr: string) 
   });
 
   // Populate subname domain dropdowns with domains owned by the connected address.
-  // Secondary key cards and the named primary card have .ski-subname-col elements.
+  // Only secondary key cards have .ski-subname-col elements.
   if (detailEl.querySelector('.ski-subname-col')) {
     const fetchGen = gen;
     fetchOwnedDomains(getState().address || normalizeSuiAddress(connectedAddr)).then((domains: OwnedDomain[]) => {
