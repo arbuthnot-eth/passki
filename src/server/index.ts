@@ -1,4 +1,5 @@
 import type { Context } from 'hono';
+import { handleSigninStat } from './signin-stat.js';
 import { Hono } from 'hono';
 import { agentsMiddleware } from 'hono-agents';
 import { ultronKeypair, hasUltronKey, requireUltronSig, internalAuthToken, constantTimeEqual } from './ultron-key.js';
@@ -1907,6 +1908,14 @@ async function rpcRateCheck(c: Context, scope: string): Promise<Response | null>
   if (!success) return c.json({ error: 'rate limit exceeded' }, 429);
   return null;
 }
+
+// Anonymous sign-in method counter (method name only) — src/server/signin-stat.ts
+app.post('/api/signin-stat', async (c) => {
+  const blocked = await rpcRateCheck(c, 'signin-stat');
+  if (blocked) return blocked;
+  const { status } = handleSigninStat(await c.req.text(), (c.env as any).SIGNIN_STATS);
+  return c.body(null, status);
+});
 
 app.post('/api/rpc', async (c) => {
   const blocked = await rpcRateCheck(c, 'rpc');
