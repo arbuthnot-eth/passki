@@ -18,6 +18,7 @@ fun test_multi_login_alias_and_relinquish_flow() {
     let fresh_owner = @0xC3;
 
     let mut scenario = test_scenario::begin(waap_x);
+    let clk = clock::create_for_testing(scenario.ctx());
 
     // 1. WaaP X creates the shared PasskiAlias
     let alias_id = {
@@ -52,7 +53,7 @@ fun test_multi_login_alias_and_relinquish_flow() {
         let mut alias_obj = scenario.take_shared_by_id<PasskiAlias>(alias_id);
         let ctx = scenario.ctx();
 
-        let cap_ref = alias::borrow_cap<MockDWalletCap>(&alias_obj, b"ika-secp256k1", ctx);
+        let cap_ref = alias::borrow_cap<MockDWalletCap>(&mut alias_obj, b"ika-secp256k1", &clk, ctx);
         assert!(cap_ref.curve == 1, 104);
 
         let mut seal_id = object::id(&alias_obj).to_bytes();
@@ -80,6 +81,7 @@ fun test_multi_login_alias_and_relinquish_flow() {
         test_scenario::return_shared(alias_obj);
     };
 
+    clk.destroy_for_testing();
     scenario.end();
 }
 

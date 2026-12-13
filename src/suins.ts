@@ -11,10 +11,11 @@
 import { coinWithBalance, Transaction } from '@mysten/sui/transactions';
 import { SuiGrpcClient } from '@mysten/sui/grpc';
 import { SuiGraphQLClient } from '@mysten/sui/graphql';
-import { normalizeSuiAddress, fromHex } from '@mysten/sui/utils';
+import { normalizeSuiAddress, normalizeStructTag, fromHex } from '@mysten/sui/utils';
 import { SuinsClient, SuinsTransaction, mainPackage } from '@mysten/suins';
 import { keccak_256 } from '@noble/hashes/sha3.js';
 import { grpcClient, GQL_URL, gqlClient } from './rpc.js';
+import { buildGaslessStableSendTx, isGaslessStableSend } from './gasless-send.js';
 import { detectNetwork, isMainnet } from './network.js';
 
 // ─── SuiNS network selection ─────────────────────────────────────────
@@ -4733,11 +4734,17 @@ export async function buildSendTx(
   const sender = normalizeSuiAddress(senderAddress);
   const recipient = normalizeSuiAddress(recipientAddress);
   if (sender === recipient) throw new Error('Recipient matches sender');
+  // USDC ≥ 0.01: Sui protocol fee-free transfer — no SUI needed (see gasless-send.ts).
+  if (isGaslessStableSend(coinType, amount)) {
+    return buildGaslessStableSendTx(sender, recipient, coinType, amount, grpcClient);
+  }
   const transport = gqlClient;
   const tx = new Transaction();
   tx.setSender(sender);
 
-  if (coinType === SUI_TYPE) {
+  // Compare normalized: '0x2::sui::SUI' must take the gas-coin path too. Otherwise
+  // the SUI coins become explicit inputs and gas selection finds only dust.
+  if (normalizeStructTag(coinType) === SUI_TYPE) {
     // SUI: split from gas coin
     const [coin] = tx.splitCoins(tx.gas, [tx.pure.u64(amount)]);
     tx.transferObjects([coin], tx.pure.address(recipient));
@@ -4775,6 +4782,10 @@ export async function buildSendMultiTx(
   if (sender === recipient) throw new Error('Recipient matches sender');
   const live = parts.filter(p => p.amount > 0n);
   if (!live.length) throw new Error('Nothing to send');
+  // A USDC-only send goes fee-free (no SUI needed); mixed USDC+SUI keeps the normal path.
+  if (live.length === 1 && isGaslessStableSend(live[0].coinType, live[0].amount)) {
+    return buildGaslessStableSendTx(sender, recipient, live[0].coinType, live[0].amount, grpcClient);
+  }
   const transport = gqlClient;
   const tx = new Transaction();
   tx.setSender(sender);

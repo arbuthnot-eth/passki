@@ -1,0 +1,15 @@
+import { describe, expect, test } from 'bun:test';
+import { resolveSendTarget } from './send-intent.js';
+
+const POOL = '0x' + 'cd'.repeat(32);
+describe('paying a name asks for the payee\'s private receive address', () => {
+  test('requests intent=pay (server derives the payer session; no client token)', async () => {
+    const urls: string[] = [];
+    const f = (async (u: string) => { urls.push(u); return new Response(JSON.stringify({ registered: true, ensName: 'alice.passki.eth', chains: { sui: POOL } })); }) as unknown as typeof fetch;
+    const r = await resolveSendTarget('alice.passki.eth', f);
+    expect(r.address).toBe(POOL);
+    const u = new URL(urls[0], 'https://passki.xyz');
+    expect(u.searchParams.get('intent')).toBe('pay');
+    expect(u.searchParams.has('session')).toBe(false);
+  });
+});

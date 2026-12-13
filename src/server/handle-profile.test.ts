@@ -4,7 +4,6 @@ import {
   ethToTronAddress,
   normalizeHandleLabel,
   parsePaymentAmountUsd,
-  renderBraveDemoHtml,
   renderHandleBadgeSvg,
   renderHandleFlexCardSvg,
   renderHandleProfileHtml,
@@ -260,18 +259,5 @@ describe('Passki Viral Handle Profile (/u/:handle)', () => {
     expect(proof.receiverViewTagMatched).toBe(true);
     expect(proof.receiverRecoveredAddress).toBe(proof.stealthAddress);
     expect(proof.metaAddress).toMatch(/^st:eth:0x[0-9a-f]{132}$/);
-
-    const braveHtml = renderBraveDemoHtml();
-    expect(braveHtml).toContain('Not affiliated with or endorsed by Brave Software');
-    for (const banned of ['Brave Wallet vNext', 'Zero simulation', 'zero-KYC', '10,500', 'Due-Diligence']) {
-      expect(braveHtml).not.toContain(banned);
-    }
-    expect(braveHtml).toContain('Shielded Stealth Mode (EIP-5564)');
-    expect(braveHtml).toContain('/api/pq/live-proof');
-    expect(braveHtml).toContain('/api/pq/verify');
-    expect(braveHtml).toContain('/api/stealth/roundtrip/');
-    expect(braveHtml).toContain('brave-core #41748');
-    expect(braveHtml).not.toContain('brave.eth');
-    expect(braveHtml).not.toContain('alias.eth');
   });
 });

@@ -28,6 +28,7 @@ import type { PasskiX402Hub } from './agents/passki-x402-hub.js';
 import { aggregateMultiChainBalances } from './ens-balance.js';
 import { lookupSuinsName, isSuinsHolder } from './suins-lookup.js';
 import { isBrandReserved } from './reserved-names.js';
+import { buildReceivePoolMessage, type PoolEntry } from '../receive-pool.js';
 
 /** SuiNS owner wins: a live `{label}.sui` can only be claimed under
  *  passki.eth by its owner or target address. Returns an error or null. */
@@ -318,6 +319,53 @@ export function createEnsSubnameApp() {
 
   // Bind / unbind the name's post-quantum (ML-DSA-65) key. Owner wallet signs; the PQ key
   // signs the same message as proof of possession, so nobody can attach a key they don't hold.
+  // Private receiving: the name owner publishes public PQ receive addresses (never keys).
+  router.post('/receive-pool', async (c) => {
+    const hub = getEnsHub(c.env) as unknown as {
+      ensLookupSubname(p: string, l: string): Promise<{ ownerSui: string } | null>;
+      receivePoolAdd(n: string, e: PoolEntry[], owner: string): Promise<{ nextIndex: number; unused: number; total: number }>;
+    } | null;
+    if (!hub) return c.json({ error: 'ENS subname hub unavailable' }, 503);
+    try {
+      const body = (await c.req.json()) as { label?: string; parent?: string; ownerSui?: string; entries?: unknown; timestamp?: number; signature?: string };
+      const parent = normalizeParent(body.parent);
+      // Pay surfaces resolve `<label>.passki.eth`; a pool anywhere else would never be served.
+      if (parent !== 'passki.eth') return c.json({ error: 'Private receiving is for .passki.eth names' }, 400);
+      const label = normalizeEnsSubnameLabel(body.label || '');
+      const fullName = `${label}.${parent}`;
+      const ownerSui = (body.ownerSui || '').trim().toLowerCase();
+      if (!/^0x[0-9a-f]{64}$/.test(ownerSui)) return c.json({ error: 'Valid 64-hex Sui address required' }, 400);
+      const raw = Array.isArray(body.entries) ? body.entries : [];
+      const entries: PoolEntry[] = raw.map((e) => ({
+        index: Number((e as PoolEntry)?.index),
+        address: String((e as PoolEntry)?.address || '').toLowerCase(),
+      }));
+      if (entries.length === 0 || entries.length > 100
+        || entries.some((e) => !Number.isInteger(e.index) || e.index < 0 || e.index > 10_000 || !/^0x[0-9a-f]{64}$/.test(e.address))) {
+        return c.json({ error: 'Between 1 and 100 valid receive addresses required' }, 400);
+      }
+      if (entries.some((e) => e.address === ownerSui)) return c.json({ error: 'The main address cannot be a receive address' }, 400);
+      const ts = Number(body.timestamp || 0);
+      if (!Number.isFinite(ts) || Math.abs(Date.now() - ts) > CLAIM_SIG_MAX_AGE_MS) {
+        return c.json({ error: 'Signature timestamp expired — please retry' }, 400);
+      }
+      if (!body.signature) return c.json({ error: 'Owner signature required' }, 400);
+      const record = await hub.ensLookupSubname(parent, label);
+      if (!record || record.ownerSui.toLowerCase() !== ownerSui) return c.json({ error: 'Only the name owner can publish receive addresses' }, 403);
+      const msg = new TextEncoder().encode(await buildReceivePoolMessage({ fullName, ownerSui, entries, timestamp: ts }));
+      let ok = false;
+      try { ok = (await verifyPersonalMessageSignaturePQ(msg, body.signature, { aliasOf: ownerSui })).toSuiAddress().toLowerCase() === ownerSui; } catch {}
+      if (!ok) return c.json({ error: 'Signature does not match owner address' }, 403);
+      const suinsConflict = await suinsClaimConflict(parent, label, ownerSui);
+      if (suinsConflict) return c.json({ error: suinsConflict }, 409);
+      const status = await hub.receivePoolAdd(fullName, entries, ownerSui);
+      return c.json({ ok: true, ...status });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Receive pool update failed';
+      return c.json({ error: msg }, /conflict/i.test(msg) ? 409 : 400);
+    }
+  });
+
   router.post('/pq-bind', async (c) => {
     const hub = getEnsHub(c.env);
     if (!hub) return c.json({ error: 'ENS subname hub unavailable' }, 503);

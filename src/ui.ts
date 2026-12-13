@@ -12,6 +12,9 @@
 // @ts-ignore — bun resolves JSON imports at build time
 import { version as SKI_VERSION } from '../package.json';
 import { BRAVE_CREATORS_TIP_PATH } from './brave-creators-tip.js';
+import { buildSigninPadHtml, type SigninPadView } from './signin-pad.js';
+import { chainTabsFor, effectiveNetworkView } from './chain-tabs.js';
+import { cachedPasskiEthName, passkiEthNameAfterLookup } from './client/identity-cache.js';
 import {
   BRAVE_PASSKEY_WALLET_NAME,
   IMPORTED_LOCAL_WALLET_NAME,
@@ -332,7 +335,8 @@ const app: AppState = {
   stableUsd: typeof _cachedTotals.stableUsd === 'number' ? _cachedTotals.stableUsd : 0,
   nsBalance: 0,
   suinsName: (() => { try { const a = getState().address || localStorage.getItem('ski:last-address') || ''; return a ? (localStorage.getItem(`ski:suins:${a}`) || '') : ''; } catch { return ''; } })(),
-  passkiEthName: (() => { try { const a = getState().address || localStorage.getItem('ski:last-address') || ''; return a ? (localStorage.getItem(`ski:passki-eth:${a}`) || localStorage.getItem(`ski:passki-eth:${a.toLowerCase()}`) || '') : ''; } catch { return ''; } })(),
+  // Only the connected address's own cached name — never ski:last-address (a previous wallet's name would bleed through).
+  passkiEthName: (() => { try { return cachedPasskiEthName(getState().address, localStorage); } catch { return ''; } })(),
   ikaWalletId: (() => { try { const a = getState().address || localStorage.getItem('ski:last-address') || ''; return a ? (localStorage.getItem(`ski:has-ika:${a}`) || '') : ''; } catch { return ''; } })(),
   btcAddress: (() => { try { const a = getState().address || localStorage.getItem('ski:last-address') || ''; if (!a) return ''; const c = localStorage.getItem(`ski:ika-addrs:${a}`); return c ? (JSON.parse(c).btc || '') : ''; } catch { return ''; } })(),
   ethAddress: (() => { try { const a = getState().address || localStorage.getItem('ski:last-address') || ''; if (!a) return ''; const c = localStorage.getItem(`ski:ika-addrs:${a}`); return c ? (JSON.parse(c).eth || '') : ''; } catch { return ''; } })(),
@@ -1409,15 +1413,6 @@ function showKeyDetail(w: Wallet, detailEl: HTMLElement, connectedAddr: string) 
   const newPasskiEmptyHtml = `
     <div class="ski-detail-header ski-detail-header--keyed ski-detail-header--green ski-detail-header--split ski-detail-header--create-waap" data-detail-wallet="${esc(w.name || 'WaaP')}" data-detail-create-waap="true" aria-label="Create a new passki">
       <div class="ski-detail-qr-col ski-detail-qr-col--pad">${buildNewPasskiPadHtml(w.name || 'WaaP')}</div>
-      <div class="ski-np-footer-row">
-        <div class="ski-np-title-badge" aria-hidden="true">
-          <span class="ski-detail-name-shape">${_shapeOnlySvg('green-circle', 16)}</span>
-          <span>New Passki</span>
-        </div>
-        <button type="button" class="ski-np-import-btn" data-new-passki-import="true" data-waap-wallet="${esc(w.name || 'WaaP')}" title="Import private key or seed phrase locally">
-          ${SOCIAL_ICON_IMPORT}<span>Import Key</span>
-        </button>
-      </div>
     </div>`;
   detailEl.innerHTML = activeQrHtml
     ? `<div class="ski-detail-header ski-detail-header--keyed" data-detail-wallet="${esc(w.name)}" hidden></div>`
@@ -1425,14 +1420,24 @@ function showKeyDetail(w: Wallet, detailEl: HTMLElement, connectedAddr: string) 
 
   // Render the shared split row (QR / diamond on the LEFT, .sui name + symbol/multi-chain balance + LOCKIN on the RIGHT)
   // just above the legend rows so the QR aligns over the shape column and name/symbol align over the row names.
+  const showPrivate = Boolean(addr0 && w.name === BRAVE_PASSKEY_WALLET_NAME && isBravePasskeyPQ(addr0));
+  const privateSlotHtml = showPrivate ? `<div class="ski-private-receive" id="ski-private-receive-slot"></div>` : '';
   const qrSplitSlot = document.getElementById('ski-qr-split-slot');
   if (qrSplitSlot) {
     const cachedBal = addr0 ? _detailMultiBalCache.get(addr0.toLowerCase()) : undefined;
     const initBalHtml = cachedBal ? _formatDetailMultiBalHtml(cachedBal) : '';
     const badgesHtml = `<div class="ski-qr-split-badges">${splitBadgesInnerHtml}<div class="ski-detail-multi-bal" id="ski-detail-multi-bal" data-bal-addr="${esc(addr0)}">${initBalHtml}</div></div>`;
     qrSplitSlot.innerHTML = activeQrHtml
-      ? `<div class="ski-qr-split${bareName0 ? '' : ' ski-qr-split--black'}">${activeQrHtml}<div class="ski-qr-split-left">${bigNameHtml}${badgesHtml}${lockInBtnHtml}</div></div>`
+      ? `<div class="ski-qr-split${bareName0 ? '' : ' ski-qr-split--black'}">${activeQrHtml}<div class="ski-qr-split-left">${bigNameHtml}${badgesHtml}${lockInBtnHtml}${privateSlotHtml}</div></div>`
       : '';
+    const prSlot = showPrivate ? document.getElementById('ski-private-receive-slot') : null;
+    if (prSlot && addr0) {
+      const owner = addr0;
+      void Promise.all([import('./client/private-receive.js'), import('./brave-passkey.js')]).then(([pr, bp]) => {
+        if (!prSlot.isConnected) return;
+        pr.mountPrivateReceive(prSlot, { owner, ensName: app.passkiEthName || '', withSecret: bp.pqPasskeySecretFor(owner), toast: showToast });
+      }).catch(() => {});
+    }
     const nameEl = qrSplitSlot.querySelector<HTMLElement>('.ski-detail-name-big');
     if (nameEl) {
       const fit = () => fitOneLine(nameEl, 11);
@@ -2314,95 +2319,26 @@ function detectWalletBrowserEnv() {
   return { isMobile, isBrave, isWalletExplorer, isRegularMobile, isBraveMobile, extWallets };
 }
 
-type NewPasskiCategory = 'social' | 'manual' | 'wallet';
-
-/** Build the calm 3-option stacked New Passki screen (Social / Manual / Wallet), expanding cleanly on click. */
-function buildNewPasskiPadHtml(waapWalletName: string, activeCategory?: NewPasskiCategory): string {
-  const tile = (attrs: string, label: string, shortLabel: string, iconHtml: string, extraCls = '') =>
-    `<button type="button" class="ski-np-tile ski-np-tile--labeled${extraCls}" ${attrs} title="${esc(label)}" aria-label="${esc(label)}"><span class="ski-np-tile-ico">${iconHtml}</span><span class="ski-np-tile-lbl">${esc(shortLabel)}</span></button>`;
-
+/** Passkey-first sign-in pad — ranked by usage; see src/signin-pad.ts. */
+function buildNewPasskiPadHtml(waapWalletName: string, view?: SigninPadView): string {
   const env = detectWalletBrowserEnv();
+  return buildSigninPadHtml({
+    waapWalletName,
+    view,
+    extWallets: env.extWallets.map((w) => ({ name: w.name, icon: w.icon })),
+    isMobile: env.isMobile,
+    walletHeading: env.isWalletExplorer ? 'In-App Wallet' : env.isRegularMobile ? 'Open In' : 'Wallet',
+    icons: {
+      passkey: SOCIAL_ICON_PASSKEY, google: SOCIAL_ICON_GOOGLE, x: SOCIAL_ICON_X, discord: SOCIAL_ICON_DISCORD,
+      github: SOCIAL_ICON_GITHUB, email: SOCIAL_ICON_EMAIL, phone: SOCIAL_ICON_PHONE,
+      slush: WALLET_ICON_SLUSH, backpack: WALLET_ICON_BACKPACK, suiet: WALLET_ICON_SUIET,
+    },
+  });
+}
 
-  // Default collapsed view: 3 calm stacked category options (Social, Manual, Wallet)
-  if (!activeCategory) {
-    const walletHint = env.extWallets.length > 0
-      ? env.extWallets.slice(0, 2).map((w) => w.name.replace(/\s+Wallet$/i, '')).join(' · ')
-      : 'Slush · Backpack · Suiet';
-    return `<div class="ski-new-passki-pad ski-new-passki-pad--stack" data-waap-wallet="${esc(waapWalletName)}">
-      <button type="button" class="ski-np-cat-row" data-new-passki-cat="social" data-waap-wallet="${esc(waapWalletName)}">
-        <span class="ski-np-cat-main">
-          <span class="ski-np-cat-title">Social</span>
-          <span class="ski-np-cat-sub">X · Google · Discord · GitHub</span>
-        </span>
-        <span class="ski-np-cat-chev" aria-hidden="true">\u203a</span>
-      </button>
-      <button type="button" class="ski-np-cat-row ski-np-cat-row--pq" data-new-passki-cat="manual" data-waap-wallet="${esc(waapWalletName)}">
-        <span class="ski-np-cat-main">
-          <span class="ski-np-cat-title">Manual <span class="ski-np-pq-pill">PQ</span></span>
-          <span class="ski-np-cat-sub">Passkey · Brave · Email · Phone</span>
-        </span>
-        <span class="ski-np-cat-chev" aria-hidden="true">\u203a</span>
-      </button>
-      <button type="button" class="ski-np-cat-row" data-new-passki-cat="wallet" data-waap-wallet="${esc(waapWalletName)}">
-        <span class="ski-np-cat-main">
-          <span class="ski-np-cat-title">${env.isWalletExplorer ? 'In-App Wallet' : 'Wallet'}</span>
-          <span class="ski-np-cat-sub">${esc(walletHint)}</span>
-        </span>
-        <span class="ski-np-cat-chev" aria-hidden="true">\u203a</span>
-      </button>
-    </div>`;
-  }
-
-  let heading = 'Social';
-  let badgeHtml = '';
-  let tiles: string[] = [];
-
-  if (activeCategory === 'social') {
-    heading = 'Social';
-    tiles = [
-      tile(`data-new-passki-waap="twitter" data-waap-wallet="${esc(waapWalletName)}"`, 'Continue with X', 'X', SOCIAL_ICON_X),
-      tile(`data-new-passki-waap="google" data-waap-wallet="${esc(waapWalletName)}"`, 'Continue with Google', 'Google', SOCIAL_ICON_GOOGLE),
-      tile(`data-new-passki-waap="discord" data-waap-wallet="${esc(waapWalletName)}"`, 'Continue with Discord', 'Discord', SOCIAL_ICON_DISCORD),
-      tile(`data-new-passki-waap="github" data-waap-wallet="${esc(waapWalletName)}"`, 'Continue with GitHub', 'GitHub', SOCIAL_ICON_GITHUB),
-    ];
-  } else if (activeCategory === 'manual') {
-    heading = 'Manual';
-    badgeHtml = '<span class="ski-np-subbadge">PQ ML-DSA-65</span>';
-    tiles = [
-      tile(`data-new-passki-brave="true" data-waap-wallet="${esc(waapWalletName)}"`, 'Passkey / Samsung Pass (PQ ML-DSA-65)', 'Passkey', SOCIAL_ICON_PASSKEY),
-      tile(`data-new-passki-waap="email" data-waap-wallet="${esc(waapWalletName)}"`, 'Continue with Email', 'Email', SOCIAL_ICON_EMAIL),
-      tile(`data-new-passki-waap="phone" data-waap-wallet="${esc(waapWalletName)}"`, 'Continue with Phone Number', 'Phone', SOCIAL_ICON_PHONE),
-    ];
-  } else {
-    heading = env.isWalletExplorer ? 'In-App Wallet' : env.isRegularMobile ? 'Open In' : 'Wallet';
-    const slushUrl = 'https://my.slush.app/';
-    const backpackUrl = 'https://backpack.app/';
-    const suietUrl = 'https://suiet.app/';
-    if (env.extWallets.length > 0) {
-      tiles = env.extWallets.slice(0, 4).map((ew) => {
-        const ico = ew.icon
-          ? `<img src="${esc(ew.icon)}" alt="${esc(ew.name)}" class="ski-np-ext-img">`
-          : `<span class="ski-np-ext-fallback">${esc(ew.name.slice(0, 2).toUpperCase())}</span>`;
-        const shortName = ew.name.replace(/\s+Wallet$/i, '').slice(0, 10);
-        return tile(`data-new-passki-ext="${esc(ew.name)}"`, `Connect ${ew.name}`, shortName, ico);
-      });
-    } else {
-      tiles = [
-        tile(`data-new-passki-open-url="${esc(slushUrl)}" data-open-mobile="${env.isMobile ? '1' : '0'}"`, env.isMobile ? 'Open in Slush Wallet' : 'Slush Wallet', 'Slush', WALLET_ICON_SLUSH),
-        tile(`data-new-passki-open-url="${esc(backpackUrl)}" data-open-mobile="${env.isMobile ? '1' : '0'}"`, env.isMobile ? 'Open in Backpack Wallet' : 'Backpack Wallet', 'Backpack', WALLET_ICON_BACKPACK),
-        tile(`data-new-passki-open-url="${esc(suietUrl)}" data-open-mobile="${env.isMobile ? '1' : '0'}"`, 'Suiet Wallet', 'Suiet', WALLET_ICON_SUIET),
-      ];
-    }
-  }
-
-  return `<div class="ski-new-passki-pad ski-np-subpanel ski-np-cat-panel" data-waap-wallet="${esc(waapWalletName)}">
-    <div class="ski-np-subhead">
-      <button type="button" class="ski-np-back" data-new-passki-back="true" data-waap-wallet="${esc(waapWalletName)}" aria-label="Back">&larr;</button>
-      <span>${esc(heading)}</span>
-      ${badgeHtml}
-    </div>
-    <div class="ski-np-cat-grid" role="group" aria-label="${esc(heading)} options">${tiles.join('')}</div>
-  </div>`;
+/** Anonymous, fire-and-forget count of which sign-in method was picked (method name only). */
+function recordSigninChoice(method: string): void {
+  try { navigator.sendBeacon('/api/signin-stat', JSON.stringify({ method })); } catch { /* never block sign-in */ }
 }
 
 function activateLegendRow(idx: number, fromHover = false) {
@@ -2432,7 +2368,7 @@ function activateLegendRow(idx: number, fromHover = false) {
   const hoverAddr = row.dataset.legendAddr || getState().address;
 
   if (detailEl) detailEl.classList.remove('ski-detail--key-hover');
-  // "+ new WaaP" row → 3 large 2×2 squares (Socials, Manual, Wallets) + bottom bar (● New Passki title + Import Key)
+  // "New Passki" row → passkey-first sign-in pad (passkey, Google, More, wallet, import)
   if (row.dataset.legendCreateWaap && detailEl) {
     const wallet = walletName ? getSuiWallets().find((w) => w.name === walletName) : null;
     const wName = walletName || wallet?.name || 'WaaP';
@@ -2440,15 +2376,6 @@ function activateLegendRow(idx: number, fromHover = false) {
     detailEl.innerHTML = `
       <div class="ski-detail-header ski-detail-header--keyed ski-detail-header--green ski-detail-header--split ski-detail-header--create-waap" data-detail-wallet="${esc(walletName || '')}" data-detail-create-waap="true" aria-label="Create a new passki">
         <div class="ski-detail-qr-col ski-detail-qr-col--pad">${padHtml}</div>
-        <div class="ski-np-footer-row">
-          <div class="ski-np-title-badge" aria-hidden="true">
-            <span class="ski-detail-name-shape">${_shapeOnlySvg('green-circle', 16)}</span>
-            <span>New Passki</span>
-          </div>
-          <button type="button" class="ski-np-import-btn" data-new-passki-import="true" data-waap-wallet="${esc(wName)}" title="Import private key or seed phrase locally">
-            ${SOCIAL_ICON_IMPORT}<span>Import Key</span>
-          </button>
-        </div>
       </div>`;
     const qrSlot = document.getElementById('ski-qr-split-slot');
     if (qrSlot) qrSlot.innerHTML = '';
@@ -3619,16 +3546,27 @@ const _NETWORK_OPTIONS: Array<{ key: NetworkKey; label: string; icon: string }> 
   { key: 'eth', label: 'Ethereum (+ Base & every EVM chain)', icon: `<span class="wk-dd-address-network-icon">${ETH_ICON_SVG}</span>` },
 ];
 
+/** IKA dWallet addresses this wallet actually has (from Rumble). */
+function _ikaAddrs() { return { btc: app.btcAddress || '', eth: app.ethAddress || '', sol: app.solAddress || '' }; }
+/** Chain shown beside the QR — a saved BTC/SOL/ETH choice falls back to Sui until that address exists. */
+function _netView(): NetworkKey { return effectiveNetworkView(networkView, _ikaAddrs()); }
+
+const _SQUID_TAB_HTML = `<button class="wk-dd-network-opt wk-dd-network-opt--squid" data-network-rumble="true" type="button" title="Rumble: get your own Bitcoin, Ethereum &amp; Solana addresses" aria-label="Rumble: get Bitcoin, Ethereum and Solana addresses"><span class="wk-dd-address-network-icon wk-dd-squid-icon" aria-hidden="true">\ud83e\udd91</span></button>`;
+
 function _renderNetworkSelect() {
   const el = document.getElementById('wk-network-select');
   if (!el) return;
-  // Vertical chain tabs beside the QR — Sui on top, other chains below.
+  // Vertical chain tabs beside the QR — Sui on top; BTC/SOL/ETH only once Rumble has
+  // created those addresses, otherwise one squid tab that starts Rumble.
   el.setAttribute('role', 'tablist');
   el.setAttribute('aria-orientation', 'vertical');
   // The Sui tab follows the balance view: green $ in USD mode, Sui drop in SUI mode
   const usdIcon = `<span class="wk-dd-address-network-icon"><svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="17" fill="#22c55e" stroke="white" stroke-width="3"/><text x="20" y="20" text-anchor="middle" dominant-baseline="central" font-family="Inter,system-ui,sans-serif" font-size="22" font-weight="700" fill="white">$</text></svg></span>`;
-  el.innerHTML = _NETWORK_OPTIONS.map(o => {
-    const on = o.key === networkView;
+  const active = _netView();
+  el.innerHTML = chainTabsFor(_ikaAddrs()).map((key) => {
+    if (key === 'squid') return _SQUID_TAB_HTML;
+    const o = _NETWORK_OPTIONS.find((x) => x.key === key)!;
+    const on = o.key === active;
     const isUsd = o.key === 'sui' && balView === 'usd';
     const icon = isUsd ? usdIcon : o.icon;
     const label = isUsd ? 'Sui (USD)' : o.label;
@@ -4068,10 +4006,10 @@ let copiedTimer: ReturnType<typeof setTimeout> | null = null;
 
 function copyAddress() {
   // Copy the address for the currently selected network
-  const addr = networkView === 'btc'
+  const addr = _netView() === 'btc'
     ? (app.btcAddress || app.ethAddress || getState().address)
-    : networkView === 'sol' ? (app.solAddress || getState().address)
-    : networkView === 'eth' ? (app.ethAddress || getState().address)
+    : _netView() === 'sol' ? (app.solAddress || getState().address)
+    : _netView() === 'eth' ? (app.ethAddress || getState().address)
     : getState().address;
   if (!addr) return;
   navigator.clipboard?.writeText(addr).then(() => {
@@ -7692,7 +7630,7 @@ function menuToggleBalance(e: Event) {
   // Sui chain tab + QR follow the balance view ($ vs SUI)
   _renderNetworkSelect();
   const chainQr = document.getElementById('wk-dd-chain-qr') as HTMLElement | null;
-  if (chainQr && networkView === 'sui' && chainQr.dataset.qrAddr) {
+  if (chainQr && _netView() === 'sui' && chainQr.dataset.qrAddr) {
     chainQr.dataset.qrMode = balView;
     _getAddrQrSvg(chainQr.dataset.qrAddr, balView, '#070b18').then(svg => {
       if (document.getElementById('wk-dd-chain-qr') === chainQr && chainQr.dataset.qrMode === balView) chainQr.innerHTML = svg;
@@ -7758,25 +7696,25 @@ function renderSkiMenu() {
 
   // Network-aware address: switches immediately on network selector change
   const _netAddr = (): { addr: string; scan: string; explorer: string; cls: string } => {
-    if (networkView === 'btc' && app.btcAddress) return {
+    if (_netView() === 'btc' && app.btcAddress) return {
       addr: app.btcAddress,
       scan: `https://mempool.space/address/${app.btcAddress}`,
       explorer: 'View on Mempool',
       cls: 'wk-dd-address-banner--btc',
     };
-    if (networkView === 'btc' && app.ethAddress) return {
+    if (_netView() === 'btc' && app.ethAddress) return {
       addr: app.ethAddress,
       scan: `https://etherscan.io/address/${app.ethAddress}`,
       explorer: 'View on Etherscan',
       cls: 'wk-dd-address-banner--eth',
     };
-    if (networkView === 'eth' && app.ethAddress) return {
+    if (_netView() === 'eth' && app.ethAddress) return {
       addr: app.ethAddress,
       scan: `https://etherscan.io/address/${app.ethAddress}`,
       explorer: 'View on Etherscan',
       cls: 'wk-dd-address-banner--eth',
     };
-    if (networkView === 'sol' && app.solAddress) return {
+    if (_netView() === 'sol' && app.solAddress) return {
       addr: app.solAddress,
       scan: `https://solscan.io/account/${app.solAddress}`,
       explorer: 'View on Solscan',
@@ -7790,11 +7728,11 @@ function renderSkiMenu() {
     };
   };
   const { addr: displayAddr, scan: scanUrl, explorer: explorerTitle, cls: addrBannerCls } = _netAddr();
-  const needsDWallet = (networkView === 'btc' && !app.btcAddress && !app.ethAddress)
-    || (networkView === 'sol' && !app.solAddress)
-    || (networkView === 'eth' && !app.ethAddress);
+  const needsDWallet = (_netView() === 'btc' && !app.btcAddress && !app.ethAddress)
+    || (_netView() === 'sol' && !app.solAddress)
+    || (_netView() === 'eth' && !app.ethAddress);
   // Chain QR shown under the address (collapses with it)
-  const _chainQrMode: 'sui' | 'usd' | 'btc' | 'sol' | 'eth' = networkView === 'btc' ? (app.btcAddress ? 'btc' : 'eth') : networkView === 'sui' ? balView : networkView;
+  const _chainQrMode: 'sui' | 'usd' | 'btc' | 'sol' | 'eth' = _netView() === 'btc' ? (app.btcAddress ? 'btc' : 'eth') : _netView() === 'sui' ? balView : _netView();
   const chainQrHtml = needsDWallet || !displayAddr ? '' : `<div class="wk-dd-chain-qr" id="wk-dd-chain-qr" data-qr-addr="${esc(displayAddr)}" data-qr-mode="${_chainQrMode}" title="Tap to ${_chainAddrShown ? 'hide' : 'show'} the address"></div>`;
 
   const addrShort = truncAddr(displayAddr);
@@ -8101,7 +8039,7 @@ function renderSkiMenu() {
                 ${chainQrHtml}
                 <div class="wk-dd-address-row${chainQrHtml && !_chainAddrShown ? ' wk-dd-address-row--hidden' : ''}" id="wk-dd-chain-addr-row">
                   ${needsDWallet
-                    ? `<button class="wk-dd-address-banner wk-dd-address-banner--${networkView === 'sol' ? 'sol' : 'btc'} wk-dd-dwallet-setup" id="wk-dd-dwallet-setup" type="button" title="${networkView === 'sol' ? 'Create a dWallet to get a Solana address' : 'Create a dWallet to get BTC + ETH addresses'}">
+                    ? `<button class="wk-dd-address-banner wk-dd-address-banner--${_netView() === 'sol' ? 'sol' : 'btc'} wk-dd-dwallet-setup" id="wk-dd-dwallet-setup" type="button" title="${_netView() === 'sol' ? 'Create a dWallet to get a Solana address' : 'Create a dWallet to get BTC + ETH addresses'}">
                         <span class="wk-dd-address-text">Create \u2192</span>
                       </button>`
                     : `<button class="wk-dd-address-banner${app.copied ? ' copied' : ''}${addrBannerCls ? ' ' + addrBannerCls : ''}" id="wk-dd-copy" type="button" title="${esc(displayAddr)}">
@@ -8150,7 +8088,7 @@ function renderSkiMenu() {
       const { provisionDWallet, Curve } = await import('./client/ika.js');
       const wallet = await import('./wallet.js');
       const isWaap = /waap/i.test(getState().walletName);
-      const isSolana = networkView === 'sol';
+      const isSolana = _netView() === 'sol';
       const status = await provisionDWallet(getState().address, {
         signTransaction: (txBytes: Uint8Array) => wallet.signTransaction(txBytes),
         signAndExecuteTransaction: (txBytes: Uint8Array) => wallet.signAndExecuteTransaction(txBytes),
@@ -8239,6 +8177,19 @@ function renderSkiMenu() {
     e.stopPropagation();
     const t = e.target as HTMLElement;
     const opt = t.closest<HTMLElement>('.wk-dd-network-opt');
+    if (opt?.dataset.networkRumble) {
+      // Squid tab: start Rumble (IKA DKG) from the card's Rumble button.
+      const startRumble = () => {
+        const btn = document.getElementById('ski-idle-rumble') as HTMLButtonElement | null;
+        if (btn) { btn.click(); return true; }
+        return false;
+      };
+      if (!startRumble()) {
+        window.dispatchEvent(new Event('ski:show-idle'));
+        setTimeout(() => { if (!startRumble()) showToast('Rumble is already done or unavailable for this wallet'); }, 400);
+      }
+      return;
+    }
     if (opt?.dataset.network) {
       networkView = opt.dataset.network as NetworkKey;
       try { localStorage.setItem('ski:network-pref', networkView); } catch {}
@@ -9916,8 +9867,8 @@ function renderSkiMenu() {
   // ─── Address QR code — network-aware ────────────────────────────────
   const addrQrSlot = document.getElementById('wk-addr-qr');
   if (addrQrSlot && ws.address) {
-    const hasBtc = networkView === 'btc' && !!app.btcAddress;
-    const hasSol = networkView === 'sol' && !!app.solAddress;
+    const hasBtc = _netView() === 'btc' && !!app.btcAddress;
+    const hasSol = _netView() === 'sol' && !!app.solAddress;
     const qrAddr = hasBtc ? app.btcAddress : hasSol ? app.solAddress : ws.address;
     const qrMode: 'sui' | 'usd' | 'bw' | 'btc' | 'sol' = hasBtc ? 'btc' : hasSol ? 'sol' : balView;
     _getAddrQrSvg(qrAddr, qrMode).then(svg => {
@@ -19719,18 +19670,23 @@ function bindEvents() {
             .then((r) => (r.ok ? r.json() : null))
             .then((j: { records?: ClaimedPasskiEthRecord[] } | null) => {
               if (_isStaleIdleMount()) return;
-              const rec = j?.records?.find((r) => r.parent === 'passki.eth') || j?.records?.[0] || null;
-              if (rec) {
-                _claimedPasskiEth = rec;
-                if (app.passkiEthName !== rec.fullName) {
-                  app.passkiEthName = rec.fullName;
-                  try { localStorage.setItem(`ski:passki-eth:${initAddr.toLowerCase()}`, rec.fullName); } catch {}
-                  renderWidget();
-                  renderSkiMenu();
-                }
-                _cardCacheKey = '';
-                _updateIdleCard(nsLabel || '');
+              // Wallet switched while the lookup was in flight — this result isn't ours.
+              if (getState().address !== initAddr) return;
+              // Failed lookup (j === null) keeps the current name; a successful one with
+              // no record clears a stale name left over from another wallet.
+              if (!j) return;
+              const rec = j.records?.find((r) => r.parent === 'passki.eth') || j.records?.[0] || null;
+              _claimedPasskiEth = rec;
+              const next = passkiEthNameAfterLookup(app.passkiEthName, j);
+              if (app.passkiEthName !== next) {
+                app.passkiEthName = next;
+                const key = `ski:passki-eth:${initAddr.toLowerCase()}`;
+                try { if (next) localStorage.setItem(key, next); else localStorage.removeItem(key); } catch {}
+                renderWidget();
+                renderSkiMenu();
               }
+              _cardCacheKey = '';
+              _updateIdleCard(nsLabel || '');
             })
             .catch(() => {});
         }
@@ -20252,6 +20208,37 @@ function bindEvents() {
 
 // ─── Init ────────────────────────────────────────────────────────────
 
+/**
+ * Run a send link stored by ski.ts (?send=<name|0x>&amount=&coin=), if any and
+ * if a wallet is connected. Reads and clears the stored link in one step, so it
+ * runs at most once even when called from both the connect hook and ski.ts.
+ */
+export async function runPendingSendIntent(): Promise<void> {
+  const ws = getState();
+  if (ws.status !== 'connected' || !ws.address) return;
+  let raw: string | null = null;
+  try { raw = sessionStorage.getItem('ski:send-intent'); sessionStorage.removeItem('ski:send-intent'); } catch {}
+  if (!raw) return;
+  try {
+    const { parseSendIntent, showSendIntentDialog } = await import('./client/send-intent.js');
+    const intent = parseSendIntent(new URLSearchParams(raw));
+    if (!intent) return;
+    const from = ws.address;
+    await showSendIntentDialog({
+      intent,
+      from,
+      toast: showToast,
+      send: async (to, coinType, amount) => {
+        const bytes = await buildSendTx(from, to, coinType, amount);
+        const { digest } = await signAndExecuteTransaction(bytes);
+        return digest;
+      },
+    });
+  } catch (err) {
+    showToast(err instanceof Error ? err.message : 'Send link failed');
+  }
+}
+
 export function initUI() {
   // Purge stale keys from previous versions — prevents ghost UI (old cards, thunder badges)
   try {
@@ -20326,6 +20313,7 @@ export function initUI() {
       }
       // Always clear first so a previously connected wallet's data never bleeds through
       app.suinsName = '';
+      app.passkiEthName = cachedPasskiEthName(ws.address, localStorage);
       app.ikaWalletId = '';
       app.btcAddress = '';
       app.ethAddress = '';
@@ -20492,6 +20480,9 @@ export function initUI() {
         }
       })();
 
+      // Send link (?send=…) stored by ski.ts: confirm dialog, then sign.
+      runPendingSendIntent();
+
       // Background Quest fulfillment disabled — too aggressive, fires on page load
       // for names the user didn't explicitly Quest. Registration should only happen
       // when the user clicks MINT or Quest and explicitly signs.
@@ -20515,6 +20506,7 @@ export function initUI() {
       _liveBalancesFor = '';
       app.nsBalance = 0;
       app.suinsName = '';
+      app.passkiEthName = '';
       app.ikaWalletId = '';
       app.btcAddress = '';
       app.ethAddress = '';
@@ -20669,10 +20661,10 @@ export function initUI() {
     if (npCatBtn) {
       e.preventDefault();
       e.stopPropagation();
-      const cat = npCatBtn.dataset.newPasskiCat as NewPasskiCategory | undefined;
+      const cat = npCatBtn.dataset.newPasskiCat as SigninPadView | undefined;
       const padHost = npCatBtn.closest<HTMLElement>('.ski-detail-qr-col--pad');
       const wName = npCatBtn.dataset.waapWallet || 'WaaP';
-      if (padHost && (cat === 'social' || cat === 'manual' || cat === 'wallet')) {
+      if (padHost && (cat === 'more' || cat === 'wallet')) {
         padHost.innerHTML = buildNewPasskiPadHtml(wName, cat);
       }
       return;
@@ -20692,6 +20684,7 @@ export function initUI() {
     if (npWaapTile) {
       e.preventDefault();
       e.stopPropagation();
+      recordSigninChoice(npWaapTile.dataset.newPasskiWaap || '');
       const rawMethod = npWaapTile.dataset.newPasskiWaap || '';
       const wName = npWaapTile.dataset.waapWallet || 'WaaP';
       const wallet = getSuiWallets().find((w) => w.name === wName || /waap/i.test(w.name));
@@ -20786,6 +20779,7 @@ export function initUI() {
     if (npBraveTile) {
       e.preventDefault();
       e.stopPropagation();
+      recordSigninChoice('passkey');
       const padHost = npBraveTile.closest<HTMLElement>('.ski-detail-qr-col--pad');
       const wName = npBraveTile.dataset.waapWallet || 'WaaP';
       const suggested = nextStormPasskeyName();
@@ -20856,6 +20850,7 @@ export function initUI() {
     if (npExtTile) {
       e.preventDefault();
       e.stopPropagation();
+      recordSigninChoice('wallet');
       const extName = npExtTile.dataset.newPasskiExt || '';
       const extWallet = getSuiWallets().find((w) => w.name === extName);
       if (extWallet) void lockInWallet(extWallet, '');
@@ -20866,6 +20861,7 @@ export function initUI() {
     if (npOpenUrlTile) {
       e.preventDefault();
       e.stopPropagation();
+      recordSigninChoice('wallet');
       const url = npOpenUrlTile.dataset.newPasskiOpenUrl || '';
       if (url) {
         if (npOpenUrlTile.dataset.openMobile === '1') {
@@ -20887,6 +20883,7 @@ export function initUI() {
     if (npImportTile) {
       e.preventDefault();
       e.stopPropagation();
+      recordSigninChoice('import');
       const padHost = npImportTile.closest<HTMLElement>('.ski-detail-header--create-waap')?.querySelector<HTMLElement>('.ski-detail-qr-col--pad')
         ?? npImportTile.closest<HTMLElement>('.ski-detail-qr-col--pad');
       const wName = npImportTile.dataset.waapWallet || 'WaaP';

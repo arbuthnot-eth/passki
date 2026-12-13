@@ -6,6 +6,9 @@
  *   passki-agent whoami scout
  *   passki-agent sign-in scout --domain example.com --nonce 8f3k2m9q1z
  *   passki-agent sign scout "hello"
+ *   passki-agent ai scout "Audit vitalik.eth" [--model llama-3.1-8b]
+ *   passki-agent ai-usage scout
+ *   passki-agent pay scout https://passki.xyz/api/license/brando/ep-1-notes   (pays real SUI; capped by --max-mist, default 0.1 SUI)
  *
  * Keys live in ~/.passki/agents/<name>.json (mode 600), or PASSKI_AGENT_DIR.
  * Operator token (skips the daily name limits): PASSKI_OPERATOR_TOKEN env var or
@@ -96,6 +99,35 @@ async function main() {
       out({ address: agent.address, message: msg, ...agent.signPersonalMessage(msg) });
       return;
     }
+    case 'ai': {
+      const agent = load(positional[1]);
+      const prompt = positional[2];
+      if (prompt == null) die('usage: passki-agent ai <name> "<prompt>" [--model id] [--max-tokens N] [--no-tools] [--json]');
+      const r = await agent.chat([{ role: 'user', content: prompt }], {
+        api,
+        model: flag('model'),
+        maxTokens: flag('max-tokens') ? Number(flag('max-tokens')) : undefined,
+        tools: !args.includes('--no-tools'),
+      }) as { choices?: Array<{ message?: { content?: string } }>; passki?: { receipt?: unknown; quota?: unknown } };
+      if (args.includes('--json')) { out(r); return; }
+      process.stdout.write((r.choices?.[0]?.message?.content ?? '') + '\n');
+      process.stderr.write(JSON.stringify({ receipt: r.passki?.receipt, quota: r.passki?.quota }) + '\n');
+      return;
+    }
+    case 'pay': {
+      const agent = load(positional[1]);
+      const url = positional[2];
+      if (!url) die('usage: passki-agent pay <name> <x402 url> [--max-mist N]   (pays SUI on Sui; refuses prices over N MIST, default 0.1 SUI)');
+      const r = await agent.payPerUse(url, { maxMist: flag('max-mist') ? BigInt(flag('max-mist')!) : undefined });
+      out({ status: r.status, paidWith: r.digest, ...r.data });
+      return;
+    }
+    case 'ai-usage': {
+      const agent = load(positional[1]);
+      const res = await fetch(`${api}/api/ai/v1/usage`, { headers: await agent.aiHeaders('') });
+      out(await res.json());
+      return;
+    }
     default:
       process.stdout.write(`passki-agent — post-quantum wallet + .passki.eth name + login for AI agents
 
@@ -103,6 +135,9 @@ async function main() {
   whoami <name>                                 name, address, live record
   sign-in <name> --domain D --nonce N [--ttl S] Sign in with Passki payload (JSON)
   sign <name> "<message>"                       Sui personal-message signature
+  ai <name> "<prompt>" [--model id] [--json]    open-model chat, metered under the name
+  ai-usage <name>                               today's tokens + receipts
+  pay <name> <url> [--max-mist N]               pay an x402 price in SUI (cap: 0.1 SUI), get the item
 
   Keys: ${dir} (PASSKI_AGENT_DIR), or PASSKI_AGENT_KEY=suiprivkey…
   Operator: PASSKI_OPERATOR_TOKEN or --operator-token-file (skips daily name limits)

@@ -24,7 +24,7 @@ export function renderSpendPageHtml(rawHandle?: string | null): string {
   <title>Gift cards &amp; cash-out — ${safeEns}</title>
   <meta name="description" content="Browse CryptoRefills' live gift card and eSIM catalog with quotes in USDC or BAT, then check out on CryptoRefills. Or open Peer to trade USDC for a Cash App or Venmo balance.">
   <link rel="canonical" href="https://passki.xyz/spend/${encodeURIComponent(handle)}">
-  <link rel="icon" href="https://passki.xyz/assets/ski-192.png" type="image/png">
+  <link rel="icon" href="https://passki.xyz/assets/diamond-192.png" type="image/png">
   <style>
     * { box-sizing: border-box; }
     :root {
@@ -391,7 +391,7 @@ export function renderInboxPageHtml(rawHandle?: string | null): string {
   <meta name="description" content="Planned: a ${safeEmail} inbox where strangers attach a small refundable USDC bond. Not live yet.">
   <meta name="robots" content="noindex">
   <link rel="canonical" href="https://passki.xyz/inbox/${encodeURIComponent(handle)}">
-  <link rel="icon" href="https://passki.xyz/assets/ski-192.png" type="image/png">
+  <link rel="icon" href="https://passki.xyz/assets/diamond-192.png" type="image/png">
   <style>
     :root{color-scheme:dark}*{box-sizing:border-box}
     body{margin:0;min-height:100vh;font-family:Inter,system-ui,-apple-system,Segoe UI,sans-serif;color:#e6edf9;line-height:1.55;
