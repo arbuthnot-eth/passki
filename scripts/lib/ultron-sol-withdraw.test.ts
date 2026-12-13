@@ -3,92 +3,19 @@ import { ed25519 } from '@noble/curves/ed25519.js';
 import { base58 } from '@scure/base';
 import {
   ULTRON_SOL_ADDRESS, ULTRON_SOL_USDC_ATA, WITHDRAW_IKA_NEED_MIST, WITHDRAW_SUI_NEED_MIST, PAYER_RENT_EXEMPT_LAMPORTS,
-  TOKEN_ACCOUNT_RENT_LAMPORTS, parseWithdrawBody, withdrawAdminMessage, withdrawTokenOk, resolveWithdrawAmount, formatUsdc,
+  TOKEN_ACCOUNT_RENT_LAMPORTS, resolveWithdrawAmount, formatUsdc,
   createIdempotentAtaIx, transferCheckedIx, buildWithdrawMessage, withdrawLamportCost, attachVerifiedSignature,
   planWithdrawIkaFunding, pickShareKeys, executeWithdraw, readTableVecGql, WithdrawError,
   type SolanaWithdrawRpc, type UltronEd25519Signer,
-} from '../ultron-sol-withdraw.js';
+} from './ultron-sol-withdraw.ts';
 import {
   suiForIka, cetusPriceFromSqrt, buildWithdrawIkaSwapTransaction, buildRedeemAddressBalanceTransaction, REDEEM_GAS_BUDGET_MIST, fetchCetusIkaPriceSui,
   CETUS_ROUTER, CETUS_IKA_SUI_POOL, MAX_SWAP_SUI_MIST, MIN_SWAP_SUI_MIST,
-} from '../ultron-sol-withdraw.js';
-import { SOL_PROGRAMS, SOL_USDC_MINT, associatedTokenAddress, parseTransaction } from '../../solana-cctp.js';
-import { requireUltronAdmin, ADMIN_ADDRESSES, todayUtc } from '../ultron-policy.js';
+} from './ultron-sol-withdraw.ts';
+import { SOL_PROGRAMS, SOL_USDC_MINT, associatedTokenAddress, parseTransaction } from '../../src/solana-cctp.js';
 
 const BRANDO_SOL = '2KzDNd2vVRqVGtS4ysjav4gVjmdMj235Nqo8ePXAd7zk';
 const BLOCKHASH = 'EkSnNWid2cvwEVnVx9aBqawnmiCNiDgp3gUdkDPTKN1N';
-
-describe('parseWithdrawBody', () => {
-  test('all', () => {
-    const r = parseWithdrawBody({ recipient: BRANDO_SOL, amount: 'all' });
-    expect(r.ok && r.req).toEqual({ recipient: BRANDO_SOL, amount: { kind: 'all' }, amountParam: 'all', dryRun: false });
-  });
-  test('exact micro (number or string) + dryRun', () => {
-    for (const amountMicro of [5_000_000, '5000000']) {
-      const r = parseWithdrawBody({ recipient: BRANDO_SOL, amountMicro, dryRun: true });
-      expect(r.ok && r.req.amount).toEqual({ kind: 'exact', micro: 5_000_000n });
-      expect(r.ok && r.req.amountParam).toBe('5000000');
-      expect(r.ok && r.req.dryRun).toBe(true);
-    }
-  });
-  test('rejects bad input', () => {
-    const bad = [
-      {}, { recipient: 'nope', amount: 'all' }, { recipient: ULTRON_SOL_ADDRESS, amount: 'all' },
-      { recipient: BRANDO_SOL }, { recipient: BRANDO_SOL, amount: 'all', amountMicro: 1 }, { recipient: BRANDO_SOL, amount: 5 },
-      { recipient: BRANDO_SOL, amountMicro: 0 }, { recipient: BRANDO_SOL, amountMicro: -1 }, { recipient: BRANDO_SOL, amountMicro: 1.5 },
-      { recipient: BRANDO_SOL, amountMicro: '01' }, { recipient: BRANDO_SOL, amountMicro: '1e6' }, { recipient: BRANDO_SOL, amountMicro: '2000000000000' },
-      { recipient: BRANDO_SOL, amount: 'all', dryRun: 'yes' }, null,
-    ];
-    for (const b of bad) expect(parseWithdrawBody(b).ok).toBe(false);
-  });
-});
-
-describe('admin message binding + replay rejection', () => {
-  const admin = [...ADMIN_ADDRESSES][0];
-  const ctx = { json: (body: unknown, status = 200) => new Response(JSON.stringify(body), { status }) };
-  test('message binds recipient, amount and day', () => {
-    const m = withdrawAdminMessage(BRANDO_SOL, 'all', '2026-12-13');
-    expect(m).toBe('withdraw-sol-ultron:' + BRANDO_SOL + ':all:2026-12-13');
-    expect(withdrawAdminMessage(BRANDO_SOL, '5000000', '2026-12-13')).not.toBe(m);
-    expect(withdrawAdminMessage(ULTRON_SOL_ADDRESS, 'all', '2026-12-13')).not.toBe(m);
-    expect(withdrawAdminMessage(BRANDO_SOL, 'all', '2026-12-14')).not.toBe(m);
-  });
-  test('a signature for another recipient / amount / day is refused before signature checks', async () => {
-    const today = todayUtc();
-    const signedFor = withdrawAdminMessage(BRANDO_SOL, 'all', today);
-    const cases = [
-      { recipient: ULTRON_SOL_ADDRESS.replace('G', 'H'), amountParam: 'all' },
-      { recipient: BRANDO_SOL, amountParam: '5000000' },
-    ];
-    for (const cse of cases) {
-      const res = await requireUltronAdmin(ctx, { adminAddress: admin, signature: 'AA==', message: signedFor }, {
-        context: 'withdraw-sol-ultron', messageFor: () => withdrawAdminMessage(cse.recipient, cse.amountParam, today),
-      });
-      expect(res?.status).toBe(400);
-    }
-    const stale = await requireUltronAdmin(ctx, { adminAddress: admin, signature: 'AA==', message: withdrawAdminMessage(BRANDO_SOL, 'all', '2020-01-01') }, {
-      context: 'withdraw-sol-ultron', messageFor: () => withdrawAdminMessage(BRANDO_SOL, 'all', today),
-    });
-    expect(stale?.status).toBe(400);
-  });
-  test('non-admin and bad signatures are refused', async () => {
-    const msg = withdrawAdminMessage(BRANDO_SOL, 'all', todayUtc());
-    const opts = { context: 'withdraw-sol-ultron', messageFor: () => msg };
-    expect((await requireUltronAdmin(ctx, { adminAddress: '0x' + '1'.repeat(64), signature: 'AA==', message: msg }, opts))?.status).toBe(403);
-    expect((await requireUltronAdmin(ctx, { adminAddress: admin, signature: 'AA==', message: msg }, opts))?.status).toBe(403);
-    expect((await requireUltronAdmin(ctx, { adminAddress: '', signature: '', message: '' }, opts))?.status).toBe(400);
-  });
-  test('operator token: only when set and >= 32 chars, exact match', () => {
-    const secret = 'a'.repeat(64);
-    expect(withdrawTokenOk(secret, secret)).toBe(true);
-    expect(withdrawTokenOk(secret + 'x', secret)).toBe(false);
-    expect(withdrawTokenOk(undefined, secret)).toBe(false);
-    expect(withdrawTokenOk('', '')).toBe(false);
-    expect(withdrawTokenOk(undefined, undefined)).toBe(false);
-    expect(withdrawTokenOk('short', 'short')).toBe(false);
-    expect(withdrawTokenOk('b'.repeat(31), 'b'.repeat(31))).toBe(false);
-  });
-});
 
 describe('Solana transaction encoding', () => {
   test('ATA PDA derivation matches sol@ultron\'s real mainnet USDC account', () => {
@@ -388,7 +315,7 @@ describe('address balance → coin redeem (SUI sent to ultron can land in its ad
 
 describe('coreResolvingClient', () => {
   test('hides the GraphQL resolver so Transaction#build uses the generic core resolver, other core methods stay bound', async () => {
-    const { coreResolvingClient } = await import('../ultron-sol-withdraw.js');
+    const { coreResolvingClient } = await import('./ultron-sol-withdraw.ts');
     class FakeCore {
       #secret = 'ok';
       resolveTransactionPlugin() { throw new Error('graphql resolver must not be used'); }
@@ -403,7 +330,7 @@ describe('coreResolvingClient', () => {
 
 describe('isReusableSolPresign', () => {
   test('only completed global ED25519/EdDSA presigns are reused', async () => {
-    const { isReusableSolPresign } = await import('../ultron-sol-withdraw.js');
+    const { isReusableSolPresign } = await import('./ultron-sol-withdraw.ts');
     const ok = { curve: 2, signature_algorithm: 0, dwallet_id: null, state: { $kind: 'Completed' } };
     expect(isReusableSolPresign(ok)).toBe(true);
     expect(isReusableSolPresign({ ...ok, state: { $kind: 'Requested' } })).toBe(false);
@@ -415,14 +342,14 @@ describe('isReusableSolPresign', () => {
 
 describe('withdraw-sol-ultron CLI helpers', () => {
   test('usdcToMicro is exact and strict', async () => {
-    const { usdcToMicro } = await import('../ultron-sol-withdraw.js');
+    const { usdcToMicro } = await import('./ultron-sol-withdraw.ts');
     expect(usdcToMicro('5')).toBe(5_000_000n);
     expect(usdcToMicro('138.067773')).toBe(138_067_773n);
     expect(usdcToMicro('0.1')).toBe(100_000n);
     for (const bad of ['', '-1', '1e3', '1.1234567', '.5', 'abc', '1,5']) expect(() => usdcToMicro(bad)).toThrow();
   });
   test('parseCliArgs: defaults, brando alias, leave, errors', async () => {
-    const { parseCliArgs, BRANDO_SOL_ADDRESS, ULTRON_SOL_ADDRESS } = await import('../ultron-sol-withdraw.js');
+    const { parseCliArgs, BRANDO_SOL_ADDRESS, ULTRON_SOL_ADDRESS } = await import('./ultron-sol-withdraw.ts');
     expect(parseCliArgs([])).toEqual({ to: BRANDO_SOL_ADDRESS, amount: 'all', leave: null, dryRun: false, yes: false });
     expect(parseCliArgs(['--dry-run', '--leave', '5', '--to', 'brando'])).toEqual({ to: BRANDO_SOL_ADDRESS, amount: 'all', leave: 5_000_000n, dryRun: true, yes: false });
     expect(parseCliArgs(['--amount', '1.6', '--yes', '--to', '2KzDNd2vVRqVGtS4ysjav4gVjmdMj235Nqo8ePXAd7zk'])).toMatchObject({ amount: 1_600_000n, yes: true, to: '2KzDNd2vVRqVGtS4ysjav4gVjmdMj235Nqo8ePXAd7zk' });
@@ -434,7 +361,7 @@ describe('withdraw-sol-ultron CLI helpers', () => {
     expect(() => parseCliArgs(['--wat'])).toThrow();
   });
   test('resolveCliAmount: all, leave 5, exact, and refusals', async () => {
-    const { resolveCliAmount } = await import('../ultron-sol-withdraw.js');
+    const { resolveCliAmount } = await import('./ultron-sol-withdraw.ts');
     const bal = 138_067_773n;
     expect(resolveCliAmount({ amount: 'all', leave: null }, bal)).toBe(bal);
     expect(resolveCliAmount({ amount: 'all', leave: 5_000_000n }, bal)).toBe(133_067_773n);
@@ -444,7 +371,7 @@ describe('withdraw-sol-ultron CLI helpers', () => {
     expect(() => resolveCliAmount({ amount: 'all', leave: null }, 0n)).toThrow();
   });
   test('keypairFromSecret reads bech32, hex and base64 to the same key', async () => {
-    const { keypairFromSecret } = await import('../ultron-sol-withdraw.js');
+    const { keypairFromSecret } = await import('./ultron-sol-withdraw.ts');
     const { Ed25519Keypair } = await import('@mysten/sui/keypairs/ed25519');
     const { decodeSuiPrivateKey } = await import('@mysten/sui/cryptography');
     const kp = Ed25519Keypair.generate();
@@ -452,12 +379,5 @@ describe('withdraw-sol-ultron CLI helpers', () => {
     const hex = Array.from(raw, (b) => b.toString(16).padStart(2, '0')).join('');
     const b64 = btoa(String.fromCharCode(...raw));
     for (const s of [kp.getSecretKey(), hex, '0x' + hex, b64]) expect(keypairFromSecret(s).toSuiAddress()).toBe(kp.toSuiAddress());
-  });
-  test('deriveUltronSeed is sha256(secret || prefix || address) and curve-separated', async () => {
-    const { deriveUltronSeed } = await import('../ultron-sol-withdraw.js');
-    const { sha256 } = await import('@noble/hashes/sha2.js');
-    const enc = (t: string) => new TextEncoder().encode(t);
-    expect(await deriveUltronSeed('k', '0xab', 'ed25519')).toEqual(sha256(enc('kultron-dkg:ed25519:0xab')));
-    expect(await deriveUltronSeed('k', '0xab', 'secp256k1')).toEqual(sha256(enc('kultron-dkg:secp256k1:0xab')));
   });
 });

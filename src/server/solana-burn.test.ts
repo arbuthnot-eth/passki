@@ -21,13 +21,3 @@ describe('burning dead SPL tokens instead of moving them', () => {
     expect(close.accounts[1].pubkey).toEqual(OWNER);
   });
 });
-
-describe('sweep-sol-ultron route', () => {
-  test('burns dead mints instead of transferring them to the recipient', async () => {
-    const src = await Bun.file(new URL('./index.ts', import.meta.url)).text();
-    const start = src.indexOf("app.post('/api/cache/sweep-sol-ultron'");
-    const route = src.slice(start, src.indexOf('app.post(', start + 10));
-    expect(route).toContain("splSweepMode(acc.mint) === 'burn'");
-    expect(route).toContain('burnAndCloseSplAccount(');
-  });
-});
