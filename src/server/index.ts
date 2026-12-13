@@ -2941,90 +2941,6 @@ app.post('/api/suiami/verify', async (c) => {
   }
 });
 
-// ── iUSD attest collateral (ultron signs, oracle-gated) ───────────
-app.post('/api/iusd/attest', async (c) => {
-  try {
-    const body = await c.req.json() as { collateralValueMist: string };
-    if (!body.collateralValueMist) return c.json({ error: 'Missing collateralValueMist' }, 400);
-    const res = await authedTreasuryStub(c).fetch(new Request('https://treasury-do/?attest-collateral', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-partykit-room': 'treasury' },
-      body: JSON.stringify(body),
-    }));
-    const text = await res.text();
-    try { return c.json(JSON.parse(text), res.status as any); }
-    catch { return c.json({ error: text || 'Unknown DO error' }, 500); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
-
-// ── iUSD mint (routed to TreasuryAgents DO) ───────────────────────
-app.post('/api/iusd/mint', async (c) => {
-  try {
-    const body = await c.req.json() as { recipient: string; collateralValueMist: string; mintAmount: string };
-    if (!body.recipient || !body.collateralValueMist || !body.mintAmount) {
-      return c.json({ error: 'Missing params' }, 400);
-    }
-    const res = await authedTreasuryStub(c).fetch(new Request('https://treasury-do/?mint-iusd', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-partykit-room': 'treasury' },
-      body: JSON.stringify(body),
-    }));
-    const text = await res.text();
-    try {
-      const result = JSON.parse(text);
-      return c.json(result, res.status as any);
-    } catch {
-      return c.json({ error: text || 'Unknown DO error' }, 500);
-    }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
-
-// Chansey v3 deposit-mint — attest cross-chain collateral + mint iUSD
-app.post('/api/iusd/mint-deposit', async (c) => {
-  try {
-    const body = await c.req.json() as {
-      recipient: string; depositedUsdMist: string;
-      assetKey: string; chainKey: string;
-    };
-    if (!body.recipient || !body.depositedUsdMist) return c.json({ error: 'Missing params' }, 400);
-    const res = await authedTreasuryStub(c).fetch(new Request('https://treasury-do/?mint-iusd-deposit', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-partykit-room': 'treasury' },
-      body: JSON.stringify(body),
-    }));
-    const text = await res.text();
-    try { return c.json(JSON.parse(text), res.status as any); }
-    catch { return c.json({ error: text || 'Unknown DO error' }, 500); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
-
-// ── iUSD swap — burn iUSD, get SUI or USDC ──────────────────────────
-// Ultron pre-sends SUI/USDC to user, returns TX for user to send iUSD back
-app.post('/api/iusd/swap', async (c) => {
-  try {
-    const { address, amount, outputToken } = await c.req.json() as {
-      address: string; amount: string; outputToken: 'SUI' | 'USDC';
-    };
-    if (!address || !amount) return c.json({ error: 'Missing address or amount' }, 400);
-    const res = await authedTreasuryStub(c).fetch(new Request('https://treasury-do/?iusd-swap', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-partykit-room': 'treasury' },
-      body: JSON.stringify({ address, amount, outputToken: outputToken ?? 'SUI' }),
-    }));
-    const text = await res.text();
-    try { return c.json(JSON.parse(text), res.status as any); }
-    catch { return c.json({ error: text || 'Unknown error' }, 500); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
-
 // ── Start treasury agents tick ───────────────────────────────────────
 // ── One-off refund of stranded NS in ultron's wallet ────────────────
 // Specifically to recover the 406.30 NS sent to brando on 2026-04-03
@@ -3166,22 +3082,6 @@ app.get('/api/cache/state', async (c) => {
   } catch (err) {
     return c.json({ error: String(err) }, 500);
   }
-});
-
-// ── Manual yield rotate ──────────────────────────────────────────────
-app.post('/api/cache/yield-rotate', async (c) => {
-  try {
-    const res = await authedTreasuryStub(c).fetch(new Request('https://treasury-do/?yield-rotate', { headers: { 'x-partykit-room': 'treasury' } }));
-    return c.json(await res.json() as any, res.status as any);
-  } catch (err) { return c.json({ error: String(err) }, 500); }
-});
-
-// ── Manual sweep fees ────────────────────────────────────────────────
-app.post('/api/cache/sweep-fees', async (c) => {
-  try {
-    const res = await authedTreasuryStub(c).fetch(new Request('https://treasury-do/?sweep-fees', { headers: { 'x-partykit-room': 'treasury' } }));
-    return c.json(await res.json() as any, res.status as any);
-  } catch (err) { return c.json({ error: String(err) }, 500); }
 });
 
 // ── Refill ultron SUI cache (swap USDC→SUI) ─────────────────────────
@@ -3375,22 +3275,6 @@ app.post('/api/infer', async (c) => {
       recommended: best,
       tx: txBase64 ? { base64: txBase64, description: txDescription } : null,
     });
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
-
-// ── Swap SUI→DEEP (acquire DEEP for pool creation) ──────────────
-app.post('/api/cache/swap-sui-for-deep', async (c) => {
-  try {
-    const body = await c.req.json() as { amountMist?: string };
-    const res = await authedTreasuryStub(c).fetch(new Request('https://treasury-do/?swap-sui-for-deep', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-partykit-room': 'treasury' },
-      body: JSON.stringify(body),
-    }));
-    const text = await res.text();
-    try { return c.json(JSON.parse(text), res.status as any); } catch { return c.json({ error: text }, 500); }
   } catch (err) {
     return c.json({ error: String(err) }, 500);
   }
@@ -4379,93 +4263,6 @@ app.post('/api/cache/ultron-split-sui', async (c) => {
   }
 });
 
-// ── Ultron iUSD transfer ─────────────────────────────────────────────
-// One-shot endpoint that signs as ultron and transfers iUSD to a
-// recipient. Used to return the 90.75 iUSD loss from the orphan
-// forwardToAddress mistake back to the t2000 treasury — ultron only
-// holds ~$43, so this is a partial repayment. The remainder is
-// blocked on iUSD mint headroom which is currently at 0 (see
-// /api/cache/realize-yield and contracts/iusd/sources/iusd.move
-// EInsufficientCollateral abort).
-app.post('/api/cache/ultron-transfer-iusd', async (c) => {
-  try {
-    if (!hasUltronKey(c.env)) return c.json({ error: 'No keeper key' }, 500);
-    const body = await c.req.json().catch(() => ({})) as { recipient?: string; amountMist?: string };
-    if (!body.recipient) return c.json({ error: 'recipient required' }, 400);
-
-    const { Transaction } = await import('@mysten/sui/transactions');
-    const { normalizeSuiAddress, toBase64 } = await import('@mysten/sui/utils');
-    const keypair = ultronKeypair(c.env);
-    const ultronAddr = normalizeSuiAddress(keypair.toSuiAddress());
-    const recipient = normalizeSuiAddress(body.recipient);
-
-    const IUSD_TYPE = '0x2c5653668edefe2a782bf755e02bda56149e7b65b56f6245fb75b718941d2ec9::iusd::IUSD';
-
-    // Pull ultron's SUI coins (for gas) + iUSD coins.
-    const rpcCall = async (method: string, params: unknown[]) => {
-      const r = await fetch('https://sui-rpc.publicnode.com', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
-      });
-      return r.json() as Promise<{ result?: unknown; error?: { message?: string } }>;
-    };
-
-    const suiJ = await rpcCall('suix_getCoins', [ultronAddr, '0x2::sui::SUI']) as { result?: { data?: Array<{ coinObjectId: string; version: string; digest: string; balance: string }> } };
-    const suiCoins = (suiJ.result?.data ?? []).sort((a, b) => Number(BigInt(b.balance) - BigInt(a.balance)));
-    if (suiCoins.length === 0) return c.json({ error: 'ultron has no SUI coins for gas' }, 400);
-    const gasCoin = suiCoins[0];
-
-    const iusdJ = await rpcCall('suix_getCoins', [ultronAddr, IUSD_TYPE]) as { result?: { data?: Array<{ coinObjectId: string; version: string; digest: string; balance: string }> } };
-    const iusdCoins = iusdJ.result?.data ?? [];
-    if (iusdCoins.length === 0) return c.json({ error: 'ultron has no iUSD' }, 400);
-    const totalIusdMist = iusdCoins.reduce((acc, c2) => acc + BigInt(c2.balance), 0n);
-    const amountMist = body.amountMist ? BigInt(body.amountMist) : totalIusdMist;
-    if (amountMist > totalIusdMist) return c.json({ error: `amount ${amountMist} > available ${totalIusdMist}` }, 400);
-
-    const gasPriceJ = await rpcCall('suix_getReferenceGasPrice', []) as { result?: string };
-    const gasPrice = BigInt(gasPriceJ.result ?? '1000');
-
-    const tx = new Transaction();
-    tx.setSender(ultronAddr);
-    tx.setGasPayment([{ objectId: gasCoin.coinObjectId, version: gasCoin.version, digest: gasCoin.digest }]);
-    tx.setGasPrice(gasPrice);
-    tx.setGasBudget(50_000_000n);
-
-    // Pass every iUSD coin as an owned object ref. Merge into the
-    // first then split if we're not sending the full amount, else
-    // just merge + transferObjects the merged coin to recipient.
-    const iusdRefs = iusdCoins.map(cc => tx.objectRef({ objectId: cc.coinObjectId, version: cc.version, digest: cc.digest }));
-    const primary = iusdRefs[0];
-    if (iusdRefs.length > 1) {
-      tx.mergeCoins(primary, iusdRefs.slice(1));
-    }
-    if (amountMist === totalIusdMist) {
-      tx.transferObjects([primary], tx.pure.address(recipient));
-    } else {
-      const [toSend] = tx.splitCoins(primary, [tx.pure.u64(amountMist)]);
-      tx.transferObjects([toSend], tx.pure.address(recipient));
-    }
-
-    const txBytes = await tx.build();
-    const { signature } = await keypair.signTransaction(txBytes);
-    const submitJ = await rpcCall('sui_executeTransactionBlock', [toBase64(txBytes), [signature], { showEffects: true, showBalanceChanges: true }, 'WaitForLocalExecution']) as { result?: { digest?: string; effects?: { status?: { status?: string; error?: string } } }; error?: { message?: string } };
-    if (submitJ.error) return c.json({ error: `submit failed: ${submitJ.error.message}` }, 500);
-    const status = submitJ.result?.effects?.status?.status;
-    if (status !== 'success') return c.json({ error: `tx status ${status}: ${submitJ.result?.effects?.status?.error ?? ''}` }, 500);
-    return c.json({
-      ok: true,
-      digest: submitJ.result?.digest ?? '',
-      ultronAddr,
-      recipient,
-      amountMist: amountMist.toString(),
-      amountUsd: Number(amountMist) / 1e9,
-    });
-  } catch (err) {
-    return c.json({ error: err instanceof Error ? `${err.name}: ${err.message}` : String(err) }, 500);
-  }
-});
-
 // ── Sweep old sol@ultron → new IKA-derived sol@ultron ─────────────────
 // Drains all SOL + SPL balances from the legacy raw-keypair address
 // (old sol@ultron = base58(suiPubkey)) to a recipient — in practice
@@ -4970,21 +4767,6 @@ app.post('/api/cache/whelm-ultron-objects', async (c) => {
   }
 });
 
-// ── Create iUSD/USDC DeepBook pool ──────────────────────────────
-app.post('/api/cache/create-iusd-pool', async (c) => {
-  try {
-    const res = await authedTreasuryStub(c).fetch(new Request('https://treasury-do/?create-iusd-pool', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-partykit-room': 'treasury' },
-      body: JSON.stringify({}),
-    }));
-    const text = await res.text();
-    try { return c.json(JSON.parse(text), res.status as any); } catch { return c.json({ error: text }, 500); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
-
 // ── CF geo extraction helper ─────────────────────────────────────────
 function cfGeoHeaders(c: any): Record<string, string> {
   const cf = (c.req.raw as any)?.cf;
@@ -5022,21 +4804,6 @@ app.get('/api/cache/squid-stats', async (c) => {
     }));
     const text = await res.text();
     try { return c.json(JSON.parse(text)); } catch { return c.json({ error: text }, 500); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
-
-// ── Seed iUSD/USDC DeepBook pool ────────────────────────────────────
-app.post('/api/cache/seed-iusd-pool', async (c) => {
-  try {
-    const res = await authedTreasuryStub(c).fetch(new Request('https://treasury-do/?seed-iusd-pool', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-partykit-room': 'treasury' },
-      body: JSON.stringify({}),
-    }));
-    const text = await res.text();
-    try { return c.json(JSON.parse(text), res.status as any); } catch { return c.json({ error: text }, 500); }
   } catch (err) {
     return c.json({ error: String(err) }, 500);
   }
@@ -5097,22 +4864,6 @@ app.post('/api/recall-vaults', async (c) => {
   }
 });
 
-// Jupiter SOL→USDC swap on Solana (ultron signs)
-app.post('/api/cache/jupiter-swap', async (c) => {
-  try {
-    const body = await c.req.json().catch(() => ({})) as { lamports?: string; slippageBps?: number };
-    const res = await authedTreasuryStub(c).fetch(new Request('https://treasury-do/?jupiter-swap', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-partykit-room': 'treasury' },
-      body: JSON.stringify(body),
-    }));
-    const text = await res.text();
-    try { return c.json(JSON.parse(text), res.status as any); } catch { return c.json({ error: text }, 500); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
-
 // Recover iUSD/USDC from shared BM → send to recipient
 app.post('/api/cache/recover-shared-bm', async (c) => {
   try {
@@ -5134,54 +4885,6 @@ app.post('/api/cache/shade-proxy', async (c) => {
   try {
     const body = await c.req.json() as { label: string; targetAddress: string; graceEndMs?: number };
     const res = await authedTreasuryStub(c).fetch(new Request('https://treasury-do/?shade-proxy', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-partykit-room': 'treasury' },
-      body: JSON.stringify(body),
-    }));
-    const text = await res.text();
-    try { return c.json(JSON.parse(text), res.status as any); } catch { return c.json({ error: text }, 500); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
-
-// Chansey v3 clean seeder — atomic one-PTB BalanceManager + ASK + BID + share
-app.post('/api/cache/seed-iusd-pool-v3', async (c) => {
-  try {
-    const body = await c.req.json().catch(() => ({})) as { iusdQtyMist?: string };
-    const res = await authedTreasuryStub(c).fetch(new Request('https://treasury-do/?seed-iusd-pool-v3', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-partykit-room': 'treasury' },
-      body: JSON.stringify(body),
-    }));
-    const text = await res.text();
-    try { return c.json(JSON.parse(text), res.status as any); } catch { return c.json({ error: text }, 500); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
-
-// ── Ignite — cross-chain gas via iUSD burn ──────────────────────────
-app.post('/api/ignite', async (c) => {
-  try {
-    const body = await c.req.json() as { requestId: string; chain: string; encryptedRecipient: string; iusdBurned: number };
-    const res = await authedTreasuryStub(c).fetch(new Request('https://treasury-do/?ignite', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-partykit-room': 'treasury' },
-      body: JSON.stringify(body),
-    }));
-    const text = await res.text();
-    try { return c.json(JSON.parse(text), res.status as any); } catch { return c.json({ error: text }, 500); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
-
-// ── Acquire NS for user (iUSD route via TreasuryAgents) ───────────
-app.post('/api/cache/acquire-ns', async (c) => {
-  try {
-    const body = await c.req.json() as any;
-    const res = await authedTreasuryStub(c).fetch(new Request('https://treasury-do/?acquire-ns', {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-partykit-room': 'treasury' },
       body: JSON.stringify(body),
@@ -5402,154 +5105,6 @@ app.post('/api/cache/shade-reschedule', async (c) => {
   }
 });
 
-// ── OpenCLOB: iUSD SPL on Solana ────────────────────────────────────
-// Public read: returns the mainnet iUSD SPL mint address so the browser
-// can fetch cross-chain iUSD balances against the user's Solana dWallet.
-app.get('/api/cache/iusd-sol-mint', async (c) => {
-  try {
-    const res = await treasuryStub(c).fetch(new Request('https://treasury-do/?iusd-sol-mint', {
-      method: 'GET',
-      headers: { 'x-partykit-room': 'treasury' },
-    }));
-    const text = await res.text();
-    const headers: Record<string, string> = { 'cache-control': 'public, max-age=300' };
-    try { return c.json(JSON.parse(text), res.status as any, headers); }
-    catch { return c.json({ error: text || 'unknown' }, 500); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
-
-app.post('/api/cache/create-iusd-sol-mint', async (c) => {
-  try {
-    // Self-derive ultron from the worker's own keeper key — the DO expects
-    // callerAddress to equal its own ultron, and only the worker can compute
-    // it. The DO method is idempotent (returns existing mint if already
-    // created), so the endpoint is safe to leave public: worst case, a
-    // caller races us for the one-time creation, and we wanted it anyway.
-    if (!hasUltronKey(c.env)) {
-      return c.json({ error: 'No keeper key configured' }, 500);
-    }
-    const kp = ultronKeypair(c.env);
-    const ultronAddress = normalizeSuiAddress(kp.getPublicKey().toSuiAddress());
-
-    const res = await authedTreasuryStub(c, { asUltron: true }).fetch(new Request('https://treasury-do/?create-iusd-sol-mint', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-partykit-room': 'treasury' },
-      body: JSON.stringify({ callerAddress: ultronAddress }),
-    }));
-    const text = await res.text();
-    try { return c.json(JSON.parse(text), res.status as any); } catch { return c.json({ error: text }, 500); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
-
-app.post('/api/cache/bam-mint-iusd-sol', async (c) => {
-  try {
-    if (!hasUltronKey(c.env)) return c.json({ error: 'No keeper key configured' }, 500);
-    const body = await c.req.json() as { recipientSolAddress: string; amount: string };
-    const kp = ultronKeypair(c.env);
-    const callerAddress = normalizeSuiAddress(kp.getPublicKey().toSuiAddress());
-    const res = await authedTreasuryStub(c, { asUltron: true }).fetch(new Request('https://treasury-do/?bam-mint-iusd-sol', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-partykit-room': 'treasury' },
-      body: JSON.stringify({ ...body, callerAddress }),
-    }));
-    const text = await res.text();
-    try { return c.json(JSON.parse(text), res.status as any); } catch { return c.json({ error: text }, 500); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
-
-// ── Magnemite: BAM mint v2 — intent-authorized, Vector-principles ──
-// Applies the five Vector principles without requiring the Vector
-// program on-chain:
-//
-//   1. Digest-bound intent — client commits to exact mint parameters
-//      via SHA-256 of a canonical JSON serialization
-//   2. Relayer/authority split — client signs the digest with their
-//      wallet key, ultron verifies + relays but cannot modify
-//   3. Hash-chain state progression — per-signer nonce advances
-//      deterministically; prior seeds invalidate on replay
-//   4. No pre-reveal — intent stays private until POST
-//   5. Expiration primitive — intent.expiresMs enforced server-side
-//
-// Request: { intent: {...}, signature: "base64", publicKey: "base64" }
-// Intent canonical shape (keys sorted alphabetically before hash):
-//   { amount, expiresMs, mintAddress, nonce, recipientSolAddress }
-app.post('/api/cache/bam-mint-v2', async (c) => {
-  try {
-    if (!hasUltronKey(c.env)) return c.json({ error: 'No keeper key' }, 500);
-    const body = await c.req.json();
-
-    // All five Vector principles live in the shared helper now.
-    const verified = await verifyVectorIntent<{
-      recipientSolAddress: string;
-      amount: string;
-      mintAddress: string;
-    }>(c, body, ['recipientSolAddress', 'amount', 'mintAddress']);
-    if (!verified.ok) return c.json({ error: verified.error }, verified.status as any);
-    const { intent: i, digestHex } = verified;
-
-    // Signature is valid, nonce is fresh, intent is not expired.
-    // Ultron now acts as a pure relayer: calls the existing BAM mint
-    // flow with no ability to alter recipient or amount.
-    const kp = ultronKeypair(c.env);
-    const callerAddress = normalizeSuiAddress(kp.getPublicKey().toSuiAddress());
-    const res = await authedTreasuryStub(c, { asUltron: true }).fetch(new Request('https://treasury-do/?bam-mint-iusd-sol', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-partykit-room': 'treasury' },
-      body: JSON.stringify({
-        recipientSolAddress: i.recipientSolAddress,
-        amount: i.amount,
-        callerAddress,
-      }),
-    }));
-    const text = await res.text();
-    try {
-      const parsed = JSON.parse(text);
-      return c.json({ ...parsed, intentDigest: digestHex }, res.status as any);
-    } catch { return c.json({ error: text }, 500); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
-
-// ── Kamino deposit — SOL → Kamino Lend → attest → mint iUSD ─────────
-app.post('/api/cache/kamino-deposit', async (c) => {
-  try {
-    const body = await c.req.json() as { suiAddress: string; amountUsd: number; strategy?: string };
-    const res = await authedTreasuryStub(c).fetch(new Request('https://treasury-do/?kamino-deposit', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-partykit-room': 'treasury' },
-      body: JSON.stringify(body),
-    }));
-    const text = await res.text();
-    try { return c.json(JSON.parse(text), res.status as any); } catch { return c.json({ error: text }, 500); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
-
-// Kamino USDC deposit — deposit idle Solana USDC to Kamino Lend (admin)
-app.post('/api/cache/kamino-deposit-usdc', async (c) => {
-  try {
-    const body = await c.req.json().catch(() => ({})) as { amount?: number };
-    const amt = body.amount ? `&amount=${body.amount}` : '';
-    const res = await authedTreasuryStub(c).fetch(new Request(`https://treasury-do/?kamino-deposit-usdc${amt}`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-partykit-room': 'treasury' },
-      body: '{}',
-    }));
-    const text = await res.text();
-    try { return c.json(JSON.parse(text), res.status as any); } catch { return c.json({ error: text }, 500); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
-
 // Kamino positions — proof of reserves (public, read-only)
 app.get('/api/cache/kamino-positions', async (c) => {
   try {
@@ -5597,83 +5152,6 @@ app.post('/api/cache/quest-fill', async (c) => {
   }
 });
 
-// Lend USDC to NAVI for yield
-app.post('/api/cache/lend', async (c) => {
-  try {
-    const res = await authedTreasuryStub(c).fetch(new Request('https://treasury-do/?lend-usdc', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-partykit-room': 'treasury' },
-      body: '{}',
-    }));
-    const text = await res.text();
-    try { return c.json(JSON.parse(text), res.status as any); }
-    catch { return c.json({ error: text }, 500); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
-
-// Shade — create a Shade order (lock iUSD for grace-period name sniping)
-// Shuckle Lv.30 (#117) — attest ultron's live SUI+USDC balances to the
-// iUSD Treasury via iusd::update_collateral. Unblocks iUSD mint by
-// bringing the collateral ratio above 110%. Fires automatically every
-// 5 min from the TreasuryAgents tick loop; this endpoint is the manual
-// trigger for operators.
-app.post('/api/cache/attest-collateral', async (c) => {
-  try {
-    const res = await authedTreasuryStub(c).fetch(new Request('https://treasury-do/?attest-collateral', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-partykit-room': 'treasury' },
-    }));
-    const text = await res.text();
-    try { return c.json(JSON.parse(text), res.status as any); }
-    catch { return c.json({ error: text }, 500); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
-
-// Snorunt Lv.30 — directly attest a SOL-chain collateral delta under
-// a separate 'SOL' asset key. Cross-chain collateral should never
-// collide with the Sui-chain 'SUI' record that attestLiveCollateral
-// owns. Takes { valueUsdCents } so the caller can be precise.
-app.post('/api/cache/attest-sol-collateral', async (c) => {
-  try {
-    const body = await c.req.json() as { valueUsdCents: number };
-    if (!body.valueUsdCents) return c.json({ error: 'valueUsdCents required' }, 400);
-    const res = await authedTreasuryStub(c).fetch(new Request('https://treasury-do/attest-sol-collateral', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-partykit-room': 'treasury' },
-      body: JSON.stringify(body),
-    }));
-    const text = await res.text();
-    try { return c.json(JSON.parse(text), res.status as any); }
-    catch { return c.json({ error: text }, 500); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
-
-// Snorunt Lv.30 — force-dispatch a known Solana deposit sig for
-// deposits whose getSignaturesForAddress returns empty from the
-// worker context (rate-limited RPC, etc.). Manual unblock path.
-app.post('/api/cache/force-dispatch-sol', async (c) => {
-  try {
-    const body = await c.req.json() as { sig: string; lamports: number; suiAddress: string };
-    if (!body.sig || !body.lamports || !body.suiAddress) return c.json({ error: 'sig, lamports, suiAddress required' }, 400);
-    const res = await authedTreasuryStub(c).fetch(new Request('https://treasury-do/force-dispatch-sol', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-partykit-room': 'treasury' },
-      body: JSON.stringify(body),
-    }));
-    const text = await res.text();
-    try { return c.json(JSON.parse(text), res.status as any); }
-    catch { return c.json({ error: text }, 500); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
-
 // Snorunt Lv.30 — reset the sol-watcher's last-processed cursor.
 // One-off fix for deposits stuck in pending because the old filter
 // logic excluded a single sig instead of walking forward from it.
@@ -5683,131 +5161,6 @@ app.post('/api/cache/reset-sol-cursor', async (c) => {
   if (denied) return denied;
   try {
     const res = await authedTreasuryStub(c).fetch(new Request('https://treasury-do/reset-sol-cursor', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-partykit-room': 'treasury' },
-    }));
-    const text = await res.text();
-    try { return c.json(JSON.parse(text), res.status as any); }
-    catch { return c.json({ error: text }, 500); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
-
-// Chansey v3 — redeem iUSD for USDC. User-initiated: they transfer
-// iUSD to ultron via their own wallet, then POST their tx digest +
-// address here. Server verifies the transfer and pays back the
-// equivalent USDC from ultron's balance, 1:1 (no fee for v1).
-app.post('/api/cache/redeem-iusd', async (c) => {
-  try {
-    const body = await c.req.json() as { suiAddress: string; suiTxDigest: string };
-    if (!body.suiAddress || !body.suiTxDigest) return c.json({ error: 'suiAddress and suiTxDigest required' }, 400);
-    const res = await authedTreasuryStub(c).fetch(new Request('https://treasury-do/redeem-iusd', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-partykit-room': 'treasury' },
-      body: JSON.stringify(body),
-    }));
-    const text = await res.text();
-    try { return c.json(JSON.parse(text), res.status as any); }
-    catch { return c.json({ error: text }, 500); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
-
-// Chansey v3 — transfer ultron's iUSD to a recipient (credit path).
-app.post('/api/cache/send-iusd', async (c) => {
-  try {
-    const body = await c.req.json() as { recipient: string; amountMist?: string };
-    if (!body.recipient) return c.json({ error: 'recipient required' }, 400);
-    const res = await authedTreasuryStub(c).fetch(new Request('https://treasury-do/send-iusd', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-partykit-room': 'treasury' },
-      body: JSON.stringify(body),
-    }));
-    const text = await res.text();
-    try { return c.json(JSON.parse(text), res.status as any); }
-    catch { return c.json({ error: text }, 500); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
-
-// ── Magneton: send-iusd v2 — intent-authorized ──────────────────────
-// Same Vector principles as bam-mint-v2. Client signs a digest over
-// { recipient, amountMist, nonce, expiresMs }; ultron verifies + relays
-// to the existing treasury-do/send-iusd handler without any ability to
-// mutate the recipient or amount.
-app.post('/api/cache/send-iusd-v2', async (c) => {
-  try {
-    const body = await c.req.json();
-    const verified = await verifyVectorIntent<{
-      recipient: string;
-      amountMist: string;
-    }>(c, body, ['recipient', 'amountMist']);
-    if (!verified.ok) return c.json({ error: verified.error }, verified.status as any);
-    const { intent: i, digestHex } = verified;
-
-    const res = await authedTreasuryStub(c).fetch(new Request('https://treasury-do/send-iusd', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-partykit-room': 'treasury' },
-      body: JSON.stringify({
-        recipient: i.recipient,
-        amountMist: i.amountMist,
-      }),
-    }));
-    const text = await res.text();
-    try {
-      const parsed = JSON.parse(text);
-      return c.json({ ...parsed, intentDigest: digestHex }, res.status as any);
-    } catch { return c.json({ error: text }, 500); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
-
-// Chansey Lv.40 (#76) — manual activity-yield mint trigger. The
-// treasury mints iUSD up to its current surplus above 110% and sends
-// it to ultron's wallet. No-op if senior <= 1.1 * supply. Also fires
-// automatically on the 5-min tick loop after attestLiveCollateral.
-app.post('/api/cache/realize-yield', async (c) => {
-  try {
-    const res = await authedTreasuryStub(c).fetch(new Request('https://treasury-do/?realize-yield', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-partykit-room': 'treasury' },
-    }));
-    const text = await res.text();
-    try { return c.json(JSON.parse(text), res.status as any); }
-    catch { return c.json({ error: text }, 500); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
-
-// Shuckle Lv.30 stage 2 (#117) — zero out the phantom DUST collateral
-// record that the old broken sweepDust path accumulated. One-shot
-// cleanup; after this runs, attestLiveCollateral is the only writer.
-app.post('/api/cache/zero-dust-record', async (c) => {
-  try {
-    const res = await authedTreasuryStub(c).fetch(new Request('https://treasury-do/?zero-dust-record', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-partykit-room': 'treasury' },
-    }));
-    const text = await res.text();
-    try { return c.json(JSON.parse(text), res.status as any); }
-    catch { return c.json({ error: text }, 500); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
-
-// Shuckle Lv.30 stage 2 (#117) — recover the owned BalanceManager that
-// was holding 34.75 iUSD + $28.99 USDC stranded. One PTB withdraws both
-// balances, burns the recovered iUSD (reducing supply from 133.62 to
-// 98.87), and sends the USDC back to ultron for the next attest cycle.
-app.post('/api/cache/recover-owned-bm', async (c) => {
-  try {
-    const res = await authedTreasuryStub(c).fetch(new Request('https://treasury-do/?recover-owned-bm', {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-partykit-room': 'treasury' },
     }));
