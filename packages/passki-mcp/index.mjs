@@ -16,6 +16,11 @@
  *   - passki_persona_list            List an owner's persona grants and the names claimed under them
  *   - passki_usdc_bridge_quote       Circle CCTP V2 quote + burn payload (native USDC: Ethereum, Base, Solana, Sui)
  *   - passki_usdc_bridge_status      Circle Iris attestation status for a CCTP burn
+ *   - passki_sign_in_challenge       Issue a Sign in with Passki challenge (domain-bound nonce + validity window)
+ *   - passki_verify_sign_in          Verify a Sign in with Passki login (signature + name binding) via passki.xyz
+ *
+ * Agent-held keys (sign in, x402 auto-pay in Sui USDC, per-app stealth addresses) live in
+ * `passki-agent mcp --as <agent>` (@passki/agent), so this server stays keyless.
  */
 
 import readline from 'node:readline';
@@ -133,6 +138,34 @@ export const TOOLS = [
     },
   },
   {
+    name: 'passki_sign_in_challenge',
+    description: 'Issue a Sign in with Passki challenge for a domain: a fresh nonce and validity window the agent or user signs (social login for apps, auth for agent APIs).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        domain: { type: 'string', description: 'Relying host, e.g. example.com' },
+        uri: { type: 'string', description: 'Optional origin (host must equal domain)' },
+        ttlSeconds: { type: 'number', description: 'Validity in seconds (30..86400, default 300)' },
+      },
+      required: ['domain'],
+    },
+  },
+  {
+    name: 'passki_verify_sign_in',
+    description: 'Verify a Sign in with Passki login (message + signature) for the expected domain and nonce: passki.xyz checks the signature (post-quantum ML-DSA-65 or any Sui wallet) and that the .passki.eth / .whelm.eth name belongs to the address.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        message: { type: 'string' },
+        signature: { type: 'string' },
+        domain: { type: 'string', description: 'Expected domain' },
+        nonce: { type: 'string', description: 'Expected nonce (from passki_sign_in_challenge)' },
+        allowPseudonymous: { type: 'boolean', description: 'Accept per-app stealth logins (no name)' },
+      },
+      required: ['message', 'signature', 'domain', 'nonce'],
+    },
+  },
+  {
     name: 'passki_persona_list',
     description: "List a Passki owner's persona grants (active / revoked / expired / exhausted, with remaining claims) and every persona name claimed under them.",
     inputSchema: {
@@ -144,6 +177,32 @@ export const TOOLS = [
     },
   },
 ];
+
+const NONCE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+
+/** Sign in with Passki challenge: what a site or agent API hands out before a login. */
+export function createSignInChallenge(args = {}, now = Date.now()) {
+  const domain = String(args.domain || '').trim().toLowerCase();
+  if (!/^[a-z0-9.-]+(:\d+)?$/.test(domain) || (!domain.includes('.') && !domain.startsWith('localhost'))) {
+    throw new Error('domain must be a host like example.com');
+  }
+  const uri = args.uri ? String(args.uri) : `https://${domain}`;
+  if (new URL(uri).host !== domain) throw new Error('uri host must equal domain');
+  const ttl = Math.min(Math.max(Number(args.ttlSeconds ?? 300) || 300, 30), 24 * 60 * 60);
+  let nonce = '';
+  while (nonce.length < 20) {
+    for (const b of crypto.getRandomValues(new Uint8Array(40))) {
+      if (b < 256 - (256 % NONCE_ALPHABET.length) && nonce.length < 20) nonce += NONCE_ALPHABET[b % NONCE_ALPHABET.length];
+    }
+  }
+  return {
+    domain, uri, nonce,
+    issuedAt: new Date(now).toISOString(),
+    expiresAt: new Date(now + ttl * 1000).toISOString(),
+    expect: { domain, nonce },
+    how: `The agent signs it with: passki-agent sign-in <agent> --domain ${domain} --nonce ${nonce}  (or the passki_sign_in tool of passki-agent mcp)`,
+  };
+}
 
 function suiAddress(raw, what) {
   const a = String(raw || '').trim();
@@ -240,6 +299,18 @@ async function executeBridgeTool(name, args, fetchImpl) {
 }
 
 export async function executeTool(name, args = {}, fetchImpl = fetch) {
+  if (name === 'passki_sign_in_challenge') return createSignInChallenge(args);
+  if (name === 'passki_verify_sign_in') {
+    for (const k of ['message', 'signature', 'domain', 'nonce']) {
+      if (typeof args[k] !== 'string' || !args[k]) throw new Error(`${k} is required`);
+    }
+    const res = await fetchImpl(`${PASSKI_ORIGIN}/api/auth/verify`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ message: args.message, signature: args.signature, domain: args.domain, nonce: args.nonce, allowPseudonymous: args.allowPseudonymous === true }),
+    });
+    return await res.json();
+  }
   if (name === 'passki_usdc_bridge_quote' || name === 'passki_usdc_bridge_status') {
     return executeBridgeTool(name, args, fetchImpl);
   }

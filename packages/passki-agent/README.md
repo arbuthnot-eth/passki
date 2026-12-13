@@ -20,6 +20,69 @@ node passki-agent.mjs sign scout "hello"
 
 Keys are saved to `~/.passki/agents/<name>.json` with mode 600 (override with `PASSKI_AGENT_DIR`). For serverless agents, set `PASSKI_AGENT_KEY` to the key file's `privateKey` (`suiprivkey1…`). Treat it like any private key.
 
+## One command: `init` (identity + wallet + MCP)
+
+```sh
+node passki-agent.mjs init scout            # key (0600) + scout.passki.eth + dWallet funding hint + MCP config
+node passki-agent.mjs init scout --dev      # dev/test agents live under whelm.eth → scout.whelm.eth
+node passki-agent.mjs init scout --check-funds   # also reads its Sui balance: needs_funds / ready_to_create
+```
+
+`init` is idempotent: it reuses `~/.passki/agents/<name>.json`, claims the name if it isn't yet, and never
+overwrites a key. It prints a `claude mcp add …` line for Claude Code and an `mcpServers` block for Cursor
+(`~/.cursor/mcp.json`) and Grok Bot. The agent's wallet is isolated: fund it with what you're happy for it to spend;
+its balance is its limit. Then `passki-agent dwallet create scout` gives it BTC/ETH + Solana dWallets it pays for.
+
+### MCP server acting as the agent
+
+```sh
+claude mcp add passki-scout -- node /path/passki-agent.mjs mcp --as scout
+```
+
+Tools: `passki_agent_whoami`, `passki_sign_in` (`stealth: true` for a per-app pseudonym),
+`passki_sign_in_challenge`, `passki_verify_sign_in`, `passki_x402_fetch` (pays 402s in Sui USDC),
+`passki_stealth_address`. The key stays on the machine; the server only signs what a tool call asks for.
+
+## x402 auto-pay (Sui USDC)
+
+```sh
+node passki-agent.mjs fetch scout https://api.example.com/report               # GET; pays a 402 if asked
+node passki-agent.mjs fetch scout https://api.example.com/q --data '{"q":"…"}' --header 'content-type: application/json'
+```
+
+On HTTP 402 it reads the requirements (x402 v2 `PAYMENT-REQUIRED` header, or a JSON body with `accepts`; v1
+`maxAmountRequired` too), picks the Sui option (USDC first, SUI accepted, mainnet before testnet), sends it from the
+agent's own wallet, and retries with `PAYMENT-SIGNATURE` (plus `X-Passki-*` headers for a named agent). The settlement
+receipt (`PAYMENT-RESPONSE`) comes back decoded. No spending-policy engine: the only guard is a per-request price
+ceiling (default 1 USDC / 0.1 SUI, `--max-price` in base units) against a bad quote. In code:
+`await agent.fetch(url, init)`, or the chain-agnostic `x402Fetch(url, init, { pay })`.
+
+## Sign in with Passki (apps and agent APIs)
+
+```sh
+node passki-agent.mjs challenge example.com                                  # site: nonce + window
+node passki-agent.mjs sign-in scout --domain example.com --nonce <nonce>     # agent signs (JSON)
+node passki-agent.mjs verify-sign-in --domain example.com --nonce <nonce> --message-file login.json
+```
+
+`verify-sign-in` asks passki.xyz (signature + the name → address binding, for .passki.eth, .whelm.eth and .waap.eth);
+`--local` checks the signature offline. In code: `createSignInChallenge`, `agent.signIn`, `verifySignIn` /
+`verifySignInLocally(login, { domain, nonce, resolveName })`.
+
+## Per-app unlinkable addresses (stealth)
+
+```sh
+node passki-agent.mjs stealth-address scout --app example.com    # app-scoped Sui address + ERC-5564 EVM address
+node passki-agent.mjs sign-in scout --domain example.com --nonce <n> --stealth   # pseudonymous login, no name
+node passki-agent.mjs stealth-address --meta st:eth:0x…           # one-time address for someone else
+```
+
+Each app gets its own post-quantum Sui key (HKDF of the agent's seed, scoped to the app) and an ERC-5564 stealth
+address from the agent's meta-address (reusing `passki/stealth`). Nobody without the seed can link them to each other
+or to the main wallet; the agent can always re-derive them. Stealth logins carry the name line `pseudonymous` and pass
+only where the site opts in (`allowPseudonymous`). Funding a per-app address straight from the main wallet would link
+them on chain, so fund it from elsewhere (a CCTP mint, an exchange) if that matters.
+
 ## Library
 
 ```ts

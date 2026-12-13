@@ -14,6 +14,25 @@ export interface PasskiLoginFields {
 
 const HEAD = ' wants you to sign in with your Passki username:';
 
+/** ENS parents whose free names can sign in (matches the agent kit's AGENT_NAME_PARENTS). */
+export const LOGIN_NAME_PARENTS = ['passki.eth', 'whelm.eth', 'waap.eth'] as const;
+
+/**
+ * Name line of a per-app stealth login: the address is app-scoped and unlinkable to the user's main wallet, so no
+ * name is claimed. Verifiers accept it only when the relying site opts in (allowPseudonymous).
+ */
+export const PSEUDONYMOUS_LOGIN_NAME = 'pseudonymous';
+
+const NAME_RE = /^[a-z0-9-]{3,63}\.(passki|whelm|waap)\.eth$/;
+
+/** Split a login name into label + parent (null for pseudonymous or unsupported names). */
+export function splitLoginName(name: string): { label: string; parent: string } | null {
+  const n = name.toLowerCase();
+  if (!NAME_RE.test(n)) return null;
+  const dot = n.indexOf('.');
+  return { label: n.slice(0, dot), parent: n.slice(dot + 1) };
+}
+
 export function buildPasskiLoginMessage(f: PasskiLoginFields): string {
   return [
     `${f.domain}${HEAD}`,
@@ -42,7 +61,7 @@ export function parsePasskiLoginMessage(text: string): PasskiLoginFields | null 
     expirationTime: field(8, 'Expiration Time'),
   };
   if (Object.values(f).some((v) => !v)) return null;
-  if (!/^[a-z0-9.-]+(:\d+)?$/i.test(f.domain) || !/^[a-z0-9-]{3,63}\.passki\.eth$/.test(f.name)) return null;
+  if (!/^[a-z0-9.-]+(:\d+)?$/i.test(f.domain) || !(NAME_RE.test(f.name) || f.name === PSEUDONYMOUS_LOGIN_NAME)) return null;
   if (!/^0x[0-9a-f]{64}$/.test(f.address!) || !/^[A-Za-z0-9_-]{8,128}$/.test(f.nonce!)) return null;
   let uriHost = '';
   try { uriHost = new URL(f.uri!).host; } catch { return null; }

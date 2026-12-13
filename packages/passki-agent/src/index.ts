@@ -46,7 +46,16 @@ export interface DWalletIkaOps {
   addresses(p: { dwalletId: string; curve: IkaCurveName }): Promise<Record<string, string>>;
 }
 import { seedFromLocalSecret } from '../../../src/client/ika-user-seed.js';
-import { Transaction, TransactionDataBuilder } from '@mysten/sui/transactions';
+import { Transaction, TransactionDataBuilder, coinWithBalance } from '@mysten/sui/transactions';
+import { x402Fetch, type X402Accept, type X402AssetKind, type X402Choice, type X402FetchResult } from './x402.js';
+import { deriveAppSeed, deriveAgentStealthKeys, deriveAppEvmStealthAddress, normalizeAppScope, type AppEvmStealth } from './stealth.js';
+import { PSEUDONYMOUS_LOGIN_NAME } from './sign-in.js';
+
+export * from './x402.js';
+export * from './stealth.js';
+export * from './sign-in.js';
+export * from './init.js';
+export { createAgentMcpServer, AGENT_MCP_TOOLS } from './mcp.js';
 import { SuiGrpcClient } from '@mysten/sui/grpc';
 
 /** Fullnode gRPC endpoints. Building goes through gRPC: mainnet GraphQL now returns a
@@ -55,16 +64,6 @@ export const SUI_FULLNODE: Record<'sui:mainnet' | 'sui:testnet', string> = {
   'sui:mainnet': 'https://fullnode.mainnet.sui.io:443',
   'sui:testnet': 'https://fullnode.testnet.sui.io:443',
 };
-
-/** One x402 v2 payment option, as returned in a 402 body's `accepts`. */
-export interface X402Accept {
-  scheme: string;
-  network: string;
-  amount: string;
-  asset: string;
-  payTo: string;
-  extra?: Record<string, unknown>;
-}
 
 export interface PayPerUseResult {
   status: number;
@@ -420,8 +419,17 @@ export class PasskiAgent {
    * Sign in with Passki to a site. The site supplies the nonce; the login is valid
    * for `ttlSeconds` (default 5 minutes, max 24 hours).
    */
-  signIn(opts: { domain: string; nonce: string; uri?: string; ttlSeconds?: number; now?: number }): SignInResult {
+  signIn(opts: { domain: string; nonce: string; uri?: string; ttlSeconds?: number; now?: number; stealth?: boolean }): SignInResult {
+    if (opts.stealth) {
+      // Per-app pseudonymous login: signed by this agent's app-scoped key, so the site never sees the main address or name.
+      const child = this.forApp(opts.domain);
+      return child.#signInAs(PSEUDONYMOUS_LOGIN_NAME, { ...opts, stealth: false });
+    }
     if (!this.name) throw new Error('Claim a name first (agent.claimName)');
+    return this.#signInAs(this.fullName!, opts);
+  }
+
+  #signInAs(name: string, opts: { domain: string; nonce: string; uri?: string; ttlSeconds?: number; now?: number }): SignInResult {
     const domain = opts.domain.trim().toLowerCase();
     const uri = opts.uri ?? `https://${domain}`;
     if (new URL(uri).host !== domain) throw new Error('uri host must equal domain');
@@ -430,7 +438,7 @@ export class PasskiAgent {
     const ttl = Math.min(Math.max(opts.ttlSeconds ?? 300, 30), 24 * 60 * 60);
     const message = buildPasskiLoginMessage({
       domain,
-      name: this.fullName!,
+      name,
       address: this.address,
       uri,
       nonce: opts.nonce,
@@ -438,7 +446,28 @@ export class PasskiAgent {
       expirationTime: new Date(now + ttl * 1000).toISOString(),
     });
     const { signature } = this.signPersonalMessage(message);
-    return { message, signature, name: this.fullName!, address: this.address };
+    return { message, signature, name, address: this.address };
+  }
+
+  /**
+   * This agent's identity at one app or domain: a separate post-quantum Sui key derived from this agent's seed
+   * (HKDF, scope = normalized app). Unnamed, unlinkable to the main address without the seed, re-derivable forever.
+   */
+  forApp(app: string): PasskiAgent {
+    const seed = deriveAppSeed(this.#seed, app);
+    try { return new PasskiAgent(seed, null); } finally { seed.fill(0); }
+  }
+
+  /** This agent's public ERC-5564 stealth meta-address (st:eth:0x…): senders derive one-time EVM addresses from it. */
+  stealthMetaAddress(): string {
+    const k = deriveAgentStealthKeys(this.#seed);
+    k.spendPriv32.fill(0); k.viewPriv32.fill(0);
+    return k.metaAddress;
+  }
+
+  /** Fresh unlinkable receive addresses for one app: its Sui address and an ERC-5564 EVM stealth address. */
+  appAddresses(app: string, opts: { fresh?: boolean } = {}): { app: string; sui: string; evm: AppEvmStealth } {
+    return { app: normalizeAppScope(app), sui: this.forApp(app).address, evm: deriveAppEvmStealthAddress(this.#seed, app, opts) };
   }
 
   /**
@@ -476,12 +505,6 @@ export class PasskiAgent {
   }
 
   /**
-   * Fetch an x402-priced resource, paying in SUI on Sui (mainnet preferred, testnet accepted) if asked:
-   * GET → 402 → send `amount` of `asset` to `payTo` signed with this agent's ML-DSA-65 key
-   * → retry with PAYMENT-SIGNATURE and, if named, X-Passki-* headers that sign that header.
-   * Refuses to pay more than `maxMist`.
-   */
-  /**
    * Finish a Circle CCTP V2 burn whose USDC is minted on Sui: Passki checks Circle's attestation, and this agent
    * signs the Sui claim with its own key (it pays ≈0.005 SUI gas). Polls until Sui has received the message.
    */
@@ -517,25 +540,20 @@ export class PasskiAgent {
     return exec.Transaction.digest;
   }
 
-  async payPerUse(url: string, opts: { maxMist?: bigint; fullnodeUrl?: string; fetch?: typeof fetch } = {}): Promise<PayPerUseResult> {
-    const f = opts.fetch ?? fetch;
-    const first = await f(url);
-    if (first.status !== 402) return { status: first.status, data: (await first.json().catch(() => ({}))) as Record<string, unknown>, digest: null };
-    const challenge = (await first.json()) as { accepts?: X402Accept[] };
-    const accepts = (challenge.accepts ?? []).filter((a) => a.scheme === 'exact' && (a.network === 'sui:mainnet' || a.network === 'sui:testnet'));
-    const opt = accepts.find((a) => a.network === 'sui:mainnet') ?? accepts[0];
-    if (!opt) throw new Error('No Sui payment option offered');
-    const network = opt.network as 'sui:mainnet' | 'sui:testnet';
-    const amount = BigInt(opt.amount);
-    const max = opts.maxMist ?? 100_000_000n; // 0.1 SUI
-    if (amount > max) throw new Error(`Price ${amount} MIST is over this agent's limit of ${max}`);
-    if (opt.asset !== '0x2::sui::SUI') throw new Error(`Only SUI payments are supported here, not ${opt.asset}`);
-
-    const client = new SuiGrpcClient({ baseUrl: opts.fullnodeUrl ?? SUI_FULLNODE[network], network: network === 'sui:mainnet' ? 'mainnet' : 'testnet' });
+  /**
+   * Send one x402 payment (USDC or SUI on Sui) from this agent's own wallet and return its digest. The agent signs
+   * (ML-DSA-65) and pays gas; USDC is merged/split from its coins with coinWithBalance.
+   */
+  async sendX402Payment(choice: X402Choice, opts: { fullnodeUrl?: string } = {}): Promise<string> {
+    const client = new SuiGrpcClient({ baseUrl: opts.fullnodeUrl ?? SUI_FULLNODE[choice.network], network: choice.network === 'sui:mainnet' ? 'mainnet' : 'testnet' });
     const tx = new Transaction();
     tx.setSender(this.address);
-    const [coin] = tx.splitCoins(tx.gas, [amount]);
-    tx.transferObjects([coin], opt.payTo);
+    if (choice.kind === 'SUI') {
+      const [coin] = tx.splitCoins(tx.gas, [choice.amount]);
+      tx.transferObjects([coin], choice.payTo);
+    } else {
+      tx.transferObjects([coinWithBalance({ type: choice.coinType, balance: choice.amount })], choice.payTo);
+    }
     const bytes = await tx.build({ client: client as never });
     const { signature } = this.signTransaction(bytes);
     const exec = await client.executeTransaction({ transaction: bytes, signatures: [signature] }) as {
@@ -544,18 +562,47 @@ export class PasskiAgent {
     if (!exec.Transaction) throw new Error(`Payment transaction failed (${exec.FailedTransaction?.digest ?? 'no digest'})`);
     const digest = exec.Transaction.digest;
     await client.waitForTransaction({ digest, timeout: 30_000 });
+    return digest;
+  }
 
-    const payment = btoa(JSON.stringify({ x402Version: 2, scheme: 'exact', network, payload: { digest } }));
-    const headers: Record<string, string> = { 'payment-signature': payment };
-    if (this.name) Object.assign(headers, await this.aiHeaders(payment));
-    // The indexer can lag finality by a moment: retry briefly while it says "not found yet".
-    for (let i = 0; ; i++) {
-      const res = await f(url, { headers: i === 0 ? headers : this.name ? { ...headers, ...(await this.aiHeaders(payment)) } : headers });
-      const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-      const notYet = res.status === 402 && /not found yet|not finalized/i.test(String(data.error ?? ''));
-      if (!notYet || i >= 5) return { status: res.status, data, digest };
-      await new Promise((r) => setTimeout(r, 1500));
-    }
+  /**
+   * fetch() with native x402 auto-pay: on HTTP 402 it reads the requirements (PAYMENT-REQUIRED header or JSON
+   * body), pays the Sui USDC (preferred) or SUI option from this agent's wallet, and retries with PAYMENT-SIGNATURE
+   * plus, for a named agent, X-Passki-* headers signing it. The wallet's balance is the limit; `maxPrice` is only a
+   * per-request ceiling (default 1 USDC / 0.1 SUI).
+   */
+  async fetch(url: string, init: RequestInit = {}, opts: {
+    prefer?: X402AssetKind;
+    maxPrice?: Partial<Record<X402AssetKind, bigint>>;
+    fullnodeUrl?: string;
+    fetch?: typeof fetch;
+    pay?: (choice: X402Choice) => Promise<string>;
+    retryDelayMs?: number;
+    onPaying?: (choice: X402Choice) => void;
+  } = {}): Promise<X402FetchResult> {
+    return x402Fetch(url, init, {
+      fetch: opts.fetch,
+      prefer: opts.prefer,
+      maxPrice: opts.maxPrice,
+      retryDelayMs: opts.retryDelayMs,
+      onPaying: opts.onPaying,
+      pay: opts.pay ?? ((c) => this.sendX402Payment(c, { fullnodeUrl: opts.fullnodeUrl })),
+      signHeaders: this.name ? (payment) => this.aiHeaders(payment) : undefined,
+    });
+  }
+
+  /**
+   * Fetch an x402-priced resource (GET), paying in USDC or SUI on Sui if asked. Kept for existing callers; same as
+   * agent.fetch(url) with SUI preferred and `maxMist` as the SUI ceiling.
+   */
+  async payPerUse(url: string, opts: { maxMist?: bigint; maxUsdcMicro?: bigint; fullnodeUrl?: string; fetch?: typeof fetch; pay?: (choice: X402Choice) => Promise<string>; retryDelayMs?: number } = {}): Promise<PayPerUseResult> {
+    const r = await this.fetch(url, {}, {
+      prefer: 'SUI',
+      maxPrice: { ...(opts.maxMist != null ? { SUI: opts.maxMist } : {}), ...(opts.maxUsdcMicro != null ? { USDC: opts.maxUsdcMicro } : {}) },
+      fullnodeUrl: opts.fullnodeUrl, fetch: opts.fetch, pay: opts.pay, retryDelayMs: opts.retryDelayMs,
+    });
+    const data = r.data && typeof r.data === 'object' && !Array.isArray(r.data) ? (r.data as Record<string, unknown>) : { body: r.data };
+    return { status: r.status, data, digest: r.paid?.digest ?? null };
   }
 
   /**
