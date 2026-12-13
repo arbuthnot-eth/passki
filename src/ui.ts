@@ -13024,6 +13024,8 @@ function bindEvents() {
         timestamp: number;
         chains?: Record<string, string | undefined>;
         texts?: Record<string, string | undefined>;
+        /** Chains removed (update only); must match the server's buildEnsClaimMessage. */
+        clear?: string[];
       }): string => {
         const lines = [
           `Passki ENS ${params.action === 'claim' ? 'Claim' : 'Record Update'}`,
@@ -13043,6 +13045,7 @@ function bindEvents() {
         if (textEntries.length > 0) {
           lines.push(`Texts: ${textEntries.map(([k, v]) => `${k}=${v}`).join(',')}`);
         }
+        if (params.clear?.length) lines.push(`Clear: ${[...params.clear].sort().join(',')}`);
         return lines.join('\n');
       };
 
@@ -19059,7 +19062,13 @@ function bindEvents() {
             if (btcVal) chains.btc = btcVal;
             const texts: Record<string, string> = {};
             if (xVal) texts['com.twitter'] = xVal;
-            return { chains, texts };
+            // A field the owner emptied removes that record (e.g. an address whose dWallet can never sign).
+            const had = _claimedPasskiEth?.chains ?? {};
+            const clear: string[] = [];
+            if (!ethVal) { if (had.eth) clear.push('eth'); if (had.base) clear.push('base'); }
+            if (!solVal && had.sol) clear.push('sol');
+            if (!btcVal && had.btc) clear.push('btc');
+            return { chains, texts, clear };
           };
 
           ethSheet.querySelector('#ski-eth-x-claim')?.addEventListener('click', async (ev) => {
@@ -19107,7 +19116,9 @@ function bindEvents() {
               return;
             }
             const fullName = `${rawLabel}.passki.eth`;
-            const { chains, texts } = collectFormRecords(ws.address);
+            const formRecords = collectFormRecords(ws.address);
+            const { chains, texts } = formRecords;
+            const clear = action === 'update' ? formRecords.clear : [];
             const timestamp = Date.now();
             const msg = _buildClientEnsClaimMsg({
               action,
@@ -19116,6 +19127,7 @@ function bindEvents() {
               timestamp,
               chains,
               texts,
+              clear,
             });
             if (statusEl) statusEl.textContent = `Sign with Passki to ${action === 'claim' ? 'claim' : 'update'} ${fullName}…`;
             try {
@@ -19131,6 +19143,7 @@ function bindEvents() {
                   signature: signed.signature,
                   chains,
                   texts,
+                  clear,
                 }),
               });
               const data = (await res.json()) as { ok?: boolean; error?: string; record?: ClaimedPasskiEthRecord };

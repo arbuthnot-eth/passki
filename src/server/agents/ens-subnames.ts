@@ -202,6 +202,22 @@ export function sanitizeChains(input?: Partial<EnsSubnameChains>): EnsSubnameCha
   return out;
 }
 
+/** Chain records an owner may remove (sui is the owner's own address and always stays). */
+export const CLEARABLE_CHAINS = ['eth', 'base', 'sol', 'btc'] as const;
+export type ClearableChain = (typeof CLEARABLE_CHAINS)[number];
+
+/** Validate a Clear list: known clearable chains only, deduplicated and sorted (the signed message order). */
+export function sanitizeClear(input?: unknown): ClearableChain[] {
+  if (input === undefined || input === null) return [];
+  if (!Array.isArray(input)) throw new Error('clear must be a list of chains');
+  const out = new Set<ClearableChain>();
+  for (const k of input) {
+    if (!(CLEARABLE_CHAINS as readonly string[]).includes(k)) throw new Error(`Cannot clear "${String(k)}": only ${CLEARABLE_CHAINS.join(', ')}`);
+    out.add(k as ClearableChain);
+  }
+  return [...out].sort();
+}
+
 export function sanitizeTexts(input?: Partial<EnsSubnameTexts>): EnsSubnameTexts {
   const out: EnsSubnameTexts = {};
   if (!input) return out;
@@ -256,6 +272,8 @@ export function buildEnsClaimMessage(params: {
   texts?: EnsSubnameTexts;
   /** Claiming under a persona grant: binds the signature to that grant. */
   grantId?: string;
+  /** Chains the owner removes (update only). */
+  clear?: readonly string[];
 }): string {
   const lines = [
     `Passki ENS ${params.action === 'claim' ? 'Claim' : 'Record Update'}`,
@@ -278,6 +296,7 @@ export function buildEnsClaimMessage(params: {
   if (textEntries.length > 0) {
     lines.push(`Texts: ${textEntries.map(([k, v]) => `${k}=${v}`).join(',')}`);
   }
+  if (params.clear?.length) lines.push(`Clear: ${[...params.clear].sort().join(',')}`);
   return lines.join('\n');
 }
 
@@ -657,8 +676,11 @@ export class PasskiEnsSubnameStore {
     ownerSui: string;
     chains?: Partial<EnsSubnameChains>;
     texts?: Partial<EnsSubnameTexts>;
+    /** Chains to remove (e.g. an address whose dWallet can never sign). */
+    clear?: readonly ClearableChain[];
     now?: number;
   }): EnsSubnameRecord {
+    const clear = sanitizeClear(params.clear);
     this.ensureSchema();
     const parent = normalizeParent(params.parent);
     const label = normalizeEnsSubnameLabel(params.label);
@@ -675,6 +697,7 @@ export class PasskiEnsSubnameStore {
       ...existing.chains,
       ...sanitizeChains(params.chains),
     };
+    for (const c of clear) delete nextChains[c];
     if (!nextChains.sui) nextChains.sui = ownerSui;
 
     const nextTexts: EnsSubnameTexts = {

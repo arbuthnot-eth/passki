@@ -85,7 +85,8 @@ export async function sweepSolUsdcToSui(p: {
   return { burnMicro: usdc, signature };
 }
 
-export const SOL_RPC = 'https://api.mainnet-beta.solana.com';
+// Same-origin Worker proxy (Helius): the public endpoint answers browsers with 403.
+export const SOL_RPC = '/api/sol-rpc';
 
 /** Live reader over a public Solana RPC. */
 export function createSolSweepReader(rpcUrl = SOL_RPC): SolSweepReader {

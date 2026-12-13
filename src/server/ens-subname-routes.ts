@@ -29,6 +29,7 @@ import {
   sanitizeTexts,
   type EnsSubnameChains,
   type EnsSubnameTexts,
+  sanitizeClear,
 } from './agents/ens-subnames.js';
 import type { PasskiX402Hub } from './agents/passki-x402-hub.js';
 import { aggregateMultiChainBalances } from './ens-balance.js';
@@ -404,6 +405,7 @@ export function createEnsSubnameApp() {
         signature?: string;
         chains?: Partial<EnsSubnameChains>;
         texts?: Partial<EnsSubnameTexts>;
+        clear?: unknown;
       };
       const parent = normalizeParent(body.parent);
       const label = normalizeEnsSubnameLabel(body.label || '');
@@ -411,6 +413,7 @@ export function createEnsSubnameApp() {
       if (!/^0x[0-9a-f]{64}$/.test(ownerSui)) {
         return c.json({ error: 'Valid 64-hex Sui address required' }, 400);
       }
+      const clear = sanitizeClear(body.clear);
       const ts = Number(body.timestamp || 0);
       if (!Number.isFinite(ts) || Math.abs(Date.now() - ts) > CLAIM_SIG_MAX_AGE_MS) {
         return c.json({ error: 'Update signature timestamp expired — please retry' }, 400);
@@ -428,6 +431,7 @@ export function createEnsSubnameApp() {
         timestamp: ts,
         chains,
         texts,
+        clear,
       });
       const pk = await verifyPersonalMessageSignaturePQ(new TextEncoder().encode(msg), body.signature, { aliasOf: ownerSui });
       if (pk.toSuiAddress().toLowerCase() !== ownerSui) {
@@ -439,6 +443,7 @@ export function createEnsSubnameApp() {
         ownerSui,
         chains,
         texts,
+        clear,
       });
       return c.json({ ok: true, record });
     } catch (err) {

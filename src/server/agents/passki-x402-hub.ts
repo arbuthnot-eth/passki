@@ -367,6 +367,7 @@ export class PasskiX402Hub extends DurableObject<PasskiHubEnv> {
     ownerSui: string;
     chains?: Partial<EnsSubnameChains>;
     texts?: Partial<EnsSubnameTexts>;
+    clear?: Array<'eth' | 'base' | 'sol' | 'btc'>;
   }): Promise<EnsSubnameRecord> {
     return this.ensSubnames().updateRecords(params);
   }

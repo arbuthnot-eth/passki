@@ -288,6 +288,8 @@ export interface CrossChainStatus {
   btcAddress: string;
   ethAddress: string;
   solAddress: string;
+  /** dWallets the wallet holds that cannot sign (not Active): never offered as receive addresses. */
+  inactiveDWallets?: Array<{ dwalletId: string; state: string }>;
   /** All derivable addresses from all dWallets */
   addresses: Array<{ chain: string; name: string; address: string }>;
 }
@@ -663,21 +665,64 @@ export async function loadUserShareEncryptionKeys(
   return UserShareEncryptionKeys.fromRootSeedKey(seed, curve);
 }
 
-export async function getCrossChainStatus(address: string): Promise<CrossChainStatus> {
+export interface DWalletCapEntry {
+  dwalletId: string;
+  capObjectId?: string;
+  /** Move enum variant of the dWallet's state: "Active", "AwaitingKeyHolderSignature", ... */
+  stateVariant: string;
+  publicOutput?: number[] | Uint8Array;
+}
+
+/**
+ * Addresses from the dWallets a wallet holds. Only an Active dWallet can sign, so only Active ones give
+ * addresses: one stuck in AwaitingKeyHolderSignature (or any other state) has a public key, but funds sent to
+ * its address could never move. brando's March-2026 dWallets are exactly that (8faq..., 0xc78c..., bc1qcp3h...).
+ */
+export async function collectDWalletAddresses(entries: DWalletCapEntry[]): Promise<Omit<CrossChainStatus, 'ika' | 'dwalletCount' | 'dwalletId'>> {
   let btcAddress = '';
   let ethAddress = '';
   let solAddress = '';
-  let addresses: Array<{ chain: string; name: string; address: string }> = [];
-  let dwalletId = '';
   let ethDWalletId = '';
   let solDWalletId = '';
+  const addresses: Array<{ chain: string; name: string; address: string }> = [];
   const dwalletCaps: string[] = [];
-  let hasDWallet = false;
-  let dwalletCount = 0;
+  const inactiveDWallets: Array<{ dwalletId: string; state: string }> = [];
+  for (const e of entries) {
+    if (e.capObjectId) dwalletCaps.push(e.capObjectId);
+    if (e.stateVariant !== 'Active') {
+      console.warn('[ika:status] dwallet', e.dwalletId, e.stateVariant || 'unknown state', '- cannot sign, address not offered');
+      inactiveDWallets.push({ dwalletId: e.dwalletId, state: e.stateVariant || 'unknown' });
+      continue;
+    }
+    if (!e.publicOutput || !e.publicOutput.length) continue;
+    const output = new Uint8Array(e.publicOutput);
+    // Detect curve from public output: try secp256k1 first (33-byte key), then ed25519 (32-byte)
+    try {
+      const secp256k1Addrs = await deriveAllAddresses(output);
+      if (secp256k1Addrs.length > 0) {
+        addresses.push(...secp256k1Addrs);
+        if (!btcAddress) btcAddress = secp256k1Addrs.find(a => a.name === 'Bitcoin')?.address ?? '';
+        if (!ethAddress) { ethAddress = secp256k1Addrs.find(a => a.name === 'Ethereum')?.address ?? ''; if (ethAddress) ethDWalletId = e.dwalletId; }
+      }
+    } catch {
+      try {
+        const rawKey = await extractEd25519Pubkey(output);
+        const addr = deriveAddress('solana', rawKey);
+        if (!solAddress) { solAddress = addr; solDWalletId = e.dwalletId; }
+        addresses.push({ chain: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp', name: 'Solana', address: addr });
+      } catch (err) {
+        console.warn('[ika:status] Could not derive addresses for dWallet', e.dwalletId, err);
+      }
+    }
+  }
+  return { ethDWalletId, solDWalletId, dwalletCaps, btcAddress, ethAddress, solAddress, addresses, inactiveDWallets };
+}
 
+export async function getCrossChainStatus(address: string): Promise<CrossChainStatus> {
+  const entries: DWalletCapEntry[] = [];
   try {
     const rpc = getLocalJsonRpc();
-    // Direct RPC check — bypass broken IKA SDK initialize()
+    // Direct RPC check - bypass broken IKA SDK initialize()
     const DWALLET_CAP_TYPE = '0xdd24c62739923fbf582f49ef190b4a007f981ca6eb209ca94f3a8eaf7c611317::coordinator_inner::DWalletCap';
     const owned = await rpc.getOwnedObjects({
       owner: address,
@@ -685,87 +730,26 @@ export async function getCrossChainStatus(address: string): Promise<CrossChainSt
       options: { showContent: true },
       limit: 10,
     });
-    console.log('[ika:status] owned response:', JSON.stringify(owned).slice(0, 200));
-    const caps = (owned as any)?.data ?? [];
-    dwalletCount = caps.length;
-    hasDWallet = dwalletCount > 0;
-
-    for (const entry of caps) {
+    for (const entry of ((owned as any)?.data ?? [])) {
       const cap = entry?.data;
-      if (!cap) continue;
-      const capDwalletId = cap.content?.fields?.dwallet_id ?? '';
+      const capDwalletId = cap?.content?.fields?.dwallet_id ?? '';
       if (!capDwalletId) continue;
-
-      // Collect the DWalletCap object ID for the roster's `dwallet_caps`
-      // vector — Move stores object IDs as addresses.
-      const capObjectId = cap.objectId ?? cap.content?.fields?.id?.id ?? '';
-      if (capObjectId) dwalletCaps.push(capObjectId);
-
-      // Use first cap's dwalletId as the primary
-      if (!dwalletId) dwalletId = capDwalletId;
-
       const dw = await rpc.getObject({ id: capDwalletId, options: { showContent: true } });
-      console.log('[ika:status] dw response:', JSON.stringify(dw).slice(0, 300));
-      // Sui JSON-RPC encodes the Move enum as an object with three keys:
-      //   state.type    = "<pkg>::coordinator_inner::DWalletState"  (static)
-      //   state.variant = "AwaitingKeyHolderSignature" | "Active" | …
-      //   state.fields  = { public_output: [u8…], … }
-      // We must REJECT AwaitingKeyHolderSignature — the network has produced
-      // a decentralized output (so fields.public_output exists and address
-      // derivation would succeed) but the key-holder hasn't accepted the
-      // share yet, so the dWallet cannot actually sign. Treating it as
-      // "active" in the client silently no-ops the DKG acceptance step and
-      // leaves us stuck in limbo.
+      // JSON-RPC encodes the Move enum as { type, variant, fields: { public_output, ... } }.
       const stateOuter = (dw as any)?.data?.content?.fields?.state;
-      const stateVariant: string = stateOuter?.variant ?? '';
-      // AwaitingKeyHolderSignature has a valid public_output we can
-      // derive addresses from — it just can't sign yet. Display the
-      // address so the user can see what's provisioned; signing flow
-      // gates on state separately.
-      if (stateVariant === 'AwaitingKeyHolderSignature') {
-        console.warn('[ika:status] dwallet', capDwalletId, 'AwaitingKeyHolderSignature — display only, cannot sign');
-      }
-      const state = stateOuter?.fields;
-      const publicOutput = state?.public_output;
-      if (!publicOutput || !Array.isArray(publicOutput)) continue;
-
-      const output = new Uint8Array(publicOutput);
-
-      // Detect curve from public output: try secp256k1 first (33-byte key), then ed25519 (32-byte)
-      try {
-        const secp256k1Addrs = await deriveAllAddresses(output);
-        if (secp256k1Addrs.length > 0) {
-          addresses.push(...secp256k1Addrs);
-          if (!btcAddress) btcAddress = secp256k1Addrs.find(a => a.name === 'Bitcoin')?.address ?? '';
-          if (!ethAddress) ethAddress = secp256k1Addrs.find(a => a.name === 'Ethereum')?.address ?? '';
-          if (!ethDWalletId && stateVariant === 'Active' && secp256k1Addrs.some(a => a.name === 'Ethereum' && a.address === ethAddress)) ethDWalletId = capDwalletId;
-        }
-      } catch {
-        // secp256k1 derivation failed — try ed25519
-        try {
-          const rawKey = await extractEd25519Pubkey(output);
-          const addr = deriveAddress('solana', rawKey);
-          if (!solAddress) solAddress = addr;
-          if (!solDWalletId && stateVariant === 'Active' && addr === solAddress) solDWalletId = capDwalletId;
-          addresses.push({ chain: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp', name: 'Solana', address: addr });
-        } catch (e) {
-          console.warn('[ika:status] Could not derive addresses for dWallet', capDwalletId, e);
-        }
-      }
+      entries.push({
+        dwalletId: capDwalletId,
+        capObjectId: cap.objectId ?? cap.content?.fields?.id?.id ?? '',
+        stateVariant: stateOuter?.variant ?? '',
+        publicOutput: Array.isArray(stateOuter?.fields?.public_output) ? stateOuter.fields.public_output : undefined,
+      });
     }
   } catch {}
-
   return {
-    ika: hasDWallet,
-    dwalletCount,
-    dwalletId,
-    ethDWalletId,
-    solDWalletId,
-    dwalletCaps,
-    btcAddress,
-    ethAddress,
-    solAddress,
-    addresses,
+    ika: entries.length > 0,
+    dwalletCount: entries.length,
+    dwalletId: entries[0]?.dwalletId ?? '',
+    ...(await collectDWalletAddresses(entries)),
   };
 }
 
