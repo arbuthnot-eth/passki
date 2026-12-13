@@ -10,6 +10,7 @@
  * Slush/Backpack/Phantom Ed25519 wallets all work with zero Ethereum L1 gas.
  */
 
+import { pqRecordFromClaimSignature } from './pq-names.js';
 import { Hono } from 'hono';
 import { verifyPersonalMessageSignaturePQ, verifySuiPersonalMessageMlDsa65 } from '../sui-pq.js';
 import {
@@ -276,6 +277,8 @@ export function createEnsSubnameApp() {
       }
       const conflict = await suinsClaimConflict(parent, label, ownerSui);
       if (conflict) return c.json({ error: conflict }, 409);
+      // Claimed from a PQ passkey: the claim signature proves the ML-DSA-65 key, so bind it now.
+      const pqRecord = pqRecordFromClaimSignature(new TextEncoder().encode(msg), body.signature);
       const ip = c.req.header('cf-connecting-ip') || '';
       const clientKey = ip
         ? Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`passki-claim:${ip}`))))
@@ -306,6 +309,7 @@ export function createEnsSubnameApp() {
         chains,
         texts,
         clientKey,
+        pqRecord,
         bypassLimits,
         ...(!bypassLimits && (await isSuinsBonded(parent, label, ownerSui)) ? { ownerDailyLimit: CLAIMS_PER_BONDED_OWNER_PER_DAY } : {}),
       });

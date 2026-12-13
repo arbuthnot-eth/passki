@@ -75,3 +75,23 @@ describe('name protection', () => {
     expect(await lookupSuinsName('coinbase')).toBeNull();
   });
 });
+
+describe('passki.pq from a claim', () => {
+  const pq = (n: number) => `ml-dsa-65:${addr(n)}`;
+  test('a first claim from a PQ key starts bound', () => {
+    const s = store();
+    expect(s.claimViaPasski({ label: 'pqfresh', ownerSui: addr(7), pqRecord: pq(7) }).texts['passki.pq']).toBe(pq(7));
+  });
+  test('a re-claim never sets it: a replayed claim cannot undo an unbind', () => {
+    const s = store();
+    s.claimViaPasski({ label: 'pqreplay', ownerSui: addr(8), pqRecord: pq(8) });
+    s.setPqKey({ label: 'pqreplay', ownerSui: addr(8), pqAddress: null });
+    const r = s.claimViaPasski({ label: 'pqreplay', ownerSui: addr(8), pqRecord: pq(8) });
+    expect(r.texts['passki.pq']).toBeUndefined();
+  });
+  test('a re-claim keeps an existing binding untouched', () => {
+    const s = store();
+    s.claimViaPasski({ label: 'pqkeep', ownerSui: addr(9), pqRecord: pq(9) });
+    expect(s.claimViaPasski({ label: 'pqkeep', ownerSui: addr(9), pqRecord: pq(10) }).texts['passki.pq']).toBe(pq(9));
+  });
+});

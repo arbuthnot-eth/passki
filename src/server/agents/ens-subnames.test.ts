@@ -130,8 +130,10 @@ describe('Passki ENS Subname Registry (*.passki.eth)', () => {
         env,
       );
       expect(claimRes.status).toBe(200);
-      const claimBody = (await claimRes.json()) as { ok: boolean; record: { fullName: string; chains: Record<string, string> } };
+      const claimBody = (await claimRes.json()) as { ok: boolean; record: { fullName: string; chains: Record<string, string>; texts: Record<string, string> } };
       expect(claimBody.ok).toBe(true);
+      // Claimed from a PQ passkey: the name starts post-quantum, no separate bind step.
+      expect(claimBody.record.texts['passki.pq']).toBe(`ml-dsa-65:${kp.address}`);
       expect(claimBody.record.fullName).toBe('storm-one.passki.eth');
       expect(claimBody.record.chains.eth).toBe('0x9e825c8db5758a7b888d281b83e28792233a3314');
 

@@ -533,6 +533,8 @@ export class PasskiEnsSubnameStore {
     ownerDailyLimit?: number;
     /** Persona-grant claims are capped by the grant owner's pool instead of the wallet limit (network limit still applies). */
     skipOwnerLimit?: boolean;
+    /** `ml-dsa-65:<addr>` when the route verified the claim was signed by that PQ key. Applied to new names only. */
+    pqRecord?: string | null;
     now?: number;
   }): EnsSubnameRecord {
     this.ensureSchema();
@@ -583,6 +585,9 @@ export class PasskiEnsSubnameStore {
       url: existing?.texts.url || sanitizeTexts(params.texts).url || `https://${label}.passki.xyz`,
       email: existing?.texts.email || `${label}@passki.xyz`,
     };
+    // Only a brand-new name takes its PQ key from the claim. Later changes go through setPqKey (/pq-bind),
+    // so a replayed claim signature can't restore a key the owner unbound or rotated away.
+    if (!existing && params.pqRecord && /^ml-dsa-65:0x[0-9a-f]{64}$/.test(params.pqRecord)) mergedTexts['passki.pq'] = params.pqRecord;
 
     const createdAt = existing?.createdAt ?? now;
     this.sql.exec(

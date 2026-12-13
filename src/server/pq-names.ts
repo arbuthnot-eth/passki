@@ -6,7 +6,7 @@
  * carries its public key, so the address alone is enough to check a signature against
  * the name — from any app, via ENS or GET /api/pq/name/:name.
  */
-import { verifySuiPersonalMessageMlDsa65 } from '../sui-pq.js';
+import { isMlDsa65SerializedSignature, verifySuiPersonalMessageMlDsa65 } from '../sui-pq.js';
 
 export type PqRecord = { scheme: 'ml-dsa-65'; address: string };
 
@@ -38,3 +38,16 @@ export function pqNameLabel(raw: string): string {
 /** Sui ML-DSA-65 status, checked against mainnet protocolConfigs (mldsa65_auth = true at protocol 145). */
 export const SUI_MLDSA65_STATUS =
   'Sui signature flag 0x07 (ML-DSA-65) is enabled on mainnet (protocol 145, mldsa65_auth). The pqAddress is a real Sui account: it can hold funds and sign transactions. Not usable inside legacy multisig.';
+
+/**
+ * A claim signed by an ML-DSA-65 key (a Passki PQ passkey) already proves possession of
+ * that key, so the name starts post-quantum: returns the `passki.pq` value, else null.
+ */
+export function pqRecordFromClaimSignature(message: Uint8Array, signatureB64: string): string | null {
+  if (!isMlDsa65SerializedSignature(signatureB64)) return null;
+  try {
+    return `ml-dsa-65:${verifySuiPersonalMessageMlDsa65(message, signatureB64).address.toLowerCase()}`;
+  } catch {
+    return null;
+  }
+}

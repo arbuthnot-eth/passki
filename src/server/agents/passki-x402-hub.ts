@@ -339,6 +339,7 @@ export class PasskiX402Hub extends DurableObject<PasskiHubEnv> {
     clientKey?: string;
     bypassLimits?: boolean;
     ownerDailyLimit?: number;
+    pqRecord?: string | null;
   }): Promise<EnsSubnameRecord> {
     return this.ensSubnames().claimViaPasski(params);
   }
