@@ -8842,6 +8842,22 @@ body.ski-idle-active #ski-btn::before {
   box-sizing: border-box;
 }
 
+/* Optional send-to address: wraps onto its own row above label . parent */
+.ski-subname-col:has(.ski-subname-to) { flex-wrap: wrap; padding-left: 0; margin-top: 8px; }
+.ski-subname-to {
+  flex: 1 0 100%;
+  background: rgba(15, 20, 35, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.15);
+  border-radius: 5px;
+  color: #e2e8f0;
+  font-size: 11px;
+  font-family: ui-monospace, monospace;
+  padding: 3px 6px;
+  min-width: 0;
+  outline: none;
+}
+.ski-subname-to:focus { border-color: rgba(96, 165, 250, 0.6); }
+
 /* Text input for the subdomain label */
 .ski-subname-input {
   background: rgba(15, 20, 35, 0.85);
