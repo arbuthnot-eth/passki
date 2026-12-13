@@ -62,6 +62,7 @@ interface Env {
   NameIndex: DurableObjectNamespace;
   Pokedex: DurableObjectNamespace;
   UltronSigningAgent: DurableObjectNamespace;
+  ULTRON_SIGNER: DurableObjectNamespace;
   Aegislash: DurableObjectNamespace;
   SneaselWatcherAgent: DurableObjectNamespace;
   WeavileScannerAgent: DurableObjectNamespace;
@@ -4080,11 +4081,12 @@ app.post('/api/cache/withdraw-sol-ultron', async (c) => {
   const solRpc = c.env.HELIUS_API_KEY
     ? `https://mainnet.helius-rpc.com/?api-key=${c.env.HELIUS_API_KEY}`
     : 'https://api.mainnet-beta.solana.com';
-  const stub = c.env.UltronSigningAgent.get(c.env.UltronSigningAgent.idFromName('ultron-spike'));
+  // Signing runs in the 4 GiB UltronSignerContainer (container/ultron-signer): the IKA math needs ~1 GB.
+  const signer$ = c.env.ULTRON_SIGNER.get(c.env.ULTRON_SIGNER.idFromName('ultron'));
   const callDo = async (path: string, payload?: unknown) => {
-    const res = await stub.fetch(new Request(`https://ultron-signer/${path}`, {
+    const res = await signer$.fetch(new Request(`http://ultron-signer/${path}`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-partykit-room': 'ultron' },
+      headers: { 'content-type': 'application/json' },
       body: JSON.stringify(payload ?? {}),
     }));
     const j = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` })) as Record<string, unknown>;
@@ -4096,10 +4098,10 @@ app.post('/api/cache/withdraw-sol-ultron', async (c) => {
     const result = await executeWithdraw(req, {
       rpc: createSolanaWithdrawRpc(solRpc),
       signer: {
-        async ensureFunds() { const j = await callDo('sol-withdraw-funds'); return { mode: String(j.mode), swapDigest: j.swapDigest as string | undefined }; },
-        async presign() { const j = await callDo('sol-withdraw-presign'); return { presignId: String(j.presignId), capId: String(j.capId), digest: j.digest as string | undefined }; },
+        async ensureFunds() { const j = await callDo('funds'); return { mode: String(j.mode), swapDigest: j.swapDigest as string | undefined }; },
+        async presign() { const j = await callDo('presign'); return { presignId: String(j.presignId), capId: String(j.capId), digest: j.digest as string | undefined }; },
         async sign(p, message) {
-          const j = await callDo('sol-withdraw-sign', { ...p, messageHex: hex(message) });
+          const j = await callDo('sign', { ...p, messageHex: hex(message) });
           const sh = String(j.signatureHex ?? '');
           return { signature: Uint8Array.from((sh.match(/.{2}/g) ?? []).map((h) => parseInt(h, 16))), signId: j.signId as string | undefined, digest: j.digest as string | undefined };
         },
@@ -5545,6 +5547,7 @@ export default {
 
 // Export Durable Object classes for Wrangler binding
 export { SessionAgent } from './agents/session.js';
+export { UltronSignerContainer } from './agents/ultron-signer-container.js';
 export { SponsorAgent } from './agents/sponsor.js';
 export { SplashDeviceAgent } from './agents/splash.js';
 export { ShadeExecutorAgent } from './agents/shade-executor.js';

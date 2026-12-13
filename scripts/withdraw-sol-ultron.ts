@@ -33,7 +33,7 @@ import {
 } from '../src/server/ultron-sol-withdraw.ts';
 
 const GRAPHQL = 'https://graphql.mainnet.sui.io/graphql';
-const PP_CACHE = '/tmp/passki-ika-pp-ed25519.bin';
+const PP_CACHE = process.env.PASSKI_IKA_PP_CACHE || '/tmp/passki-ika-pp-ed25519.bin';
 const say = (m: string) => console.log(m);
 
 type Coin = { objectId: string; version: string; digest: string; balance: string };
@@ -78,7 +78,7 @@ async function loadProtocolParams(): Promise<Uint8Array> {
   return pp;
 }
 
-function makeLocalSigner(kp: Ed25519Keypair, secrets: string[], sui: SuiGraphQLClient, ika: IkaClient): UltronEd25519Signer {
+export function makeLocalSigner(kp: Ed25519Keypair, secrets: string[], sui: SuiGraphQLClient, ika: IkaClient): UltronEd25519Signer {
   const buildClient = coreResolvingClient(sui);
   let share: { dWallet: unknown; share: unknown; keys: UserShareEncryptionKeys } | null = null;
 
@@ -190,6 +190,20 @@ function makeLocalSigner(kp: Ed25519Keypair, secrets: string[], sui: SuiGraphQLC
       return { signature, signId, digest: t.digest };
     },
   };
+}
+
+/** ultron's signer from env secrets (the CLI and the signing container share this). */
+export async function signerFromEnv(env: Record<string, string | undefined>): Promise<UltronEd25519Signer> {
+  const secrets = [...new Set([env.ULTRON_PRIVATE_KEY, env.SHADE_KEEPER_PRIVATE_KEY].filter((x): x is string => !!x))];
+  if (!secrets.length) throw new Error('set ULTRON_PRIVATE_KEY (or SHADE_KEEPER_PRIVATE_KEY)');
+  const kp = keypairFromSecret(secrets[0]);
+  if (normalizeSuiAddress(kp.getPublicKey().toSuiAddress()) !== ULTRON_SUI_ADDRESS) {
+    throw new Error('that key controls ' + kp.getPublicKey().toSuiAddress() + ', not ultron.sui ' + ULTRON_SUI_ADDRESS);
+  }
+  const sui = new SuiGraphQLClient({ url: GRAPHQL, network: 'mainnet' });
+  const ika = new IkaClient({ config: getNetworkConfig('mainnet'), suiClient: sui as never });
+  await ika.initialize();
+  return makeLocalSigner(kp, secrets, sui, ika);
 }
 
 export async function main(argv: string[]): Promise<void> {
