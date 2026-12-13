@@ -33,7 +33,7 @@ import {
   reconfigurationPublicOutputToProtocolPublicParameters,
 } from '@ika.xyz/sdk';
 import {
-  pickShareKeys, planWithdrawIkaFunding, buildWithdrawIkaSwapTransaction, buildRedeemAddressBalanceTransaction, fetchCetusIkaPriceSui, REDEEM_GAS_BUDGET_MIST, readTableVecGql, coreResolvingClient, isReusableSolPresign, IKA_PP_TABLES, WITHDRAW_IKA_NEED_MIST, WITHDRAW_SUI_NEED_MIST,
+  pickShareKeys, planWithdrawIkaFunding, buildWithdrawIkaSwapTransaction, buildRedeemAddressBalanceTransaction, fetchCetusIkaPriceSui, REDEEM_GAS_BUDGET_MIST, readTableVecGql, coreResolvingClient, isReusableSolPresign, deriveUltronSeed, LEGACY_ULTRON_ADDRESS, IKA_COIN_TYPE, ULTRON_ED25519_DWALLET, IKA_PP_TABLES, WITHDRAW_IKA_NEED_MIST, WITHDRAW_SUI_NEED_MIST,
 } from '../ultron-sol-withdraw.js';
 
 // The .js bindings are pure ES module — they export `initSync(module)`
@@ -64,8 +64,7 @@ interface DWalletSpec {
 }
 const ULTRON_DWALLETS: Record<'ed25519' | 'secp256k1', DWalletSpec> = {
   ed25519: {
-    dwalletId: '0x1a5e6b22b81cd644e15314b451212d9cadb6cd1446c466754760cc5a65ac82a9',
-    encryptedShareId: '0x960914d549e3511d552d15930ac03c9d6c073bf61fb9291b1bc8b2e3d6231252',
+    ...ULTRON_ED25519_DWALLET,
     dkgDigest: '9dP8g9v3m7DG4XnGWcWEYyqqSNCAS2DnMWeEAz1Sdx5d',
   },
   secp256k1: {
@@ -86,13 +85,6 @@ export const PAYMASTER_SIGNER_DWALLET: DWalletSpec | null = null;
 const ULTRON_ED25519_DWALLET_ID = ULTRON_DWALLETS.ed25519.dwalletId;
 const ULTRON_ED25519_ENCRYPTED_SHARE_ID = ULTRON_DWALLETS.ed25519.encryptedShareId;
 const ULTRON_ED25519_DKG_DIGEST = ULTRON_DWALLETS.ed25519.dkgDigest;
-
-// Public salt suffixes for deterministic seed derivation. MUST match the
-// values in src/server/index.ts /api/cache/rumble-ultron-seed exactly,
-// otherwise the encryption keys we derive here won't decrypt the share
-// that was encrypted with the browser-side seed.
-const SEED_PREFIX_ED25519 = 'ultron-dkg:ed25519:';
-const SEED_PREFIX_SECP256K1 = 'ultron-dkg:secp256k1:';
 
 // Mysten's GraphQL endpoint — the First Commandment compliant transport.
 // GraphQL supports reads (.core surface) AND tx submission (executeTransaction)
@@ -184,8 +176,6 @@ function keeperSecret(env: Env): string | undefined {
 }
 
 /** ultron before the Whelm migration; its address may be baked into the ed25519 dWallet's encryption seed. */
-const LEGACY_ULTRON_ADDRESS = '0xa84cebfde3f0522cd893263d5208a633cd226a1585249b32f02d77438094b3c3';
-const IKA_COIN_TYPE = '0x7262fb2f7a3a14c888c438a3cd9b912469a58cf60f367352c46584262e8299aa::ika::IKA';
 
 let _protocolParams: Promise<Uint8Array> | null = null;
 /** Make ika.getProtocolPublicParameters work (see IKA_PP_TABLES in ultron-sol-withdraw.ts). */
@@ -198,21 +188,6 @@ async function installProtocolParams(ika: IkaClient): Promise<void> {
   }
   const pp = await _protocolParams;
   (ika as unknown as { getProtocolPublicParameters: () => Promise<Uint8Array> }).getProtocolPublicParameters = async () => pp;
-}
-
-async function deriveUltronSeed(
-  keeperPrivateKey: string,
-  ultronAddress: string,
-  curve: 'ed25519' | 'secp256k1',
-): Promise<Uint8Array> {
-  const { sha256 } = await import('@noble/hashes/sha2.js');
-  const prefix = curve === 'ed25519' ? SEED_PREFIX_ED25519 : SEED_PREFIX_SECP256K1;
-  const keeperBytes = new TextEncoder().encode(keeperPrivateKey);
-  const saltBytes = new TextEncoder().encode(`${prefix}${ultronAddress}`);
-  const seedInput = new Uint8Array(keeperBytes.length + saltBytes.length);
-  seedInput.set(keeperBytes, 0);
-  seedInput.set(saltBytes, keeperBytes.length);
-  return sha256(seedInput);
 }
 
 export class UltronSigningAgent extends Agent<Env, UltronSigningState> {

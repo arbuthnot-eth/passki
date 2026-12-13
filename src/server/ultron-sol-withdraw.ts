@@ -20,6 +20,9 @@
  */
 
 import { ed25519 } from '@noble/curves/ed25519.js';
+import { Ed25519Keypair } from '@mysten/sui/keypairs/ed25519';
+import { decodeSuiPrivateKey } from '@mysten/sui/cryptography';
+import { fromBase64 } from '@mysten/sui/utils';
 import { base58 } from '@scure/base';
 import {
   SOL_PROGRAMS, SOL_USDC_MINT, associatedTokenAddress, compileLegacyMessage, serializeTransaction,
@@ -52,6 +55,98 @@ export function coreResolvingClient<C extends { core: object }>(client: C): C {
  * EdDSA (algorithm 0) as stored on-chain, and Completed. */
 export function isReusableSolPresign(p: { curve: number; signature_algorithm: number; dwallet_id: string | null; state: { $kind?: string } }): boolean {
   return Number(p.curve) === 2 && Number(p.signature_algorithm) === 0 && !p.dwallet_id && p.state?.$kind === 'Completed';
+}
+
+/** ultron.sui on Sui mainnet: owns the DWalletCap, the IKA, and pays for every presign + sign. */
+export const ULTRON_SUI_ADDRESS = '0x9872c1f5edf4daffbdcf5f577567ce997a00db9d63a8a8fac4feb8b135b285f7';
+/** ultron before the Whelm migration; its address may be baked into the ed25519 dWallet's encryption seed. */
+export const LEGACY_ULTRON_ADDRESS = '0xa84cebfde3f0522cd893263d5208a633cd226a1585249b32f02d77438094b3c3';
+/** brando.passki.eth's Solana address. */
+export const BRANDO_SOL_ADDRESS = '8faqZQZfPB9qaDyTYqN1FJrMde7Cw1bNQE6Wou5P7yz7';
+/** Ultron's ed25519 dWallet (sol@ultron) and the encrypted user share that unlocks it. */
+export const ULTRON_ED25519_DWALLET = {
+  dwalletId: '0x1a5e6b22b81cd644e15314b451212d9cadb6cd1446c466754760cc5a65ac82a9',
+  encryptedShareId: '0x960914d549e3511d552d15930ac03c9d6c073bf61fb9291b1bc8b2e3d6231252',
+} as const;
+
+// Public salt suffixes for deterministic seed derivation. MUST match src/server/index.ts /api/cache/rumble-ultron-seed
+// exactly, otherwise the keys derived here won't decrypt the share that was encrypted with the browser-side seed.
+const SEED_PREFIX_ED25519 = 'ultron-dkg:ed25519:';
+const SEED_PREFIX_SECP256K1 = 'ultron-dkg:secp256k1:';
+
+/** The deterministic 32-byte encryption seed for ultron's dWallet of the given curve: sha256(secret || prefix || address). */
+export async function deriveUltronSeed(keeperPrivateKey: string, ultronAddress: string, curve: 'ed25519' | 'secp256k1'): Promise<Uint8Array> {
+  const { sha256 } = await import('@noble/hashes/sha2.js');
+  const prefix = curve === 'ed25519' ? SEED_PREFIX_ED25519 : SEED_PREFIX_SECP256K1;
+  const keeperBytes = new TextEncoder().encode(keeperPrivateKey);
+  const saltBytes = new TextEncoder().encode(prefix + ultronAddress);
+  const seedInput = new Uint8Array(keeperBytes.length + saltBytes.length);
+  seedInput.set(keeperBytes, 0);
+  seedInput.set(saltBytes, keeperBytes.length);
+  return sha256(seedInput);
+}
+
+// ── CLI (scripts/withdraw-sol-ultron.ts) ──
+
+/** ultron's key as the CLI accepts it: suiprivkey1… (bech32), or a 32-byte secret as hex / base64. */
+export function keypairFromSecret(secret: string): Ed25519Keypair {
+  const s = secret.trim();
+  if (s.startsWith('suiprivkey')) return Ed25519Keypair.fromSecretKey(decodeSuiPrivateKey(s).secretKey);
+  const hex = s.replace(/^0x/, '');
+  if (/^[0-9a-fA-F]{64}$/.test(hex)) return Ed25519Keypair.fromSecretKey(Uint8Array.from(hex.match(/../g)!.map((h) => parseInt(h, 16))));
+  const bytes = fromBase64(s);
+  return Ed25519Keypair.fromSecretKey(bytes.length === 33 ? bytes.slice(1) : bytes);
+}
+
+export interface CliOptions { to: string; amount: 'all' | bigint; leave: bigint | null; dryRun: boolean; yes: boolean }
+
+/** "12.5" -> 12500000n. At most 6 decimals, no signs, no exponents. */
+export function usdcToMicro(text: string): bigint {
+  const m = /^(\d{1,12})(?:\.(\d{1,6}))?$/.exec(text.trim());
+  if (!m) throw new Error('"' + text + '" is not a USDC amount (digits with up to 6 decimals)');
+  return BigInt(m[1]) * 1_000_000n + BigInt((m[2] ?? '').padEnd(6, '0'));
+}
+
+export function parseCliArgs(argv: string[]): CliOptions {
+  const o: CliOptions = { to: BRANDO_SOL_ADDRESS, amount: 'all', leave: null, dryRun: false, yes: false };
+  let amountSet = false;
+  const value = (i: number, flag: string) => {
+    const v = argv[i + 1];
+    if (v === undefined || v.startsWith('--')) throw new Error(flag + ' needs a value');
+    return v;
+  };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--dry-run') o.dryRun = true;
+    else if (a === '--yes') o.yes = true;
+    else if (a === '--to') {
+      const v = value(i, a); i++;
+      o.to = v.toLowerCase() === 'brando' || v.toLowerCase() === 'brando.passki.eth' ? BRANDO_SOL_ADDRESS : v;
+    } else if (a === '--amount') {
+      const v = value(i, a); i++;
+      o.amount = v === 'all' ? 'all' : usdcToMicro(v);
+      if (o.amount !== 'all' && o.amount <= 0n) throw new Error('--amount must be positive');
+      amountSet = true;
+    } else if (a === '--leave') {
+      o.leave = usdcToMicro(value(i, a)); i++;
+    } else throw new Error('unknown argument ' + a);
+  }
+  if (!isSolanaPubkey(o.to)) throw new Error('--to must be "brando" or a base58 Solana address');
+  if (o.to === ULTRON_SOL_ADDRESS) throw new Error('--to is sol@ultron itself');
+  if (o.leave !== null && amountSet && o.amount !== 'all') throw new Error('use --amount <n> or --leave <n>, not both');
+  return o;
+}
+
+/** micro-USDC to send: --amount <n>, or the balance minus --leave, or the whole balance. */
+export function resolveCliAmount(o: Pick<CliOptions, 'amount' | 'leave'>, balanceMicro: bigint): bigint {
+  if (balanceMicro <= 0n) throw new WithdrawError('sol@ultron holds no USDC', 409);
+  if (o.amount !== 'all') {
+    if (o.amount > balanceMicro) throw new WithdrawError('--amount ' + formatUsdc(o.amount) + ' exceeds the balance ' + formatUsdc(balanceMicro), 409);
+    return o.amount;
+  }
+  const left = o.leave ?? 0n;
+  if (left >= balanceMicro) throw new WithdrawError('--leave ' + formatUsdc(left) + ' leaves nothing to send from ' + formatUsdc(balanceMicro), 409);
+  return balanceMicro - left;
 }
 
 export const ULTRON_SOL_ADDRESS = 'GfVzGHiSPyTnX6bawnahJnUPXeASF6qKPd224VQws1DW';
