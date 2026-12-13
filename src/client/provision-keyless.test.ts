@@ -23,3 +23,22 @@ describe('provisionDWallet is keyless: the user pays, no server key funds or spo
     expect(body).not.toContain('callbacks.isWaap)');
   });
 });
+
+describe('provisionDWallet details', () => {
+  test('uses all the IKA the wallet holds (merged), not just one coin of 4+', () => {
+    expect(body).toContain('pickIkaCoins(');
+    expect(body).not.toMatch(/ikaCoins\.find\(/);
+  });
+  test('waits for the dWallet at the address that receives the cap', () => {
+    expect(body).toContain('getCrossChainStatus(capOwner)');
+    expect(body).not.toContain('getCrossChainStatus(userAddress)');
+  });
+});
+
+describe('pay sheet wording', () => {
+  test('the wallet-paid option no longer promises a free dWallet', async () => {
+    const modal = await Bun.file(new URL('./ika-pay-modal.ts', import.meta.url)).text();
+    expect(modal).not.toContain('Create free');
+    expect(modal).toContain('Create with my wallet');
+  });
+});

@@ -374,9 +374,8 @@ export function mintGuestIntermediateDryRun(params: {
  *  `ProvisionCallbacks` shape from `./ika.ts` but narrowed to what
  *  Icy Wind needs — the caller (UI) wires their wallet. */
 export interface IcyWindCallbacks {
-  /** Address that will submit the DKG tx (the parent — brando.sui /
-   *  whelm.eth owner's Sui side). Must own SUI + IKA, or be eligible
-   *  for sponsored gas via `/api/ika/provision`. */
+  /** Address that submits and pays for the DKG tx (the parent's Sui side). Needs about 0.06 SUI for gas
+   *  plus either 4 IKA or a little USDC (swapped for IKA in the same tx). */
   signerAddress: string;
   /** Sign-only (Phantom/Backpack sponsored path). */
   signTransaction: (txBytes: Uint8Array) => Promise<{ signature: string }>;

@@ -39,6 +39,19 @@ function costWithSlack(asks: Array<[string, string]>, qtyMist: bigint): bigint |
   return (num * 125n + 100n * D - 1n) / (100n * D);
 }
 
+/** The IKA the wallet already holds, largest coins first, stopping once a DKG's 4 IKA is covered. */
+export function pickIkaCoins(coins: Array<{ coinObjectId: string; balance: string }>): { heldMist: bigint; coinIds: string[] } {
+  const sorted = [...coins].sort((a, b) => (BigInt(b.balance) > BigInt(a.balance) ? 1 : BigInt(b.balance) < BigInt(a.balance) ? -1 : 0));
+  let heldMist = 0n;
+  const coinIds: string[] = [];
+  for (const c of sorted) {
+    if (heldMist >= IKA_FOR_DKG_MIST) break;
+    heldMist += BigInt(c.balance);
+    coinIds.push(c.coinObjectId);
+  }
+  return { heldMist, coinIds };
+}
+
 /** null = already holds enough IKA. `asks` = [USDC per IKA, IKA available], best first (DeepBook indexer level 2). */
 export function planIkaBuy(p: { ikaHeldMist: bigint; usdcHeldMicro: bigint; asks: Array<[string, string]> }): { usdcInMicro: bigint; minIkaOutMist: bigint } | null {
   if (p.ikaHeldMist >= IKA_FOR_DKG_MIST) return null;

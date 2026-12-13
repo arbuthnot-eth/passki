@@ -158,7 +158,7 @@ export async function openIkaPaySheet(
       <div style="font:12px ui-monospace,monospace;color:#cbd5e1;word-break:break-all">${esc(amt)} USDC (${CHAIN_LABEL[chain]}) \u2192 ${esc(short(dest))}</div>
       ${copyRows(amt, dest, chain)}
       <p class="ika-pay-status" style="margin:12px 0 0;color:#60a5fa">Waiting for payment\u2026</p>
-      ${opts.onFreePath ? btn('ika-pay-free', 'Have a SuiNS name? Create free', false) : ''}`;
+      ${opts.onFreePath ? btn('ika-pay-free', 'Create with my wallet (a few cents of USDC + SUI gas)', false) : ''}`;
 
     sheet.body.querySelectorAll<HTMLButtonElement>('.ika-pay-chains button').forEach((b) => b.addEventListener('click', async () => {
       const next = b.dataset.chain as IkaPayChain;

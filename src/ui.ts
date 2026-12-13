@@ -8081,7 +8081,7 @@ function renderSkiMenu() {
       if (txt) txt.textContent = 'Create \u2192';
     }
 
-    // Free path for SuiNS holders (treasury giveaway, unchanged).
+    // Wallet-paid path: the user's own tx buys the IKA (and, if low on SUI, the SUI fee) with USDC and creates the dWallet.
     async function legacyFree() {
     btn.disabled = true;
     try {

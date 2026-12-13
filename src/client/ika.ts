@@ -428,7 +428,7 @@ export async function provisionDWallet(
   // Step 4: One transaction for every wallet, paid by the user: (swap USDC → IKA if needed) + register key + DKG.
   // No server key funds, sponsors or signs anything.
   log('Building...');
-  const { planIkaBuy, planSuiBuy, addUsdcToIkaSwap, addUsdcToSuiSwap, mergeUsdcCoins, fetchAsks, IKA_TYPE, SUI_USDC_TYPE, IKA_FOR_DKG_MIST, DKG_SUI_FEE_MIST } = await import('./ika-buy.js');
+  const { pickIkaCoins, planIkaBuy, planSuiBuy, addUsdcToIkaSwap, addUsdcToSuiSwap, mergeUsdcCoins, fetchAsks, IKA_TYPE, SUI_USDC_TYPE, IKA_FOR_DKG_MIST, DKG_SUI_FEE_MIST } = await import('./ika-buy.js');
   const rpc = getLocalJsonRpc();
   const [ikaRes, usdcRes, suiBal] = await Promise.all([
     rpc.getCoins({ owner: userAddress, coinType: IKA_TYPE }),
@@ -437,10 +437,10 @@ export async function provisionDWallet(
   ]);
   const ikaCoins = ((ikaRes as any)?.data ?? []) as Array<{ coinObjectId: string; balance: string }>;
   const usdcCoins = ((usdcRes as any)?.data ?? []) as Array<{ coinObjectId: string; balance: string }>;
-  const ownIka = ikaCoins.find((c) => BigInt(c.balance) >= IKA_FOR_DKG_MIST);
+  const ownIka = pickIkaCoins(ikaCoins);
   const suiMist = BigInt((suiBal as any)?.totalBalance ?? 0);
   const usdcHeld = usdcCoins.reduce((t, c) => t + BigInt(c.balance), 0n);
-  const buy = ownIka ? null : planIkaBuy({ ikaHeldMist: 0n, usdcHeldMicro: usdcHeld, asks: await fetchAsks('IKA_USDC') });
+  const buy = ownIka.heldMist >= IKA_FOR_DKG_MIST ? null : planIkaBuy({ ikaHeldMist: ownIka.heldMist, usdcHeldMicro: usdcHeld, asks: await fetchAsks('IKA_USDC') });
   // Low on SUI: the DKG's 0.1 SUI fee comes from USDC too (gas itself must already be in the wallet).
   const suiBuy = planSuiBuy({ suiHeldMist: suiMist, usdcSpareMicro: usdcHeld - (buy?.usdcInMicro ?? 0n), asks: suiMist >= DKG_SUI_NEEDED_MIST ? [] : await fetchAsks('SUI_USDC') });
 
@@ -449,7 +449,11 @@ export async function provisionDWallet(
   const usdc = buy || suiBuy ? mergeUsdcCoins(dkgTx, usdcCoins.map((c) => c.coinObjectId)) : null;
   const ikaCoin2 = buy
     ? addUsdcToIkaSwap(dkgTx, { usdcCoin: usdc!, usdcInMicro: buy.usdcInMicro, minIkaOutMist: buy.minIkaOutMist, owner: userAddress })
-    : dkgTx.object(ownIka!.coinObjectId);
+    : (() => {
+      const [first, ...rest] = ownIka.coinIds.map((id) => dkgTx.object(id));
+      if (rest.length) dkgTx.mergeCoins(first, rest);
+      return first;
+    })();
   // The DKG's SUI fee coin: bought with USDC, or split from the gas coin (so the builder can still use it for gas).
   const suiCoin2 = suiBuy
     ? addUsdcToSuiSwap(dkgTx, { usdcCoin: usdc!, usdcInMicro: suiBuy.usdcInMicro, minSuiOutMist: suiBuy.minSuiOutMist, owner: userAddress })
@@ -497,14 +501,14 @@ export async function provisionDWallet(
   const checkField = curve === Curve.ED25519 ? 'solAddress' : 'btcAddress';
   for (let i = 0; i < 24; i++) { // 2 minutes max
     await new Promise(r => setTimeout(r, ACTIVATION_POLL_MS));
-    const status = await getCrossChainStatus(userAddress);
+    const status = await getCrossChainStatus(capOwner);
     if (status.ika && status[checkField]) {
       log('Active!');
       return status;
     }
     log(`Activating (${i + 1}/24)`);
   }
-  return getCrossChainStatus(userAddress);
+  return getCrossChainStatus(capOwner);
 }
 
 // ── User share acceptance ───────────────────────────────────────────

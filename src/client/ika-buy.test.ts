@@ -69,3 +69,18 @@ describe('planSuiBuy (USDC → the DKG\'s SUI fee, same tx; gas itself must alre
     expect(pure).toEqual(expect.arrayContaining([726_775n, 1_000_000_000n]));
   });
 });
+
+import { pickIkaCoins } from './ika-buy.js';
+describe('pickIkaCoins (use IKA the wallet already holds, even split across coins)', () => {
+  test('3 + 2 IKA in two coins counts as 5: no swap needed, both coins used', () => {
+    const r = pickIkaCoins([{ coinObjectId: 'a', balance: '3000000000' }, { coinObjectId: 'b', balance: '2000000000' }]);
+    expect(r).toEqual({ heldMist: 5_000_000_000n, coinIds: ['a', 'b'] });
+    expect(planIkaBuy({ ikaHeldMist: r.heldMist, usdcHeldMicro: 0n, asks: [] })).toBeNull();
+  });
+  test('largest coins first, stops once 4 IKA is covered', () => {
+    expect(pickIkaCoins([{ coinObjectId: 's', balance: '1' }, { coinObjectId: 'big', balance: '9000000000' }]).coinIds).toEqual(['big']);
+  });
+  test('under 4 IKA in total: reports the total, a swap is needed', () => {
+    expect(pickIkaCoins([{ coinObjectId: 'a', balance: '1000000000' }]).heldMist).toBe(1_000_000_000n);
+  });
+});
