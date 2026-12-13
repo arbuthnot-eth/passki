@@ -8,6 +8,8 @@ import { signMessagesWithDWallet, type DWalletSignBackend } from './dwallet-sign
 
 export interface EvmSweepReader {
   balance(addr: string): Promise<bigint>;
+  /** USDC (micro) already on the address. */
+  usdcBalance(addr: string): Promise<bigint>;
   nonce(addr: string): Promise<number>;
   fees(): Promise<{ maxFeePerGas: bigint; maxPriorityFeePerGas: bigint }>;
   /** OP-stack L1 data fee for one signed tx of this unsigned serialization (0 on Ethereum). */
@@ -32,8 +34,8 @@ export async function sweepEthToUsdc(p: {
 }): Promise<SweepResult> {
   const say = p.onStatus ?? (() => {});
   const r = p.reader;
-  const [balanceWei, nonce, fees, now] = await Promise.all([r.balance(p.ethAddress), r.nonce(p.ethAddress), r.fees(), r.now()]);
-  const base = { chain: p.chain, from: p.ethAddress, suiRecipient: p.suiAddress, nonce, balanceWei, ...fees, slippageBps: p.slippageBps ?? 100, deadline: now + 1_200n };
+  const [balanceWei, usdcBalanceMicro, nonce, fees, now] = await Promise.all([r.balance(p.ethAddress), r.usdcBalance(p.ethAddress), r.nonce(p.ethAddress), r.fees(), r.now()]);
+  const base = { chain: p.chain, from: p.ethAddress, suiRecipient: p.suiAddress, nonce, balanceWei, usdcBalanceMicro, ...fees, slippageBps: p.slippageBps ?? 100, deadline: now + 1_200n };
   // First pass sizes the L1 data fee from the real transactions; the second uses the live quote for what's left.
   const draft = planEvmSweep({ ...base, l1FeeWei: 0n, quotedUsdcMicro: 10n ** 12n });
   if (!draft.ok) throw new Error(draft.error);
@@ -41,11 +43,11 @@ export async function sweepEthToUsdc(p: {
   const l1FeeWei = (l1 * 3n) / 2n; // L1 base fee can move between now and inclusion
   const sizing = planEvmSweep({ ...base, l1FeeWei, quotedUsdcMicro: 10n ** 12n });
   if (!sizing.ok) throw new Error(sizing.error);
-  const plan = planEvmSweep({ ...base, l1FeeWei, quotedUsdcMicro: await r.quote(sizing.swapWei) });
+  const plan = planEvmSweep({ ...base, l1FeeWei, quotedUsdcMicro: sizing.swapWei > 0n ? await r.quote(sizing.swapWei) : 0n });
   if (!plan.ok) throw new Error(plan.error);
 
   if (p.confirm && !(await p.confirm({ swapWei: plan.swapWei, reserveWei: plan.reserveWei, minUsdcMicro: plan.minUsdcMicro, burnMicro: plan.burnMicro }))) throw new Error('Sweep cancelled');
-  say('Approve the IKA signing in your Sui wallet (2 approvals)…');
+  say('Approve the IKA signing in your Sui wallet (2 approvals)\u2026');
   const sigs = await signMessagesWithDWallet(p.backend, plan.txs.map((t) => hexToBytes(t.signMessage)));
   const raws = await Promise.all(plan.txs.map((t, i) => assembleEvmSignature(t.tx, bytesToHex(sigs[i]), p.ethAddress)));
 
@@ -53,12 +55,16 @@ export async function sweepEthToUsdc(p: {
   for (let i = 0; i < raws.length; i++) {
     const kind = plan.txs[i].kind;
     say(kind === 'swap' ? 'Swapping ETH to USDC…' : kind === 'approve' ? 'Approving USDC for Circle…' : 'Sending USDC to Sui via Circle…');
-    const h = await r.broadcast(raws[i]);
+    const swapped = plan.txs.slice(0, i).some((t) => t.kind === 'swap');
+    const stop = (why: string) => new Error(`The ${kind} ${why}; nothing after it was sent.` + (swapped ? ' Your USDC is safe on your ETH address: run the sweep again to send it to Sui.' : ''));
+    const h = await r.broadcast(raws[i]).catch((e) => { throw stop('was not accepted (' + (e instanceof Error ? e.message : String(e)) + ')'); });
     if (h.toLowerCase() !== keccak256(raws[i]).toLowerCase()) throw new Error('RPC returned an unexpected tx hash');
     txHashes.push(h);
-    if (!(await r.receipt(h)).success) throw new Error(`The ${kind} reverted (${h}); nothing after it was sent`);
+    const ok = await r.receipt(h).then((x) => x.success, () => null);
+    if (ok === null) throw new Error(`The ${kind} has not confirmed yet (${h}); nothing after it was sent. Once it confirms, run the sweep again to send the USDC to Sui.`);
+    if (!ok) throw stop(`reverted (${h})`);
   }
-  const burnTxHash = txHashes[2];
+  const burnTxHash = txHashes[txHashes.length - 1];
   say('Waiting for Circle, then claim the USDC on Sui…');
   await p.claim(burnTxHash);
   return { swapWei: plan.swapWei, burnMicro: plan.burnMicro, txHashes, burnTxHash };
@@ -76,6 +82,7 @@ export async function createViemSweepReader(chain: SweepEvmChain, rpcUrl = SWEEP
   const c = createPublicClient({ chain: chain === 'base' ? chains.base : chains.mainnet, transport: http(rpcUrl) });
   return {
     balance: (a) => c.getBalance({ address: a as Hex }),
+    usdcBalance: (a) => c.readContract({ address: CCTP_V2[chain].usdc as Hex, abi: [{ type: 'function', name: 'balanceOf', stateMutability: 'view', inputs: [{ name: 'a', type: 'address' }], outputs: [{ name: '', type: 'uint256' }] }] as const, functionName: 'balanceOf', args: [a as Hex] }),
     nonce: (a) => c.getTransactionCount({ address: a as Hex, blockTag: 'pending' }),
     async fees() {
       const [block, tip] = await Promise.all([c.getBlock(), c.estimateMaxPriorityFeePerGas()]);

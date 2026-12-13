@@ -1061,7 +1061,8 @@ export async function getCrossChainStatus(address: string): Promise<CrossChainSt
         if (secp256k1Addrs.length > 0) {
           addresses.push(...secp256k1Addrs);
           if (!btcAddress) btcAddress = secp256k1Addrs.find(a => a.name === 'Bitcoin')?.address ?? '';
-          if (!ethAddress) { ethAddress = secp256k1Addrs.find(a => a.name === 'Ethereum')?.address ?? ''; if (ethAddress) ethDWalletId = capDwalletId; }
+          if (!ethAddress) ethAddress = secp256k1Addrs.find(a => a.name === 'Ethereum')?.address ?? '';
+          if (!ethDWalletId && stateVariant === 'Active' && secp256k1Addrs.some(a => a.name === 'Ethereum' && a.address === ethAddress)) ethDWalletId = capDwalletId;
         }
       } catch {
         // secp256k1 derivation failed — try ed25519
@@ -1340,7 +1341,7 @@ async function gqlQuery<T>(query: string, variables: Record<string, unknown>): P
 }
 
 /** Effects of a tx we just sent; WaaP may return '' as the digest, so fall back to the sender's newest tx. */
-async function readSentTx(digest: string, sender: string, notBefore: string | null) {
+async function readSentTx(digest: string, sender: string, notBefore: string | null, looksRight: (t: { events: Array<{ type: string }>; created: Array<{ type: string }> }) => boolean = () => true) {
   type Tx = { digest: string; effects: { status: string; events: { nodes: Array<{ contents: { type: { repr: string }; json: any } }> }; objectChanges: { nodes: Array<{ address: string; idCreated: boolean; outputState: { asMoveObject: { contents: { type: { repr: string }; json: any } } | null } | null }> } } };
   const FIELDS = 'digest effects { status events { nodes { contents { type { repr } json } } } objectChanges { nodes { address idCreated outputState { asMoveObject { contents { type { repr } json } } } } } }';
   for (let i = 0; i < 30; i++) {
@@ -1353,12 +1354,14 @@ async function readSentTx(digest: string, sender: string, notBefore: string | nu
     }
     if (tx) {
       if (tx.effects.status !== 'SUCCESS') throw new Error('Sui transaction failed (' + tx.digest + ')');
-      return {
+      const out = {
         digest: tx.digest,
         events: tx.effects.events.nodes.map((n) => ({ type: n.contents.type.repr, json: n.contents.json })),
         created: tx.effects.objectChanges.nodes.filter((n) => n.idCreated && n.outputState?.asMoveObject)
           .map((n) => ({ id: n.address, type: n.outputState!.asMoveObject!.contents.type.repr, json: n.outputState!.asMoveObject!.contents.json })),
       };
+      if (looksRight(out)) return out;
+      if (digest) throw new Error('That Sui transaction did not contain the expected IKA request (' + tx.digest + ')');
     }
     await new Promise((r) => setTimeout(r, 1_500));
   }
@@ -1366,8 +1369,9 @@ async function readSentTx(digest: string, sender: string, notBefore: string | nu
 }
 
 async function latestSentDigest(sender: string): Promise<string | null> {
-  const d = await gqlQuery<{ transactions: { nodes: Array<{ digest: string }> } }>(`query($a:SuiAddress!){ transactions(last:1, filter:{ sentAddress:$a }){ nodes { digest } } }`, { a: sender }).catch(() => null);
-  return d?.transactions.nodes[0]?.digest ?? null;
+  // Errors propagate: without a reliable "before" marker the empty-digest fallback could pick an older tx.
+  const d = await gqlQuery<{ transactions: { nodes: Array<{ digest: string }> } }>(`query($a:SuiAddress!){ transactions(last:1, filter:{ sentAddress:$a }){ nodes { digest } } }`, { a: sender });
+  return d.transactions.nodes[0]?.digest ?? null;
 }
 
 /**
@@ -1380,7 +1384,7 @@ export async function createUserDWalletSignBackend(opts: {
   signAndExecute: (bytes: Uint8Array & { tx?: unknown }) => Promise<{ digest: string }>;
   signPersonalMessage?: (message: Uint8Array) => Promise<{ signature: string }>;
 }): Promise<import('./dwallet-sign.js').DWalletSignBackend> {
-  const { pickUserShareId, signIdsByMessage, presignPairsFromCaps, bytesToHexLower } = await import('./dwallet-sign.js');
+  const { pickUserShareId, signIdsByMessage, presignPairsFromCaps, bytesToHexLower, presignMode } = await import('./dwallet-sign.js');
   const { parseSignatureFromSignOutput, SignatureAlgorithm, Hash } = await import('@ika.xyz/sdk');
   const client = await getClient();
   const sender = opts.sender;
@@ -1398,12 +1402,12 @@ export async function createUserDWalletSignBackend(opts: {
     if (!c) throw new Error('This Sui wallet holds no IKA for the signing fee');
     return c.coinObjectId as string;
   };
-  const send = async (tx: Transaction) => {
+  const send = async (tx: Transaction, looksRight: (t: { events: Array<{ type: string }>; created: Array<{ type: string }> }) => boolean) => {
     tx.setSender(sender);
     const before = await latestSentDigest(sender);
     const bytes = Object.assign(await tx.build({ client: jsonRpcClient as never }), { tx });
     const { digest } = await opts.signAndExecute(bytes);
-    return readSentTx(digest, sender, before);
+    return readSentTx(digest, sender, before, looksRight);
   };
 
   let secret: { secretShare: Uint8Array; verifiedPublicOutput: Uint8Array } | null = null;
@@ -1421,9 +1425,12 @@ export async function createUserDWalletSignBackend(opts: {
       const tx = new Transaction();
       const ikaTx = new IkaTransaction({ ikaClient: client, transaction: tx as never, userShareEncryptionKeys: keys });
       const coin = tx.object(await ikaCoin());
-      const caps = Array.from({ length: n }, () => ikaTx.requestPresign({ dWallet: dWallet as never, signatureAlgorithm: SignatureAlgorithm.ECDSASecp256k1 as never, ikaCoin: coin, suiCoin: tx.gas }));
+      const mode = presignMode(dWallet as never);
+      const caps = Array.from({ length: n }, () => mode === 'dwallet'
+        ? ikaTx.requestPresign({ dWallet: dWallet as never, signatureAlgorithm: SignatureAlgorithm.ECDSASecp256k1 as never, ikaCoin: coin, suiCoin: tx.gas })
+        : ikaTx.requestGlobalPresign({ dwalletNetworkEncryptionKeyId: (dWallet as any).dwallet_network_encryption_key_id, curve: Curve.SECP256K1 as never, signatureAlgorithm: SignatureAlgorithm.ECDSASecp256k1 as never, ikaCoin: coin, suiCoin: tx.gas }));
       tx.transferObjects(caps as never, tx.pure.address(sender));
-      return presignPairsFromCaps((await send(tx)).created);
+      return presignPairsFromCaps((await send(tx, (t) => presignPairsFromCaps(t.created as never).length === n)).created);
     },
     async waitPresigns(refs) {
       return Promise.all(refs.map(async (r) => ({ ...r, presign: await client.getPresignInParticularState(r.presignId, 'Completed', { timeout: 120_000 }) })));
@@ -1438,7 +1445,7 @@ export async function createUserDWalletSignBackend(opts: {
         const verifiedPresignCap = ikaTx.verifyPresignCap({ unverifiedPresignCap: it.presign.capId });
         await ikaTx.requestSign({ dWallet: dWallet as never, messageApproval, hashScheme: Hash.KECCAK256 as never, verifiedPresignCap, presign: it.presign.presign as never, secretShare, publicOutput: verifiedPublicOutput, message: it.message, signatureScheme: SignatureAlgorithm.ECDSASecp256k1 as never, ikaCoin: coin, suiCoin: tx.gas });
       }
-      const byMsg = signIdsByMessage((await send(tx)).events);
+      const byMsg = signIdsByMessage((await send(tx, (t) => signIdsByMessage(t.events as never).size === items.length)).events);
       return items.map((it) => {
         const id = byMsg.get(bytesToHexLower(it.message));
         if (!id) throw new Error('IKA did not record a sign request for one of the transactions');

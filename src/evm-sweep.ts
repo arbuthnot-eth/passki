@@ -42,6 +42,8 @@ export interface SweepPlanInput {
   l1FeeWei: bigint;
   /** USDC the pool quotes for swapping the sweepable ETH (from the on-chain quoter). */
   quotedUsdcMicro: bigint;
+  /** USDC already on the dWallet (e.g. a sweep interrupted after its swap): burned too, so nothing is stranded. */
+  usdcBalanceMicro?: bigint;
   slippageBps: number;
   /** Unix seconds after which the swap reverts. */
   deadline: bigint;
@@ -56,36 +58,37 @@ export function planEvmSweep(i: SweepPlanInput): SweepPlan {
   if (!Number.isInteger(i.slippageBps) || i.slippageBps < 1 || i.slippageBps > MAX_SWEEP_SLIPPAGE_BPS) return { ok: false, error: `Slippage must be 1–${MAX_SWEEP_SLIPPAGE_BPS} bps` };
   const c = CCTP_V2[i.chain];
   const dex = SWEEP_DEX[i.chain];
-  const gas = SWEEP_GAS_LIMITS.swap + SWEEP_GAS_LIMITS.approve + SWEEP_GAS_LIMITS.burn;
-  const reserveWei = gas * i.maxFeePerGas + i.l1FeeWei;
-  if (i.balanceWei <= reserveWei) return { ok: false, error: 'Balance does not cover the gas for the sweep' };
-  const swapWei = i.balanceWei - reserveWei;
-  const minUsdcMicro = (i.quotedUsdcMicro * BigInt(10_000 - i.slippageBps)) / 10_000n;
-  if (minUsdcMicro < MIN_SWEEP_USDC_MICRO) return { ok: false, error: 'Sweep must yield at least 1 USDC after gas and slippage' };
   const from = i.from as Hex;
+  const held = i.usdcBalanceMicro ?? 0n;
+  const reserveFull = (SWEEP_GAS_LIMITS.swap + SWEEP_GAS_LIMITS.approve + SWEEP_GAS_LIMITS.burn) * i.maxFeePerGas + i.l1FeeWei;
+  const reserveNoSwap = (SWEEP_GAS_LIMITS.approve + SWEEP_GAS_LIMITS.burn) * i.maxFeePerGas + i.l1FeeWei;
+  const minOut = i.balanceWei > reserveFull ? (i.quotedUsdcMicro * BigInt(10_000 - i.slippageBps)) / 10_000n : 0n;
+  const withSwap = minOut >= MIN_SWEEP_USDC_MICRO;
+  const reserveWei = withSwap ? reserveFull : reserveNoSwap;
+  if (i.balanceWei <= reserveWei) return { ok: false, error: 'Balance does not cover the gas for the sweep' };
+  const swapWei = withSwap ? i.balanceWei - reserveWei : 0n;
+  const minUsdcMicro = withSwap ? minOut : 0n;
+  // Burn what is guaranteed to be there: USDC already held plus the swap's minimum. Any surplus stays as USDC.
+  const burnMicro = held + minUsdcMicro;
+  if (burnMicro < MIN_SWEEP_USDC_MICRO) return { ok: false, error: 'Sweep must yield at least 1 USDC after gas and slippage' };
 
-  const swapData = encodeFunctionData({ abi: SWAP_ROUTER_ABI, functionName: 'multicall', args: [i.deadline, [
-    encodeFunctionData({ abi: SWAP_ROUTER_ABI, functionName: 'exactInputSingle', args: [{
-      tokenIn: dex.weth, tokenOut: c.usdc as Hex, fee: dex.fee, recipient: from, amountIn: swapWei, amountOutMinimum: minUsdcMicro, sqrtPriceLimitX96: 0n,
-    }] }),
-  ]] });
-  // Burn the guaranteed minimum; any surplus above it stays on the dWallet as USDC.
-  const burnMicro = minUsdcMicro;
   const maxFeeMicro = (burnMicro * BigInt(FALLBACK_FAST_FEE_BPS) + 9_999n) / 10_000n;
   const burn = buildEvmBurn({ fromChain: i.chain, toChain: 'sui', amountMicro: burnMicro, recipient: i.suiRecipient, maxFeeMicro, minFinalityThreshold: FINALITY_FAST });
-
-  const mk = (kind: SweepTx['kind'], n: number, to: string, data: Hex, value: bigint, gasLimit: bigint): SweepTx => {
-    const tx = { type: 'eip1559' as const, chainId: c.chainId, nonce: i.nonce + n, to: to as Hex, data, value, gas: gasLimit, maxFeePerGas: i.maxFeePerGas, maxPriorityFeePerGas: i.maxPriorityFeePerGas };
-    return { kind, tx, signMessage: serializeTransaction(tx) };
+  const txs: SweepTx[] = [];
+  const mk = (kind: SweepTx['kind'], to: string, data: Hex, value: bigint, gasLimit: bigint) => {
+    const tx = { type: 'eip1559' as const, chainId: c.chainId, nonce: i.nonce + txs.length, to: to as Hex, data, value, gas: gasLimit, maxFeePerGas: i.maxFeePerGas, maxPriorityFeePerGas: i.maxPriorityFeePerGas };
+    txs.push({ kind, tx, signMessage: serializeTransaction(tx) });
   };
-  return {
-    ok: true, reserveWei, swapWei, minUsdcMicro, burnMicro, maxFeeMicro,
-    txs: [
-      mk('swap', 0, dex.router, swapData, swapWei, SWEEP_GAS_LIMITS.swap),
-      mk('approve', 1, burn.steps[0].to, burn.steps[0].data as Hex, 0n, SWEEP_GAS_LIMITS.approve),
-      mk('burn', 2, burn.steps[1].to, burn.steps[1].data as Hex, 0n, SWEEP_GAS_LIMITS.burn),
-    ],
-  };
+  if (withSwap) {
+    mk('swap', dex.router, encodeFunctionData({ abi: SWAP_ROUTER_ABI, functionName: 'multicall', args: [i.deadline, [
+      encodeFunctionData({ abi: SWAP_ROUTER_ABI, functionName: 'exactInputSingle', args: [{
+        tokenIn: dex.weth, tokenOut: c.usdc as Hex, fee: dex.fee, recipient: from, amountIn: swapWei, amountOutMinimum: minUsdcMicro, sqrtPriceLimitX96: 0n,
+      }] }),
+    ]] }), swapWei, SWEEP_GAS_LIMITS.swap);
+  }
+  mk('approve', burn.steps[0].to, burn.steps[0].data as Hex, 0n, SWEEP_GAS_LIMITS.approve);
+  mk('burn', burn.steps[1].to, burn.steps[1].data as Hex, 0n, SWEEP_GAS_LIMITS.burn);
+  return { ok: true, reserveWei, swapWei, minUsdcMicro, burnMicro, maxFeeMicro, txs };
 }
 
 /**

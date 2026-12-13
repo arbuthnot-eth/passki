@@ -7,17 +7,18 @@ import type { DWalletSignBackend } from './dwallet-sign.js';
 const acct = privateKeyToAccount(('0x' + '22'.repeat(32)) as `0x${string}`); // test stand-in for the dWallet key
 const SUI = '0x' + '2b'.repeat(32);
 
-function setup(o: { failKind?: string; balance?: bigint } = {}) {
+function setup(o: { failKind?: string; balance?: bigint; usdc?: bigint } = {}) {
   const sent: string[] = [];
   const reader: EvmSweepReader = {
     async balance() { return o.balance ?? 2_000_000_000_000_000n; },
+    async usdcBalance() { return o.usdc ?? 0n; },
     async nonce() { return 7; },
     async fees() { return { maxFeePerGas: 10_000_000n, maxPriorityFeePerGas: 1_000_000n }; },
     async l1Fee() { return 1_000_000_000n; },
     async quote(amountIn) { return (amountIn * 3_000n) / 1_000_000_000_000n; }, // ~$3000/ETH in micro-USDC
     async now() { return 1_800_000_000n; },
     async broadcast(raw) { sent.push(raw); return keccak256(raw); },
-    async receipt(hash) { const i = sent.findIndex((r) => keccak256(r) === hash); return { success: !(o.failKind && ['swap', 'approve', 'burn'][i] === o.failKind) }; },
+    async receipt(hash) { const i = sent.findIndex((r) => keccak256(r) === hash); const kinds = (o.usdc && (o.balance ?? 0n) < 10n ** 15n) ? ['approve', 'burn'] : ['swap', 'approve', 'burn']; return { success: !(o.failKind && kinds[i] === o.failKind) }; },
   };
   const backend: DWalletSignBackend = {
     async requestPresigns(n) { return Array.from({ length: n }, (_, i) => ({ presignId: 'p' + i, capId: 'c' + i })); },
@@ -64,5 +65,19 @@ describe('sweep confirmation', () => {
     expect(s.sent.length).toBe(0);
     expect(shown.minUsdcMicro).toBeGreaterThan(0n);
     expect(shown.swapWei + shown.reserveWei).toBe(2_000_000_000_000_000n);
+  });
+});
+
+describe('interrupted sweeps', () => {
+  test('USDC left on the dWallet from an earlier swap is sent on the next run (2 txs, no swap)', async () => {
+    const s = setup({ balance: 20_000_000_000_000n, usdc: 29_800_000n });
+    const r = await sweepEthToUsdc({ chain: 'base', ethAddress: acct.address, suiAddress: SUI, reader: s.reader, backend: s.backend, claim: async () => {} });
+    expect(s.sent.length).toBe(2);
+    expect(r.burnMicro).toBe(29_800_000n);
+    expect(r.burnTxHash).toBe(keccak256(s.sent[1] as `0x${string}`));
+  });
+  test('a failure after the swap says the USDC is safe and a re-run finishes it', async () => {
+    const s = setup({ failKind: 'approve' });
+    await expect(sweepEthToUsdc({ chain: 'base', ethAddress: acct.address, suiAddress: SUI, reader: s.reader, backend: s.backend, claim: async () => {} })).rejects.toThrow(/run the sweep again/i);
   });
 });

@@ -61,3 +61,16 @@ describe('reading IKA results from the Sui transaction', () => {
     expect(p).toEqual([{ presignId: '0xp1', capId: '0xcap1' }, { presignId: '0xp2', capId: '0xcap2' }]);
   });
 });
+
+import { presignMode } from './dwallet-sign.js';
+describe('presignMode (matches the IKA SDK guard for ECDSA secp256k1)', () => {
+  test('v1 zero-trust and imported-key dWallets use a per-dWallet presign; newer ones use a global presign', () => {
+    expect(presignMode({ is_imported_key_dwallet: false, state: { Active: { public_output: [1, 33] } } })).toBe('dwallet');
+    expect(presignMode({ is_imported_key_dwallet: true, state: { Active: { public_output: [0] } } })).toBe('dwallet');
+    expect(presignMode({ is_imported_key_dwallet: false, state: { Active: { public_output: [0, 33] } } })).toBe('global');
+    expect(presignMode({ is_imported_key_dwallet: false, state: { Active: { public_output: [2] } } })).toBe('global');
+  });
+  test('a dWallet that is not Active cannot sign', () => {
+    expect(() => presignMode({ is_imported_key_dwallet: false, state: { AwaitingKeyHolderSignature: {} } })).toThrow(/not active/i);
+  });
+});

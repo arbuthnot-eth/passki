@@ -69,5 +69,26 @@ describe('planEvmSweep (Base: ETH → USDC → CCTP to Sui, one dWallet signs al
   });
 });
 
+describe('USDC already on the dWallet (a sweep interrupted after the swap) is recovered, not stranded', () => {
+  test('little ETH left + USDC present → approve + burn of the whole USDC balance, no swap', () => {
+    const gas2 = (SWEEP_GAS_LIMITS.approve + SWEEP_GAS_LIMITS.burn) * base.maxFeePerGas + base.l1FeeWei;
+    const p = planEvmSweep({ ...base, balanceWei: gas2 + 1_000n, quotedUsdcMicro: 0n, usdcBalanceMicro: 29_800_000n });
+    if (!p.ok) throw new Error(p.error);
+    expect(p.txs.map((t) => t.kind)).toEqual(['approve', 'burn']);
+    expect(p.txs.map((t) => t.tx.nonce)).toEqual([0, 1]);
+    expect(p.burnMicro).toBe(29_800_000n);
+    expect(p.swapWei).toBe(0n);
+  });
+  test('ETH to sweep + USDC present → swap, then burn the USDC plus the swap minimum', () => {
+    const p = planEvmSweep({ ...base, usdcBalanceMicro: 5_000_000n });
+    if (!p.ok) throw new Error(p.error);
+    expect(p.txs.map((t) => t.kind)).toEqual(['swap', 'approve', 'burn']);
+    expect(p.burnMicro).toBe(5_000_000n + 29_700_000n);
+  });
+  test('no ETH for gas → refused even with USDC', () => {
+    expect(planEvmSweep({ ...base, balanceWei: 1_000n, usdcBalanceMicro: 29_800_000n })).toMatchObject({ ok: false, error: expect.stringMatching(/gas/) });
+  });
+});
+
 // keep import used
 void decodeCctpMessage;
