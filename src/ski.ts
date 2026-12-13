@@ -1926,6 +1926,24 @@ const _bindWhelmEthResolver = async (
 (globalThis as unknown as { bindWhelmEthResolver: typeof _bindWhelmEthResolver }).bindWhelmEthResolver = _bindWhelmEthResolver;
 console.log('[ski] bindWhelmEthResolver hook installed — once OffchainResolver.sol is deployed, call bindWhelmEthResolver("0x<addr>") from the whelm.eth owner\'s wallet.');
 
+// ── registerEnsName — (re-)register a .eth name from your EVM wallet ──
+// Usage (browser console on passki.xyz):
+//   registerEnsName('whelm', '0xOwner…')                      // resolver defaults to Passki's OffchainResolver
+//   registerEnsName('whelm', '0xOwner…', '0xResolver…')
+// Two signatures from your wallet: commit, then ≈60 s later register (pays the name + sets owner/resolver).
+const PASSKI_OFFCHAIN_RESOLVER = '0x02cb45e7b49a97ec314ac45d66d8819c98a7e0c5';
+const _registerEnsName = async (label: string, owner: string, resolver: string = PASSKI_OFFCHAIN_RESOLVER) => {
+  let eth = await getPhantomEth();
+  if (!eth) eth = (window as unknown as { ethereum?: EthProvider }).ethereum ?? null;
+  if (!eth) { console.error('[registerEnsName] no EVM wallet — unlock Brave Wallet, MetaMask, Rabby or Phantom'); return { ok: false, error: 'no wallet' }; }
+  const { registerEnsName } = await import('./ens-register-flow.js');
+  const r = await registerEnsName(eth, { label, owner, resolver });
+  if (r.ok) showToast(`\u2713 ${label}.eth registered`); else console.error('[registerEnsName]', r.error);
+  console.log('[registerEnsName]', r);
+  return r;
+};
+(window as unknown as { registerEnsName: typeof _registerEnsName }).registerEnsName = _registerEnsName;
+
 // ── publishStealthMeta — Weavile Razor Claw (#198) ──────────────────
 //
 // Publish a Weavile stealth meta-address as an ENS text record on the
