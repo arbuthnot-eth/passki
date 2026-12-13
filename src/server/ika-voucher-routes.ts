@@ -16,8 +16,13 @@
  *                                  the DWalletCap. The recipient ran prepareDKG locally and only
  *                                  sends the *encrypted* share — Passki never sees the secret share.
  *
- *   GET  /api/ika/quote            read-only: the live cent-rounded DKG price per source chain
- *                                  (no voucher is created, no state is touched)
+ *   GET  /api/ika/quote            read-only: the live cent-rounded DKG price per source chain plus
+ *                                  treasury { ready, mode, suiMist, ikaMist, usdcMicro } (cached 20 s)
+ *
+ * Self-funding treasury (ika-treasury.ts): POST /voucher answers 503 while the Sui treasury cannot fund a
+ * DKG, and POST /redeem first tops the treasury up (Cetus SUI -> IKA, or DeepBook USDC -> SUI + Cetus) when
+ * it lacks IKA or SUI, so a paid voucher never fails with "Treasury has no IKA". A voucher's sourceChain
+ * is persisted, so a plain GET /voucher/:id auto-detects Solana payments too.
  *
  * Pricing: every USDC amount is rounded UP to the nearest cent (roundUpToCentMicro) so a payer can
  * tap a link, scan the QR or just type "$1.60". Payment detection: a pending voucher owns its exact
@@ -56,6 +61,18 @@ import { evaluateVoucherDkgTx, IKA_DKG_FEE_SUI_MIST } from './sponsor-policy.js'
 import { isOperatorRequest } from './ens-subname-routes.js';
 import { base58 } from '@scure/base';
 import { sha256 } from '@noble/hashes/sha2.js';
+import {
+  DKG_SUI_NEED_MIST,
+  buildTreasurySwapTransaction,
+  createTreasuryReadinessChecker,
+  fetchSuiUsd,
+  fetchTreasurySnapshot,
+  planTreasuryFunding,
+  type FundingPlan,
+  type TreasuryMode,
+  type TreasuryReadiness,
+  type TreasurySnapshot,
+} from './ika-treasury.js';
 import {
   CCTP_V2,
   FALLBACK_FAST_FEE_BPS,
@@ -160,7 +177,23 @@ export interface IkaVoucherDeps {
   detectSolanaPayment?: (env: IkaVoucherEnv, v: SponsorVoucher) => Promise<FoundSolanaPayment | null>;
   /** Verify one Solana transaction signature pays v. */
   verifySolanaSignature?: (env: IkaVoucherEnv, signature: string, v: SponsorVoucher) => Promise<FoundSolanaPayment | null>;
+  /**
+   * Make sure the Sui treasury can pay for v's DKG (IKA coin >= maxIkaMist + SUI fee/gas), swapping
+   * SUI -> IKA (Cetus) or USDC -> SUI -> IKA (DeepBook + Cetus) first when needed. Runs before executeDkg.
+   */
+  ensureTreasuryFunds?: (env: IkaVoucherEnv, v: SponsorVoucher) => Promise<TreasuryFundingResult>;
+  /** Cached treasury readiness for GET /quote and POST /voucher. */
+  checkTreasury?: (env: IkaVoucherEnv, maxIkaMist: bigint) => Promise<TreasuryReadiness>;
 }
+
+export interface TreasuryFundingResult { mode: TreasuryMode; swapDigest?: string }
+
+/** The treasury cannot fund a DKG right now (nothing was spent). */
+export class TreasuryEmptyError extends DkgExecutionError {
+  constructor(message: string) { super(message, false); this.name = 'TreasuryEmptyError'; }
+}
+
+export const TREASURY_EMPTY_ERROR = 'Passki Sui treasury is temporarily out of SUI/IKA liquidity; top up 0x9872c1f5edf4daffbdcf5f577567ce997a00db9d63a8a8fac4feb8b135b285f7 with SUI (or USDC + gas) and retry.';
 
 export interface FoundSolanaPayment { signature: string; amountMicro: number }
 
@@ -273,7 +306,7 @@ export function voucherPaymentInstructions(v: SponsorVoucher, origin: string, ch
   }
 }
 
-function publicVoucher(v: SponsorVoucher, origin: string, chain: VoucherSourceChain = 'sui') {
+function publicVoucher(v: SponsorVoucher, origin: string, chain: VoucherSourceChain = v.sourceChain ?? 'sui') {
   const pay = voucherPaymentInstructions(v, origin, chain);
   return {
     voucherId: v.voucherId,
@@ -623,9 +656,8 @@ export async function buildVoucherDkgTransaction(p: {
  * owner. The tx is re-decoded by evaluateVoucherDkgTx before signing.
  */
 async function defaultExecuteDkg(env: IkaVoucherEnv, v: SponsorVoucher, dkg: RedeemDkgPayload): Promise<{ digest: string }> {
-  const { ultronKeypair } = await import('./ultron-key.js');
   const { SuiJsonRpcClient } = await import('@mysten/sui/jsonRpc');
-  const keypair = ultronKeypair(env as never);
+  const keypair = await treasurySigner(env);
   const sponsor = keypair.toSuiAddress();
   const maxIka = BigInt(v.maxIkaMist);
 
@@ -664,6 +696,73 @@ async function defaultExecuteDkg(env: IkaVoucherEnv, v: SponsorVoucher, dkg: Red
   if (!res.digest) throw new DkgExecutionError('DKG tx returned no digest', false);
   if (res.effects?.status?.status !== 'success') throw new DkgExecutionError(`DKG tx failed: ${res.effects?.status?.error ?? 'unknown'}`, true);
   return { digest: res.digest };
+}
+
+/** The one place the voucher flow loads ultron's key (DKG submit + treasury self-funding swaps share it). */
+async function treasurySigner(env: IkaVoucherEnv) {
+  const { ultronKeypair } = await import('./ultron-key.js');
+  return ultronKeypair(env as never);
+}
+
+type RpcCoin = { coinObjectId: string; version: string; digest: string; balance: string };
+
+async function treasuryCoins(owner: string) {
+  const list = (type: string) => rpc<{ data: RpcCoin[] }>('suix_getCoins', [owner, type, null, 50]).then((r) => r.data ?? []);
+  const [sui, ika, usdc] = await Promise.all([list('0x2::sui::SUI'), list(IKA_COIN_TYPE), list(SUI_USDC_TYPE)]);
+  return { sui, ika, usdc };
+}
+
+const sumCoins = (cs: RpcCoin[]) => cs.reduce((t, c) => t + BigInt(c.balance), 0n);
+const maxCoin = (cs: RpcCoin[]) => cs.reduce((m, c) => (BigInt(c.balance) > m ? BigInt(c.balance) : m), 0n);
+const coinRef = (c: RpcCoin) => ({ objectId: c.coinObjectId, version: c.version, digest: c.digest });
+
+/** Treasury snapshot from its live coin objects plus the Cetus IKA price. */
+export function snapshotFromCoins(coins: { sui: RpcCoin[]; ika: RpcCoin[]; usdc: RpcCoin[] }, ikaPriceSui: number | null, suiUsd: number | null): TreasurySnapshot {
+  return { suiMist: sumCoins(coins.sui), ikaMist: sumCoins(coins.ika), usdcMicro: sumCoins(coins.usdc), maxIkaCoinMist: maxCoin(coins.ika), ikaPriceSui, suiUsd };
+}
+
+/**
+ * Default ensureTreasuryFunds: plan from the treasury's live coins; for swap-sui / swap-usdc sign and
+ * submit the swap PTB with ultron, then wait until the merged IKA coin is visible before the DKG.
+ */
+async function defaultEnsureTreasuryFunds(env: IkaVoucherEnv, v: SponsorVoucher): Promise<TreasuryFundingResult> {
+  const keypair = await treasurySigner(env);
+  const treasury = keypair.toSuiAddress();
+  const maxIka = BigInt(v.maxIkaMist);
+  const coins = await treasuryCoins(treasury).catch((e) => { throw new DkgExecutionError('Treasury lookup failed: ' + String(e), false); });
+  const price = await fetchTreasurySnapshot().then((s) => s.ikaPriceSui).catch(() => null);
+  let snap = snapshotFromCoins(coins, price, null);
+  let plan: FundingPlan = planTreasuryFunding(snap, maxIka);
+  if (plan.mode === 'empty' && snap.usdcMicro > 0n) {
+    snap = { ...snap, suiUsd: await fetchSuiUsd() };
+    plan = planTreasuryFunding(snap, maxIka);
+  }
+  if (plan.mode === 'direct') return { mode: 'direct' };
+  if (plan.mode === 'empty') throw new TreasuryEmptyError(TREASURY_EMPTY_ERROR);
+
+  const tx = await buildTreasurySwapTransaction({
+    treasury, plan, maxIkaMist: maxIka,
+    gasCoins: coins.sui.map(coinRef), ikaCoins: coins.ika.map(coinRef), usdcCoins: coins.usdc.map(coinRef),
+  });
+  const { SuiJsonRpcClient } = await import('@mysten/sui/jsonRpc');
+  const client = new SuiJsonRpcClient({ url: SUI_RPC, network: 'mainnet' });
+  let txBytes: Uint8Array;
+  try { txBytes = await tx.build({ client: client as never }); } catch (e) { throw new DkgExecutionError('Treasury swap build failed: ' + String(e), false); }
+  const { signature } = await keypair.signTransaction(txBytes);
+  let b = ''; for (const x of txBytes) b += String.fromCharCode(x);
+  const res = await rpc<{ digest?: string; effects?: { status?: { status?: string; error?: string } } }>(
+    'sui_executeTransactionBlock', [btoa(b), [signature], { showEffects: true }, 'WaitForLocalExecution'],
+  ).catch((e) => { throw new DkgExecutionError('Treasury swap submit failed: ' + String(e), false); });
+  if (!res.digest) throw new DkgExecutionError('Treasury swap returned no digest', false);
+  if (res.effects?.status?.status !== 'success') throw new DkgExecutionError('Treasury ' + plan.mode + ' swap failed: ' + (res.effects?.status?.error ?? 'unknown'), true);
+
+  // Wait for the swapped IKA (and SUI) to be visible to coin listing before the DKG picks its inputs.
+  for (let i = 0; i < 10; i++) {
+    const seen = await treasuryCoins(treasury).catch(() => null);
+    if (seen && maxCoin(seen.ika) >= maxIka && sumCoins(seen.sui) >= DKG_SUI_NEED_MIST) return { mode: plan.mode, swapDigest: res.digest };
+    await new Promise((r) => setTimeout(r, 1500));
+  }
+  throw new DkgExecutionError('Treasury swap ' + res.digest + ' landed but the IKA coin is not visible yet; retry the redeem', true);
 }
 
 /** VoucherBackend over the SponsorQuota Durable Object ('ika-vouchers' instance). */
@@ -710,6 +809,10 @@ export function createIkaVoucherApp(deps: IkaVoucherDeps = {}) {
   const executeDkg = deps.executeDkg ?? defaultExecuteDkg;
   const detectSolana = deps.detectSolanaPayment ?? defaultDetectSolanaPayment;
   const verifySolana = deps.verifySolanaSignature ?? defaultVerifySolanaSignature;
+  const ensureTreasury = deps.ensureTreasuryFunds ?? defaultEnsureTreasuryFunds;
+  const liveChecker = createTreasuryReadinessChecker({ now });
+  const checkTreasury = deps.checkTreasury ?? ((_env: IkaVoucherEnv, maxIka: bigint) => liveChecker(maxIka));
+  const maxIkaOf = (env: IkaVoucherEnv) => big(env.IKA_VOUCHER_MAX_IKA_MIST, DEFAULT_MAX_IKA_MIST);
   const chainParam = (v: unknown): VoucherSourceChain | null => v === undefined || v === null || v === '' ? 'sui' : isCctpChain(v) ? v : null;
   const randomId = deps.randomId ?? (() => `iv_${randomHex(16)}`);
 
@@ -719,12 +822,13 @@ export function createIkaVoucherApp(deps: IkaVoucherDeps = {}) {
   const limited = async (env: IkaVoucherEnv, key: string) => !!env.SPONSOR_RATE_LIMITER && !(await env.SPONSOR_RATE_LIMITER.limit({ key })).success;
 
   /** Read-only price quote for all four source chains. Creates nothing and touches no Durable Object. */
-  app.get('/quote', (c) => {
+  app.get('/quote', async (c) => {
     const raw = c.req.query('curve');
     const curve = raw === undefined || raw === '' ? 'secp256k1' : normalizeCurve(raw, null);
     if (!curve) return c.json({ ok: false, error: "curve must be 'secp256k1' or 'ed25519'" }, 400);
+    const treasury = await checkTreasury(c.env, maxIkaOf(c.env));
     c.header('cache-control', 'no-store');
-    return c.json(ikaQuote(c.env, curve, now()));
+    return c.json({ ...ikaQuote(c.env, curve, now()), treasury });
   });
 
   app.post('/voucher', async (c) => {
@@ -733,7 +837,8 @@ export function createIkaVoucherApp(deps: IkaVoucherDeps = {}) {
     if (!recipient) return c.json({ ok: false, error: 'recipient must be a Sui address (0x + 64 hex)' }, 400);
     const curve = normalizeCurve(body.curve);
     if (!curve) return c.json({ ok: false, error: "curve must be 'secp256k1' or 'ed25519'" }, 400);
-    const chain = chainParam(body.sourceChain);
+    const chainGiven = body.sourceChain !== undefined && body.sourceChain !== null && body.sourceChain !== '';
+    let chain = chainParam(body.sourceChain);
     if (!chain) return c.json({ ok: false, error: "sourceChain must be 'sui', 'base', 'ethereum' or 'solana'" }, 400);
     const sponsor = body.sponsor === undefined || body.sponsor === null || body.sponsor === '' ? null : normalizeSuiAddr(body.sponsor);
     if (sponsor === null && body.sponsor) return c.json({ ok: false, error: 'sponsor must be a Sui address' }, 400);
@@ -753,9 +858,13 @@ export function createIkaVoucherApp(deps: IkaVoucherDeps = {}) {
       voucher = await backend.get(body.voucherId);
       if (!voucher) return c.json({ ok: false, error: 'Voucher not found' }, 404);
       if (voucher.recipientAddress !== recipient) return c.json({ ok: false, error: 'recipient does not match the voucher' }, 400);
+      if (!chainGiven) chain = voucher.sourceChain ?? 'sui';
     } else {
       const ip = c.req.header('cf-connecting-ip') ?? 'unknown';
       if (!operator && await limited(c.env, `ika-voucher:${ip}`)) return c.json({ ok: false, error: 'Too many voucher requests — try again in a minute' }, 429);
+      // Never sell a voucher the treasury cannot redeem right now.
+      const treasury = await checkTreasury(c.env, maxIkaOf(c.env));
+      if (!treasury.ready) return c.json({ ok: false, error: TREASURY_EMPTY_ERROR, treasury }, 503);
       const t = now();
       let created: StoreResult | null = null;
       for (let attempt = 0; attempt < MAX_PRICE_BUMPS; attempt++) {
@@ -766,8 +875,9 @@ export function createIkaVoucherApp(deps: IkaVoucherDeps = {}) {
           curve,
           usdcPriceMicro: voucherPrice(c.env, attempt),
           payTo: VOUCHER_PAY_TO,
-          maxIkaMist: big(c.env.IKA_VOUCHER_MAX_IKA_MIST, DEFAULT_MAX_IKA_MIST).toString(),
+          maxIkaMist: maxIkaOf(c.env).toString(),
           maxSuiMist: DEFAULT_MAX_SUI_MIST.toString(),
+          sourceChain: chain,
           createdAt: t,
           payBy: t + Math.min(PAY_WINDOW_MS, expiresInSec * 1000),
           expiresAt: t + expiresInSec * 1000,
@@ -806,9 +916,11 @@ export function createIkaVoucherApp(deps: IkaVoucherDeps = {}) {
     if (!isIkaVoucherId(id)) return c.json({ ok: false, error: 'Invalid voucher id' }, 400);
     let backend: VoucherBackend;
     try { backend = backendOf(c.env); } catch { return c.json({ ok: false, error: 'Voucher store unavailable' }, 503); }
-    const chain = chainParam(c.req.query('chain')) ?? 'sui';
+    const queryChain = c.req.query('chain') ? chainParam(c.req.query('chain')) : null;
     let v = await backend.get(id);
     if (!v) return c.json({ ok: false, error: 'Voucher not found' }, 404);
+    // ?chain= overrides the instructions shown; otherwise the voucher's own source chain.
+    const chain: VoucherSourceChain = queryChain ?? v.sourceChain ?? 'sui';
     if (v.status === 'pending') {
       const found = await detect(v).catch(() => null);
       if (found) {
@@ -816,7 +928,8 @@ export function createIkaVoucherApp(deps: IkaVoucherDeps = {}) {
         if (funded.ok) v = funded.voucher;
       }
     }
-    if (v.status === 'pending' && chain === 'solana') {
+    // Solana vouchers are checked even on a plain GET (no ?chain=solana needed).
+    if (v.status === 'pending' && (queryChain === 'solana' || v.sourceChain === 'solana')) {
       const found = await detectSolana(c.env, v).catch(() => null);
       if (found) {
         const funded = await backend.fund(id, { rail: 'solana', ref: 'solana:' + found.signature, paidMicro: found.amountMicro });
@@ -883,13 +996,19 @@ export function createIkaVoucherApp(deps: IkaVoucherDeps = {}) {
     if (!claimed.ok) return c.json({ ok: false, error: claimed.error, code: claimed.code }, STATUS_FOR[claimed.code] ?? 400);
 
     try {
+      // Self-funding: top the treasury up (SUI -> IKA, or USDC -> SUI -> IKA) before the DKG if needed.
+      const funding = await ensureTreasury(c.env, claimed.voucher);
       const { digest } = await executeDkg(c.env, claimed.voucher, parsed.dkg);
       const done = await backend.finishRedeem(voucherId, digest);
-      return c.json({ ok: true, digest, voucher: publicVoucher(done.ok ? done.voucher : claimed.voucher, originOf(c.req.url)) });
+      return c.json({
+        ok: true, digest, voucher: publicVoucher(done.ok ? done.voucher : claimed.voucher, originOf(c.req.url)),
+        treasuryFunding: { mode: funding.mode, ...(funding.swapDigest ? { swapDigest: funding.swapDigest } : {}) },
+      });
     } catch (e) {
       const onChain = e instanceof DkgExecutionError && e.onChain;
       // Off-chain failure: nothing spent, refund today's budget. On-chain failure: gas was spent, keep it counted.
       await backend.abortRedeem(voucherId, !onChain).catch(() => {});
+      if (e instanceof TreasuryEmptyError) return c.json({ ok: false, error: e.message, code: 'treasury_empty' }, 503);
       return c.json({ ok: false, error: e instanceof Error ? e.message : String(e) }, 502);
     }
   });

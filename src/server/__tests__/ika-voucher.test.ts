@@ -5,6 +5,8 @@ import { IkaVoucherStore, roundUpToCentMicro, type SqlStorageLike, type VoucherC
 import {
   createIkaVoucherApp,
   DkgExecutionError,
+  TreasuryEmptyError,
+  TREASURY_EMPTY_ERROR,
   paymentMatches,
   usdcCredited,
   verifyIkaCreateAuth,
@@ -40,6 +42,7 @@ function sqlite(): SqlStorageLike {
 }
 
 const OPERATOR = 'op-token-'.padEnd(40, 'x');
+const READY_TREASURY = { ready: true, mode: 'direct' as const, suiMist: '2000000000', ikaMist: '10000000000', usdcMicro: '0', checkedAt: 0 };
 const T0 = 1_800_000_000_000;
 const MIN = 60_000;
 
@@ -66,6 +69,9 @@ function harness(over: Partial<IkaVoucherDeps> = {}, env: Record<string, unknown
     verifySuiDigest: async (d, v) => { const p = payments.find((x) => x.digest === d); return p && paymentMatches(v, p.amountMicro) ? p : null; },
     settleBasePayment: async (_env, header, v) => { if (header !== 'good-eip3009') throw new Error('bad signature'); return { ref: 'base:0xnonce' + v.voucherId, paidMicro: v.usdcPriceMicro }; },
     executeDkg: async (_env, v) => { executed.push(v.voucherId); return { digest: 'Dkg' + v.voucherId.slice(-8) }; },
+    detectSolanaPayment: async () => null,
+    checkTreasury: async () => READY_TREASURY,
+    ensureTreasuryFunds: async () => ({ mode: 'direct' }),
     ...over,
   });
   const fetchApp = (path: string, init?: RequestInit) => app.request(path, init, { PASSKI_OPERATOR_TOKEN: OPERATOR, ...env });
@@ -442,3 +448,134 @@ describe('cent-priced vouchers — tap, scan, or type the amount', () => {
     expect(store.fund('iv_' + '1'.repeat(32), { rail: 'sui', ref: 'sui:Z', paidMicro: 1_597_448 }, T0).ok).toBe(true);
   });
 });
+
+
+describe('treasury readiness guard — GET /quote + POST /voucher', () => {
+  const EMPTY = { ready: false, mode: 'empty' as const, suiMist: '9892240', ikaMist: '0', usdcMicro: '0', checkedAt: T0, reason: 'Treasury SUI is below the swap gas minimum' };
+
+  test('GET /quote reports the treasury object', async () => {
+    const h = harness({ checkTreasury: async () => EMPTY });
+    const j = await (await h.fetchApp('/quote')).json() as any;
+    expect(j.ok).toBe(true);
+    expect(j.treasury).toMatchObject({ ready: false, mode: 'empty', suiMist: '9892240', ikaMist: '0', usdcMicro: '0' });
+    const ready = await (await harness().fetchApp('/quote')).json() as any;
+    expect(ready.treasury).toMatchObject({ ready: true, mode: 'direct' });
+  });
+
+  test('POST /voucher → 503 while empty, sells nothing; validation errors still 400', async () => {
+    const seen: bigint[] = [];
+    const h = harness({ checkTreasury: async (_e, max) => { seen.push(max); return EMPTY; } });
+    const res = await h.post('/voucher', { recipient: RECIPIENT, sourceChain: 'solana' });
+    expect(res.status).toBe(503);
+    const j = await res.json() as any;
+    expect(j.ok).toBe(false);
+    expect(j.error).toContain('0x9872c1f5edf4daffbdcf5f577567ce997a00db9d63a8a8fac4feb8b135b285f7');
+    expect(j.treasury.mode).toBe('empty');
+    expect(seen).toEqual([5_000_000_000n]);
+    expect(h.store.get('iv_' + '1'.padStart(32, '0'), T0)).toBeNull();
+    expect((await h.post('/voucher', { recipient: 'nope' })).status).toBe(400);
+  });
+
+  test('swap-sui, swap-usdc and unknown (lookup failed) still sell', async () => {
+    for (const mode of ['swap-sui', 'swap-usdc', 'unknown'] as const) {
+      const h = harness({ checkTreasury: async () => ({ ...EMPTY, ready: true, mode }) });
+      expect((await h.post('/voucher', { recipient: RECIPIENT })).status).toBe(402);
+    }
+  });
+});
+
+describe('POST /api/ika/redeem — self-funding treasury', () => {
+  async function paid(h: ReturnType<typeof harness>) {
+    const v = await (await h.post('/voucher', { recipient: RECIPIENT }, { 'x-passki-operator': OPERATOR })).json() as any;
+    return v.voucherId as string;
+  }
+
+  test('swap-sui runs before the DKG and is reported', async () => {
+    const order: string[] = [];
+    const h = harness({
+      ensureTreasuryFunds: async (_e, v) => { order.push('swap:' + v.maxIkaMist); return { mode: 'swap-sui', swapDigest: 'SwapDigest1' }; },
+      executeDkg: async (_e, v) => { order.push('dkg'); return { digest: 'Dkg' + v.voucherId.slice(-4) }; },
+    });
+    const id = await paid(h);
+    const res = await h.post('/redeem', await redeemBody(id, recipientKp, h.now()));
+    expect(res.status).toBe(200);
+    const j = await res.json() as any;
+    expect(j.treasuryFunding).toEqual({ mode: 'swap-sui', swapDigest: 'SwapDigest1' });
+    expect(j.voucher.status).toBe('redeemed');
+    expect(order).toEqual(['swap:5000000000', 'dkg']);
+  });
+
+  test('direct path reports mode direct with no swap digest', async () => {
+    const h = harness();
+    const j = await (await h.post('/redeem', await redeemBody(await paid(h), recipientKp, h.now()))).json() as any;
+    expect(j.treasuryFunding).toEqual({ mode: 'direct' });
+  });
+
+  test('empty treasury → 503 treasury_empty, no DKG, voucher stays funded and redeems after a top-up', async () => {
+    let empty = true;
+    const h = harness({
+      ensureTreasuryFunds: async () => { if (empty) throw new TreasuryEmptyError(TREASURY_EMPTY_ERROR); return { mode: 'swap-usdc', swapDigest: 'Swap2' }; },
+    });
+    const id = await paid(h);
+    const res = await h.post('/redeem', await redeemBody(id, recipientKp, h.now()));
+    expect(res.status).toBe(503);
+    expect(await res.json()).toMatchObject({ ok: false, code: 'treasury_empty' });
+    expect(h.executed).toEqual([]);
+    expect(h.store.get(id, h.now())!.status).toBe('funded');
+    empty = false;
+    const ok = await (await h.post('/redeem', await redeemBody(id, recipientKp, h.now()))).json() as any;
+    expect(ok).toMatchObject({ ok: true, treasuryFunding: { mode: 'swap-usdc', swapDigest: 'Swap2' } });
+    expect(h.executed).toEqual([id]);
+  });
+
+  test('an on-chain swap failure → 502, voucher retryable', async () => {
+    const h = harness({ ensureTreasuryFunds: async () => { throw new DkgExecutionError('Treasury swap-sui swap failed: MoveAbort', true); } });
+    const id = await paid(h);
+    const res = await h.post('/redeem', await redeemBody(id, recipientKp, h.now()));
+    expect(res.status).toBe(502);
+    expect(h.executed).toEqual([]);
+    expect(h.store.get(id, h.now())!.status).toBe('funded');
+  });
+});
+
+describe('GET /api/ika/voucher/:id — Solana auto-detect without ?chain=', () => {
+  test('a solana voucher funds on a plain GET and keeps reporting sourceChain solana', async () => {
+    const calls: string[] = [];
+    const h = harness({ detectSolanaPayment: async (_e, v) => { calls.push(v.voucherId); return { signature: '5'.repeat(88), amountMicro: v.usdcPriceMicro }; } });
+    const v = await (await h.post('/voucher', { recipient: RECIPIENT, sourceChain: 'solana', curve: 'ed25519' })).json() as any;
+    expect(v.sourceChain).toBe('solana');
+    expect(h.store.get(v.voucherId, h.now())!.sourceChain).toBe('solana');
+    const got = await (await h.fetchApp('/voucher/' + v.voucherId)).json() as any;
+    expect(got).toMatchObject({ status: 'funded', sourceChain: 'solana', paymentRail: 'solana', paymentRef: 'solana:' + '5'.repeat(88) });
+    expect(got.pay.method).toBe('solana-pay');
+    expect(calls).toEqual([v.voucherId]);
+    // ?chain= still overrides the displayed instructions
+    expect(((await (await h.fetchApp('/voucher/' + v.voucherId + '?chain=sui')).json()) as any).sourceChain).toBe('sui');
+  });
+
+  test('a sui voucher does not query Solana unless ?chain=solana', async () => {
+    const calls: string[] = [];
+    const h = harness({ detectSolanaPayment: async (_e, v) => { calls.push(v.voucherId); return null; } });
+    const v = await (await h.post('/voucher', { recipient: RECIPIENT })).json() as any;
+    const got = await (await h.fetchApp('/voucher/' + v.voucherId)).json() as any;
+    expect(got.sourceChain).toBe('sui');
+    expect(calls).toEqual([]);
+    await h.fetchApp('/voucher/' + v.voucherId + '?chain=solana');
+    expect(calls).toEqual([v.voucherId]);
+  });
+
+  test('store: adds source_chain to a pre-existing ika_vouchers table; old rows read as sui', () => {
+    const sql = sqlite();
+    sql.exec("CREATE TABLE ika_vouchers (voucher_id TEXT PRIMARY KEY, sponsor_address TEXT, recipient_address TEXT NOT NULL, curve TEXT NOT NULL, usdc_price_micro INTEGER NOT NULL, usdc_paid_micro INTEGER NOT NULL DEFAULT 0, payment_rail TEXT, payment_ref TEXT, pay_to TEXT NOT NULL, max_ika_mist TEXT NOT NULL, max_sui_mist TEXT NOT NULL, created_at INTEGER NOT NULL, pay_by INTEGER NOT NULL, expires_at INTEGER NOT NULL, funded_at INTEGER, redeemed_at INTEGER, redeem_digest TEXT, status TEXT NOT NULL)");
+    const old = 'iv_' + 'a'.repeat(32);
+    sql.exec("INSERT INTO ika_vouchers (voucher_id, recipient_address, curve, usdc_price_micro, pay_to, max_ika_mist, max_sui_mist, created_at, pay_by, expires_at, status) VALUES (?, ?, 'ed25519', 1600000, ?, '1', '1', ?, ?, ?, 'funded')", old, RECIPIENT, VOUCHER_PAY_TO, T0, T0 + MIN, T0 + 10 * MIN);
+    const store = new IkaVoucherStore(sql);
+    expect(store.get(old, T0)!.sourceChain).toBe('sui');
+    const mk = { voucherId: 'iv_' + 'b'.repeat(32), sponsorAddress: null, recipientAddress: RECIPIENT, curve: 'ed25519' as const, usdcPriceMicro: 1_610_000, payTo: VOUCHER_PAY_TO, maxIkaMist: '1', maxSuiMist: '1', createdAt: T0, payBy: T0 + MIN, expiresAt: T0 + 10 * MIN, sourceChain: 'solana' as const };
+    expect(store.create(mk, T0).ok).toBe(true);
+    expect(store.get(mk.voucherId, T0)!.sourceChain).toBe('solana');
+    // a second store on the same table (DO restart) does not trip over the existing column
+    expect(new IkaVoucherStore(sql).get(mk.voucherId, T0)!.sourceChain).toBe('solana');
+  });
+});
+
