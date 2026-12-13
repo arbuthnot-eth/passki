@@ -427,4 +427,23 @@ describe('multi-chain voucher payment instructions', () => {
     expect(solanaUsdcCredited(tx({ amount: '10' }), v)).toBe(10);
     expect(solanaUsdcCredited(null, v)).toBe(0);
   });
+
+  test('solanaUsdcCredited (cent-priced): reference transfers accept >= price, hand-typed ones only the exact cent amount', () => {
+    const store = new IkaVoucherStore(sqlite());
+    const t = Date.now();
+    store.create({ voucherId: 'iv_' + '2'.repeat(32), sponsorAddress: null, recipientAddress: OTHER, curve: 'ed25519', usdcPriceMicro: 1_600_000, payTo: VOUCHER_PAY_TO, maxIkaMist: '1', maxSuiMist: '1', createdAt: t, payBy: t + 1_800_000, expiresAt: t + 86_400_000 }, t);
+    const v = store.get('iv_' + '2'.repeat(32), t)!;
+    const ref = voucherSolanaReference(v.voucherId);
+    const tx = (amount: number, withRef: boolean): SolanaParsedTx => ({
+      blockTime: Math.floor(t / 1000) + 5, meta: { err: null,
+        preTokenBalances: [{ owner: VOUCHER_PAY_TO_SOLANA, mint: CCTP_V2.solana.usdc, uiTokenAmount: { amount: '1000' } }],
+        postTokenBalances: [{ owner: VOUCHER_PAY_TO_SOLANA, mint: CCTP_V2.solana.usdc, uiTokenAmount: { amount: String(1000 + amount) } }] },
+      transaction: { message: { accountKeys: withRef ? ['Payer111', ref] : ['Payer111'] } },
+    });
+    expect(solanaUsdcCredited(tx(1_600_000, true), v)).toBe(1_600_000);
+    expect(solanaUsdcCredited(tx(2_000_000, true), v)).toBe(2_000_000); // typed-in $2.00 with the Solana Pay reference
+    expect(solanaUsdcCredited(tx(1_600_000, false), v)).toBe(1_600_000); // typed $1.60 by hand, no reference
+    expect(solanaUsdcCredited(tx(2_000_000, false), v)).toBe(0); // unattributable overpay
+    expect(solanaUsdcCredited(tx(1_590_000, false), v)).toBe(0);
+  });
 });

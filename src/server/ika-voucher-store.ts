@@ -55,8 +55,19 @@ export type StoreResult =
   | { ok: true; voucher: SponsorVoucher }
   | { ok: false; code: 'not_found' | 'expired' | 'bad_state' | 'wrong_recipient' | 'wrong_curve' | 'underpaid' | 'payment_reused' | 'budget' | 'duplicate'; error: string };
 
-/** Payment tails are 9xxxx: chain tag 9 is unused by the Aggron sub-cent intent scheme, so ultron's inbound router ignores them. */
-export const VOUCHER_TAIL_BASE = 90_000;
+/** 1 cent in micro-USDC. Voucher prices are whole cents (1.60, 1.61, ...). */
+export const VOUCHER_CENT_MICRO = 10_000;
+
+/** Round a micro-USDC amount UP to the nearest cent: 1_597_448 → 1_600_000. */
+export function roundUpToCentMicro(micro: number): number {
+  if (!Number.isFinite(micro) || micro <= 0) return 0;
+  return Math.ceil(micro / VOUCHER_CENT_MICRO) * VOUCHER_CENT_MICRO;
+}
+
+/** True for cent-priced vouchers; vouchers issued before cent pricing carry a 9xxxx identifying tail instead. */
+export const isCentPriced = (priceMicro: number) => priceMicro % VOUCHER_CENT_MICRO === 0;
+
+/** Legacy (pre-cent) payment tails are 9xxxx: chain tag 9 is unused by the Aggron sub-cent intent scheme. */
 export const VOUCHER_TAIL_MOD = 100_000;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -129,12 +140,16 @@ export class IkaVoucherStore {
     return v;
   }
 
-  /** True if an unexpired pending voucher already uses this payment tail. */
+  /** True if an unexpired pending voucher already owns this payment amount (exact cent amount, or legacy 9xxxx tail). */
   tailInUse(priceMicro: number, now: number): boolean {
     this.init();
+    const cent = isCentPriced(priceMicro);
     const tail = priceMicro % VOUCHER_TAIL_MOD;
     const rows = this.sql.exec("SELECT usdc_price_micro FROM ika_vouchers WHERE status = 'pending' AND pay_by >= ?", now).toArray();
-    return rows.some((r) => Number(r.usdc_price_micro) % VOUCHER_TAIL_MOD === tail);
+    return rows.some((r) => {
+      const p = Number(r.usdc_price_micro);
+      return cent ? p === priceMicro : !isCentPriced(p) && p % VOUCHER_TAIL_MOD === tail;
+    });
   }
 
   create(v: NewVoucher, now: number): StoreResult {
@@ -152,8 +167,8 @@ export class IkaVoucherStore {
 
   /**
    * Mark a pending voucher funded. Payment refs (Sui digest, Base nonce,
-   * operator id) are globally single-use. Sui/Base payments must cover the
-   * price and match its 5-digit tail.
+   * operator id) are globally single-use. Payments must cover the price (>=);
+   * legacy Sui vouchers also match their 5-digit tail (the route attributes cent-priced ones).
    */
   fund(id: string, p: { rail: PaymentRail; ref: string; paidMicro: number }, now: number): StoreResult {
     const v = this.get(id, now);
@@ -163,7 +178,7 @@ export class IkaVoucherStore {
     if (v.status !== 'pending') return { ok: false, code: 'bad_state', error: `Voucher is ${v.status}` };
     if (p.rail !== 'operator') {
       if (!Number.isSafeInteger(p.paidMicro) || p.paidMicro < v.usdcPriceMicro) return { ok: false, code: 'underpaid', error: 'Payment does not cover the voucher price' };
-      if (p.rail === 'sui' && p.paidMicro % VOUCHER_TAIL_MOD !== v.usdcPriceMicro % VOUCHER_TAIL_MOD) return { ok: false, code: 'underpaid', error: 'Payment amount does not match this voucher' };
+      if (p.rail === 'sui' && !isCentPriced(v.usdcPriceMicro) && p.paidMicro % VOUCHER_TAIL_MOD !== v.usdcPriceMicro % VOUCHER_TAIL_MOD) return { ok: false, code: 'underpaid', error: 'Payment amount does not match this voucher' };
     }
     if (this.sql.exec('SELECT 1 FROM ika_voucher_payments WHERE payment_ref = ?', p.ref).toArray().length) {
       return { ok: false, code: 'payment_reused', error: 'Payment already used for another voucher' };

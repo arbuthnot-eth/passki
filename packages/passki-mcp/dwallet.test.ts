@@ -46,6 +46,21 @@ describe('@passki/mcp dWallet tools', () => {
     expect((await call('passki_dwallet_sponsor', { recipient: '0x12' }, r.f)).result.isError).toBe(true);
   });
 
+  test('quote: read-only GET with the curve, no voucher created', async () => {
+    expect(TOOLS.map((t: { name: string }) => t.name)).toContain('passki_dwallet_quote');
+    const r = recorder({ ok: true, curve: 'ed25519', usdcAmount: '1.60', usdcAmountMicro: 1_600_000, chains: {} });
+    const res = await call('passki_dwallet_quote', { curve: 'ed25519' }, r.f);
+    expect(res.result.isError).toBeFalsy();
+    expect(r.calls).toHaveLength(1);
+    expect(r.calls[0].url).toBe('https://passki.xyz/api/ika/quote?curve=ed25519');
+    expect(r.calls[0].init?.method).toBeUndefined();
+    expect(res.result.content[0].text).toContain('1.60');
+    await call('passki_dwallet_quote', {}, r.f);
+    expect(r.calls[1].url).toBe('https://passki.xyz/api/ika/quote?curve=secp256k1');
+    expect((await call('passki_dwallet_quote', { curve: 'p256' }, r.f)).result.isError).toBe(true);
+    expect(r.calls).toHaveLength(2);
+  });
+
   test('voucher status', async () => {
     const id = 'iv_' + 'a'.repeat(32);
     const r = recorder({ ok: true, voucherId: id, status: 'redeemed', redeemDigest: 'D' });

@@ -21,7 +21,7 @@ export interface IkaPayInstructions {
   payTo?: string;
   solanaPayUri?: string;
   reference?: string;
-  cctp?: { amountMicro: string; maxFeeMicro: string; burn: { kind: string; steps?: EvmStep[]; chainId?: number } };
+  cctp?: { amountMicro: string; usdcAmount?: string; maxFeeMicro: string; burn: { kind: string; steps?: EvmStep[]; chainId?: number } };
 }
 
 export type IkaVoucherCurve = 'secp256k1' | 'ed25519';

@@ -16,9 +16,16 @@
  *                                  the DWalletCap. The recipient ran prepareDKG locally and only
  *                                  sends the *encrypted* share — Passki never sees the secret share.
  *
- * Payment detection: every pending voucher gets a unique USDC amount whose last
- * five digits (9xxxx) identify it, so a payment from any wallet — the user's own,
- * another device, or a friend scanning the QR — is matched without a memo.
+ *   GET  /api/ika/quote            read-only: the live cent-rounded DKG price per source chain
+ *                                  (no voucher is created, no state is touched)
+ *
+ * Pricing: every USDC amount is rounded UP to the nearest cent (roundUpToCentMicro) so a payer can
+ * tap a link, scan the QR or just type "$1.60". Payment detection: a pending voucher owns its exact
+ * cent amount (a second concurrent voucher is bumped by one cent: 1.60, 1.61, ...), so a payment
+ * from any wallet is matched without a memo; paying MORE than the price also settles when it comes
+ * from the voucher's sponsor/recipient wallet. Solana is matched by reference key, Base/Ethereum by
+ * the CCTP burn — those accept any amount >= the price. Vouchers issued before cent pricing keep
+ * the legacy 9xxxx tail matching.
  */
 
 import { Hono } from 'hono';
@@ -35,8 +42,10 @@ import {
   type IkaVoucherCurve,
 } from '../ika-voucher-message.js';
 import {
-  VOUCHER_TAIL_BASE,
+  VOUCHER_CENT_MICRO,
   VOUCHER_TAIL_MOD,
+  isCentPriced,
+  roundUpToCentMicro,
   type NewVoucher,
   type PaymentRail,
   type SponsorVoucher,
@@ -53,7 +62,6 @@ import {
   FINALITY_FAST,
   buildEvmBurn,
   buildSolanaBurn,
-  grossUpForFee,
   voucherBurnAmountMicro,
   isCctpChain,
   maxFeeFor,
@@ -82,7 +90,8 @@ export const IKA_COORDINATOR = {
   networkEncryptionKeyId: '0x0a9c0b88a5c729378bce1a98a8c285f1dde26f89e53d07164dba8a059dc15587',
 } as const;
 
-const DEFAULT_PRICE_MICRO = 1_500_000; // 1.50 USDC before the 0.09xxxx identifying tail
+const DEFAULT_PRICE_MICRO = 1_600_000; // $1.60 USDC (whole cents; concurrent vouchers bump by 1 cent)
+const MAX_PRICE_BUMPS = 25;
 const DEFAULT_MAX_IKA_MIST = 5_000_000_000n; // 5 IKA
 const DEFAULT_GAS_BUDGET_MIST = 50_000_000n; // 0.05 SUI
 const DEFAULT_MAX_SUI_MIST = IKA_DKG_FEE_SUI_MIST + DEFAULT_GAS_BUDGET_MIST;
@@ -142,7 +151,6 @@ export interface IkaVoucherDeps {
   backend?: (env: IkaVoucherEnv) => VoucherBackend;
   now?: () => number;
   randomId?: () => string;
-  randomTail?: () => number;
   verifyPersonalMessage?: (message: string, signature: string, address: string) => Promise<boolean>;
   detectSuiPayment?: (v: SponsorVoucher) => Promise<FoundPayment | null>;
   verifySuiDigest?: (digest: string, v: SponsorVoucher) => Promise<FoundPayment | null>;
@@ -172,13 +180,19 @@ export function voucherCaps(env: IkaVoucherEnv): Record<keyof VoucherCaps, strin
   };
 }
 
-export function voucherPrice(env: IkaVoucherEnv, tail: number): number {
+/** Current DKG price in micro-USDC, rounded UP to the nearest cent (what GET /quote and a fresh voucher charge). */
+export function ikaDkgPriceMicro(env: IkaVoucherEnv): number {
   const base = Number(env.IKA_VOUCHER_PRICE_USDC_MICRO ?? DEFAULT_PRICE_MICRO);
-  const whole = Math.floor((Number.isSafeInteger(base) && base > 0 ? base : DEFAULT_PRICE_MICRO) / VOUCHER_TAIL_MOD) * VOUCHER_TAIL_MOD;
-  return whole + VOUCHER_TAIL_BASE + (tail % 10_000);
+  return roundUpToCentMicro(Number.isSafeInteger(base) && base > 0 ? base : DEFAULT_PRICE_MICRO);
 }
 
-export const formatUsdc = (micro: number) => (micro / 1_000_000).toFixed(6);
+/** Voucher price: the cent-rounded DKG price plus `bumpCents` (used to keep concurrent pending vouchers unique). */
+export function voucherPrice(env: IkaVoucherEnv, bumpCents = 0): number {
+  return ikaDkgPriceMicro(env) + Math.max(0, Math.floor(bumpCents)) * VOUCHER_CENT_MICRO;
+}
+
+/** "1.60" for whole-cent amounts, six decimals otherwise (legacy vouchers, odd CCTP remainders). */
+export const formatUsdc = (micro: number) => (micro % VOUCHER_CENT_MICRO === 0 ? (micro / 1_000_000).toFixed(2) : (micro / 1_000_000).toFixed(6));
 
 /** 1-tap pay link: opens passki.xyz with the voucher's pay sheet (amount + destination prefilled). */
 export const voucherPayUrl = (origin: string, id: string) => `${origin}/?ikaPay=${id}`;
@@ -190,6 +204,39 @@ export function voucherSolanaReference(voucherId: string): string {
   return base58.encode(sha256(new TextEncoder().encode('passki:ika-voucher:' + voucherId)));
 }
 
+/** CCTP burn amount for a price: covers price + worst-case Fast fee, rounded up to the nearest cent. */
+export function cctpGross(price: bigint): { amount: bigint; maxFee: bigint } {
+  const amount = voucherBurnAmountMicro(price);
+  return { amount, maxFee: maxFeeFor(amount, FALLBACK_FAST_FEE_BPS) };
+}
+
+/** The read-only per-chain DKG quote (GET /api/ika/quote). */
+export function ikaQuote(env: IkaVoucherEnv, curve: IkaVoucherCurve, now: number) {
+  const micro = ikaDkgPriceMicro(env);
+  const price = BigInt(micro);
+  const cctp = () => { const { amount, maxFee } = cctpGross(price); return { amountMicro: Number(amount), usdcAmount: formatUsdc(Number(amount)), maxFeeMicro: Number(maxFee) }; };
+  const entry = <T extends object>(method: string, payTo: string | null, howToPay: string, extra: T) => ({
+    usdcAmount: formatUsdc(micro), usdcAmountMicro: micro, method, payTo, howToPay, ...extra,
+  });
+  return {
+    ok: true as const,
+    curve,
+    usdcAmount: formatUsdc(micro),
+    usdcAmountMicro: micro,
+    quotedAt: now,
+    chains: {
+      sui: entry('sui-transfer', VOUCHER_PAY_TO,
+        'Tap the pay link, scan its QR, or send exactly the amount of your voucher in USDC on Sui to payTo. Detected automatically; Passki pays the gas and IKA fees.', {}),
+      solana: entry('solana-pay', VOUCHER_PAY_TO_SOLANA,
+        'Open the Solana Pay link/QR from your voucher (USDC, reference key attached) or send the amount to payTo with the voucher id as memo. Detected automatically.', { cctp: cctp() }),
+      base: entry('x402-or-cctp', VOUCHER_PAY_TO,
+        'Pay the voucher link with an EVM wallet: x402 (EIP-3009) for the amount above, or a CCTP burn of cctp.amountMicro USDC that mints natively on Sui (payTo is the Sui mint recipient).', { cctp: cctp() }),
+      ethereum: entry('cctp', VOUCHER_PAY_TO,
+        'Pay the voucher link with an EVM wallet: a CCTP burn of cctp.amountMicro USDC that mints natively on Sui (payTo is the Sui mint recipient).', { cctp: cctp() }),
+    },
+  };
+}
+
 /**
  * Chain-specific payment instructions. CCTP burns gross up the amount so the
  * worst-case Fast Transfer fee still leaves the voucher price on Sui.
@@ -199,12 +246,11 @@ export function voucherPaymentInstructions(v: SponsorVoucher, origin: string, ch
   const price = BigInt(v.usdcPriceMicro);
   const completeUrl = origin + '/api/bridge/usdc/complete';
   const cctpFor = (from: 'base' | 'ethereum' | 'solana') => {
-    const amount = voucherBurnAmountMicro(price);
-    const maxFee = maxFeeFor(amount, FALLBACK_FAST_FEE_BPS);
+    const { amount, maxFee } = cctpGross(price);
     const args = { fromChain: from, toChain: 'sui' as const, amountMicro: amount, recipient: v.payTo, maxFeeMicro: maxFee, minFinalityThreshold: FINALITY_FAST };
     return {
       protocol: 'circle-cctp-v2', sourceDomain: CCTP_V2[from].domain, destinationDomain: CCTP_V2.sui.domain,
-      amountMicro: amount.toString(), maxFeeMicro: maxFee.toString(), mintRecipient: v.payTo,
+      amountMicro: amount.toString(), usdcAmount: formatUsdc(Number(amount)), maxFeeMicro: maxFee.toString(), mintRecipient: v.payTo,
       burn: from === 'solana' ? buildSolanaBurn(args) : buildEvmBurn(args),
       complete: { method: 'POST', url: completeUrl, body: { sourceChain: from, txHash: '<burn tx>', voucherId: v.voucherId } },
     };
@@ -357,7 +403,7 @@ async function rpc<T>(method: string, params: unknown[]): Promise<T> {
   return json.result;
 }
 
-type TxBlock = { digest: string; timestampMs?: string; effects?: { status?: { status?: string } }; balanceChanges?: Array<{ owner?: { AddressOwner?: string }; coinType: string; amount: string }> };
+type TxBlock = { digest: string; sender?: string; timestampMs?: string; effects?: { status?: { status?: string } }; balanceChanges?: Array<{ owner?: { AddressOwner?: string }; coinType: string; amount: string }> };
 
 /** USDC (micro) a successful tx credited to `payTo`. */
 export function usdcCredited(tx: TxBlock, payTo: string): number {
@@ -371,9 +417,18 @@ export function usdcCredited(tx: TxBlock, payTo: string): number {
   return Number(total);
 }
 
-/** Does this payment belong to voucher v? (≥ price and same 9xxxx tail, landed inside the window.) */
-export function paymentMatches(v: SponsorVoucher, amountMicro: number, timestampMs?: number): boolean {
-  if (amountMicro < v.usdcPriceMicro || amountMicro % VOUCHER_TAIL_MOD !== v.usdcPriceMicro % VOUCHER_TAIL_MOD) return false;
+/**
+ * Does this Sui payment belong to voucher v? Landed inside the window and covers the price, and either
+ * is exactly the voucher's cent amount, or is an overpayment from the voucher's sponsor/recipient wallet.
+ * Legacy (pre-cent) vouchers match any amount >= price with the same 9xxxx tail.
+ */
+export function paymentMatches(v: SponsorVoucher, amountMicro: number, timestampMs?: number, sender?: string): boolean {
+  if (amountMicro < v.usdcPriceMicro) return false;
+  if (isCentPriced(v.usdcPriceMicro)) {
+    const s = sender?.toLowerCase();
+    const mine = !!s && (s === v.sponsorAddress?.toLowerCase() || s === v.recipientAddress.toLowerCase());
+    if (amountMicro !== v.usdcPriceMicro && !mine) return false;
+  } else if (amountMicro % VOUCHER_TAIL_MOD !== v.usdcPriceMicro % VOUCHER_TAIL_MOD) return false;
   if (timestampMs !== undefined && (timestampMs < v.createdAt - 60_000 || timestampMs > v.payBy + 60_000)) return false;
   return true;
 }
@@ -384,13 +439,14 @@ export function paymentMatches(v: SponsorVoucher, amountMicro: number, timestamp
  * so the #211 JSON-RPC query silently never matched in production.
  */
 export async function recentTreasuryTxs(payTo: string, f: typeof fetch = fetch): Promise<TxBlock[]> {
-  const query = 'query($a: SuiAddress!) { transactions(last: 50, filter: { affectedAddress: $a }) { nodes { digest effects { status timestamp balanceChanges(first: 50) { nodes { owner { address } amount coinType { repr } } } } } } }';
+  const query = 'query($a: SuiAddress!) { transactions(last: 50, filter: { affectedAddress: $a }) { nodes { digest sender { address } effects { status timestamp balanceChanges(first: 50) { nodes { owner { address } amount coinType { repr } } } } } } }';
   const res = await f(SUI_GQL, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ query, variables: { a: payTo } }) });
-  const j = (await res.json()) as { data?: { transactions?: { nodes?: Array<{ digest: string; effects?: { status?: string; timestamp?: string; balanceChanges?: { nodes?: Array<{ owner?: { address?: string }; amount: string; coinType?: { repr?: string } }> } } }> } } };
+  const j = (await res.json()) as { data?: { transactions?: { nodes?: Array<{ digest: string; sender?: { address?: string }; effects?: { status?: string; timestamp?: string; balanceChanges?: { nodes?: Array<{ owner?: { address?: string }; amount: string; coinType?: { repr?: string } }> } } }> } } };
   const nodes = j.data?.transactions?.nodes ?? [];
   const norm = (t: string) => t.replace(/^0x0*/, '0x');
   return nodes.reverse().map((n) => ({
     digest: n.digest,
+    sender: n.sender?.address,
     timestampMs: n.effects?.timestamp ? String(Date.parse(n.effects.timestamp)) : undefined,
     effects: { status: { status: n.effects?.status === 'SUCCESS' ? 'success' : 'failure' } },
     balanceChanges: (n.effects?.balanceChanges?.nodes ?? []).map((b) => ({
@@ -407,16 +463,16 @@ async function defaultDetectSuiPayment(v: SponsorVoucher): Promise<FoundPayment 
     const ts = tx.timestampMs ? Number(tx.timestampMs) : undefined;
     if (ts !== undefined && ts < v.createdAt - 60_000) break; // descending: older from here on
     const amt = usdcCredited(tx, v.payTo);
-    if (amt && paymentMatches(v, amt, ts)) return { digest: tx.digest, amountMicro: amt };
+    if (amt && paymentMatches(v, amt, ts, tx.sender)) return { digest: tx.digest, amountMicro: amt };
   }
   return null;
 }
 
 async function defaultVerifySuiDigest(digest: string, v: SponsorVoucher): Promise<FoundPayment | null> {
-  const tx = await rpc<TxBlock>('sui_getTransactionBlock', [digest, { showBalanceChanges: true, showEffects: true }]);
+  const tx = await rpc<TxBlock & { transaction?: { data?: { sender?: string } } }>('sui_getTransactionBlock', [digest, { showInput: true, showBalanceChanges: true, showEffects: true }]);
   const amt = usdcCredited(tx, v.payTo);
   const ts = tx.timestampMs ? Number(tx.timestampMs) : undefined;
-  return amt && paymentMatches(v, amt, ts) ? { digest: tx.digest, amountMicro: amt } : null;
+  return amt && paymentMatches(v, amt, ts, tx.sender ?? tx.transaction?.data?.sender) ? { digest: tx.digest, amountMicro: amt } : null;
 }
 
 async function defaultSettleBase(env: IkaVoucherEnv, header: string, v: SponsorVoucher): Promise<{ ref: string; paidMicro: number }> {
@@ -449,7 +505,10 @@ export interface SolanaParsedTx {
 export function solanaUsdcCredited(tx: SolanaParsedTx | null, v: SponsorVoucher, treasury = VOUCHER_PAY_TO_SOLANA): number {
   if (!tx || !tx.meta || tx.meta.err) return 0;
   const keys = (tx.transaction?.message?.accountKeys ?? []).map((k) => typeof k === 'string' ? k : k.pubkey ?? '');
-  if (!keys.includes(voucherSolanaReference(v.voucherId))) return 0;
+  // A Solana Pay transfer carries the voucher's reference key. A hand-typed cent-priced voucher amount
+  // has none, so it only counts when it is exactly the voucher's (unique) price.
+  const hasRef = keys.includes(voucherSolanaReference(v.voucherId));
+  if (!hasRef && !isCentPriced(v.usdcPriceMicro)) return 0;
   if (tx.blockTime != null && (tx.blockTime * 1000 < v.createdAt - 60_000 || tx.blockTime * 1000 > v.payBy + 60_000)) return 0;
   type TokenRow = { owner?: string; mint?: string; uiTokenAmount?: { amount?: string } };
   const sum = (rows: TokenRow[] | undefined) => {
@@ -460,7 +519,9 @@ export function solanaUsdcCredited(tx: SolanaParsedTx | null, v: SponsorVoucher,
     return t;
   };
   const delta = sum(tx.meta.postTokenBalances) - sum(tx.meta.preTokenBalances);
-  return delta > 0n ? Number(delta) : 0;
+  if (delta <= 0n) return 0;
+  if (!hasRef && delta !== BigInt(v.usdcPriceMicro)) return 0;
+  return Number(delta);
 }
 
 async function defaultVerifySolanaSignature(env: IkaVoucherEnv, signature: string, v: SponsorVoucher): Promise<FoundSolanaPayment | null> {
@@ -475,6 +536,18 @@ async function defaultDetectSolanaPayment(env: IkaVoucherEnv, v: SponsorVoucher)
     if (s.err) continue;
     const found = await defaultVerifySolanaSignature(env, s.signature, v).catch(() => null);
     if (found) return found;
+  }
+  if (!isCentPriced(v.usdcPriceMicro)) return null;
+  // No reference-tagged transfer: look for a hand-typed transfer of exactly the cent amount into the treasury's USDC account.
+  const accounts = await solRpc<{ value?: Array<{ pubkey: string }> }>(env, 'getTokenAccountsByOwner', [VOUCHER_PAY_TO_SOLANA, { mint: SOL_USDC_MINT }, { encoding: 'jsonParsed', commitment: 'confirmed' }]);
+  for (const acct of (accounts.value ?? []).slice(0, 2)) {
+    const recent = await solRpc<Array<{ signature: string; err?: unknown; blockTime?: number | null }>>(env, 'getSignaturesForAddress', [acct.pubkey, { limit: 15, commitment: 'confirmed' }]);
+    for (const s of recent ?? []) {
+      if (s.err) continue;
+      if (s.blockTime != null && s.blockTime * 1000 < v.createdAt - 60_000) break; // newest first: older from here on
+      const found = await defaultVerifySolanaSignature(env, s.signature, v).catch(() => null);
+      if (found) return found;
+    }
   }
   return null;
 }
@@ -639,12 +712,20 @@ export function createIkaVoucherApp(deps: IkaVoucherDeps = {}) {
   const verifySolana = deps.verifySolanaSignature ?? defaultVerifySolanaSignature;
   const chainParam = (v: unknown): VoucherSourceChain | null => v === undefined || v === null || v === '' ? 'sui' : isCctpChain(v) ? v : null;
   const randomId = deps.randomId ?? (() => `iv_${randomHex(16)}`);
-  const randomTail = deps.randomTail ?? (() => { const b = new Uint16Array(1); crypto.getRandomValues(b); return b[0] % 10_000; });
 
   const app = new Hono<{ Bindings: IkaVoucherEnv }>();
   const originOf = (url: string) => new URL(url).origin;
 
   const limited = async (env: IkaVoucherEnv, key: string) => !!env.SPONSOR_RATE_LIMITER && !(await env.SPONSOR_RATE_LIMITER.limit({ key })).success;
+
+  /** Read-only price quote for all four source chains. Creates nothing and touches no Durable Object. */
+  app.get('/quote', (c) => {
+    const raw = c.req.query('curve');
+    const curve = raw === undefined || raw === '' ? 'secp256k1' : normalizeCurve(raw, null);
+    if (!curve) return c.json({ ok: false, error: "curve must be 'secp256k1' or 'ed25519'" }, 400);
+    c.header('cache-control', 'no-store');
+    return c.json(ikaQuote(c.env, curve, now()));
+  });
 
   app.post('/voucher', async (c) => {
     const body = await c.req.json<Record<string, unknown>>().catch(() => ({} as Record<string, unknown>));
@@ -677,13 +758,13 @@ export function createIkaVoucherApp(deps: IkaVoucherDeps = {}) {
       if (!operator && await limited(c.env, `ika-voucher:${ip}`)) return c.json({ ok: false, error: 'Too many voucher requests — try again in a minute' }, 429);
       const t = now();
       let created: StoreResult | null = null;
-      for (let attempt = 0; attempt < 5; attempt++) {
+      for (let attempt = 0; attempt < MAX_PRICE_BUMPS; attempt++) {
         created = await backend.create({
           voucherId: randomId(),
           sponsorAddress: sponsor,
           recipientAddress: recipient,
           curve,
-          usdcPriceMicro: voucherPrice(c.env, randomTail()),
+          usdcPriceMicro: voucherPrice(c.env, attempt),
           payTo: VOUCHER_PAY_TO,
           maxIkaMist: big(c.env.IKA_VOUCHER_MAX_IKA_MIST, DEFAULT_MAX_IKA_MIST).toString(),
           maxSuiMist: DEFAULT_MAX_SUI_MIST.toString(),
