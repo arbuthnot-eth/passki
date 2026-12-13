@@ -10835,3 +10835,60 @@ body:not(.ski-has-wallet) .passki-quick-dock { z-index: 13001; }
 .ski-pr-btn:disabled { opacity: 0.5; cursor: wait; }
 .ski-pr-send { display: flex; gap: 4px; flex-wrap: wrap; }
 .ski-pr-send input { flex: 1 1 90px; min-width: 0; padding: 4px 6px; border-radius: 6px; border: 1px solid rgba(148, 163, 184, 0.35); background: rgba(2, 6, 23, 0.6); color: #e2e8f0; font-size: 12px; }
+
+/* ── Shipped work: live demos + Brave Pay RFC (homepage, signed out) ── */
+.passki-shipped {
+  position: relative;
+  z-index: 1;
+  max-width: 640px;
+  margin-top: -84px;
+  padding: 0 32px 120px 40px;
+  font-family: 'Sora', system-ui, -apple-system, sans-serif;
+}
+body.ski-has-wallet .passki-shipped { display: none; }
+body:not(.ski-has-wallet) .passki-shipped { z-index: 13001; pointer-events: none; }
+body:not(.ski-has-wallet) .passki-shipped a { pointer-events: auto; }
+.passki-shipped-h {
+  margin: 0 0 12px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #4ade80;
+}
+.passki-shipped-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.passki-shipped-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  height: 100%;
+  box-sizing: border-box;
+  padding: 12px 14px;
+  border-radius: 12px;
+  text-decoration: none;
+  background: rgba(10, 14, 24, 0.78);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  transition: background 0.15s, border-color 0.15s, transform 0.15s;
+}
+.passki-shipped-card:hover {
+  background: rgba(255, 255, 255, 0.07);
+  border-color: rgba(147, 197, 253, 0.45);
+  transform: translateY(-1px);
+}
+.passki-shipped-card:focus-visible { outline: 2px solid #86efac; outline-offset: 3px; }
+.passki-shipped-title { font-size: 14px; font-weight: 700; color: #f8fafc; }
+.passki-shipped-desc { font-size: 12.5px; line-height: 1.45; color: rgba(226, 232, 240, 0.7); }
+@media (max-width: 900px) {
+  .passki-shipped { margin-top: -80px; padding: 0 22px 110px; max-width: none; }
+  body.ski-pitch-dismissed .passki-shipped { display: none; }
+}
+@media (max-width: 540px) {
+  .passki-shipped-grid { grid-template-columns: 1fr; }
+}
