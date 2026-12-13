@@ -33,7 +33,7 @@ import {
   reconfigurationPublicOutputToProtocolPublicParameters,
 } from '@ika.xyz/sdk';
 import {
-  pickShareKeys, planWithdrawIkaFunding, buildWithdrawIkaSwapTransaction, buildRedeemAddressBalanceTransaction, fetchCetusIkaPriceSui, REDEEM_GAS_BUDGET_MIST, readTableVecGql, IKA_PP_TABLES, WITHDRAW_IKA_NEED_MIST, WITHDRAW_SUI_NEED_MIST,
+  pickShareKeys, planWithdrawIkaFunding, buildWithdrawIkaSwapTransaction, buildRedeemAddressBalanceTransaction, fetchCetusIkaPriceSui, REDEEM_GAS_BUDGET_MIST, readTableVecGql, coreResolvingClient, IKA_PP_TABLES, WITHDRAW_IKA_NEED_MIST, WITHDRAW_SUI_NEED_MIST,
 } from '../ultron-sol-withdraw.js';
 
 // The .js bindings are pure ES module — they export `initSync(module)`
@@ -1347,7 +1347,8 @@ export class UltronSigningAgent extends Agent<Env, UltronSigningState> {
       if (!gas.length) throw new Error(`ultron (${owner}) has no SUI coin for gas`);
       tx.setGasPayment(gas.slice(0, 3).map((c) => ({ objectId: c.objectId, version: c.version, digest: c.digest })));
     }
-    const bytes = await tx.build({ client: base.sui as never });
+    // GraphQL's own resolver decodes server-built tx bytes (expiration variant 3 breaks it) — resolve via core API.
+    const bytes = await tx.build({ client: coreResolvingClient(base.sui) as never });
     const { signature } = await base.keypair.signTransaction(bytes);
     const res = await base.sui.core.executeTransaction({ transaction: bytes, signatures: [signature], include: { effects: true, events: true, objectTypes: true } });
     const t = res.$kind === 'Transaction' ? res.Transaction : res.FailedTransaction;
