@@ -1339,6 +1339,14 @@ export class UltronSigningAgent extends Agent<Env, UltronSigningState> {
   }
 
   private async _solExec(base: { keypair: Ed25519Keypair; sui: SuiGraphQLClient }, tx: Transaction) {
+    // Always pay gas from SUI coins: left unset, the SDK may pay from the address balance with a ValidDuring
+    // expiration, which the GraphQL client cannot decode ("Unknown value 3 for enum TransactionExpiration").
+    if (!tx.getData().gasData.payment?.length) {
+      const owner = base.keypair.toSuiAddress();
+      const gas = await this._solCoins({ address: owner, sui: base.sui }, '0x2::sui::SUI');
+      if (!gas.length) throw new Error(`ultron (${owner}) has no SUI coin for gas`);
+      tx.setGasPayment(gas.slice(0, 3).map((c) => ({ objectId: c.objectId, version: c.version, digest: c.digest })));
+    }
     const bytes = await tx.build({ client: base.sui as never });
     const { signature } = await base.keypair.signTransaction(bytes);
     const res = await base.sui.core.executeTransaction({ transaction: bytes, signatures: [signature], include: { effects: true, events: true, objectTypes: true } });
