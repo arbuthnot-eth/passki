@@ -4,7 +4,9 @@ import { limitReverseNames } from './name-index-privacy.js';
 import { Hono } from 'hono';
 import { agentsMiddleware } from 'hono-agents';
 import { ultronKeypair, hasUltronKey, requireUltronSig, internalAuthToken, constantTimeEqual } from './ultron-key.js';
-import { evaluateSponsorTx } from './sponsor-policy.js';
+import { evaluateSponsorTx, enforceSponsorInputOwnership, rpcOwnerLookup, isIkaCoordinatorOnlyTx } from './sponsor-policy.js';
+import { createIkaVoucherApp, durableVoucherBackend, verifyIkaCreateAuth, IKA_COORDINATOR, VOUCHER_PAY_TO } from './ika-voucher-routes.js';
+import { isIkaVoucherId } from '../ika-voucher-message.js';
 import { handleSuiJsonRpc, handleSuiJsonRpcBody } from './sui-jsonrpc-shim.js';
 import { reserveSponsorBudget, sponsorSpentToday, reserveDailyBudgets } from './agents/sponsor-quota.js';
 import { installSuiJsonRpcRedirect } from '../sui-jsonrpc-redirect.js';
@@ -117,6 +119,8 @@ app.route('/api/search/brave', createBraveSearchRouteApp());
 app.route('/api/ens', createEnsSubnameApp());
 app.route('/api/x', createXOAuthSubnameApp());
 app.route('/api/alias', createAliasRoutesApp());
+// USDC-paid sponsored dWallets (vouchers): /api/ika/voucher, /api/ika/voucher/:id, /api/ika/redeem
+app.route('/api/ika', createIkaVoucherApp());
 // Passki Streamable HTTP MCP endpoint (Brave Search x402, SuiNS, Mint, Brave Pay, MVR)
 app.route('/mcp', createPasskiMcpApp());
 
@@ -2172,7 +2176,7 @@ app.post('/api/sponsor-gas', async (c) => {
   if (await overBudget(`ip:${ip}`)) return c.json({ error: 'Too many sponsorship requests — try again in a minute' }, 429);
 
   try {
-    const { txBytes, senderAddress } = await c.req.json<{ txBytes: string; senderAddress?: string }>();
+    const { txBytes, senderAddress, voucherId } = await c.req.json<{ txBytes: string; senderAddress?: string; voucherId?: string }>();
     if (!txBytes) return c.json({ error: 'Missing txBytes' }, 400);
 
     const keypair = ultronKeypair(c.env);
@@ -2185,6 +2189,30 @@ app.post('/api/sponsor-gas', async (c) => {
       return c.json({ error: `Sponsorship refused: ${decision.reason}` }, 403);
     }
 
+    // Never co-sign a tx that spends any other sponsor-owned object (IKA, SUI, caps…).
+    const ownership = await enforceSponsorInputOwnership(
+      bytes,
+      [keypair.toSuiAddress(), VOUCHER_PAY_TO, '0xa84cebfde3f0522cd893263d5208a633cd226a1585249b32f02d77438094b3c3'],
+      rpcOwnerLookup(SUI_RPC_URLS[1]),
+    );
+    if (!ownership.ok) {
+      console.warn('[sponsor-gas] refused:', ownership.reason);
+      return c.json({ error: `Sponsorship refused: ${ownership.reason}` }, ownership.status);
+    }
+
+    // Voucher follow-up (accepting the encrypted share of a redeemed sponsored
+    // dWallet): the recipient may not hold a SuiNS name, so a redeemed voucher
+    // for this exact sender stands in for the SuiNS gate — coordinator calls only.
+    let voucherGate = false;
+    if (voucherId !== undefined) {
+      if (!isIkaVoucherId(voucherId)) return c.json({ error: 'Invalid voucherId' }, 400);
+      const v = await durableVoucherBackend(c.env as any).get(voucherId).catch(() => null);
+      const fresh = !!v && v.status === 'redeemed' && v.redeemedAt !== null && Date.now() - v.redeemedAt < 24 * 60 * 60 * 1000;
+      if (!fresh || v!.recipientAddress !== decision.sender) return c.json({ error: 'Sponsorship refused: voucher not redeemed for this sender' }, 403);
+      if (!isIkaCoordinatorOnlyTx(bytes, IKA_COORDINATOR.package)) return c.json({ error: 'Sponsorship refused: voucher only covers IKA coordinator calls' }, 403);
+      voucherGate = true;
+    }
+
     // Per-sender budget, keyed on the sender decoded from the tx bytes (not
     // the client's claim), so rotating IPs doesn't buy more sponsored gas.
     if (await overBudget(`sender:${decision.sender}`)) {
@@ -2192,7 +2220,7 @@ app.post('/api/sponsor-gas', async (c) => {
     }
 
     // SuiNS gate: the (verified) tx sender must own a SuiNS registration NFT.
-    if (decision.gated) {
+    if (decision.gated && !voucherGate) {
       const hasNft = await hasSuinsNft(decision.sender);
       if (!hasNft) return c.json({ error: 'SuiNS name required for gas sponsorship' }, 403);
     }
@@ -2505,10 +2533,11 @@ app.post('/api/ika/fund', async (c) => {
 
 /**
  * POST /api/ika/create
- * Body: { address, authSignature, authBytes, dkgData }
+ * Body: { address, authSignature, authTimestamp, dkgData }
  *
  * WaaP path: user can't sign transactions, so ultron submits the DKG tx.
- * The user proves intent via signPersonalMessage (authSignature).
+ * The user proves intent via signPersonalMessage over buildIkaCreateMessage
+ * (address, curve, sha256(userPublicOutput), timestamp ±5 min) — 401 otherwise.
  * Browser runs WASM prepareDKGAsync and sends the results as dkgData.
  * Ultron builds + signs + submits the tx, transfers DWalletCap to user.
  *
@@ -2518,9 +2547,10 @@ app.post('/api/ika/create', async (c) => {
   if (!hasUltronKey(c.env)) return c.json({ error: 'Not configured' }, 503);
 
   try {
-    const { address, authSignature, dkgData } = await c.req.json<{
+    const body = await c.req.json<{
       address: string;
       authSignature: string;
+      authTimestamp: number;
       dkgData: {
         userDKGMessage: number[];
         userSecretKeyShare: number[];
@@ -2532,13 +2562,18 @@ app.post('/api/ika/create', async (c) => {
         curve: number;
       };
     }>();
-    if (!address || !authSignature || !dkgData) return c.json({ error: 'Missing params' }, 400);
+    const { authSignature, dkgData } = body;
+    if (!body.address || !authSignature || !dkgData) return c.json({ error: 'Missing params' }, 400);
+
+    // Cryptographic proof of intent: a fresh personal-message signature from
+    // `address` over the canonical create message, bound to this DKG.
+    const auth = await verifyIkaCreateAuth(body, Date.now());
+    if (!auth.ok) return c.json({ error: auth.error }, auth.status);
+    const address = body.address.toLowerCase();
 
     // SuiNS gate
     const hasNft = await hasSuinsNft(address);
     if (!hasNft) return c.json({ error: 'SuiNS name required' }, 403);
-
-    // TODO: verify authSignature matches address (cryptographic proof of intent)
 
     const capped = await giveawayGuard(c, 'ika-dkg', address);
     if (capped) return capped;

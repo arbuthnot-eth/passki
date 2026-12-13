@@ -28,6 +28,8 @@ Add to your MCP config (Claude Desktop / Cursor / Claude Code):
 | `passki_express_onramp` | Generate Apple Pay / Google Pay → **Sui USDC (`$0` gas transfers)** checkout URL (Base optional) |
 | `passki_persona_create` | Create a persona grant so a delegate agent can claim several free `<label>.passki.eth` names (needs `PASSKI_OPERATOR_TOKEN` in the server env, or a grant the owner already signed) |
 | `passki_persona_list` | List an owner's persona grants (active / revoked / expired / exhausted) and the names claimed under them |
+| `passki_dwallet_sponsor` | Sponsor an IKA dWallet (secp256k1 BTC/ETH or ed25519 Solana) for a Sui address, paid in USDC — returns the exact amount, treasury address and a 1-tap pay URL (funded at once with `PASSKI_OPERATOR_TOKEN`) |
+| `passki_dwallet_voucher_status` | Check a sponsored dWallet voucher: pending / funded / redeemed / expired |
 
 ## Live Links
 - Interactive Workbench: https://passki.xyz/brave

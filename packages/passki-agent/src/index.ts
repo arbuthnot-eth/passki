@@ -21,6 +21,8 @@ import {
   normalizePersonaPrefix,
   personaGrantId,
 } from '../../../src/persona-grant-message.js';
+import { buildIkaRedeemMessage, normalizeCurve, type IkaVoucherCurve } from '../../../src/ika-voucher-message.js';
+import { seedFromLocalSecret } from '../../../src/client/ika-user-seed.js';
 import { Transaction } from '@mysten/sui/transactions';
 import { SuiGrpcClient } from '@mysten/sui/grpc';
 
@@ -207,6 +209,34 @@ export class PasskiAgent {
   signPersonalMessage(message: string | Uint8Array): { bytes: string; signature: string } {
     const kp = deriveMlDsa65Keypair(this.#seed);
     try { return signSuiPersonalMessageMlDsa65(toBytes(message), kp.secretKey, kp.publicKey); } finally { kp.wipe(); }
+  }
+
+  /**
+   * Root seed for this agent's IKA share-encryption keys. ML-DSA-65 signatures are
+   * hedged (non-deterministic), so the seed comes from the key itself via HKDF —
+   * re-derivable forever from the key file. Feed it to UserShareEncryptionKeys.fromRootSeedKey.
+   */
+  ikaEncryptionSeed(): Uint8Array {
+    return seedFromLocalSecret(this.address, this.#seed);
+  }
+
+  /**
+   * Redeem a funded sponsored-dWallet voucher. Run prepareDKG locally first (with the
+   * treasury address as DKG sender) and pass only the encrypted share; Passki fronts the
+   * SUI gas, the 0.1 SUI DKG fee and the IKA fee, and this agent receives the DWalletCap.
+   */
+  async redeemSponsoredDWallet(
+    voucherId: string,
+    dkg: SponsoredDkgPayload,
+    opts: { curve?: IkaVoucherCurve; api?: string; fetch?: typeof fetch; now?: number } = {},
+  ): Promise<{ digest: string; voucher: DWalletVoucher }> {
+    const curve = normalizeCurve(opts.curve ?? 'secp256k1', null);
+    if (!curve) throw new Error("curve must be 'secp256k1' or 'ed25519'");
+    if ('userSecretKeyShare' in (dkg as object)) throw new Error('Never send the user secret share');
+    const timestamp = opts.now ?? Date.now();
+    const { signature } = this.signPersonalMessage(buildIkaRedeemMessage({ voucherId, recipient: this.address, curve, timestamp }));
+    const api = (opts.api ?? DEFAULT_API).replace(/\/$/, '');
+    return postJson(opts.fetch ?? fetch, `${api}/api/ika/redeem`, { voucherId, recipient: this.address, curve, timestamp, signature, dkg });
   }
 
   /** Sign Sui TransactionData bytes (built elsewhere, e.g. with @mysten/sui). */
@@ -431,6 +461,70 @@ export async function listPersonas(
 }
 
 export { personaGrantId };
+
+// ── USDC-paid sponsored dWallets ─────────────────────────────────────
+
+/** A sponsored-dWallet voucher as the server reports it. */
+export interface DWalletVoucher {
+  voucherId: string;
+  status: 'pending' | 'funded' | 'redeeming' | 'redeemed' | 'expired';
+  recipient: string;
+  curve: IkaVoucherCurve;
+  usdcAmountMicro: number;
+  usdcAmount: string;
+  payTo: string;
+  payUrl: string;
+  qrPayload: string;
+  statusUrl: string;
+  payBy: number;
+  expiresAt: number;
+  redeemDigest: string | null;
+  /** x402 v2 payment options (present while pending). */
+  accepts?: unknown[];
+}
+
+/** Locally prepared DKG material (base64) — never contains the secret share. */
+export interface SponsoredDkgPayload {
+  userDKGMessage: string;
+  encryptedUserShareAndProof: string;
+  userPublicOutput: string;
+  signerPublicKey: string;
+  encryptionKeyAddress: string;
+  sessionIdentifier: string;
+  encryptionKey?: string;
+  encryptionKeySignature?: string;
+}
+
+/**
+ * Sponsor a dWallet for `recipient`. Without an operator token this returns a
+ * pending voucher (HTTP 402) with the exact USDC amount + pay URL; it funds as
+ * soon as that USDC lands. With PASSKI_OPERATOR_TOKEN (Grok Build) it's funded at once.
+ */
+export async function sponsorDWallet(
+  recipient: string,
+  opts: { curve?: IkaVoucherCurve; sponsor?: string; expiresInSec?: number; operatorToken?: string; api?: string; fetch?: typeof fetch } = {},
+): Promise<DWalletVoucher> {
+  const curve = normalizeCurve(opts.curve ?? 'secp256k1', null);
+  if (!curve) throw new Error("curve must be 'secp256k1' or 'ed25519'");
+  const api = (opts.api ?? DEFAULT_API).replace(/\/$/, '');
+  const res = await (opts.fetch ?? fetch)(`${api}/api/ika/voucher`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...(opts.operatorToken ? { 'x-passki-operator': opts.operatorToken } : {}) },
+    body: JSON.stringify({ recipient: recipient.toLowerCase(), curve, ...(opts.sponsor ? { sponsor: opts.sponsor.toLowerCase() } : {}), ...(opts.expiresInSec ? { expiresInSec: opts.expiresInSec } : {}) }),
+  });
+  const data = (await res.json().catch(() => ({}))) as DWalletVoucher & { ok?: boolean; error?: string };
+  if (!data.ok || (res.status !== 402 && !res.ok)) throw new Error(data.error || `Voucher failed (HTTP ${res.status})`);
+  return data;
+}
+
+/** Voucher status (pending → funded → redeemed, or expired). Polling also detects the USDC payment. */
+export async function getDWalletVoucher(voucherId: string, opts: { api?: string; fetch?: typeof fetch } = {}): Promise<DWalletVoucher> {
+  const api = (opts.api ?? DEFAULT_API).replace(/\/$/, '');
+  const res = await (opts.fetch ?? fetch)(`${api}/api/ika/voucher/${encodeURIComponent(voucherId)}`);
+  const data = (await res.json().catch(() => ({}))) as DWalletVoucher & { ok?: boolean; error?: string };
+  if (!res.ok || !data.ok) throw new Error(data.error || `Voucher lookup failed (HTTP ${res.status})`);
+  return data;
+}
 
 /** Check a Sign in with Passki login (for sites and agents receiving logins). */
 export async function verifySignIn(

@@ -15,6 +15,7 @@
  *   passki-agent persona grant --owner 0x… --delegate scout          (Grok Build operator: uses the operator token)
  *   passki-agent persona create scout scout-research --grant pg_…     (scout claims scout-research.passki.eth)
  *   passki-agent persona list brando                                  (or an 0x… owner address)
+ *   passki-agent dwallet sponsor 0x… --curve ed25519                   (USDC-paid sponsored dWallet voucher)
  *   passki-agent persona revoke brando pg_… --cascade
  *
  * Keys live in ~/.passki/agents/<name>.json (mode 600), or PASSKI_AGENT_DIR.
@@ -28,7 +29,9 @@ import {
   DEFAULT_API,
   PasskiAgent,
   createOperatorPersonaGrant,
+  getDWalletVoucher,
   listPersonas,
+  sponsorDWallet,
   revokeOperatorPersonaGrant,
 } from './index.js';
 
@@ -77,6 +80,39 @@ function parseDuration(raw: string | undefined): number | undefined {
   if (!m) die(`bad duration "${raw}" (use e.g. 30d, 12h, 3600)`);
   const mult = { '': 1, s: 1, m: 60, h: 3600, d: 86400 }[m[2].toLowerCase() as '' | 's' | 'm' | 'h' | 'd'];
   return Number(m[1]) * mult;
+}
+
+async function dwallet() {
+  const sub = positional[1];
+  switch (sub) {
+    case 'sponsor': {
+      const recipient = addressOf(positional[2], 'recipient');
+      const curve = (flag('curve') ?? 'secp256k1') as 'secp256k1' | 'ed25519';
+      const v = await sponsorDWallet(recipient, { curve, sponsor: flag('sponsor'), expiresInSec: parseDuration(flag('expires-in')), operatorToken: operatorToken(), api });
+      out(v.status === 'pending'
+        ? { ...v, next: `Pay exactly ${v.usdcAmount} USDC on Sui to ${v.payTo} (or open ${v.payUrl}); then: passki-agent dwallet voucher ${v.voucherId}` }
+        : { ...v, next: `Recipient redeems: passki-agent dwallet redeem <agent> ${v.voucherId} --dkg-file dkg.json` });
+      return;
+    }
+    case 'voucher': {
+      const id = positional[2];
+      if (!id) die('usage: passki-agent dwallet voucher <voucherId>');
+      out(await getDWalletVoucher(id, { api }));
+      return;
+    }
+    case 'redeem': {
+      const agent = load(positional[2]);
+      const id = positional[3];
+      const file = flag('dkg-file');
+      if (!id || !file) die('usage: passki-agent dwallet redeem <agent> <voucherId> --dkg-file dkg.json [--curve secp256k1|ed25519]');
+      const dkg = JSON.parse(readFileSync(file, 'utf8'));
+      const r = await agent.redeemSponsoredDWallet(id, dkg, { curve: (flag('curve') ?? 'secp256k1') as 'secp256k1' | 'ed25519', api });
+      out({ ok: true, digest: r.digest, voucher: r.voucher, owner: agent.address });
+      return;
+    }
+    default:
+      die('usage: passki-agent dwallet <sponsor|voucher|redeem> …   (run passki-agent with no arguments for help)');
+  }
 }
 
 async function persona() {
@@ -217,6 +253,9 @@ async function main() {
     case 'persona':
       await persona();
       return;
+    case 'dwallet':
+      await dwallet();
+      return;
     case 'ai-usage': {
       const agent = load(positional[1]);
       const res = await fetch(`${api}/api/ai/v1/usage`, { headers: await agent.aiHeaders('') });
@@ -240,6 +279,11 @@ async function main() {
   persona create <agent> <label> --grant <id>   delegate claims <label>.passki.eth under the grant
   persona list <owner|0x…>                      grants + persona names for an owner
   persona revoke <owner> <id> [--cascade]       stop new claims (cascade: mark its names revoked)
+
+  dwallet sponsor <0x…|agent> [--curve ed25519] [--sponsor 0x…] [--expires-in 7d]
+                                                USDC-paid sponsored dWallet voucher (operator token: funded now)
+  dwallet voucher <voucherId>                   voucher status (pending / funded / redeemed / expired)
+  dwallet redeem <agent> <voucherId> --dkg-file F   recipient redeems with its locally prepared DKG
 
   Keys: ${dir} (PASSKI_AGENT_DIR), or PASSKI_AGENT_KEY=suiprivkey…
   Operator: PASSKI_OPERATOR_TOKEN or --operator-token-file (skips daily name limits)

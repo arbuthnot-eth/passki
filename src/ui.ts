@@ -8084,6 +8084,63 @@ function renderSkiMenu() {
     const btn = e.currentTarget as HTMLButtonElement;
     btn.disabled = true;
     btn.querySelector('.wk-dd-address-text')!.textContent = 'Creating\u2026';
+    // Ika button → USDC sheet (1-tap pay or QR) → auto local DKG on payment.
+    try {
+      const { sponsoredProvision, Curve } = await import('./client/ika.js');
+      const { openIkaPaySheet } = await import('./client/ika-pay-modal.js');
+      const { getIkaVoucher } = await import('./client/ika-voucher.js');
+      const wallet = await import('./wallet.js');
+      const isWaap = /waap/i.test(getState().walletName);
+      const isSolana = _netView() === 'sol';
+      const address = getState().address;
+      const curveName = isSolana ? 'ed25519' : 'secp256k1';
+      const requestedCurve = isSolana ? Curve.ED25519 : Curve.SECP256K1;
+      const onStatus = (msg: string) => { const txt = btn.querySelector('.wk-dd-address-text'); if (txt) txt.textContent = msg; };
+      let active = false;
+      const applyStatus = (status: Awaited<ReturnType<typeof sponsoredProvision>>) => {
+        if (!status.ika) return;
+        active = true;
+        updateAppState({ ikaWalletId: status.dwalletId, btcAddress: status.btcAddress, ethAddress: status.ethAddress, solAddress: status.solAddress });
+        showToast(isSolana ? 'dWallet active \u2014 Solana address ready' : 'dWallet active \u2014 BTC + ETH addresses ready');
+      };
+      const runDkg = async (voucherId: string, status: (m: string) => void) => {
+        applyStatus(await sponsoredProvision(address, {
+          voucherId,
+          signTransaction: (txBytes: Uint8Array) => wallet.signTransaction(txBytes),
+          signAndExecuteTransaction: (txBytes: Uint8Array) => wallet.signAndExecuteTransaction(txBytes),
+          isWaap,
+          requestedCurve,
+          onStatus: (m: string) => { status(m); onStatus(m); },
+        }));
+        try { localStorage.removeItem(`ski:ika-voucher:${address}:${curveName}`); } catch {}
+      };
+      // A paid voucher whose DKG didn't finish: resume straight into the DKG.
+      const saved = (() => { try { return localStorage.getItem(`ski:ika-voucher:${address}:${curveName}`); } catch { return null; } })();
+      const savedV = saved ? await getIkaVoucher(saved).catch(() => null) : null;
+      if (savedV?.status === 'funded') {
+        await runDkg(savedV.voucherId, onStatus);
+      } else {
+        await openIkaPaySheet(address, curveName, {
+          qrSvg: (url: string) => getQrSvg(url, '#16a34a'),
+          address: () => getState().address,
+          signAndExecute: (txBytes) => wallet.signAndExecuteTransaction(txBytes),
+          toast: (m: string) => showToast(m),
+        }, runDkg, { onFreePath: () => void legacyFree() });
+      }
+      btn.disabled = false;
+      const t = btn.querySelector('.wk-dd-address-text');
+      if (t && !active) t.textContent = 'Create \u2192';
+    } catch (err) {
+      console.error('[ika:voucher] FAILED:', err);
+      showToast(err instanceof Error ? err.message : 'Failed');
+      btn.disabled = false;
+      const txt = btn.querySelector('.wk-dd-address-text');
+      if (txt) txt.textContent = 'Create \u2192';
+    }
+
+    // Free path for SuiNS holders (treasury giveaway, unchanged).
+    async function legacyFree() {
+    btn.disabled = true;
     try {
       const { provisionDWallet, Curve } = await import('./client/ika.js');
       const wallet = await import('./wallet.js');
@@ -8119,6 +8176,7 @@ function renderSkiMenu() {
       btn.disabled = false;
       const txt = btn.querySelector('.wk-dd-address-text');
       if (txt) txt.textContent = 'Create \u2192';
+    }
     }
   });
   document.getElementById('wk-dd-switch')?.addEventListener('click', menuLockin);
@@ -20252,6 +20310,20 @@ export function initUI() {
   } catch {}
 
   bindEvents();
+
+  // 1-tap sponsor link from an Ika QR: passki.xyz/?ikaPay=<voucherId>
+  try {
+    const ikaPay = new URLSearchParams(location.search).get('ikaPay');
+    if (ikaPay && /^iv_[0-9a-f]{32}$/.test(ikaPay)) {
+      void Promise.all([import('./client/ika-pay-modal.js'), import('./wallet.js')]).then(([m, wallet]) =>
+        m.openIkaPayerSheet(ikaPay, {
+          qrSvg: (url: string) => getQrSvg(url, '#16a34a'),
+          address: () => getState().address,
+          signAndExecute: (txBytes) => wallet.signAndExecuteTransaction(txBytes),
+          toast: (msg: string) => showToast(msg),
+        }));
+    }
+  } catch {}
 
   // Tools panel toggle (Splash + Sign Message)
   const _toolsToggle = document.getElementById('ski-tools-toggle');
