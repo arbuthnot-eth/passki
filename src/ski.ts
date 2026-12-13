@@ -1944,6 +1944,38 @@ const _registerEnsName = async (label: string, owner: string, resolver: string =
 };
 (window as unknown as { registerEnsName: typeof _registerEnsName }).registerEnsName = _registerEnsName;
 
+// ── sweepToUsdc — Sweep to USDC, Phase 1 (ETH on Base/Ethereum → USDC on your Sui address) ──
+// Usage (browser console on passki.xyz, signed in with the Sui wallet that owns your dWallets):
+//   sweepToUsdc()            // Base
+//   sweepToUsdc('ethereum')
+// Your IKA dWallet signs swap → approve → Circle burn (gas comes out of the ETH); you approve 2 IKA txs, then 1 claim on Sui.
+const _sweepToUsdc = async (chain: 'base' | 'ethereum' = 'base') => {
+  const sender = getState().address;
+  if (!sender) { showToast('Sign in with your Sui wallet first'); return { ok: false, error: 'not signed in' }; }
+  try {
+    const { getCrossChainStatus, createUserDWalletSignBackend } = await import('./client/ika.js');
+    const st = await getCrossChainStatus(sender);
+    if (!st.ethDWalletId || !st.ethAddress) throw new Error('No ETH dWallet on this Sui wallet');
+    const [{ sweepEthToUsdc, createViemSweepReader }, { pollUsdcBridgeComplete, mintUsdcOnSuiFromWallet }] = await Promise.all([import('./client/eth-sweep.js'), import('./client/ika-voucher.js')]);
+    const reader = await createViemSweepReader(chain);
+    const backend = await createUserDWalletSignBackend({ sender, dwalletId: st.ethDWalletId, signAndExecute: (b) => signAndExecuteTransaction(b), signPersonalMessage });
+    const fmt = (v: bigint, d: number, p: number) => (Number(v) / 10 ** d).toFixed(p);
+    const r = await sweepEthToUsdc({
+      chain, ethAddress: st.ethAddress, suiAddress: sender, reader, backend, onStatus: (m) => showToast(m),
+      confirm: (q) => window.confirm(`Sweep ${fmt(q.swapWei, 18, 6)} ETH on ${chain} (keeping ${fmt(q.reserveWei, 18, 6)} ETH for gas) to at least ${fmt(q.burnMicro, 6, 2)} USDC on your Sui address?`),
+      claim: (h) => pollUsdcBridgeComplete(chain, h, undefined, { mint: (m, a) => mintUsdcOnSuiFromWallet(m, a, sender, (b) => signAndExecuteTransaction(b)) }),
+    });
+    showToast(`\u2713 Swept to ${fmt(r.burnMicro, 6, 2)} USDC on Sui`);
+    console.log('[sweepToUsdc]', r);
+    return { ok: true, ...r };
+  } catch (e) {
+    const error = e instanceof Error ? e.message : String(e);
+    showToast(error); console.error('[sweepToUsdc]', e);
+    return { ok: false, error };
+  }
+};
+(window as unknown as { sweepToUsdc: typeof _sweepToUsdc }).sweepToUsdc = _sweepToUsdc;
+
 // ── publishStealthMeta — Weavile Razor Claw (#198) ──────────────────
 //
 // Publish a Weavile stealth meta-address as an ENS text record on the

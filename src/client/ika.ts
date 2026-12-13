@@ -276,6 +276,8 @@ export interface CrossChainStatus {
   ika: boolean;
   dwalletCount: number;
   dwalletId: string;
+  /** The secp256k1 dWallet behind ethAddress (signs EVM txs). */
+  ethDWalletId?: string;
   /** Object IDs of every DWalletCap the wallet currently owns. Populated
    *  for the SUIAMI Roster's `dwallet_caps: vector<address>` field —
    *  non-empty caps flip `IdentityRecord.verified` to true on-chain. */
@@ -992,6 +994,7 @@ export async function getCrossChainStatus(address: string): Promise<CrossChainSt
   let solAddress = '';
   let addresses: Array<{ chain: string; name: string; address: string }> = [];
   let dwalletId = '';
+  let ethDWalletId = '';
   const dwalletCaps: string[] = [];
   let hasDWallet = false;
   let dwalletCount = 0;
@@ -1058,7 +1061,7 @@ export async function getCrossChainStatus(address: string): Promise<CrossChainSt
         if (secp256k1Addrs.length > 0) {
           addresses.push(...secp256k1Addrs);
           if (!btcAddress) btcAddress = secp256k1Addrs.find(a => a.name === 'Bitcoin')?.address ?? '';
-          if (!ethAddress) ethAddress = secp256k1Addrs.find(a => a.name === 'Ethereum')?.address ?? '';
+          if (!ethAddress) { ethAddress = secp256k1Addrs.find(a => a.name === 'Ethereum')?.address ?? ''; if (ethAddress) ethDWalletId = capDwalletId; }
         }
       } catch {
         // secp256k1 derivation failed — try ed25519
@@ -1078,6 +1081,7 @@ export async function getCrossChainStatus(address: string): Promise<CrossChainSt
     ika: hasDWallet,
     dwalletCount,
     dwalletId,
+    ethDWalletId,
     dwalletCaps,
     btcAddress,
     ethAddress,
@@ -1322,4 +1326,130 @@ function comparePubkeys(a: Uint8Array, b: Uint8Array): number {
     if (a[i] !== b[i]) return a[i] - b[i];
   }
   return a.length - b.length;
+}
+
+// ─── User-dWallet signing (Sweep to USDC) ────────────────────────────
+const SUI_GQL = 'https://graphql.mainnet.sui.io/graphql';
+const IKA_COIN_TYPE = '0x7262fb2f7a3a14c888c438a3cd9b912469a58cf60f367352c46584262e8299aa::ika::IKA';
+
+async function gqlQuery<T>(query: string, variables: Record<string, unknown>): Promise<T> {
+  const r = await fetch(SUI_GQL, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ query, variables }) });
+  const j = (await r.json()) as { data?: T; errors?: Array<{ message: string }> };
+  if (!r.ok || j.errors?.length || !j.data) throw new Error('Sui GraphQL: ' + (j.errors?.[0]?.message ?? r.status));
+  return j.data;
+}
+
+/** Effects of a tx we just sent; WaaP may return '' as the digest, so fall back to the sender's newest tx. */
+async function readSentTx(digest: string, sender: string, notBefore: string | null) {
+  type Tx = { digest: string; effects: { status: string; events: { nodes: Array<{ contents: { type: { repr: string }; json: any } }> }; objectChanges: { nodes: Array<{ address: string; idCreated: boolean; outputState: { asMoveObject: { contents: { type: { repr: string }; json: any } } | null } | null }> } } };
+  const FIELDS = 'digest effects { status events { nodes { contents { type { repr } json } } } objectChanges { nodes { address idCreated outputState { asMoveObject { contents { type { repr } json } } } } } }';
+  for (let i = 0; i < 30; i++) {
+    let tx: Tx | null = null;
+    if (digest) tx = (await gqlQuery<{ transaction: Tx | null }>(`query($d:String!){ transaction(digest:$d){ ${FIELDS} } }`, { d: digest }).catch(() => ({ transaction: null }))).transaction;
+    else {
+      const d = await gqlQuery<{ transactions: { nodes: Tx[] } }>(`query($a:SuiAddress!){ transactions(last:1, filter:{ sentAddress:$a }){ nodes { ${FIELDS} } } }`, { a: sender }).catch(() => null);
+      const latest = d?.transactions.nodes[0] ?? null;
+      if (latest && latest.digest !== notBefore) tx = latest;
+    }
+    if (tx) {
+      if (tx.effects.status !== 'SUCCESS') throw new Error('Sui transaction failed (' + tx.digest + ')');
+      return {
+        digest: tx.digest,
+        events: tx.effects.events.nodes.map((n) => ({ type: n.contents.type.repr, json: n.contents.json })),
+        created: tx.effects.objectChanges.nodes.filter((n) => n.idCreated && n.outputState?.asMoveObject)
+          .map((n) => ({ id: n.address, type: n.outputState!.asMoveObject!.contents.type.repr, json: n.outputState!.asMoveObject!.contents.json })),
+      };
+    }
+    await new Promise((r) => setTimeout(r, 1_500));
+  }
+  throw new Error('Could not find the Sui transaction you just approved');
+}
+
+async function latestSentDigest(sender: string): Promise<string | null> {
+  const d = await gqlQuery<{ transactions: { nodes: Array<{ digest: string }> } }>(`query($a:SuiAddress!){ transactions(last:1, filter:{ sentAddress:$a }){ nodes { digest } } }`, { a: sender }).catch(() => null);
+  return d?.transactions.nodes[0]?.digest ?? null;
+}
+
+/**
+ * The real IKA backend for signMessagesWithDWallet: the user's Sui wallet pays IKA + SUI fees and approves two txs.
+ * secp256k1 / ECDSA / KECCAK256 (EVM transactions). The user share is decrypted locally from their wallet-derived keys.
+ */
+export async function createUserDWalletSignBackend(opts: {
+  sender: string;
+  dwalletId: string;
+  signAndExecute: (bytes: Uint8Array & { tx?: unknown }) => Promise<{ digest: string }>;
+  signPersonalMessage?: (message: Uint8Array) => Promise<{ signature: string }>;
+}): Promise<import('./dwallet-sign.js').DWalletSignBackend> {
+  const { pickUserShareId, signIdsByMessage, presignPairsFromCaps, bytesToHexLower } = await import('./dwallet-sign.js');
+  const { parseSignatureFromSignOutput, SignatureAlgorithm, Hash } = await import('@ika.xyz/sdk');
+  const client = await getClient();
+  const sender = opts.sender;
+  const keys = await loadUserShareEncryptionKeys(sender, Curve.SECP256K1, opts.signPersonalMessage);
+  const dWallet = await client.getDWallet(opts.dwalletId);
+  const tableId = (dWallet as any).encrypted_user_secret_key_shares?.id?.id ?? (dWallet as any).encrypted_user_secret_key_shares?.id;
+  const shares = await gqlQuery<{ address: { dynamicFields: { nodes: Array<{ value: { address: string; contents: { json: any } } }> } } }>(
+    `query($t:SuiAddress!){ address(address:$t){ dynamicFields { nodes { value { ... on MoveObject { address contents { json } } } } } } }`, { t: tableId });
+  const shareId = pickUserShareId(shares.address.dynamicFields.nodes.map((n) => ({ ...n.value.contents.json, id: n.value.address })), keys.getSuiAddress());
+  if (!shareId) throw new Error('No key share for this wallet on that dWallet. Sign in with the wallet that created it.');
+
+  const ikaCoin = async () => {
+    const coins = await getLocalJsonRpc().getCoins({ owner: sender, coinType: IKA_COIN_TYPE });
+    const c = (coins as any)?.data?.filter((x: any) => BigInt(x.balance) > 0n).sort((a: any, b: any) => (BigInt(b.balance) > BigInt(a.balance) ? 1 : -1))[0];
+    if (!c) throw new Error('This Sui wallet holds no IKA for the signing fee');
+    return c.coinObjectId as string;
+  };
+  const send = async (tx: Transaction) => {
+    tx.setSender(sender);
+    const before = await latestSentDigest(sender);
+    const bytes = Object.assign(await tx.build({ client: jsonRpcClient as never }), { tx });
+    const { digest } = await opts.signAndExecute(bytes);
+    return readSentTx(digest, sender, before);
+  };
+
+  let secret: { secretShare: Uint8Array; verifiedPublicOutput: Uint8Array } | null = null;
+  const decrypted = async () => {
+    if (!secret) {
+      const share = await client.getEncryptedUserSecretKeyShare(shareId);
+      const pp = await getProtocolPublicParametersDirect(client, Curve.SECP256K1);
+      secret = await keys.decryptUserShare(dWallet as never, share as never, pp) as never;
+    }
+    return secret!;
+  };
+
+  return {
+    async requestPresigns(n) {
+      const tx = new Transaction();
+      const ikaTx = new IkaTransaction({ ikaClient: client, transaction: tx as never, userShareEncryptionKeys: keys });
+      const coin = tx.object(await ikaCoin());
+      const caps = Array.from({ length: n }, () => ikaTx.requestPresign({ dWallet: dWallet as never, signatureAlgorithm: SignatureAlgorithm.ECDSASecp256k1 as never, ikaCoin: coin, suiCoin: tx.gas }));
+      tx.transferObjects(caps as never, tx.pure.address(sender));
+      return presignPairsFromCaps((await send(tx)).created);
+    },
+    async waitPresigns(refs) {
+      return Promise.all(refs.map(async (r) => ({ ...r, presign: await client.getPresignInParticularState(r.presignId, 'Completed', { timeout: 120_000 }) })));
+    },
+    async requestSigns(items) {
+      const { secretShare, verifiedPublicOutput } = await decrypted();
+      const tx = new Transaction();
+      const ikaTx = new IkaTransaction({ ikaClient: client, transaction: tx as never, userShareEncryptionKeys: keys });
+      const coin = tx.object(await ikaCoin());
+      for (const it of items) {
+        const messageApproval = ikaTx.approveMessage({ dWalletCap: (dWallet as any).dwallet_cap_id, curve: Curve.SECP256K1 as never, signatureAlgorithm: SignatureAlgorithm.ECDSASecp256k1 as never, hashScheme: Hash.KECCAK256 as never, message: it.message });
+        const verifiedPresignCap = ikaTx.verifyPresignCap({ unverifiedPresignCap: it.presign.capId });
+        await ikaTx.requestSign({ dWallet: dWallet as never, messageApproval, hashScheme: Hash.KECCAK256 as never, verifiedPresignCap, presign: it.presign.presign as never, secretShare, publicOutput: verifiedPublicOutput, message: it.message, signatureScheme: SignatureAlgorithm.ECDSASecp256k1 as never, ikaCoin: coin, suiCoin: tx.gas });
+      }
+      const byMsg = signIdsByMessage((await send(tx)).events);
+      return items.map((it) => {
+        const id = byMsg.get(bytesToHexLower(it.message));
+        if (!id) throw new Error('IKA did not record a sign request for one of the transactions');
+        return id;
+      });
+    },
+    async waitSignatures(ids) {
+      return Promise.all(ids.map(async (id) => {
+        const s = await client.getSignInParticularState(id, Curve.SECP256K1, SignatureAlgorithm.ECDSASecp256k1 as never, 'Completed', { timeout: 120_000 });
+        return parseSignatureFromSignOutput(Curve.SECP256K1, SignatureAlgorithm.ECDSASecp256k1 as never, Uint8Array.from((s.state as any).Completed.signature));
+      }));
+    },
+  };
 }

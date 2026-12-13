@@ -93,7 +93,7 @@ export async function mintUsdcOnSuiFromWallet(
  * `mint` (the user's own Sui wallet) signs the claim once; without one, this stops with a clear error.
  */
 export async function pollUsdcBridgeComplete(
-  sourceChain: IkaPayChain, txHash: string, voucherId: string,
+  sourceChain: IkaPayChain, txHash: string, voucherId: string | undefined,
   opts: { intervalMs?: number; signal?: AbortSignal; fetch?: typeof fetch; mint?: (message: string, attestation: string) => Promise<unknown> } = {},
 ): Promise<void> {
   let minted = false;
