@@ -10826,3 +10826,7 @@ body:not(.ski-has-wallet) .passki-quick-dock { z-index: 13001; }
 .ski-legend-scroll:has(> .ski-legend-row--create-waap:only-child) { display: none; }
 /* Squid tab beside the QR: shown instead of BTC/SOL/ETH until Rumble has made those addresses. */
 .wk-dd-network-opt--squid .wk-dd-squid-icon { display: inline-flex; align-items: center; justify-content: center; font-size: 22px; line-height: 1; }
+/* Honest PQ status chip on the wallet pill */
+.wk-pq-chip { display: inline-block; margin-left: 5px; padding: 0 4px; border-radius: 4px; font-size: 0.62em; font-weight: 800; letter-spacing: 0.04em; line-height: 1.5; vertical-align: middle; }
+.wk-pq-chip--pq { background: rgba(34, 197, 94, 0.18); color: #86efac; border: 1px solid rgba(134, 239, 172, 0.5); }
+.wk-pq-chip--classic { background: rgba(245, 158, 11, 0.15); color: #fcd34d; border: 1px solid rgba(252, 211, 77, 0.45); }

@@ -1,5 +1,6 @@
 import type { Context } from 'hono';
 import { handleSigninStat } from './signin-stat.js';
+import { limitReverseNames } from './name-index-privacy.js';
 import { Hono } from 'hono';
 import { agentsMiddleware } from 'hono-agents';
 import { ultronKeypair, hasUltronKey, requireUltronSig, internalAuthToken, constantTimeEqual } from './ultron-key.js';
@@ -5213,7 +5214,10 @@ app.get('/api/name-index/get/:address', async (c) => {
       'x-partykit-namespace': 'NameIndex',
     },
   }));
-  return new Response(res.body, { status: res.status, headers: { 'content-type': 'application/json' } });
+  // Privacy: one name, never the full list (see name-index-privacy.ts).
+  if (!res.ok) return new Response(res.body, { status: res.status, headers: { 'content-type': 'application/json' } });
+  const body = await res.json().catch(() => null);
+  return c.json(limitReverseNames(body));
 });
 
 // Timestream — per-group encrypted message transport (Thunder Timestream)

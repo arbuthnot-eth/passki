@@ -14,6 +14,7 @@ import { version as SKI_VERSION } from '../package.json';
 import { BRAVE_CREATORS_TIP_PATH } from './brave-creators-tip.js';
 import { buildSigninPadHtml, type SigninPadView } from './signin-pad.js';
 import { chainTabsFor, effectiveNetworkView } from './chain-tabs.js';
+import { pqBadgeFor } from './pq-badge.js';
 import { cachedPasskiEthName, passkiEthNameAfterLookup } from './client/identity-cache.js';
 import {
   BRAVE_PASSKEY_WALLET_NAME,
@@ -4087,7 +4088,7 @@ function _renderProfileEl(el: HTMLElement) {
   const innerHtml = `${iconHtml}
         <span class="wk-widget-label-wrap">
           <span class="${labelClass}">
-            <span class="wk-widget-primary-name">${esc(label)}<span title="${squidTitle}" style="display:inline-block;width:1.1em;text-align:center${squidDim}">\ud83e\udd91</span></span>
+            <span class="wk-widget-primary-name">${esc(label)}${_pqBadgeHtml(ws.walletName, ws.address || '')}<span title="${squidTitle}" style="display:inline-block;width:1.1em;text-align:center${squidDim}">\ud83e\udd91</span></span>
           </span>
         </span>`;
 
@@ -4126,6 +4127,14 @@ export function mountProfile(el: HTMLElement): () => void {
 }
 
 // ─── Render: Profile .SKI button ─────────────────────────────────────
+
+/** PQ / Classic chip for passkey wallets — the P-256 fallback must never be silent. */
+function _pqBadgeHtml(walletName: string, address: string): string {
+  const b = pqBadgeFor(walletName, address, BRAVE_PASSKEY_WALLET_NAME, isBravePasskeyPQ);
+  if (b === 'pq') return `<span class="wk-pq-chip wk-pq-chip--pq" title="Post-quantum: this wallet signs with ML-DSA-65 (NIST FIPS 204) on Sui">PQ</span>`;
+  if (b === 'classic') return `<span class="wk-pq-chip wk-pq-chip--classic" title="Classic passkey key (P-256). This device didn't support the post-quantum option, so this wallet is not quantum-safe.">Classic</span>`;
+  return '';
+}
 
 function hasValidSkiSession(address: string): boolean {
   try {
