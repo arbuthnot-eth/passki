@@ -1033,9 +1033,7 @@ function _formatDetailMultiBalHtml(entry: DetailMultiBalEntry): string {
     : total >= 1
       ? total.toFixed(2).replace(/\.00$/, '')
       : total.toFixed(2);
-  const sub = entry.stablesUsd > 0
-    ? `$${entry.stablesUsd >= 10 ? Math.round(entry.stablesUsd) : entry.stablesUsd.toFixed(2)} stbl`
-    : entry.chainCount > 1
+  const sub = entry.chainCount > 1
       ? `${entry.chainCount} chains`
       : 'all chains';
   return `<div class="ski-detail-multi-bal-pill" title="${esc(entry.tooltip)}">
@@ -1428,7 +1426,7 @@ function showKeyDetail(w: Wallet, detailEl: HTMLElement, connectedAddr: string) 
     const initBalHtml = cachedBal ? _formatDetailMultiBalHtml(cachedBal) : '';
     const badgesHtml = `<div class="ski-qr-split-badges">${splitBadgesInnerHtml}<div class="ski-detail-multi-bal" id="ski-detail-multi-bal" data-bal-addr="${esc(addr0)}">${initBalHtml}</div></div>`;
     qrSplitSlot.innerHTML = activeQrHtml
-      ? `<div class="ski-qr-split${bareName0 ? '' : ' ski-qr-split--black'}">${activeQrHtml}<div class="ski-qr-split-left">${bigNameHtml}${badgesHtml}${lockInBtnHtml}</div>${privateSlotHtml}</div>`
+      ? `<div class="ski-qr-split${bareName0 ? '' : ' ski-qr-split--black'}">${activeQrHtml}<div class="ski-qr-split-left">${badgesHtml}${bigNameHtml}${lockInBtnHtml}</div>${privateSlotHtml}</div>`
       : '';
     const prSlot = showPrivate ? document.getElementById('ski-private-receive-slot') : null;
     if (prSlot && addr0) {

@@ -10896,3 +10896,9 @@ body:not(.ski-has-wallet) .passki-shipped a { pointer-events: auto; }
 .ski-qr-split:has(> .ski-private-receive:not(:empty)) { height: auto; min-height: 184px; grid-template-rows: 162px auto; }
 .ski-qr-split > .ski-private-receive { grid-column: 1 / -1; }
 .ski-qr-split > .ski-private-receive .ski-pr { margin-top: 0; }
+/* Primary card: logo + balance on top; the .sui name sits right above LOCKIN, and LOCKIN ends level with the hex address under the QR. */
+.ski-qr-split-left > .ski-qr-split-badges { margin-bottom: auto; min-height: 0; }
+.ski-qr-split > .ski-detail-qr-col { justify-content: flex-end; }
+/* Signed out, the pitch is lifted over the menu's backdrop; keep the menu itself on top of the pitch. */
+body:not(.ski-has-wallet) .ski-modal-overlay { z-index: 13002; background: transparent; backdrop-filter: none; -webkit-backdrop-filter: none; pointer-events: none; }
+body:not(.ski-has-wallet) .ski-modal-overlay .ski-modal { pointer-events: auto; }
