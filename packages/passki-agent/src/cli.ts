@@ -33,6 +33,8 @@ import { join } from 'node:path';
 import {
   DEFAULT_API,
   PasskiAgent,
+  agentKeyLabel,
+  parseAgentName,
   createOperatorPersonaGrant,
   completeUsdcBridge,
   getDWalletVoucher,
@@ -53,7 +55,12 @@ const flag = (name: string) => {
 const positional = args.filter((a, i) => !a.startsWith('--') && !(i > 0 && args[i - 1].startsWith('--')));
 const dir = flag('dir') || process.env.PASSKI_AGENT_DIR || join(homedir(), '.passki', 'agents');
 const api = flag('api') || process.env.PASSKI_API || DEFAULT_API;
-const keyPath = (label: string) => join(dir, `${label.toLowerCase().replace(/\.passki\.eth$/, '')}.json`);
+const keyPath = (label: string) => join(dir, `${agentKeyLabel(label)}.json`);
+
+/** Parse a name argument (bare label, grok.whelm.eth, test.waap.eth, or bare + --parent). */
+function nameArg(input: string): { label: string; parent: string; fullName: string } {
+  try { return parseAgentName(input, flag('parent')); } catch (e) { die(e instanceof Error ? e.message : String(e)); }
+}
 
 function out(obj: unknown) { process.stdout.write(JSON.stringify(obj, null, 2) + '\n'); }
 function die(msg: string): never { process.stderr.write(`passki-agent: ${msg}\n`); process.exit(1); }
@@ -194,9 +201,11 @@ async function persona() {
       const [agentRef, label] = [positional[2], positional[3]];
       if (!agentRef || !label || !grantId) die('usage: passki-agent persona create <delegate-agent> <label> --grant <grantId> [--description ..]');
       const agent = load(agentRef);
-      const r = await agent.claimName(label, {
+      const want = nameArg(label);
+      const r = await agent.claimName(want.fullName, {
         api,
         grantId,
+        parent: want.parent,
         operatorToken: operatorToken(),
         description: flag('description'),
         url: flag('url'),
@@ -234,14 +243,16 @@ async function main() {
   switch (cmd) {
     case 'create': {
       const label = positional[1];
-      if (!label) die('usage: passki-agent create <name> [--description "..."] [--url https://...]');
-      const path = keyPath(label);
+      if (!label) die('usage: passki-agent create <name> [--parent passki.eth|whelm.eth|waap.eth] [--description "..."] [--url https://...]');
+      const want = nameArg(label);
+      const path = keyPath(want.label);
       if (existsSync(path)) die(`${path} already exists — refusing to overwrite an agent key`);
       const agent = PasskiAgent.generate();
       save(path, agent); // save before claiming, so a claimed name is never orphaned
       try {
-        const r = await agent.claimName(label, {
+        const r = await agent.claimName(want.fullName, {
           api,
+          parent: want.parent,
           operatorToken: operatorToken(),
           description: flag('description'),
           url: flag('url'),
@@ -258,10 +269,14 @@ async function main() {
       const agent = load(positional[1]);
       let live: unknown = null;
       if (agent.name) {
-        const r = await fetch(`${api}/api/pq/name/${agent.name}`).catch(() => null);
+        // /api/pq/name only looks under passki.eth; other parents resolve via /api/ens/profile.
+        const url = agent.parent === 'passki.eth'
+          ? `${api}/api/pq/name/${agent.name}`
+          : `${api}/api/ens/profile/${agent.name}?parent=${encodeURIComponent(agent.parent)}`;
+        const r = await fetch(url).catch(() => null);
         live = r ? await r.json().catch(() => null) : null;
       }
-      out({ name: agent.fullName, address: agent.address, profile: agent.name ? `https://${agent.name}.passki.xyz` : null, live });
+      out({ name: agent.fullName, parent: agent.name ? agent.parent : null, address: agent.address, profile: agent.name ? `https://${agent.name}.passki.xyz` : null, live });
       return;
     }
     case 'sign-in': {
@@ -319,7 +334,8 @@ async function main() {
     default:
       process.stdout.write(`passki-agent — post-quantum wallet + .passki.eth name + login for AI agents
 
-  create <name> [--description ..] [--url ..]   new key, claim <name>.passki.eth
+  create <name> [--parent whelm.eth] [--description ..] [--url ..]
+                                                new key, claim <name>.passki.eth (or <name>.whelm.eth / <name>.waap.eth)
   whoami <name>                                 name, address, live record
   sign-in <name> --domain D --nonce N [--ttl S] Sign in with Passki payload (JSON)
   sign <name> "<message>"                       Sui personal-message signature
@@ -330,7 +346,8 @@ async function main() {
   persona grant <owner> --delegate <0x…|agent> [--prefix p] [--max-claims N] [--expires-in 30d]
                                                 owner lets a delegate claim free names (10/day pool)
   persona grant --owner 0x… --delegate …        same, authorized by the operator token (Grok Build)
-  persona create <agent> <label> --grant <id>   delegate claims <label>.passki.eth under the grant
+  persona create <agent> <label> --grant <id> [--parent whelm.eth]
+                                                delegate claims <label>.passki.eth (or .whelm.eth / .waap.eth) under the grant
   persona list <owner|0x…>                      grants + persona names for an owner
   persona revoke <owner> <id> [--cascade]       stop new claims (cascade: mark its names revoked)
 
