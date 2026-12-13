@@ -46,3 +46,9 @@ export const registerCalldata = (r: Registration): Hex =>
 
 /** Price can move between quote and register; the controller refunds anything above the price. */
 export const valueWithBuffer = (wei: bigint): bigint => (wei * 105n) / 100n;
+
+/** ENS NameWrapper (mainnet): .eth names registered through the controller are wrapped; ownerOf(uint256(namehash)). */
+export const NAME_WRAPPER = '0xD4416b13d2b3a9aBae7AcD5D6C2BbDBE25686401';
+export const NW_ABI = parseAbi(['function ownerOf(uint256 id) view returns (address)']);
+/** ENS rejects a register whose commit is older than maxCommitmentAge (86 400 s); stop a little before. */
+export const MAX_COMMIT_AGE_SAFE_SEC = 86_000;
