@@ -13,6 +13,8 @@
 import { version as SKI_VERSION } from '../package.json';
 import { BRAVE_CREATORS_TIP_PATH } from './brave-creators-tip.js';
 import { buildSigninPadHtml, type SigninPadView } from './signin-pad.js';
+import { balancePillHtml } from './balance-pill.js';
+import { legendIdxForDisplayed } from './legend-select.js';
 import { chainTabsFor, effectiveNetworkView } from './chain-tabs.js';
 import { cachedPasskiEthName, passkiEthNameAfterLookup } from './client/identity-cache.js';
 import {
@@ -1027,19 +1029,7 @@ function _buildMultiBalTooltip(j: {
 }
 
 function _formatDetailMultiBalHtml(entry: DetailMultiBalEntry): string {
-  const total = Math.max(0, entry.totalUsd);
-  const formatted = total >= 1000
-    ? Math.round(total).toLocaleString()
-    : total >= 1
-      ? total.toFixed(2).replace(/\.00$/, '')
-      : total.toFixed(2);
-  const sub = entry.chainCount > 1
-      ? `${entry.chainCount} chains`
-      : 'all chains';
-  return `<div class="ski-detail-multi-bal-pill" title="${esc(entry.tooltip)}">
-    <span class="ski-detail-multi-bal-val"><span class="ski-detail-multi-bal-usd">$</span>${esc(formatted)}</span>
-    <span class="ski-detail-multi-bal-sub">${esc(sub)}</span>
-  </div>`;
+  return balancePillHtml(entry.totalUsd, entry.tooltip);
 }
 
 // Per-element generation counter — ensures async DOM updates from showKeyDetail don't
@@ -1329,6 +1319,7 @@ function showKeyDetail(w: Wallet, detailEl: HTMLElement, connectedAddr: string) 
   };
 
   const addr0 = displayAddrs[0] ?? '';
+  if (detailEl.id === 'ski-modal-detail') syncLegendSelection(addr0, w.name);
   const suinsName0: string | null = addr0 ? (suinsCache[addr0] || (() => { try { return localStorage.getItem(`ski:suins:${addr0}`); } catch { return null; } })() || null) : null;
   const scanUrl0 = addr0 ? `https://suiscan.xyz/mainnet/account/${addr0}` : '';
   const activePfpHtml = addr0
@@ -2285,6 +2276,18 @@ function legendGroupOpen(key: string, fallback: boolean): boolean {
   return fallback;
 }
 
+/** Select the legend row for the key the detail card shows, so the highlighted row and the card always agree. */
+function syncLegendSelection(displayedAddr: string, walletName: string): void {
+  const rows = Array.from(document.querySelectorAll<HTMLElement>('.ski-legend-row'));
+  const idx = legendIdxForDisplayed(
+    rows.map((r) => ({ idx: Number(r.dataset.legendIdx), wallet: r.dataset.legendWallet, addr: r.dataset.legendAddr })),
+    displayedAddr, walletName,
+  );
+  if (idx < 0) return;
+  rows.forEach((r) => { const on = r.dataset.legendIdx === String(idx); r.classList.toggle('active', on); r.setAttribute('aria-selected', on ? 'true' : 'false'); });
+  activeLegendIdx = idx;
+}
+
 /** Re-apply the selected row's markers after the legend is re-rendered. */
 function markLegendSelection(): void {
   const row = document.querySelector<HTMLElement>(`.ski-legend-row[data-legend-idx="${activeLegendIdx}"]`);
@@ -2343,13 +2346,8 @@ function activateLegendRow(idx: number, fromHover = false) {
   // Respect lock: on passive hover, highlight the row but leave right pane alone
   const rows = Array.from(document.querySelectorAll<HTMLElement>('.ski-legend-row'));
   const row = rows.find(r => r.dataset.legendIdx === String(idx));
-  if (fromHover && detailLocked) {
-    rows.forEach((r) => { r.classList.remove('active'); r.setAttribute('aria-selected', 'false'); });
-    row?.classList.add('active');
-    row?.setAttribute('aria-selected', 'true');
-    activeLegendIdx = idx;
-    return;
-  }
+  // Locked: hovering never moves the selection off the row the card shows.
+  if (fromHover && detailLocked) return;
   rows.forEach((r) => { r.classList.remove('active'); r.setAttribute('aria-selected', 'false'); });
   if (!row) return;
   row.classList.add('active');

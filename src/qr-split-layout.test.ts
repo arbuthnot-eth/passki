@@ -26,16 +26,27 @@ describe('primary card layout (2026-12-13 feedback)', () => {
   test('order is badges, then the .sui name, then LOCKIN', () => {
     expect(line).toContain('${badgesHtml}${bigNameHtml}${lockInBtnHtml}');
   });
-  test('name sits right above LOCKIN, both pushed to the bottom', () => {
-    expect(css).toMatch(/\.ski-qr-split-left\s*>\s*\.ski-qr-split-badges\s*\{[^}]*margin-bottom:\s*auto/);
-  });
-  test('QR column is bottom-aligned so LOCKIN ends level with the hex address', () => {
-    expect(css).toMatch(/\.ski-qr-split\s*>\s*\.ski-detail-qr-col\s*\{[^}]*justify-content:\s*flex-end/);
-  });
   test('balance pill has no stables sub-count', () => {
     expect(ui).not.toContain(' stbl`');
   });
   test('signed out, the menu sits above the pitch text', () => {
     expect(css).toMatch(/body:not\(\.ski-has-wallet\)\s+\.ski-modal-overlay\s*\{[^}]*z-index:\s*13002/);
+  });
+});
+
+describe('primary card layout, round 2', () => {
+  test('QR sits at the top, hex address at the bottom', () => {
+    expect(css).toMatch(/\.ski-qr-split\s*>\s*\.ski-detail-qr-col\s*\{[^}]*justify-content:\s*space-between/);
+  });
+  test('logo, name and LOCKIN stack tight at the bottom', () => {
+    expect(css).toMatch(/\.ski-qr-split\s*>\s*\.ski-qr-split-left\s*\{[^}]*justify-content:\s*flex-end/);
+    expect(css).not.toMatch(/\.ski-qr-split-left\s*>\s*\.ski-qr-split-badges\s*\{[^}]*margin-bottom:\s*auto/);
+  });
+  test('balance value is larger and cents are green', () => {
+    expect(css).toMatch(/\.ski-detail-multi-bal-cents\s*\{[^}]*color:\s*#4ade80/);
+    expect(css).toMatch(/\.ski-qr-split \.ski-detail-multi-bal-val\s*\{[^}]*font-size:\s*18px/);
+  });
+  test('the card marks its own legend row selected', () => {
+    expect(ui).toContain('syncLegendSelection(addr0, w.name)');
   });
 });

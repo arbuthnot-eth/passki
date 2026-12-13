@@ -10897,8 +10897,11 @@ body:not(.ski-has-wallet) .passki-shipped a { pointer-events: auto; }
 .ski-qr-split > .ski-private-receive { grid-column: 1 / -1; }
 .ski-qr-split > .ski-private-receive .ski-pr { margin-top: 0; }
 /* Primary card: logo + balance on top; the .sui name sits right above LOCKIN, and LOCKIN ends level with the hex address under the QR. */
-.ski-qr-split-left > .ski-qr-split-badges { margin-bottom: auto; min-height: 0; }
-.ski-qr-split > .ski-detail-qr-col { justify-content: flex-end; }
+.ski-qr-split-left > .ski-qr-split-badges { min-height: 0; }
+.ski-qr-split > .ski-qr-split-left { justify-content: flex-end; gap: 6px; }
+.ski-qr-split > .ski-detail-qr-col { justify-content: space-between; }
+.ski-qr-split .ski-detail-multi-bal-val { font-size: 18px; }
+.ski-detail-multi-bal-cents { color: #4ade80; }
 /* Signed out, the pitch is lifted over the menu's backdrop; keep the menu itself on top of the pitch. */
 body:not(.ski-has-wallet) .ski-modal-overlay { z-index: 13002; background: transparent; backdrop-filter: none; -webkit-backdrop-filter: none; pointer-events: none; }
 body:not(.ski-has-wallet) .ski-modal-overlay .ski-modal { pointer-events: auto; }
