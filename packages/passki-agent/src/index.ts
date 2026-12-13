@@ -53,11 +53,58 @@ export interface PayPerUseResult {
 
 export const DEFAULT_API = 'https://passki.xyz';
 
+/** ENS parents a free agent name can live under (matches ALLOWED_SUBNAME_PARENTS on the server). */
+export const AGENT_NAME_PARENTS = ['passki.eth', 'whelm.eth', 'waap.eth'] as const;
+export type AgentNameParent = (typeof AGENT_NAME_PARENTS)[number];
+export const DEFAULT_AGENT_NAME_PARENT: AgentNameParent = 'passki.eth';
+
+/**
+ * Split a requested name into its bare label and parent.
+ * Accepts a bare label (defaults to passki.eth, or `parent` when given) or `<label>.<parent>`
+ * for passki.eth / whelm.eth / waap.eth.
+ * Throws on an unsupported parent or a conflict between the suffix and the override.
+ */
+export function parseAgentName(input: string, parent?: string): { label: string; parent: AgentNameParent; fullName: string } {
+  let raw = String(input ?? '').trim().toLowerCase().replace(/^@+/, '');
+  let override: AgentNameParent | undefined;
+  if (parent != null && String(parent).trim() !== '') {
+    const o = String(parent).trim().toLowerCase().replace(/^\./, '');
+    if (!(AGENT_NAME_PARENTS as readonly string[]).includes(o)) {
+      throw new Error(`Unsupported parent "${parent}" (use ${AGENT_NAME_PARENTS.join(', ')})`);
+    }
+    override = o as AgentNameParent;
+  }
+  let suffix: AgentNameParent | undefined;
+  for (const p of AGENT_NAME_PARENTS) {
+    if (raw.endsWith('.' + p)) { suffix = p; raw = raw.slice(0, -(p.length + 1)); break; }
+  }
+  if (!suffix && /\.(eth|xyz)$/.test(raw)) {
+    throw new Error(`Unsupported name "${input}" (supported parents: ${AGENT_NAME_PARENTS.join(', ')})`);
+  }
+  if (suffix && override && suffix !== override) {
+    throw new Error(`Name "${input}" is under ${suffix}, but --parent says ${override}`);
+  }
+  if (!raw || raw.includes('.')) throw new Error(`Invalid name "${input}"`);
+  const par = suffix ?? override ?? DEFAULT_AGENT_NAME_PARENT;
+  return { label: raw, parent: par, fullName: `${raw}.${par}` };
+}
+
+/** Bare label used for the key file name: strips any supported parent suffix. */
+export function agentKeyLabel(input: string): string {
+  const raw = String(input ?? '').trim().toLowerCase();
+  for (const p of AGENT_NAME_PARENTS) if (raw.endsWith('.' + p)) return raw.slice(0, -(p.length + 1));
+  return raw;
+}
+
 /** What gets saved to disk (or an env var). `privateKey` is a suiprivkey… ML-DSA-65 seed. Keep it secret. */
 export interface AgentKeyFile {
   kind: 'passki-agent';
   version: 1;
   name: string | null;
+  /** Parent of the primary name (passki.eth, whelm.eth or waap.eth). Absent on older files = passki.eth. */
+  parent?: string;
+  /** Full primary name, e.g. grok.whelm.eth. */
+  fullName?: string;
   address: string;
   privateKey: string;
   createdAt: string;
@@ -80,6 +127,8 @@ export interface ClaimOptions {
   avatar?: string;
   /** Claim under an owner's persona grant (this agent must be the grant's delegate). */
   grantId?: string;
+  /** Parent domain when `label` is bare: passki.eth (default), whelm.eth or waap.eth. A suffix on the label wins if it agrees. */
+  parent?: string;
   fetch?: typeof fetch;
 }
 
@@ -162,6 +211,8 @@ const toBytes = (m: string | Uint8Array) => (typeof m === 'string' ? enc.encode(
 export class PasskiAgent {
   readonly address: string;
   name: string | null;
+  /** Parent of the primary name. */
+  parent: AgentNameParent = DEFAULT_AGENT_NAME_PARENT;
   #seed: Uint8Array;
 
   private constructor(seed: Uint8Array, name: string | null) {
@@ -184,14 +235,28 @@ export class PasskiAgent {
       return new PasskiAgent(seedOf(t), null);
     }
     if (key.kind !== 'passki-agent') throw new Error('Not a Passki agent key file');
-    const agent = new PasskiAgent(seedOf(key.privateKey), key.name);
+    let name = key.name;
+    let parent: AgentNameParent = DEFAULT_AGENT_NAME_PARENT;
+    const stored = key.parent ?? (key.fullName && key.name && key.fullName.toLowerCase().startsWith(key.name.toLowerCase() + '.')
+      ? key.fullName.toLowerCase().slice(key.name.length + 1) : undefined);
+    if (name) {
+      const parsed = parseAgentName(name, stored);
+      name = parsed.label;
+      parent = parsed.parent;
+    } else if (key.fullName) {
+      const parsed = parseAgentName(key.fullName, stored);
+      name = parsed.label;
+      parent = parsed.parent;
+    }
+    const agent = new PasskiAgent(seedOf(key.privateKey), name);
+    agent.parent = parent;
     if (agent.address !== key.address) throw new Error('Key file address does not match its private key');
     return agent;
   }
 
-  /** The full name, e.g. scout.passki.eth (null until claimed). */
+  /** The full name, e.g. scout.passki.eth or grok.whelm.eth (null until claimed). */
   get fullName(): string | null {
-    return this.name ? `${this.name}.passki.eth` : null;
+    return this.name ? `${this.name}.${this.parent}` : null;
   }
 
   toKeyFile(): AgentKeyFile {
@@ -199,6 +264,7 @@ export class PasskiAgent {
       kind: 'passki-agent',
       version: 1,
       name: this.name,
+      ...(this.name ? { parent: this.parent, fullName: `${this.name}.${this.parent}` } : {}),
       address: this.address,
       privateKey: encodeMlDsa65PrivateKey(this.#seed),
       createdAt: new Date().toISOString(),
@@ -259,7 +325,7 @@ export class PasskiAgent {
     const ttl = Math.min(Math.max(opts.ttlSeconds ?? 300, 30), 24 * 60 * 60);
     const message = buildPasskiLoginMessage({
       domain,
-      name: `${this.name}.passki.eth`,
+      name: this.fullName!,
       address: this.address,
       uri,
       nonce: opts.nonce,
@@ -267,7 +333,7 @@ export class PasskiAgent {
       expirationTime: new Date(now + ttl * 1000).toISOString(),
     });
     const { signature } = this.signPersonalMessage(message);
-    return { message, signature, name: `${this.name}.passki.eth`, address: this.address };
+    return { message, signature, name: this.fullName!, address: this.address };
   }
 
   /**
@@ -351,14 +417,18 @@ export class PasskiAgent {
     }
   }
 
-  /** Claim <label>.passki.eth for this agent's address (opts.grantId: as a persona under an owner's grant). */
+  /**
+   * Claim <label>.<parent> for this agent's address. `label` may be bare (parent from
+   * opts.parent, default passki.eth) or carry a suffix: grok.whelm.eth, test.waap.eth.
+   * opts.grantId: claim as a persona under an owner's grant.
+   */
   async claimName(label: string, opts: ClaimOptions = {}): Promise<{
     fullName: string; profile: string; email: string;
     persona?: { grantId: string; owner: string; remaining: number; status: string };
   }> {
     const api = (opts.api ?? DEFAULT_API).replace(/\/$/, '');
     const f = opts.fetch ?? fetch;
-    const bare = label.trim().toLowerCase().replace(/\.passki\.eth$/, '');
+    const { label: bare, parent, fullName } = parseAgentName(label, opts.parent);
     const texts: Record<string, string> = {};
     if (opts.description) texts.description = opts.description.slice(0, 280);
     if (opts.url) texts.url = opts.url;
@@ -367,7 +437,7 @@ export class PasskiAgent {
     // Must match buildEnsClaimMessage on the server, byte for byte.
     const lines = [
       'Passki ENS Claim',
-      `Name: ${bare}.passki.eth`,
+      `Name: ${fullName}`,
       `Owner: ${this.address.toLowerCase()}`,
       `Timestamp: ${timestamp}`,
     ];
@@ -381,7 +451,7 @@ export class PasskiAgent {
         'content-type': 'application/json',
         ...(opts.operatorToken ? { 'x-passki-operator': opts.operatorToken } : {}),
       },
-      body: JSON.stringify({ label: bare, parent: 'passki.eth', ownerSui: this.address, timestamp, signature, texts, ...(opts.grantId ? { grantId: opts.grantId } : {}) }),
+      body: JSON.stringify({ label: bare, parent, ownerSui: this.address, timestamp, signature, texts, ...(opts.grantId ? { grantId: opts.grantId } : {}) }),
     });
     const data = (await res.json().catch(() => ({}))) as {
       ok?: boolean; error?: string; record?: { label: string; fullName: string };
@@ -389,7 +459,10 @@ export class PasskiAgent {
     };
     if (!res.ok || !data.ok || !data.record) throw new Error(data.error || `Claim failed (HTTP ${res.status})`);
     // A persona name is an extra name: keep the agent's primary name if it already has one.
-    if (!opts.grantId || !this.name) this.name = data.record.label;
+    if (!opts.grantId || !this.name) {
+      this.name = data.record.label;
+      this.parent = parent;
+    }
     return {
       fullName: data.record.fullName,
       profile: `https://${data.record.label}.passki.xyz`,
