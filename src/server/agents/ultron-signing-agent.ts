@@ -33,7 +33,7 @@ import {
   reconfigurationPublicOutputToProtocolPublicParameters,
 } from '@ika.xyz/sdk';
 import {
-  pickShareKeys, planWithdrawIkaFunding, buildWithdrawIkaSwapTransaction, fetchCetusIkaPriceSui, readTableVecGql, IKA_PP_TABLES, WITHDRAW_IKA_NEED_MIST, WITHDRAW_SUI_NEED_MIST,
+  pickShareKeys, planWithdrawIkaFunding, buildWithdrawIkaSwapTransaction, buildRedeemAddressBalanceTransaction, fetchCetusIkaPriceSui, REDEEM_GAS_BUDGET_MIST, readTableVecGql, IKA_PP_TABLES, WITHDRAW_IKA_NEED_MIST, WITHDRAW_SUI_NEED_MIST,
 } from '../ultron-sol-withdraw.js';
 
 // The .js bindings are pure ES module — they export `initSync(module)`
@@ -1357,7 +1357,21 @@ export class UltronSigningAgent extends Agent<Env, UltronSigningState> {
       const sum = (cs: typeof sui) => cs.reduce((t, c) => t + BigInt(c.balance), 0n);
       return { sui, ika, suiMist: sum(sui), ikaMist: sum(ika), maxIka: ika[0] ? BigInt(ika[0].balance) : 0n };
     };
-    const coins = await read();
+    let coins = await read();
+    // SUI parked in the address balance (not a coin) → one SUI coin, so presign/sign/swap can spend it.
+    const bal = await base.sui.core.getBalance({ owner: base.address, coinType: '0x2::sui::SUI' }).catch(() => null);
+    const addrBal = BigInt(bal?.balance?.addressBalance ?? '0');
+    if (addrBal > 0n && coins.suiMist >= REDEEM_GAS_BUDGET_MIST) {
+      const ref0 = (c: { objectId: string; version: string; digest: string }) => ({ objectId: c.objectId, version: c.version, digest: c.digest });
+      const rtx = await buildRedeemAddressBalanceTransaction({ owner: base.address, amountMist: addrBal, gasCoins: coins.sui.map(ref0) });
+      const rt = await this._solExec(base, rtx);
+      console.log(`[sol-withdraw] redeemed ${addrBal} mist from the address balance into a coin (${rt.digest})`);
+      for (let i = 0; i < 12; i++) {
+        const seen = await read().catch(() => null);
+        if (seen && seen.suiMist > coins.suiMist) { coins = seen; break; }
+        await new Promise((r) => setTimeout(r, 1500));
+      }
+    }
     const price = await fetchCetusIkaPriceSui();
     const plan = planWithdrawIkaFunding({ suiMist: coins.suiMist, ikaMist: coins.ikaMist, maxIkaCoinMist: coins.maxIka, ikaPriceSui: price });
     if (plan.mode === 'direct') return { mode: 'direct', suiMist: coins.suiMist.toString(), ikaMist: coins.ikaMist.toString() };
