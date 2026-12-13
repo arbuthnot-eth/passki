@@ -96,10 +96,6 @@
         "class_name": "UltronSigningAgent"
       },
       {
-        "name": "ULTRON_SIGNER",
-        "class_name": "UltronSignerContainer"
-      },
-      {
         "name": "Aegislash",
         "class_name": "Aegislash"
       },
@@ -238,17 +234,10 @@
     {
       "tag": "v23",
       "new_sqlite_classes": ["UltronSignerContainer"]
-    }
-  ],
-
-  // ultron's IKA signer needs ~1 GB (protocol params): a 4 GiB container, not the 128 MB DO.
-  "containers": [
+    },
     {
-      "class_name": "UltronSignerContainer",
-      "image": "./container/ultron-signer/Dockerfile",
-      "image_build_context": ".",
-      "instance_type": "standard-1",
-      "max_instances": 1
+      "tag": "v24",
+      "deleted_classes": ["UltronSignerContainer"]
     }
   ],
 
