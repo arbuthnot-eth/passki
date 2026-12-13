@@ -200,3 +200,143 @@ export async function payIkaVoucherFromWallet(
   if (!digest) throw new Error('Payment returned no digest');
   return reportIkaVoucherPayment(v.voucherId, digest).catch(() => getIkaVoucher(v.voucherId));
 }
+
+// ── Solana USDC -> Sui via Circle CCTP V2 (1 tap) ─────────────────────
+
+/** Minimal injected Solana provider (Brave Wallet's window.braveSolana, Phantom's window.solana / window.phantom.solana). */
+export interface InjectedSolana {
+  connect(opts?: unknown): Promise<{ publicKey?: { toBase58?: () => string; toString(): string } } | void>;
+  publicKey?: { toBase58?: () => string; toString(): string } | null;
+  request?(a: { method: string; params?: unknown }): Promise<unknown>;
+}
+
+export function injectedSolana(): InjectedSolana | null {
+  const g = globalThis as { braveSolana?: unknown; phantom?: { solana?: unknown }; solana?: unknown };
+  const cand = [g.braveSolana, g.phantom?.solana, g.solana].find((w) => !!w && typeof (w as InjectedSolana).connect === 'function');
+  return (cand as InjectedSolana | undefined) ?? null;
+}
+
+type WsAccount = { address: string; publicKey: Uint8Array; chains: readonly string[] };
+type WsSolanaWallet = {
+  name: string; accounts: readonly WsAccount[];
+  features: Record<string, unknown> & {
+    'standard:connect'?: { connect(): Promise<{ accounts: readonly WsAccount[] }> };
+    'solana:signTransaction'?: { signTransaction(...inputs: Array<{ account: WsAccount; transaction: Uint8Array; chain?: string }>): Promise<Array<{ signedTransaction: Uint8Array }>> };
+  };
+};
+
+/** Wallet Standard Solana wallets (Phantom, Brave, Solflare, Backpack register here). */
+async function standardSolanaWallets(): Promise<WsSolanaWallet[]> {
+  try {
+    const { getWallets } = await import('@wallet-standard/app');
+    return (getWallets().get() as unknown as WsSolanaWallet[]).filter((w) => !!w.features['solana:signTransaction'] && !!w.features['standard:connect']);
+  } catch { return []; }
+}
+
+export async function hasSolanaWallet(): Promise<boolean> {
+  return !!injectedSolana() || (await standardSolanaWallets()).length > 0;
+}
+
+export interface SolanaSigner { owner: string; sign(txBytes: Uint8Array): Promise<Uint8Array> }
+
+/**
+ * Connect a Solana wallet and return a signer that yields the fully serialized, owner-signed transaction.
+ * The wallet must sign our exact message: anything it changes is caught here (and again by the server).
+ */
+export async function connectSolanaSigner(): Promise<SolanaSigner> {
+  const { parseTransaction, verifySignature, withSignature } = await import('../solana-cctp.js');
+  const { base58 } = await import('@scure/base');
+  const guard = (orig: Uint8Array, owner: string, signedOrSig: Uint8Array): Uint8Array => {
+    const o = parseTransaction(orig);
+    let sig: Uint8Array;
+    if (signedOrSig.length === 64) sig = signedOrSig;
+    else {
+      const s = parseTransaction(signedOrSig);
+      if (s.message.length !== o.message.length || s.message.some((b, i) => b !== o.message[i])) throw new Error('Your wallet changed the transaction; please try again with Brave Wallet or Phantom');
+      sig = s.signatures[s.accountKeys.indexOf(owner)];
+    }
+    if (!verifySignature(sig, o.message, owner)) throw new Error('Wallet returned an invalid signature');
+    return withSignature(orig, owner, sig);
+  };
+  const inj = injectedSolana();
+  if (inj && typeof inj.request === 'function') {
+    const res = (await inj.connect()) as { publicKey?: { toBase58?: () => string; toString(): string } } | undefined;
+    const pk = res?.publicKey ?? inj.publicKey;
+    if (!pk) throw new Error('Solana wallet did not share an address');
+    const owner = pk.toBase58 ? pk.toBase58() : pk.toString();
+    return {
+      owner,
+      sign: async (tx) => {
+        const out = (await inj.request!({ method: 'signTransaction', params: { message: base58.encode(tx) } })) as { signature?: string; transaction?: string } | string;
+        const sigB58 = typeof out === 'string' ? out : out?.signature;
+        if (typeof sigB58 === 'string') { const b = base58.decode(sigB58); return guard(tx, owner, b); }
+        if (out && typeof out === 'object' && typeof out.transaction === 'string') return guard(tx, owner, base58.decode(out.transaction));
+        throw new Error('Solana wallet returned no signature');
+      },
+    };
+  }
+  const [w] = await standardSolanaWallets();
+  if (!w) throw new Error('No Solana wallet found. Use Brave Wallet or Phantom, or scan the QR.');
+  const { accounts } = await w.features['standard:connect']!.connect();
+  const account = accounts.find((a) => a.chains.some((c) => c.startsWith('solana:'))) ?? accounts[0];
+  if (!account) throw new Error('Solana wallet did not share an address');
+  return {
+    owner: account.address,
+    sign: async (tx) => {
+      const [r] = await w.features['solana:signTransaction']!.signTransaction({ account, transaction: tx, chain: 'solana:mainnet' });
+      return guard(tx, account.address, r.signedTransaction);
+    },
+  };
+}
+
+type SolPrepare = { ok: boolean; error?: string; gasless?: boolean; txBase64?: string; usdcAmount?: string };
+type SolSubmit = { ok: boolean; error?: string; signature?: string; gasless?: boolean };
+
+/** Is Passki sponsoring Solana fees + rent right now (GET /api/bridge/usdc/chains -> solanaGasless)? */
+export async function solanaGaslessActive(f: typeof fetch = fetch): Promise<boolean> {
+  try { const j = (await (await f('/api/bridge/usdc/chains')).json()) as { solanaGasless?: boolean }; return !!j.solanaGasless; } catch { return false; }
+}
+
+/**
+ * Pay a voucher with USDC on Solana through Circle CCTP V2 in one tap: Passki prepares the deposit_for_burn
+ * (minting natively to the Sui treasury), the Solana wallet signs it, Passki co-signs as fee payer when gasless
+ * and broadcasts it, then /complete is polled until Sui has the USDC and the voucher is funded. Returns the
+ * Solana signature.
+ */
+export async function payIkaVoucherWithSolana(v: IkaVoucherView, opts: { signal?: AbortSignal; onStatus?: (m: string) => void; mint?: (message: string, attestation: string) => Promise<unknown>; signer?: SolanaSigner; fetch?: typeof fetch; intervalMs?: number } = {}): Promise<string> {
+  const f = opts.fetch ?? fetch;
+  const { base64 } = await import('@scure/base');
+  opts.onStatus?.('Connecting your Solana wallet\u2026');
+  const signer = opts.signer ?? await connectSolanaSigner();
+  const post = async <T>(url: string, body: unknown) => {
+    const res = await f(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    const j = (await res.json().catch(() => ({}))) as T & { ok?: boolean; error?: string };
+    if (!j.ok) throw new Error(j.error || 'HTTP ' + res.status);
+    return j;
+  };
+  const prep = await post<SolPrepare>('/api/bridge/usdc/solana/prepare', { owner: signer.owner, voucherId: v.voucherId });
+  opts.onStatus?.(prep.gasless ? 'Approve the burn in your wallet (Passki pays the SOL)\u2026' : 'Approve the burn in your wallet\u2026');
+  const signed = await signer.sign(base64.decode(prep.txBase64!));
+  opts.onStatus?.('Sending\u2026');
+  const sub = await post<SolSubmit>('/api/bridge/usdc/solana/submit', { signedTxBase64: base64.encode(signed), voucherId: v.voucherId });
+  const sig = sub.signature!;
+  opts.onStatus?.('Bridging USDC via Circle CCTP\u2026');
+  let claimed = false;
+  let unseen = 0;
+  for (;;) {
+    if (opts.signal?.aborted) throw new Error('cancelled');
+    const r = await completeUsdcBridge('solana', sig, v.voucherId, f).catch((e) => { if (/not cover|expired|not made for|destination caller|does not/i.test(String(e))) throw e; return null; });
+    if (r?.status === 'minted') { opts.onStatus?.('Bridged \u2014 confirming\u2026'); return sig; }
+    if (r?.status === 'ready_to_mint') {
+      if (!opts.mint) opts.onStatus?.('Circle attested your USDC \u2014 waiting for it to be claimed on Sui (connect a Sui wallet to claim it now)\u2026');
+      else if (!claimed) {
+        if (!r.message || !r.attestation) throw new Error('Bridge returned no attestation to claim');
+        opts.onStatus?.('Claim the USDC on Sui in your wallet\u2026');
+        await opts.mint(r.message, r.attestation);
+        claimed = true;
+        opts.onStatus?.('Claimed \u2014 confirming\u2026');
+      } else if (++unseen >= 12) throw new Error('Your claim was not seen on Sui. Check your Sui wallet, then try again: the USDC is still waiting.');
+    } else if (r?.status === 'pending' || r?.status === 'not_found') opts.onStatus?.('Bridging USDC via Circle CCTP\u2026');
+    await new Promise((res) => setTimeout(res, opts.intervalMs ?? 4_000));
+  }
+}
