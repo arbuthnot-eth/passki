@@ -18,7 +18,9 @@
 module passki_alias::alias;
 
 use std::string::String;
+use sui::bcs;
 use sui::clock::Clock;
+use sui::hash;
 use sui::dynamic_field as df;
 use sui::dynamic_object_field as dof;
 use sui::event;
@@ -37,6 +39,20 @@ const ESlotNotFound: u64 = 7;
 const EAgentNotAuthorized: u64 = 8;
 const EAgentLimitExceeded: u64 = 9;
 const EInvalidSpendAmount: u64 = 10;
+const ENoHeirPlan: u64 = 11;
+const EBadCommitment: u64 = 12;
+const EInactivityOutOfRange: u64 = 13;
+const EStillActive: u64 = 14;
+const EBadHeirReveal: u64 = 15;
+const EClaimPending: u64 = 16;
+const ENoClaim: u64 = 17;
+const EGraceNotOver: u64 = 18;
+const ESaltTooShort: u64 = 19;
+
+const MIN_INACTIVITY_MS: u64 = 30 * 86_400_000;
+const MAX_INACTIVITY_MS: u64 = 730 * 86_400_000;
+const GRACE_MS: u64 = 30 * 86_400_000;
+const MIN_SALT_LEN: u64 = 16;
 
 const WINDOW_24H_MS: u64 = 86_400_000;
 
@@ -59,6 +75,20 @@ public struct AgentPolicy has copy, drop, store {
     daily_limit_micro_usd: u64,
     spent_in_window_micro_usd: u64,
     window_start_ms: u64,
+}
+
+/// Dynamic field key for the forgotten-wallet heir plan.
+public struct HeirKey has copy, drop, store {}
+
+/// Forgotten-wallet rule. The heir is stored only as
+/// `keccak256(bcs(heir) ‖ salt)` so the link is public only if a claim happens.
+public struct HeirPlan has copy, drop, store {
+    commitment: vector<u8>,
+    inactivity_ms: u64,
+    last_active_ms: u64,
+    /// Revealed heir while a claim is in its grace period.
+    pending_heir: Option<address>,
+    claimed_at_ms: u64,
 }
 
 // ─── Shared Alias Object ─────────────────────────────────────────────
@@ -137,6 +167,32 @@ public struct AgentSpendAuthorized has copy, drop {
     amount_micro_usd: u64,
     spent_in_window_micro_usd: u64,
     daily_limit_micro_usd: u64,
+}
+
+public struct HeirSet has copy, drop {
+    alias_id: ID,
+    inactivity_ms: u64,
+}
+
+public struct HeirCleared has copy, drop {
+    alias_id: ID,
+}
+
+public struct ClaimStarted has copy, drop {
+    alias_id: ID,
+    heir: address,
+    finalize_at_ms: u64,
+}
+
+public struct ClaimCancelled has copy, drop {
+    alias_id: ID,
+    by: address,
+}
+
+public struct HeirFinalized has copy, drop {
+    alias_id: ID,
+    heir: address,
+    epoch: u64,
 }
 
 // ─── Creation ────────────────────────────────────────────────────────
@@ -233,6 +289,12 @@ public fun relinquish_alias(
     assert_authorized(alias_obj, sender);
     assert!(new_owner != @0x0, EZeroAddress);
 
+    // A deliberate relinquish overrides any forgotten-wallet plan (and pending claim):
+    // the new owner names its own heir.
+    if (df::exists_(&alias_obj.id, HeirKey {})) {
+        let _old: HeirPlan = df::remove(&mut alias_obj.id, HeirKey {});
+    };
+
     let mut fresh = vec_set::empty<address>();
     fresh.insert(new_owner);
     alias_obj.aliases = fresh;
@@ -287,12 +349,15 @@ public fun deposit_cap<T: key + store>(
 }
 
 /// Borrow an immutable reference to a held capability (e.g. `&DWalletCap` for IKA `approve_message`).
+/// Records activity for the forgotten-wallet rule (and cancels a pending heir claim).
 public fun borrow_cap<T: key + store>(
-    alias_obj: &PasskiAlias,
+    alias_obj: &mut PasskiAlias,
     slot: vector<u8>,
+    clock: &Clock,
     ctx: &TxContext,
 ): &T {
     assert_authorized(alias_obj, ctx.sender());
+    touch(alias_obj, clock.timestamp_ms(), ctx.sender());
     let key = CapSlot { label: slot };
     assert!(dof::exists_(&alias_obj.id, key), ESlotNotFound);
     dof::borrow<CapSlot, T>(&alias_obj.id, key)
@@ -302,9 +367,11 @@ public fun borrow_cap<T: key + store>(
 public fun borrow_cap_mut<T: key + store>(
     alias_obj: &mut PasskiAlias,
     slot: vector<u8>,
+    clock: &Clock,
     ctx: &TxContext,
 ): &mut T {
     assert_authorized(alias_obj, ctx.sender());
+    touch(alias_obj, clock.timestamp_ms(), ctx.sender());
     let key = CapSlot { label: slot };
     assert!(dof::exists_(&alias_obj.id, key), ESlotNotFound);
     dof::borrow_mut<CapSlot, T>(&mut alias_obj.id, key)
@@ -418,6 +485,149 @@ public fun authorize_agent_spend(
         spent_in_window_micro_usd: spent_after,
         daily_limit_micro_usd: limit,
     });
+}
+
+// ─── Forgotten-Wallet Rule (Heir Handover) ───────────────────────────
+//
+// An authorized alias names an heir (as a commitment) and an inactivity window.
+// Any alias activity (heartbeat, set_heir, borrow_cap[_mut]) resets the clock and
+// cancels a pending claim. Agent spends do NOT count as activity.
+// After the window, anyone holding heir + salt may start a claim; after GRACE_MS
+// anyone may finalize it, making the heir the sole controller. The heir has no
+// control during grace, so an old login can still cancel by showing activity.
+
+/// Commitment helper: `keccak256(bcs(heir) ‖ salt)`.
+public fun heir_commitment(heir: address, salt: vector<u8>): vector<u8> {
+    let mut bytes = bcs::to_bytes(&heir);
+    bytes.append(salt);
+    hash::keccak256(&bytes)
+}
+
+/// Name (or replace) the heir and inactivity window. Counts as activity.
+public fun set_heir(
+    alias_obj: &mut PasskiAlias,
+    commitment: vector<u8>,
+    inactivity_ms: u64,
+    clock: &Clock,
+    ctx: &TxContext,
+) {
+    assert_authorized(alias_obj, ctx.sender());
+    assert!(commitment.length() == 32, EBadCommitment);
+    assert!(inactivity_ms >= MIN_INACTIVITY_MS && inactivity_ms <= MAX_INACTIVITY_MS, EInactivityOutOfRange);
+    let now_ms = clock.timestamp_ms();
+    // Showing up cancels any pending claim before the plan is replaced.
+    touch(alias_obj, now_ms, ctx.sender());
+    let key = HeirKey {};
+    if (df::exists_(&alias_obj.id, key)) {
+        let _old: HeirPlan = df::remove(&mut alias_obj.id, key);
+    };
+    df::add(&mut alias_obj.id, key, HeirPlan {
+        commitment,
+        inactivity_ms,
+        last_active_ms: now_ms,
+        pending_heir: option::none(),
+        claimed_at_ms: 0,
+    });
+    event::emit(HeirSet { alias_id: alias_obj.id.to_inner(), inactivity_ms });
+}
+
+/// Remove the heir plan (and any pending claim).
+public fun clear_heir(alias_obj: &mut PasskiAlias, ctx: &TxContext) {
+    assert_authorized(alias_obj, ctx.sender());
+    let key = HeirKey {};
+    assert!(df::exists_(&alias_obj.id, key), ENoHeirPlan);
+    let _old: HeirPlan = df::remove(&mut alias_obj.id, key);
+    event::emit(HeirCleared { alias_id: alias_obj.id.to_inner() });
+}
+
+/// "I'm still here": records activity and cancels a pending claim.
+public fun heartbeat(alias_obj: &mut PasskiAlias, clock: &Clock, ctx: &TxContext) {
+    assert_authorized(alias_obj, ctx.sender());
+    touch(alias_obj, clock.timestamp_ms(), ctx.sender());
+}
+
+/// Permissionless: start the grace period once the alias has been inactive long enough.
+/// The caller must reveal the committed heir + salt; the destination can't be redirected.
+public fun start_claim(
+    alias_obj: &mut PasskiAlias,
+    heir: address,
+    salt: vector<u8>,
+    clock: &Clock,
+) {
+    assert!(salt.length() >= MIN_SALT_LEN, ESaltTooShort);
+    assert!(heir != @0x0, EZeroAddress);
+    let key = HeirKey {};
+    assert!(df::exists_(&alias_obj.id, key), ENoHeirPlan);
+    let now_ms = clock.timestamp_ms();
+    let alias_id = alias_obj.id.to_inner();
+    let plan = df::borrow_mut<HeirKey, HeirPlan>(&mut alias_obj.id, key);
+    assert!(plan.pending_heir.is_none(), EClaimPending);
+    assert!(now_ms >= plan.last_active_ms + plan.inactivity_ms, EStillActive);
+    assert!(heir_commitment(heir, salt) == plan.commitment, EBadHeirReveal);
+    plan.pending_heir = option::some(heir);
+    plan.claimed_at_ms = now_ms;
+    event::emit(ClaimStarted { alias_id, heir, finalize_at_ms: now_ms + GRACE_MS });
+}
+
+/// Permissionless: after the grace period, the heir becomes the sole controller.
+/// Bumps `epoch`, so old logins immediately fail `seal_approve`. Held caps stay put,
+/// so every BTC / ETH / SOL address is unchanged. The heir plan is removed.
+public fun finalize_claim(alias_obj: &mut PasskiAlias, clock: &Clock) {
+    let key = HeirKey {};
+    assert!(df::exists_(&alias_obj.id, key), ENoHeirPlan);
+    let plan: HeirPlan = *df::borrow<HeirKey, HeirPlan>(&alias_obj.id, key);
+    assert!(plan.pending_heir.is_some(), ENoClaim);
+    assert!(clock.timestamp_ms() >= plan.claimed_at_ms + GRACE_MS, EGraceNotOver);
+    let heir = *plan.pending_heir.borrow();
+    let _removed: HeirPlan = df::remove(&mut alias_obj.id, key);
+
+    let mut fresh = vec_set::empty<address>();
+    fresh.insert(heir);
+    alias_obj.aliases = fresh;
+    alias_obj.primary_alias = heir;
+    alias_obj.epoch = alias_obj.epoch + 1;
+
+    event::emit(HeirFinalized { alias_id: alias_obj.id.to_inner(), heir, epoch: alias_obj.epoch });
+}
+
+/// Record alias activity; cancels a pending claim. No-op without a heir plan.
+fun touch(alias_obj: &mut PasskiAlias, now_ms: u64, by: address) {
+    let key = HeirKey {};
+    if (!df::exists_(&alias_obj.id, key)) return;
+    let alias_id = alias_obj.id.to_inner();
+    let plan = df::borrow_mut<HeirKey, HeirPlan>(&mut alias_obj.id, key);
+    plan.last_active_ms = now_ms;
+    if (plan.pending_heir.is_some()) {
+        plan.pending_heir = option::none();
+        plan.claimed_at_ms = 0;
+        event::emit(ClaimCancelled { alias_id, by });
+    };
+}
+
+public fun has_heir_plan(alias_obj: &PasskiAlias): bool {
+    df::exists_(&alias_obj.id, HeirKey {})
+}
+
+public fun last_active_ms(alias_obj: &PasskiAlias): u64 {
+    df::borrow<HeirKey, HeirPlan>(&alias_obj.id, HeirKey {}).last_active_ms
+}
+
+/// When `start_claim` first becomes possible.
+public fun claimable_at_ms(alias_obj: &PasskiAlias): u64 {
+    let plan = df::borrow<HeirKey, HeirPlan>(&alias_obj.id, HeirKey {});
+    plan.last_active_ms + plan.inactivity_ms
+}
+
+public fun claim_pending(alias_obj: &PasskiAlias): bool {
+    if (!has_heir_plan(alias_obj)) return false;
+    df::borrow<HeirKey, HeirPlan>(&alias_obj.id, HeirKey {}).pending_heir.is_some()
+}
+
+/// When `finalize_claim` becomes possible (requires a pending claim).
+public fun finalize_at_ms(alias_obj: &PasskiAlias): u64 {
+    let plan = df::borrow<HeirKey, HeirPlan>(&alias_obj.id, HeirKey {});
+    assert!(plan.pending_heir.is_some(), ENoClaim);
+    plan.claimed_at_ms + GRACE_MS
 }
 
 // ─── Mysten Seal Threshold Decryption Policy ─────────────────────────
