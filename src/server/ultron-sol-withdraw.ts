@@ -272,6 +272,27 @@ export async function buildWithdrawIkaSwapTransaction(p: {
   return tx;
 }
 
+/** Gas budget of the address-balance → coin redeem tx. */
+export const REDEEM_GAS_BUDGET_MIST = 5_000_000n;
+
+/**
+ * SUI sent to an address can sit in its address balance (not a Coin object). Presign, sign and the Cetus swap all
+ * spend SUI coins, so ultron first turns its address balance into one coin it owns (0x2::coin::redeem_funds,
+ * inserted by coinWithBalance). Gas is paid from an existing SUI coin.
+ */
+export async function buildRedeemAddressBalanceTransaction(p: { owner: string; amountMist: bigint; gasCoins: CoinRef[]; gasBudgetMist?: bigint }) {
+  const { Transaction, coinWithBalance } = await import('@mysten/sui/transactions');
+  if (p.amountMist <= 0n) throw new Error('nothing to redeem');
+  if (!p.gasCoins.length) throw new Error('ultron has no SUI coin for gas');
+  const tx = new Transaction();
+  tx.setSender(p.owner);
+  tx.setGasOwner(p.owner);
+  tx.setGasBudget(p.gasBudgetMist ?? REDEEM_GAS_BUDGET_MIST);
+  tx.setGasPayment(p.gasCoins.slice(0, 3));
+  tx.transferObjects([coinWithBalance({ balance: p.amountMist, useGasCoin: false })], tx.pure.address(p.owner));
+  return tx;
+}
+
 /** Cetus current_sqrt_price (Q64.64) → SUI mist per IKA mist. */
 export function cetusPriceFromSqrt(sqrtX64: string | number | bigint): number | null {
   try {

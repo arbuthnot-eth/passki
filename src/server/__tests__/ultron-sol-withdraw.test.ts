@@ -9,7 +9,7 @@ import {
   type SolanaWithdrawRpc, type UltronEd25519Signer,
 } from '../ultron-sol-withdraw.js';
 import {
-  suiForIka, cetusPriceFromSqrt, buildWithdrawIkaSwapTransaction, fetchCetusIkaPriceSui,
+  suiForIka, cetusPriceFromSqrt, buildWithdrawIkaSwapTransaction, buildRedeemAddressBalanceTransaction, REDEEM_GAS_BUDGET_MIST, fetchCetusIkaPriceSui,
   CETUS_ROUTER, CETUS_IKA_SUI_POOL, MAX_SWAP_SUI_MIST, MIN_SWAP_SUI_MIST,
 } from '../ultron-sol-withdraw.js';
 import { SOL_PROGRAMS, SOL_USDC_MINT, associatedTokenAddress, parseTransaction } from '../../solana-cctp.js';
@@ -365,5 +365,23 @@ describe('inline Cetus SUI → IKA self-funding (no shared treasury)', () => {
     await expect(buildWithdrawIkaSwapTransaction({ owner: OWNER, plan: direct, gasCoins: [ref(1)], ikaCoins: [] })).rejects.toThrow('No swap needed');
     const sw = planWithdrawIkaFunding({ suiMist: 1_009_892_240n, ikaMist: 0n, ikaPriceSui: 0.03 });
     await expect(buildWithdrawIkaSwapTransaction({ owner: OWNER, plan: sw, gasCoins: [], ikaCoins: [] })).rejects.toThrow('no SUI for gas');
+  });
+});
+
+describe('address balance → coin redeem (SUI sent to ultron can land in its address balance)', () => {
+  const OWNER = '0x9872c1f5edf4daffbdcf5f577567ce997a00db9d63a8a8fac4feb8b135b285f7';
+  const ref = (n: number) => ({ objectId: '0x' + n.toString(16).padStart(64, '0'), version: String(n), digest: '11111111111111111111111111111111' });
+  test('owner-signed, gas from an existing coin, coin lands back on the owner', async () => {
+    const tx = await buildRedeemAddressBalanceTransaction({ owner: OWNER, amountMist: 1_000_000_000n, gasCoins: [ref(1)] });
+    const d = tx.getData();
+    expect(d.sender).toBe(OWNER);
+    expect(d.gasData.owner).toBe(OWNER);
+    expect(String(d.gasData.budget)).toBe(String(REDEEM_GAS_BUDGET_MIST));
+    expect(d.gasData.payment?.length).toBe(1);
+    expect(d.commands.some((c) => c.$kind === 'TransferObjects')).toBe(true);
+  });
+  test('refuses zero or no gas coin', async () => {
+    await expect(buildRedeemAddressBalanceTransaction({ owner: OWNER, amountMist: 0n, gasCoins: [ref(1)] })).rejects.toThrow('nothing to redeem');
+    await expect(buildRedeemAddressBalanceTransaction({ owner: OWNER, amountMist: 1n, gasCoins: [] })).rejects.toThrow('no SUI coin');
   });
 });
