@@ -904,7 +904,14 @@ async function _pqLookupName(env: Env, raw: string) {
 }
 
 // ── Sign in with Passki: any site verifies a name.passki.eth login (classical, passkey or PQ alias) ──
-async function _loginNameAddresses(env: Env, label: string): Promise<string[]> {
+async function _loginNameAddresses(env: Env, label: string, parent = 'passki.eth'): Promise<string[]> {
+  if (parent !== 'passki.eth') {
+    // whelm.eth / waap.eth agent names live only in the ENS subname registry.
+    const hub = env.PASSKI_X402_HUB;
+    if (!hub) return [];
+    const rec = await hub.get(hub.idFromName('ens-registry')).ensLookupSubname(parent, label).catch(() => null);
+    return rec ? [rec.ownerSui, rec.chains?.sui].filter((a): a is string => !!a) : [];
+  }
   const { lookupSuinsName } = await import('./suins-lookup.js');
   const suins = await lookupSuinsName(label).catch(() => null);
   if (suins) return [suins.owner, suins.target].filter((a): a is string => !!a); // SuiNS owner wins
@@ -918,7 +925,7 @@ app.options('/api/auth/verify', () => new Response(null, { status: 204, headers:
 app.post('/api/auth/verify', async (c) => {
   const { verifyPasskiLogin } = await import('./passki-login.js');
   const body = await c.req.json().catch(() => ({})) as Record<string, unknown>;
-  const result = await verifyPasskiLogin(body, (label) => _loginNameAddresses(c.env, label));
+  const result = await verifyPasskiLogin(body, (label, parent) => _loginNameAddresses(c.env, label, parent));
   return c.json(result, result.ok ? 200 : 401, { 'access-control-allow-origin': '*', 'cache-control': 'no-store' });
 });
 

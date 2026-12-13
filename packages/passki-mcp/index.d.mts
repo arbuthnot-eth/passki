@@ -21,3 +21,7 @@ export declare function handleJsonRpc(
   result?: any;
   error?: { code: number; message: string };
 } | null>;
+export declare function createSignInChallenge(
+  args?: { domain?: string; uri?: string; ttlSeconds?: number },
+  now?: number,
+): { domain: string; uri: string; nonce: string; issuedAt: string; expiresAt: string; expect: { domain: string; nonce: string }; how: string };

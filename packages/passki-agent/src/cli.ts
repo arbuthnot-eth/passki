@@ -10,6 +10,16 @@
  *   passki-agent ai-usage scout
  *   passki-agent pay scout https://passki.xyz/api/license/brando/ep-1-notes   (pays real SUI; capped by --max-mist, default 0.1 SUI)
  *
+ * Agentic one-liners:
+ *   passki-agent init scout [--dev] [--parent whelm.eth] [--check-funds] [--no-claim]   key + name + dWallet hint + MCP config
+ *   passki-agent mcp --as scout                          MCP stdio server acting as the agent (Claude Code / Cursor / Grok Bot)
+ *   passki-agent fetch scout <url> [--method POST --data '{..}' --header 'k: v' --prefer SUI --max-price N]   x402 auto-pay (Sui USDC)
+ *   passki-agent challenge example.com                   issue a Sign in with Passki challenge
+ *   passki-agent sign-in scout --domain example.com --nonce N [--stealth]
+ *   passki-agent verify-sign-in --domain example.com --nonce N --message-file login.json [--local] [--allow-pseudonymous]
+ *   passki-agent stealth-address scout --app example.com [--fresh]   unlinkable per-app Sui + EVM addresses
+ *   passki-agent stealth-address --meta st:eth:0x…       one-time address for someone else's meta-address
+ *
  * Personas (one owner, many free agent names):
  *   passki-agent persona grant brando --delegate scout --prefix scout- --max-claims 5 --expires-in 30d
  *   passki-agent persona grant --owner 0x… --delegate scout          (Grok Build operator: uses the operator token)
@@ -29,13 +39,21 @@
  */
 import { chmodSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve as resolvePath } from 'node:path';
+import { createInterface } from 'node:readline';
 import {
   DEFAULT_API,
   PasskiAgent,
   agentKeyLabel,
   parseAgentName,
   createOperatorPersonaGrant,
+  createAgentMcpServer,
+  createSignInChallenge,
+  generateStealthAddressFor,
+  initAgent,
+  verifySignIn,
+  verifySignInLocally,
+  type X402AssetKind,
   completeUsdcBridge,
   getUsdcBridgeStatus,
   listPersonas,
@@ -51,7 +69,11 @@ const flag = (name: string) => {
   const i = args.indexOf(`--${name}`);
   return i >= 0 ? args[i + 1] : undefined;
 };
-const positional = args.filter((a, i) => !a.startsWith('--') && !(i > 0 && args[i - 1].startsWith('--')));
+/** Flags that take no value (so the next argument stays positional). */
+const BOOL_FLAGS = new Set(['--no-tools', '--json', '--stealth', '--dev', '--no-claim', '--check-funds', '--local', '--allow-pseudonymous', '--fresh', '--standard', '--cascade']);
+const positional = args.filter((a, i) => !a.startsWith('--') && !(i > 0 && args[i - 1].startsWith('--') && !BOOL_FLAGS.has(args[i - 1])));
+/** All values of a repeatable flag (e.g. --header). */
+const flagAll = (name: string) => args.flatMap((a, i) => (a === `--${name}` && args[i + 1] != null ? [args[i + 1]] : []));
 const dir = flag('dir') || process.env.PASSKI_AGENT_DIR || join(homedir(), '.passki', 'agents');
 const api = flag('api') || process.env.PASSKI_API || DEFAULT_API;
 const keyPath = (label: string) => join(dir, `${agentKeyLabel(label)}.json`);
@@ -286,8 +308,95 @@ async function main() {
     case 'sign-in': {
       const agent = load(positional[1]);
       const domain = flag('domain'), nonce = flag('nonce');
-      if (!domain || !nonce) die('usage: passki-agent sign-in <name> --domain example.com --nonce <from the site> [--ttl 300]');
-      out(agent.signIn({ domain, nonce, uri: flag('uri'), ttlSeconds: flag('ttl') ? Number(flag('ttl')) : undefined }));
+      if (!domain || !nonce) die('usage: passki-agent sign-in <name> --domain example.com --nonce <from the site> [--ttl 300] [--stealth]');
+      out(agent.signIn({ domain, nonce, uri: flag('uri'), ttlSeconds: flag('ttl') ? Number(flag('ttl')) : undefined, stealth: args.includes('--stealth') }));
+      return;
+    }
+    case 'init': {
+      const name = positional[1];
+      if (!name) die('usage: passki-agent init <name> [--dev | --parent passki.eth|whelm.eth|waap.eth] [--description ..] [--url ..] [--check-funds] [--no-claim]');
+      const want = nameArg(name);
+      const r = await initAgent({
+        name,
+        parent: flag('parent'),
+        dev: args.includes('--dev') || process.env.PASSKI_ENV === 'dev' || process.env.PASSKI_ENV === 'test',
+        keyPath: keyPath(want.label),
+        store: {
+          read: (p) => (existsSync(p) ? readFileSync(p, 'utf8') : null),
+          write: (p, text) => { mkdirSync(dir, { recursive: true, mode: 0o700 }); writeFileSync(p, text, { mode: 0o600 }); chmodSync(p, 0o600); },
+        },
+        cliPath: resolvePath(process.argv[1] ?? 'passki-agent.mjs'),
+        claim: !args.includes('--no-claim'),
+        api,
+        operatorToken: operatorToken(),
+        description: flag('description'),
+        url: flag('url'),
+        funds: args.includes('--check-funds') ? (a) => a.dwalletFunds() : undefined,
+        mcp: { keyDir: flag('dir') || process.env.PASSKI_AGENT_DIR ? dir : undefined, api: api !== DEFAULT_API ? api : undefined },
+      });
+      out(r);
+      return;
+    }
+    case 'mcp': {
+      const agent = load(flag('as') ?? positional[1]);
+      const server = createAgentMcpServer(agent, { api });
+      const rl = createInterface({ input: process.stdin, terminal: false });
+      rl.on('line', async (line) => {
+        const t = line.trim();
+        if (!t) return;
+        let reply: unknown;
+        try { reply = await server.handleJsonRpc(JSON.parse(t)); } catch (e) { reply = { jsonrpc: '2.0', id: null, error: { code: -32700, message: String(e) } }; }
+        if (reply) process.stdout.write(JSON.stringify(reply) + '\n');
+      });
+      return;
+    }
+    case 'fetch':
+    case 'pay-x402': {
+      const agent = load(positional[1]);
+      const url = positional[2];
+      if (!url) die('usage: passki-agent fetch <name> <url> [--method POST] [--data <body>] [--header "k: v"]… [--prefer USDC|SUI] [--max-price <base units>]');
+      const headers: Record<string, string> = {};
+      for (const h of flagAll('header')) { const i = h.indexOf(':'); if (i <= 0) die(`bad --header "${h}" (use "name: value")`); headers[h.slice(0, i).trim()] = h.slice(i + 1).trim(); }
+      const prefer = flag('prefer')?.toUpperCase();
+      if (prefer && prefer !== 'USDC' && prefer !== 'SUI') die('--prefer must be USDC or SUI');
+      const maxRaw = flag('max-price');
+      if (maxRaw && !/^\d+$/.test(maxRaw)) die('--max-price is in base units (USDC: 1000000 = 1 USDC; SUI: MIST)');
+      const max = maxRaw ? BigInt(maxRaw) : undefined;
+      const r = await agent.fetch(url, { method: (flag('method') ?? (flag('data') != null ? 'POST' : 'GET')).toUpperCase(), headers, body: flag('data') }, {
+        prefer: prefer as X402AssetKind | undefined,
+        maxPrice: max != null ? { USDC: max, SUI: max } : undefined,
+        onPaying: (c) => process.stderr.write(`paying ${c.amount} ${c.kind} base units to ${c.payTo} on ${c.network}…\n`),
+      });
+      out({ status: r.status, paid: r.paid, receipt: r.receipt, data: r.data });
+      return;
+    }
+    case 'challenge': {
+      const domain = positional[1] ?? flag('domain');
+      if (!domain) die('usage: passki-agent challenge <domain> [--uri https://…] [--ttl 300]');
+      out(createSignInChallenge({ domain, uri: flag('uri'), ttlSeconds: flag('ttl') ? Number(flag('ttl')) : undefined }));
+      return;
+    }
+    case 'verify-sign-in': {
+      const domain = flag('domain'), nonce = flag('nonce');
+      const file = flag('message-file');
+      let login: { message?: string; signature?: string } = { message: flag('message'), signature: flag('signature') };
+      if (file) login = JSON.parse(file === '-' ? readFileSync(0, 'utf8') : readFileSync(file, 'utf8'));
+      if (!domain || !nonce || !login.message || !login.signature) die('usage: passki-agent verify-sign-in --domain D --nonce N (--message-file login.json | -) [--local] [--allow-pseudonymous]');
+      const pseudo = args.includes('--allow-pseudonymous');
+      const r = args.includes('--local') || pseudo
+        ? await verifySignInLocally({ message: login.message!, signature: login.signature! }, { domain: domain!, nonce: nonce!, allowPseudonymous: pseudo })
+        : await verifySignIn({ message: login.message!, signature: login.signature! }, { domain, nonce, api });
+      out(r);
+      if (!r.ok) process.exitCode = 1;
+      return;
+    }
+    case 'stealth-address': {
+      const meta = flag('meta');
+      if (meta) { out(generateStealthAddressFor(meta)); return; }
+      const agent = load(positional[1]);
+      const app = flag('app') ?? positional[2];
+      if (!app) { out({ address: agent.address, stealthMetaAddress: agent.stealthMetaAddress(), hint: 'add --app <domain|id> for per-app addresses' }); return; }
+      out(agent.appAddresses(app, { fresh: args.includes('--fresh') }));
       return;
     }
     case 'sign': {
@@ -346,6 +455,18 @@ async function main() {
   ai <name> "<prompt>" [--model id] [--json]    open-model chat, metered under the name
   ai-usage <name>                               today's tokens + receipts
   pay <name> <url> [--max-mist N]               pay an x402 price in SUI (cap: 0.1 SUI), get the item
+
+  init <name> [--dev | --parent P] [--check-funds] [--no-claim]
+                                                one command: key + name (+ dWallet funding hint) + MCP config to paste
+  mcp --as <name>                               MCP stdio server acting as the agent (sign-in, x402, stealth tools)
+  fetch <name> <url> [--method M] [--data B] [--header "k: v"] [--prefer USDC|SUI] [--max-price N]
+                                                fetch with x402 auto-pay in Sui USDC (or SUI) from the agent's own wallet
+  challenge <domain> [--ttl S]                  issue a Sign in with Passki challenge (nonce + window)
+  verify-sign-in --domain D --nonce N --message-file F|- [--local] [--allow-pseudonymous]
+                                                verify a login (passki.xyz checks the name; --local = offline signature check)
+  sign-in <name> --domain D --nonce N --stealth sign in as an unlinkable per-app address (no name)
+  stealth-address <name> [--app A] [--fresh]    per-app unlinkable Sui + ERC-5564 EVM addresses (no --app: meta-address)
+  stealth-address --meta st:eth:0x…             one-time stealth address for someone else
 
   persona grant <owner> --delegate <0x…|agent> [--prefix p] [--max-claims N] [--expires-in 30d]
                                                 owner lets a delegate claim free names (10/day pool)
