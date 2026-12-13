@@ -132,7 +132,7 @@ export const TOOLS = [
   },
   {
     name: 'passki_usdc_bridge_quote',
-    description: 'Quote a native 1:1 USDC transfer over Circle CCTP V2 between Sui, Base, Ethereum and Solana. Returns the Fast/Standard fee (from Circle, with a capped fallback), worst-case amount received, ETA and a ready-to-sign burn payload (EVM approve + depositForBurn calldata, Solana deposit_for_burn params, or the Sui PTB plan). When the destination is Sui, Passki completes the mint and pays the SUI gas.',
+    description: 'Quote a native 1:1 USDC transfer over Circle CCTP V2 between Sui, Base, Ethereum and Solana. Returns the Fast/Standard fee (from Circle, with a capped fallback), worst-case amount received, ETA and a ready-to-sign burn payload (EVM approve + depositForBurn calldata, Solana deposit_for_burn params, or the Sui PTB plan). When the destination is Sui, the receiver claims the USDC on Sui with their own wallet (≈0.005 SUI gas); Passki never signs.',
     inputSchema: {
       type: 'object',
       properties: {

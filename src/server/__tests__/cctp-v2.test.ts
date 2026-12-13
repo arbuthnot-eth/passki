@@ -1,16 +1,17 @@
 import { describe, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
 import { Database } from 'bun:sqlite';
 import { Transaction } from '@mysten/sui/transactions';
 import { Ed25519Keypair } from '@mysten/sui/keypairs/ed25519';
 import { CCTP_V2, addressToBytes32, decodeCctpMessage, encodeCctpMessage, usdcBytes32, type CctpChain } from '../../cctp-v2.js';
 import {
   CCTP_MINT_SCOPE_BASE,
-  CctpMintError,
-  buildSuiMintTransaction,
   checkBurnMessage,
   createUsdcBridgeApp,
+  nonceU256Bcs,
   type IrisLookup,
 } from '../cctp-v2.js';
+import { SUI_MINT_GAS_BUDGET_MIST, buildSuiMintTransaction } from '../../cctp-v2.js';
 import { evaluateCctpMintTx } from '../sponsor-policy.js';
 import { IkaVoucherStore, type SqlStorageLike, type VoucherCaps } from '../ika-voucher-store.js';
 import {
@@ -73,7 +74,7 @@ function iris(state: { lookup: IrisLookup }) {
 const complete = (message: string): IrisLookup => ({ found: true, messages: [{ status: 'complete', message, attestation, eventNonce: 'n1', decoded: decodeCctpMessage(message) }] });
 const pending = (message: string): IrisLookup => ({ found: true, messages: [{ status: 'pending', message, attestation: null, eventNonce: null, decoded: decodeCctpMessage(message) }] });
 
-function setup(over: { mint?: (m: string, a: string) => Promise<{ digest: string }>; fees?: () => Promise<null> } = {}) {
+function setup(over: { fees?: () => Promise<null> } = {}) {
   const store = new IkaVoucherStore(sqlite());
   const backend = voucherBackend(store);
   const ika = createIkaVoucherApp({
@@ -84,12 +85,13 @@ function setup(over: { mint?: (m: string, a: string) => Promise<{ digest: string
     executeDkg: async () => ({ digest: 'DkgDigest111' }),
   });
   const state: { lookup: IrisLookup } = { lookup: { found: false } };
-  const mints: Array<{ message: string; attestation: string }> = [];
+  // Nonces the Sui MessageTransmitter has received (i.e. someone completed the mint on chain).
+  const received = new Set<string>();
   const bridge = createUsdcBridgeApp({
     fetchMessages: iris(state),
     fetchFees: async () => [{ finalityThreshold: 1000, minimumFee: 1.3 }, { finalityThreshold: 2000, minimumFee: 0 }],
     voucherBackend: () => backend,
-    executeSuiMint: async (_e, m, a) => { mints.push({ message: m, attestation: a }); return over.mint ? over.mint(m, a) : { digest: 'MintDigest111' }; },
+    nonceUsedOnSui: async (nonce) => received.has(nonce.toLowerCase()),
   });
   const postIka = (path: string, body: unknown) => ika.request(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }, {});
   const post = (body: unknown) => bridge.request('/complete', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }, {});
@@ -103,7 +105,8 @@ function setup(over: { mint?: (m: string, a: string) => Promise<{ digest: string
     const { signature } = await kp.signPersonalMessage(new TextEncoder().encode(buildIkaRedeemMessage({ voucherId: id, recipient: kp.toSuiAddress(), curve: 'secp256k1', timestamp })));
     return postIka('/redeem', { voucherId: id, recipient: kp.toSuiAddress(), curve: 'secp256k1', timestamp, signature, dkg: DKG });
   };
-  return { store, ika, bridge, state, mints, post, postIka, createVoucher, redeem, kp };
+  const mintOnChain = (msg: string) => received.add(decodeCctpMessage(msg).nonce.toLowerCase());
+  return { store, ika, bridge, state, received, mintOnChain, post, postIka, createVoucher, redeem, kp };
 }
 
 const b64 = (n: number, f: number) => btoa(String.fromCharCode(...new Uint8Array(n).fill(f)));
@@ -166,7 +169,7 @@ describe('Sui mint tx builder + sponsor policy', () => {
   const GAS = { objectId: '0x' + '9c'.repeat(32), version: '1', digest: '11111111111111111111111111111111' };
   const versions = Object.fromEntries(Object.values(CCTP_V2.sui.objects).map((id) => [id, 1]));
   const build = async (over: Partial<Parameters<typeof buildSuiMintTransaction>[0]> = {}) => {
-    const tx = await buildSuiMintTransaction({ message: burnMessage('base', 1_600_000n, 0n), attestation, sponsor: SPONSOR, sharedVersions: versions, gasPrice: 1000n, gasCoins: [GAS], ...over });
+    const tx = await buildSuiMintTransaction({ message: burnMessage('base', 1_600_000n, 0n), attestation, sender: SPONSOR, sharedVersions: versions, gasPrice: 1000n, gasCoins: [GAS], gasBudgetMist: SUI_MINT_GAS_BUDGET_MIST, ...over });
     return tx.build({ onlyTransactionKind: false });
   };
   test('builds exactly Circle\'s receive sequence and the policy accepts it', async () => {
@@ -191,7 +194,7 @@ describe('Sui mint tx builder + sponsor policy', () => {
     owned.moveCall({ target: '0x2::coin::join', typeArguments: ['0x2::sui::SUI'], arguments: [owned.objectRef({ objectId: '0x' + 'aa'.repeat(32), version: '1', digest: GAS.digest }), owned.objectRef({ objectId: '0x' + 'bb'.repeat(32), version: '1', digest: GAS.digest })] });
     expect(evaluateCctpMintTx(await owned.build(), { sponsor: SPONSOR, ...CCTP_MINT_SCOPE_BASE })).toMatchObject({ ok: false });
 
-    const base = await buildSuiMintTransaction({ message: burnMessage('base', 1_600_000n, 0n), attestation, sponsor: SPONSOR, sharedVersions: versions, gasPrice: 1000n, gasCoins: [GAS] });
+    const base = await buildSuiMintTransaction({ message: burnMessage('base', 1_600_000n, 0n), attestation, sender: SPONSOR, sharedVersions: versions, gasPrice: 1000n, gasCoins: [GAS], gasBudgetMist: SUI_MINT_GAS_BUDGET_MIST });
     base.setGasPayment([GAS]);
     base.transferObjects([base.gas], base.pure.address(OTHER));
     expect(evaluateCctpMintTx(await base.build(), { sponsor: SPONSOR, ...CCTP_MINT_SCOPE_BASE })).toMatchObject({ ok: false });
@@ -244,13 +247,18 @@ describe('auto-bridge voucher funding (Base & Solana -> Sui)', () => {
       expect(((await (await h.ika.request('/voucher/' + id, undefined, {})).json()) as any).status).toBe('pending');
 
       h.state.lookup = complete(msg);
+      // Attested but not yet minted: the server hands back what the caller's own wallet needs to mint.
+      const ready = (await (await h.post({ sourceChain: chain, txHash: tx, voucherId: id })).json()) as any;
+      expect(ready).toMatchObject({ ok: true, status: 'ready_to_mint', message: msg, attestation, mintRecipient: VOUCHER_PAY_TO });
+      expect(((await (await h.ika.request('/voucher/' + id, undefined, {})).json()) as any).status).toBe('pending');
+
+      // The caller mints on Sui; the server sees the nonce received on chain and funds the voucher.
+      h.mintOnChain(msg);
       const done = await h.post({ sourceChain: chain, txHash: tx, voucherId: id });
       const dj = (await done.json()) as any;
       expect(done.status).toBe(200);
-      expect(dj).toMatchObject({ status: 'minted', digest: 'MintDigest111' });
+      expect(dj.status).toBe('minted');
       expect(dj.voucher.status).toBe('funded');
-      expect(h.mints).toHaveLength(1);
-      expect(h.mints[0].attestation).toBe(attestation);
       expect(h.store.get(id, Date.now())).toMatchObject({ paymentRail: 'cctp' });
 
       // Idempotent retry returns the already-funded voucher.
@@ -270,7 +278,7 @@ describe('auto-bridge voucher funding (Base & Solana -> Sui)', () => {
     h.state.lookup = complete(burnMessage('base', 1_000_000n, 0n));
     const res = await h.post({ sourceChain: 'base', txHash: BASE_TX, voucherId: v.json.voucherId });
     expect(res.status).toBe(402);
-    expect(h.mints).toHaveLength(0);
+    expect(((await res.json()) as any).message).toBeUndefined();
     expect(((await (await h.ika.request('/voucher/' + v.json.voucherId, undefined, {})).json()) as any).status).toBe('pending');
   });
 
@@ -292,7 +300,9 @@ describe('auto-bridge voucher funding (Base & Solana -> Sui)', () => {
     const h = setup();
     const a = await h.createVoucher('base');
     const b = await h.createVoucher('base');
-    h.state.lookup = complete(burnMessage('base', 5_000_000n, 0n));
+    const m = burnMessage('base', 5_000_000n, 0n);
+    h.state.lookup = complete(m);
+    h.mintOnChain(m);
     expect((await h.post({ sourceChain: 'base', txHash: BASE_TX, voucherId: a.json.voucherId })).status).toBe(200);
     const rep = await h.post({ sourceChain: 'base', txHash: BASE_TX, voucherId: b.json.voucherId });
     expect(rep.status).toBe(409);
@@ -300,21 +310,8 @@ describe('auto-bridge voucher funding (Base & Solana -> Sui)', () => {
     expect(((await (await h.ika.request('/voucher/' + b.json.voucherId, undefined, {})).json()) as any).status).toBe('pending');
   });
 
-  test('already-minted nonce (completed elsewhere) still funds the voucher', async () => {
-    const h = setup({ mint: async () => { throw new CctpMintError('nonce already used', true, true); } });
-    const v = await h.createVoucher('base');
-    h.state.lookup = complete(burnMessage('base', 5_000_000n, 0n));
-    const j = (await (await h.post({ sourceChain: 'base', txHash: BASE_TX, voucherId: v.json.voucherId })).json()) as any;
-    expect(j.status).toBe('already_minted');
-    expect(j.voucher.status).toBe('funded');
-  });
-
-  test('mint failure leaves the voucher pending; validation errors', async () => {
-    const h = setup({ mint: async () => { throw new CctpMintError('Treasury has no SUI for gas', false); } });
-    const v = await h.createVoucher('base');
-    h.state.lookup = complete(burnMessage('base', 5_000_000n, 0n));
-    expect((await h.post({ sourceChain: 'base', txHash: BASE_TX, voucherId: v.json.voucherId })).status).toBe(502);
-    expect(((await (await h.ika.request('/voucher/' + v.json.voucherId, undefined, {})).json()) as any).status).toBe('pending');
+  test('validation errors; not-yet-attested is 202', async () => {
+    const h = setup();
     expect((await h.post({ sourceChain: 'sui', txHash: SOL_SIG })).status).toBe(400);
     expect((await h.post({ sourceChain: 'base', txHash: 'nope' })).status).toBe(400);
     expect((await h.post({ sourceChain: 'base', txHash: BASE_TX, voucherId: 'iv_bad' })).status).toBe(400);
@@ -322,15 +319,27 @@ describe('auto-bridge voucher funding (Base & Solana -> Sui)', () => {
     expect((await h.post({ sourceChain: 'base', txHash: BASE_TX })).status).toBe(202);
   });
 
-  test('no voucher: sponsored mint to any recipient, small mints refused', async () => {
+  test('no voucher: any amount is ready to mint by the caller; reported minted once received on chain', async () => {
     const h = setup();
-    h.state.lookup = complete(burnMessage('ethereum', 5_000_000n, 0n, OTHER));
-    const ok = (await (await h.post({ sourceChain: 'ethereum', txHash: BASE_TX })).json()) as any;
-    expect(ok).toMatchObject({ status: 'minted', mintRecipient: OTHER });
-    h.state.lookup = complete(burnMessage('ethereum', 500_000n, 0n, OTHER));
-    expect((await h.post({ sourceChain: 'ethereum', txHash: BASE_TX })).status).toBe(402);
+    const m = burnMessage('ethereum', 500_000n, 0n, OTHER);
+    h.state.lookup = complete(m);
+    expect((await (await h.post({ sourceChain: 'ethereum', txHash: BASE_TX })).json()) as any).toMatchObject({ status: 'ready_to_mint', mintRecipient: OTHER, message: m, attestation });
+    h.mintOnChain(m);
+    expect((await (await h.post({ sourceChain: 'ethereum', txHash: BASE_TX })).json()) as any).toMatchObject({ status: 'minted', mintRecipient: OTHER });
     h.state.lookup = complete(burnMessage('ethereum', 5_000_000n, 0n, OTHER, { dest: 6 }));
     expect((await h.post({ sourceChain: 'ethereum', txHash: BASE_TX })).status).toBe(422);
+  });
+
+  test('the bridge never signs on the server: no ultron key, no executeSuiMint', () => {
+    const src = readFileSync(new URL('../cctp-v2.ts', import.meta.url), 'utf8');
+    expect(src).not.toContain('ultron');
+    expect(src).not.toContain('executeSuiMint');
+    expect(src).not.toMatch(/signTransaction|PRIVATE_KEY/);
+  });
+
+  test('nonce lookup key: u256 BCS is the 32-byte nonce little-endian (checked against a real Sui used_nonces entry)', () => {
+    const be = '0x' + BigInt('34693486378682877232173915098688853288504429520103446486113649898883827755403').toString(16).padStart(64, '0');
+    expect(nonceU256Bcs(be)).toBe('i+ldyxwQGih6qtFyJBl/56X11NlcPcIrBshgpULRs0w=');
   });
 });
 

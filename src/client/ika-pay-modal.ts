@@ -13,7 +13,7 @@
  *
  * Chain pills (Sui | Base | Solana | Ethereum) let the payer use USDC wherever
  * they hold it: Sui transfer, Solana Pay QR, or Base/Ethereum via Circle CCTP V2
- * (native burn on the source chain, 1:1 mint on Sui, Passki pays the Sui gas).
+ * (native burn on the source chain, 1:1 mint on Sui, your Sui wallet claims it for ≈0.005 SUI gas; Passki holds no key).
  */
 
 import {
@@ -22,6 +22,7 @@ import {
   getIkaVoucher,
   payIkaVoucherFromWallet,
   payIkaVoucherWithEvm,
+  mintUsdcOnSuiFromWallet,
   pollIkaVoucher,
   usdcBalanceMicro,
   type IkaPayChain,
@@ -47,6 +48,12 @@ export interface IkaPaySheetDeps {
   signAndExecute: (txBytes: Uint8Array & { tx?: unknown }) => Promise<{ digest: string }>;
   toast: (msg: string) => void;
 }
+
+/** The connected Sui wallet claims bridged USDC on Sui (it pays the ≈0.005 SUI gas; Passki holds no key). */
+const suiClaimer = (deps: IkaPaySheetDeps) => {
+  const who = deps.address();
+  return who ? (message: string, attestation: string) => mintUsdcOnSuiFromWallet(message, attestation, who, deps.signAndExecute) : undefined;
+};
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]!));
 const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
@@ -141,7 +148,7 @@ export async function openIkaPaySheet(
     sheet.body.querySelector('#ika-pay-evm')?.addEventListener('click', async (e) => {
       const b = e.currentTarget as HTMLButtonElement;
       b.disabled = true; b.textContent = 'Opening wallet\u2026';
-      try { await payIkaVoucherWithEvm(v, { signal: ctl.signal, onStatus: status }); status('Bridged \u2014 confirming\u2026'); }
+      try { await payIkaVoucherWithEvm(v, { signal: ctl.signal, onStatus: status, mint: suiClaimer(deps) }); status('Bridged \u2014 confirming\u2026'); }
       catch (err) { b.disabled = false; b.textContent = `Pay ${amt} USDC on ${CHAIN_LABEL[chain]} (Brave Wallet)`; deps.toast(err instanceof Error ? err.message : 'Payment failed'); }
     });
   };
@@ -191,7 +198,7 @@ export async function openIkaPayerSheet(voucherId: string, deps: IkaPaySheetDeps
     sheet.body.querySelector('#ika-payer-evm')?.addEventListener('click', async (e) => {
       const b = e.currentTarget as HTMLButtonElement;
       b.disabled = true; b.textContent = 'Opening wallet\u2026';
-      try { await payIkaVoucherWithEvm(v, { onStatus: (m) => { b.textContent = m; } }); v = await getIkaVoucher(v.voucherId, fetch, payerChain); render(); deps.toast('Paid \u2014 their dWallet is being created'); }
+      try { await payIkaVoucherWithEvm(v, { onStatus: (m) => { b.textContent = m; }, mint: suiClaimer(deps) }); v = await getIkaVoucher(v.voucherId, fetch, payerChain); render(); deps.toast('Paid \u2014 their dWallet is being created'); }
       catch (err) { b.disabled = false; b.textContent = `Pay ${chainAmount(v)} USDC on ${CHAIN_LABEL[payerChain]}`; deps.toast(err instanceof Error ? err.message : 'Payment failed'); }
     });
     sheet.body.querySelector('#ika-payer-pay')?.addEventListener('click', async (e) => {

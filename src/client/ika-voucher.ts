@@ -62,20 +62,51 @@ export async function getIkaVoucher(id: string, f: typeof fetch = fetch, chain?:
   return json<IkaVoucherView>(await f(`/api/ika/voucher/${encodeURIComponent(id)}${q}`));
 }
 
-/** Ask Passki to finish a CCTP burn: verify Circle's attestation, mint on Sui (Passki pays gas) and fund the voucher. */
-export async function completeUsdcBridge(sourceChain: IkaPayChain, txHash: string, voucherId?: string, f: typeof fetch = fetch): Promise<{ ok: boolean; status: string; voucher?: IkaVoucherView; error?: string }> {
+type BridgeComplete = { ok: boolean; status: string; voucher?: IkaVoucherView; message?: string; attestation?: string; error?: string };
+
+/**
+ * Ask Passki about a CCTP burn. Passki verifies Circle's attestation and never signs: while Sui has not received
+ * the message it answers `ready_to_mint` with the message + attestation for the caller's own wallet to mint; once
+ * Sui has it, `minted` (and the voucher is funded when the burn paid it).
+ */
+export async function completeUsdcBridge(sourceChain: IkaPayChain, txHash: string, voucherId?: string, f: typeof fetch = fetch): Promise<BridgeComplete> {
   const res = await f('/api/bridge/usdc/complete', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sourceChain, txHash, voucherId }) });
-  const data = (await res.json().catch(() => ({}))) as { ok?: boolean; status?: string; voucher?: IkaVoucherView; error?: string };
+  const data = (await res.json().catch(() => ({}))) as Partial<BridgeComplete>;
   if (!data.ok) throw new Error(data.error || `Bridge completion failed (HTTP ${res.status})`);
-  return { ok: true, status: data.status ?? 'unknown', voucher: data.voucher };
+  return { ok: true, status: data.status ?? 'unknown', voucher: data.voucher, message: data.message, attestation: data.attestation };
 }
 
-/** Keep calling /complete until the attestation lands and the mint funds the voucher. */
-export async function pollUsdcBridgeComplete(sourceChain: IkaPayChain, txHash: string, voucherId: string, opts: { intervalMs?: number; signal?: AbortSignal; fetch?: typeof fetch } = {}): Promise<void> {
+/** The connected Sui wallet mints the attested USDC itself (≈0.005 SUI gas); the USDC goes to the burn's recipient. */
+export async function mintUsdcOnSuiFromWallet(
+  message: string, attestation: string, sender: string,
+  signAndExecute: (txBytes: Uint8Array & { tx?: unknown }) => Promise<{ digest: string }>,
+): Promise<string> {
+  const [{ buildSuiMintTransaction }, { grpcClient }] = await Promise.all([import('../cctp-v2.js'), import('../rpc.js')]);
+  const tx = await buildSuiMintTransaction({ message, attestation, sender });
+  const bytes = Object.assign(await tx.build({ client: grpcClient as never }), { tx });
+  const { digest } = await signAndExecute(bytes);
+  return digest; // WaaP can return '' on success; polling confirms on chain either way
+}
+
+/**
+ * Keep calling /complete until Sui has received the message (and the voucher is funded). When it is ready to mint,
+ * `mint` (the user's own Sui wallet) signs the claim once; without one, this stops with a clear error.
+ */
+export async function pollUsdcBridgeComplete(
+  sourceChain: IkaPayChain, txHash: string, voucherId: string,
+  opts: { intervalMs?: number; signal?: AbortSignal; fetch?: typeof fetch; mint?: (message: string, attestation: string) => Promise<unknown> } = {},
+): Promise<void> {
+  let minted = false;
   for (;;) {
     if (opts.signal?.aborted) throw new Error('cancelled');
     const r = await completeUsdcBridge(sourceChain, txHash, voucherId, opts.fetch).catch((e) => { if (/not cover|expired|not found|does not/i.test(String(e))) throw e; return null; });
-    if (r && (r.status === 'minted' || r.status === 'already_minted')) return;
+    if (r?.status === 'minted') return;
+    if (r?.status === 'ready_to_mint' && !minted) {
+      if (!opts.mint) throw new Error('Circle has attested the USDC. Connect a Sui wallet to claim it on Sui (≈0.005 SUI gas).');
+      if (!r.message || !r.attestation) throw new Error('Bridge returned no attestation to claim');
+      await opts.mint(r.message, r.attestation);
+      minted = true;
+    }
     await new Promise((res) => setTimeout(res, opts.intervalMs ?? 5_000));
   }
 }
@@ -87,7 +118,7 @@ type Eip1193 = { request(a: { method: string; params?: unknown[] }): Promise<unk
  * wallet (Brave Wallet, MetaMask, ...) signs approve + depositForBurn, the USDC
  * is minted natively on Sui to the treasury, and the voucher funds itself.
  */
-export async function payIkaVoucherWithEvm(v: IkaVoucherView, opts: { ethereum?: Eip1193; signal?: AbortSignal; onStatus?: (m: string) => void } = {}): Promise<string> {
+export async function payIkaVoucherWithEvm(v: IkaVoucherView, opts: { ethereum?: Eip1193; signal?: AbortSignal; onStatus?: (m: string) => void; mint?: (message: string, attestation: string) => Promise<unknown> } = {}): Promise<string> {
   const eth = opts.ethereum ?? (globalThis as { ethereum?: Eip1193 }).ethereum;
   if (!eth) throw new Error('No EVM wallet found — open this in Brave or install an EVM wallet');
   const steps = v.pay?.cctp?.burn.steps;
@@ -112,8 +143,8 @@ export async function payIkaVoucherWithEvm(v: IkaVoucherView, opts: { ethereum?:
   opts.onStatus?.('Confirm the CCTP burn\u2026');
   const burnHash = await send(steps[1]);
   await mined(burnHash);
-  opts.onStatus?.('Burned \u2014 waiting for Circle to attest, then minting on Sui\u2026');
-  await pollUsdcBridgeComplete(chain, burnHash, v.voucherId, { signal: opts.signal });
+  opts.onStatus?.('Burned \u2014 waiting for Circle to attest, then you claim it on Sui\u2026');
+  await pollUsdcBridgeComplete(chain, burnHash, v.voucherId, { signal: opts.signal, mint: opts.mint && (async (m, a) => { opts.onStatus?.('Claim the USDC on Sui in your wallet\u2026'); await opts.mint!(m, a); opts.onStatus?.('Claimed \u2014 confirming\u2026'); }) });
   return burnHash;
 }
 

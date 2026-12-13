@@ -21,7 +21,7 @@
  * USDC bridge (Circle CCTP V2, native 1:1 between Ethereum, Base, Solana and Sui):
  *   passki-agent bridge quote --from base --to sui --amount 2.5 --recipient 0x…
  *   passki-agent bridge status base 0x<burn tx hash>
- *   passki-agent bridge complete base 0x<burn tx hash> [--voucher iv_…]   (Passki mints on Sui, pays the gas)
+ *   passki-agent bridge complete base 0x<burn tx hash> [--voucher iv_…] [--as <agent>]   (the agent claims on Sui with its own key)
  *
  * Keys live in ~/.passki/agents/<name>.json (mode 600), or PASSKI_AGENT_DIR.
  * Operator token (skips the daily name limits): PASSKI_OPERATOR_TOKEN env var or
@@ -131,8 +131,12 @@ async function bridge() {
     case 'complete': {
       const chain = bridgeChain(positional[2], 'source chain');
       const tx = positional[3];
-      if (!tx || chain === 'sui') die('usage: passki-agent bridge complete <base|ethereum|solana> <txHash> [--voucher iv_…]');
-      out(await completeUsdcBridge({ sourceChain: chain as 'base' | 'ethereum' | 'solana', txHash: tx!, voucherId: flag('voucher') }, { api }));
+      if (!tx || chain === 'sui') die('usage: passki-agent bridge complete <base|ethereum|solana> <txHash> [--voucher iv_…] [--as <agent>]');
+      const p = { sourceChain: chain as 'base' | 'ethereum' | 'solana', txHash: tx!, voucherId: flag('voucher') };
+      const r = await completeUsdcBridge(p, { api });
+      // Passki never signs the Sui claim: the agent does, with its own key, when Circle has attested.
+      if (r.status !== 'ready_to_mint') { out(r); return; }
+      out(await load(flag('as')).claimUsdcBridge(p, { api }));
       return;
     }
     default:
@@ -359,7 +363,7 @@ async function main() {
   bridge quote --from <chain> --to <chain> --amount 2.5 --recipient <addr> [--standard]
                                                 Circle CCTP V2 quote + burn payload (sui, base, ethereum, solana)
   bridge status <chain> <txHash>                Iris attestation status for a burn
-  bridge complete <chain> <txHash> [--voucher iv_…]   Passki mints on Sui (pays gas); funds the voucher
+  bridge complete <chain> <txHash> [--voucher iv_…] [--as <agent>]   agent claims the USDC on Sui (pays ≈0.005 SUI gas); funds the voucher
 
   Keys: ${dir} (PASSKI_AGENT_DIR), or PASSKI_AGENT_KEY=suiprivkey…
   Operator: PASSKI_OPERATOR_TOKEN or --operator-token-file (skips daily name limits)

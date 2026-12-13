@@ -376,6 +376,41 @@ export class PasskiAgent {
    * → retry with PAYMENT-SIGNATURE and, if named, X-Passki-* headers that sign that header.
    * Refuses to pay more than `maxMist`.
    */
+  /**
+   * Finish a Circle CCTP V2 burn whose USDC is minted on Sui: Passki checks Circle's attestation, and this agent
+   * signs the Sui claim with its own key (it pays ≈0.005 SUI gas). Polls until Sui has received the message.
+   */
+  async claimUsdcBridge(
+    p: { sourceChain: Exclude<UsdcBridgeChain, 'sui'>; txHash: string; voucherId?: string },
+    opts: { api?: string; fetch?: typeof fetch; fullnodeUrl?: string; intervalMs?: number; maxPolls?: number; submitMint?: (message: string, attestation: string) => Promise<string> } = {},
+  ): Promise<{ status: 'minted'; digest: string | null; voucher?: DWalletVoucher; receivedMicro?: string }> {
+    const submit = opts.submitMint ?? ((m: string, a: string) => this.submitSuiMint(m, a, opts.fullnodeUrl));
+    let digest: string | null = null;
+    for (let i = 0; i < (opts.maxPolls ?? 120); i++) {
+      const r = await completeUsdcBridge(p, opts);
+      if (r.status === 'minted') return { status: 'minted', digest, voucher: r.voucher, receivedMicro: r.receivedMicro };
+      if (r.status === 'ready_to_mint' && digest === null) {
+        if (!r.message || !r.attestation) throw new Error('Bridge returned no attestation to claim');
+        digest = await submit(r.message, r.attestation);
+      }
+      await new Promise((res) => setTimeout(res, opts.intervalMs ?? 5_000));
+    }
+    throw new Error('Timed out waiting for the Sui claim to be seen on chain');
+  }
+
+  /** Build Circle's Sui receive PTB, sign it with this agent's key and execute it (this agent pays the gas). */
+  async submitSuiMint(message: string, attestation: string, fullnodeUrl?: string): Promise<string> {
+    const { buildSuiMintTransaction } = await import('../../../src/cctp-v2.js');
+    const client = new SuiGrpcClient({ baseUrl: fullnodeUrl ?? SUI_FULLNODE['sui:mainnet'], network: 'mainnet' });
+    const tx = await buildSuiMintTransaction({ message, attestation, sender: this.address });
+    const bytes = await tx.build({ client: client as never });
+    const { signature } = this.signTransaction(bytes);
+    const exec = await client.executeTransaction({ transaction: bytes, signatures: [signature] }) as { Transaction?: { digest: string }; FailedTransaction?: { digest: string } };
+    if (!exec.Transaction) throw new Error(`Sui claim failed (${exec.FailedTransaction?.digest ?? 'no digest'})`);
+    await client.waitForTransaction({ digest: exec.Transaction.digest, timeout: 30_000 });
+    return exec.Transaction.digest;
+  }
+
   async payPerUse(url: string, opts: { maxMist?: bigint; fullnodeUrl?: string; fetch?: typeof fetch } = {}): Promise<PayPerUseResult> {
     const f = opts.fetch ?? fetch;
     const first = await f(url);
@@ -657,15 +692,15 @@ export async function getUsdcBridgeStatus(sourceChain: UsdcBridgeChain, txHash: 
 export async function completeUsdcBridge(
   p: { sourceChain: Exclude<UsdcBridgeChain, 'sui'>; txHash: string; voucherId?: string },
   opts: { api?: string; fetch?: typeof fetch } = {},
-): Promise<{ status: 'minted' | 'already_minted' | 'pending' | 'not_found'; digest?: string | null; receivedMicro?: string; voucher?: DWalletVoucher }> {
+): Promise<{ status: 'minted' | 'ready_to_mint' | 'pending' | 'not_found'; message?: string; attestation?: string; mintRecipient?: string; receivedMicro?: string; voucher?: DWalletVoucher }> {
   const api = (opts.api ?? DEFAULT_API).replace(/\/$/, '');
   const res = await (opts.fetch ?? fetch)(`${api}/api/bridge/usdc/complete`, {
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ sourceChain: p.sourceChain, txHash: p.txHash, ...(p.voucherId ? { voucherId: p.voucherId } : {}) }),
   });
-  const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; status?: string; digest?: string | null; receivedMicro?: string; voucher?: DWalletVoucher };
+  const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; status?: string; message?: string; attestation?: string; mintRecipient?: string; receivedMicro?: string; voucher?: DWalletVoucher };
   if (!data.ok) throw new Error(data.error || `Bridge completion failed (HTTP ${res.status})`);
-  return { status: (data.status ?? 'pending') as 'minted', digest: data.digest, receivedMicro: data.receivedMicro, voucher: data.voucher };
+  return { status: (data.status ?? 'pending') as 'minted', message: data.message, attestation: data.attestation, mintRecipient: data.mintRecipient, receivedMicro: data.receivedMicro, voucher: data.voucher };
 }
 
 /** Check a Sign in with Passki login (for sites and agents receiving logins). */

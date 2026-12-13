@@ -85,13 +85,13 @@ share-encryption seed comes from `agent.ikaEncryptionSeed()` (HKDF of its key) �
 ## USDC bridge (Circle CCTP V2)
 
 Native 1:1 USDC between Sui, Base, Ethereum and Solana — burned on the source chain, minted on the
-destination. When the destination is Sui, Passki verifies Circle's attestation and completes the mint,
-paying the SUI gas itself.
+destination. When the destination is Sui, Passki verifies Circle's attestation and the agent claims the USDC
+on Sui with its own key (it pays ≈0.005 SUI gas). Passki never signs.
 
 ```bash
 passki-agent bridge quote --from base --to sui --amount 2.5 --recipient 0x…   # fee + burn payload to sign
 passki-agent bridge status base 0x<burn tx hash>                              # Iris attestation: not_found / pending / complete
-passki-agent bridge complete base 0x<burn tx hash> [--voucher iv_…]            # Passki mints on Sui; --voucher funds a dWallet voucher
+passki-agent bridge complete base 0x<burn tx hash> [--voucher iv_…]            # agent claims on Sui (--as <agent>); --voucher funds a dWallet voucher
 ```
 
 In code: `quoteUsdcBridge(p, opts)`, `getUsdcBridgeStatus(chain, txHash, opts)`,

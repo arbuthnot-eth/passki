@@ -4,8 +4,11 @@
  *   GET  /chains                          supported chains, domains, USDC + CCTP addresses, Forwarding Service status
  *   POST /quote                           { fromChain, toChain, amountUsdcMicro, recipient, fast? } -> quote + ready-to-sign burn payload
  *   GET  /status/:sourceChain/:txHash     Iris V2 attestation status (not_found / pending / complete) + Sui mint readiness
- *   POST /complete                        { sourceChain, txHash, voucherId? } -> verify the Iris attestation, mint on Sui with
- *                                         ultron paying gas (user needs zero SUI), and fund the voucher when the burn paid it
+ *   POST /complete                        { sourceChain, txHash, voucherId? } -> verify the Iris attestation; if Sui has not
+ *                                         received it yet, return { status: 'ready_to_mint', message, attestation } for the
+ *                                         caller's own wallet to mint (it pays ≈0.005 SUI gas). Once Sui's used-nonce table
+ *                                         shows it received, report 'minted' and fund the voucher when the burn paid it.
+ *                                         The server never signs: no key on the Worker.
  *
  * Attestations are always fetched server-side from Circle's Iris API (never
  * taken from the caller), and the attested message is decoded and checked
@@ -37,7 +40,6 @@ import {
   type DecodedCctpMessage,
   type IrisFeeRow,
 } from '../cctp-v2.js';
-import { evaluateCctpMintTx } from './sponsor-policy.js';
 import type { SponsorVoucher, StoreResult, PaymentRail } from './ika-voucher-store.js';
 import { isIkaVoucherId } from '../ika-voucher-message.js';
 
@@ -124,51 +126,8 @@ export function checkBurnMessage(d: DecodedCctpMessage, sourceChain: CctpChain):
 
 // ── Sui receive (mint) ────────────────────────────────────────────────
 
-export interface ObjectRefLike { objectId: string; version: string; digest: string }
-
-/** Verified Sui CCTP V2 receive PTB (Circle's Sui quickstart, packages re-checked on mainnet). */
-export async function buildSuiMintTransaction(p: {
-  message: string; attestation: string; sponsor: string;
-  gasCoins?: ObjectRefLike[]; gasBudgetMist?: bigint; gasPrice?: bigint;
-  /** initialSharedVersion per shared object id: lets the PTB build offline (tests, pre-resolved callers). */
-  sharedVersions?: Record<string, number>;
-}) {
-  const { Transaction } = await import('@mysten/sui/transactions');
-  const { hexToBytes } = await import('../cctp-v2.js');
-  const s = CCTP_V2.sui;
-  const tx = new Transaction();
-  tx.setSender(p.sponsor);
-  tx.setGasOwner(p.sponsor);
-  tx.setGasBudget(p.gasBudgetMist ?? SUI_MINT_GAS_BUDGET_MIST);
-  if (p.gasPrice !== undefined) tx.setGasPrice(p.gasPrice);
-  if (p.gasCoins?.length) tx.setGasPayment(p.gasCoins.slice(0, 3));
-  const MUTABLE = new Set([s.objects.messageTransmitterState, s.objects.tokenMessengerMinterState, s.objects.usdcTreasury]);
-  const obj = (id: string) => {
-    const v = p.sharedVersions?.[id];
-    return v === undefined ? tx.object(id) : tx.sharedObjectRef({ objectId: id, initialSharedVersion: v, mutable: MUTABLE.has(id) });
-  };
-  const [receipt] = tx.moveCall({
-    target: s.packages.messageTransmitter + '::receive_message::receive_message',
-    arguments: [tx.pure.vector('u8', Array.from(hexToBytes(p.message))), tx.pure.vector('u8', Array.from(hexToBytes(p.attestation))), obj(s.objects.messageTransmitterState)],
-  });
-  const [mintReceipt] = tx.moveCall({
-    target: s.packages.tokenMessengerMinter + '::handle_receive_message::prepare_mint',
-    typeArguments: [s.usdc],
-    arguments: [receipt, obj(s.objects.tokenMessengerMinterState), obj(s.objects.clock)],
-  });
-  const [ticket] = tx.moveCall({
-    target: s.packages.stablecoinHandler + '::handler::mint',
-    arguments: [obj(s.objects.stablecoinHandlerState), mintReceipt, obj(s.objects.tokenMessengerMinterState), obj(s.objects.usdcTreasury), obj(s.objects.denyList)],
-  });
-  tx.moveCall({
-    target: s.packages.tokenMessengerMinter + '::handle_receive_message::complete_mint',
-    typeArguments: [s.usdc, s.packages.stablecoinHandler + '::handler::Auth'],
-    arguments: [ticket, obj(s.objects.tokenMessengerMinterState), obj(s.objects.messageTransmitterState)],
-  });
-  return tx;
-}
-
-export const SUI_MINT_GAS_BUDGET_MIST = 30_000_000n; // 0.03 SUI
+import { SUI_MINT_GAS_BUDGET_MIST } from '../cctp-v2.js';
+export { SUI_MINT_GAS_BUDGET_MIST };
 
 export const CCTP_MINT_SCOPE_BASE = {
   messageTransmitterPackage: CCTP_V2.sui.packages.messageTransmitter,
@@ -183,49 +142,33 @@ export const CCTP_MINT_SCOPE_BASE = {
   maxBudgetMist: SUI_MINT_GAS_BUDGET_MIST,
 };
 
-export class CctpMintError extends Error {
-  constructor(message: string, readonly onChain: boolean, readonly alreadyReceived = false) { super(message); this.name = 'CctpMintError'; }
-}
-
 export interface BridgeEnv {
   SPONSOR_RATE_LIMITER?: { limit(o: { key: string }): Promise<{ success: boolean }> };
   PASSKI_OPERATOR_TOKEN?: string;
-  CCTP_MIN_SPONSORED_MINT_MICRO?: string;
   [k: string]: unknown;
 }
 
-/** ultron signs and pays gas for the mint; the policy check runs on the exact bytes it signs. */
-async function defaultExecuteSuiMint(env: BridgeEnv, message: string, attestation: string): Promise<{ digest: string }> {
-  const { ultronKeypair } = await import('./ultron-key.js');
-  const { SuiGrpcClient } = await import('@mysten/sui/grpc');
-  const { handleSuiJsonRpc } = await import('./sui-jsonrpc-shim.js');
-  const keypair = ultronKeypair(env as never);
-  const sponsor = keypair.toSuiAddress();
-  const coins = (await handleSuiJsonRpc('suix_getCoins', [sponsor, '0x2::sui::SUI', null, 5])) as { data: Array<{ coinObjectId: string; version: string; digest: string }> };
-  if (!coins.data?.length) throw new CctpMintError('Treasury has no SUI for gas', false);
-  const tx = await buildSuiMintTransaction({
-    message, attestation, sponsor,
-    gasCoins: coins.data.map((c) => ({ objectId: c.coinObjectId, version: c.version, digest: c.digest })),
-  });
-  const client = new SuiGrpcClient({ network: 'mainnet', baseUrl: 'https://fullnode.mainnet.sui.io:443' });
-  let txBytes: Uint8Array;
-  try { txBytes = await tx.build({ client: client as never }); } catch (e) { throw new CctpMintError('Build failed: ' + String(e), false); }
-  const policy = evaluateCctpMintTx(txBytes, { sponsor, ...CCTP_MINT_SCOPE_BASE });
-  if (!policy.ok) throw new CctpMintError('Policy refused CCTP mint: ' + policy.reason, false);
-  const { signature } = await keypair.signTransaction(txBytes);
-  let b = ''; for (const x of txBytes) b += String.fromCharCode(x);
-  const res = (await handleSuiJsonRpc('sui_executeTransactionBlock', [btoa(b), [signature], { showEffects: true }, 'WaitForLocalExecution'])
-    .catch((e: unknown) => { throw new CctpMintError('Submit failed: ' + String(e), false, isNonceUsed(String(e))); })) as { digest?: string; effects?: { status?: { status?: string; error?: string } } };
-  if (!res.digest) throw new CctpMintError('Mint tx returned no digest', false);
-  if (res.effects?.status?.status !== 'success') {
-    const err = res.effects?.status?.error ?? 'unknown';
-    throw new CctpMintError('Mint tx failed: ' + err, true, isNonceUsed(err));
-  }
-  return { digest: res.digest };
+/** Sui CCTP MessageTransmitter `used_nonces` table (Table<u256, bool> inside State 0x0c06…230c). */
+export const SUI_USED_NONCES_TABLE = '0xbba37efd54bae90f23dd707f8189970c7c80d9fc36aa15d2d48afa61a14fc338';
+const SUI_GRAPHQL = 'https://graphql.mainnet.sui.io/graphql';
+
+/** BCS of a u256 key: the 32-byte nonce, little-endian, base64. */
+export function nonceU256Bcs(nonceHex: string): string {
+  const v = BigInt(nonceHex);
+  const b = new Uint8Array(32);
+  for (let i = 0, x = v; i < 32; i++, x >>= 8n) b[i] = Number(x & 0xffn);
+  let s = ''; for (const c of b) s += String.fromCharCode(c);
+  return btoa(s);
 }
 
-/** MessageTransmitterV2 aborts when a nonce was already received (someone else completed the mint). */
-export const isNonceUsed = (err: string) => /nonce.*(used|already)|already.*(received|used)|ENonceAlreadyUsed|EUsedNonce/i.test(err);
+/** Has Sui's MessageTransmitter received this nonce (i.e. the USDC was minted, by anyone)? Read-only GraphQL. */
+export async function defaultNonceUsedOnSui(nonceHex: string, f: typeof fetch = fetch): Promise<boolean> {
+  const query = `query($b: Base64!) { address(address: "${SUI_USED_NONCES_TABLE}") { dynamicField(name: { type: "u256", bcs: $b }) { name { json } } } }`;
+  const res = await f(SUI_GRAPHQL, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ query, variables: { b: nonceU256Bcs(nonceHex) } }) });
+  const j = (await res.json()) as { data?: { address?: { dynamicField?: unknown } | null }; errors?: unknown[] };
+  if (!res.ok || j.errors?.length || !j.data) throw new Error('Sui GraphQL nonce lookup failed');
+  return !!j.data.address?.dynamicField;
+}
 
 // ── Voucher funding hook ──────────────────────────────────────────────
 
@@ -239,14 +182,14 @@ export interface UsdcBridgeDeps {
   fetch?: typeof fetch;
   fetchFees?: (sourceDomain: number, destDomain: number) => Promise<IrisFeeRow[] | null>;
   fetchMessages?: (sourceDomain: number, txHash: string) => Promise<IrisLookup>;
-  executeSuiMint?: (env: BridgeEnv, message: string, attestation: string) => Promise<{ digest: string }>;
+  /** Defaults to a GraphQL read of Sui's used-nonce table. */
+  nonceUsedOnSui?: (nonceHex: string) => Promise<boolean>;
   voucherBackend?: (env: BridgeEnv) => BridgeVoucherBackend;
   /** Voucher treasury on Sui (mintRecipient that funds vouchers). */
   treasury?: string;
   publicVoucher?: (v: SponsorVoucher, origin: string) => unknown;
 }
 
-const DEFAULT_MIN_SPONSORED_MINT_MICRO = 1_000_000n; // ultron pays Sui gas only for mints of 1 USDC or more
 
 export function chainsView() {
   return CCTP_CHAINS.map((c) => {
@@ -268,7 +211,7 @@ export function createUsdcBridgeApp(deps: UsdcBridgeDeps = {}) {
   const f = deps.fetch ?? ((...a: Parameters<typeof fetch>) => fetch(...a));
   const fetchFees = deps.fetchFees ?? ((s: number, d: number) => fetchIrisFees(s, d, f));
   const fetchMessages = deps.fetchMessages ?? ((s: number, h: string) => fetchIrisMessages(s, h, f));
-  const executeSuiMint = deps.executeSuiMint ?? defaultExecuteSuiMint;
+  const nonceUsedOnSui = deps.nonceUsedOnSui ?? ((n: string) => defaultNonceUsedOnSui(n, deps.fetch ?? fetch));
   const app = new Hono<{ Bindings: BridgeEnv }>();
 
   const treasuryOf = async () => deps.treasury ?? (await import('./ika-voucher-routes.js')).VOUCHER_PAY_TO;
@@ -375,6 +318,7 @@ export function createUsdcBridgeApp(deps: UsdcBridgeDeps = {}) {
     if (!chk.ok) return c.json({ ok: false, error: chk.error }, 422);
     if (pick.status !== 'complete' || !pick.message || !pick.attestation) return c.json({ ok: true, status: 'pending', retryAfterSec: 5 }, 202);
 
+    // Price checks first, so an underpaying burn never even gets a ready-to-mint payload for a voucher.
     let backend: BridgeVoucherBackend | null = null;
     let voucher: SponsorVoucher | null = null;
     if (voucherId) {
@@ -384,26 +328,19 @@ export function createUsdcBridgeApp(deps: UsdcBridgeDeps = {}) {
       if (voucher.payTo.toLowerCase() !== treasury.toLowerCase()) return c.json({ ok: false, error: 'Voucher is not payable to the treasury' }, 409);
       if (voucher.status === 'expired') return c.json({ ok: false, error: 'Voucher payment window has expired' }, 410);
       if (chk.receivedMicro < BigInt(voucher.usdcPriceMicro)) return c.json({ ok: false, error: 'Bridged amount ' + formatUsdcMicro(chk.receivedMicro) + ' USDC does not cover the voucher price ' + formatUsdcMicro(voucher.usdcPriceMicro) }, 402);
-    } else {
-      const min = (() => { try { return BigInt(String(c.env.CCTP_MIN_SPONSORED_MINT_MICRO ?? DEFAULT_MIN_SPONSORED_MINT_MICRO)); } catch { return DEFAULT_MIN_SPONSORED_MINT_MICRO; } })();
-      if (chk.receivedMicro < min) return c.json({ ok: false, error: 'Passki sponsors Sui mints of ' + formatUsdcMicro(min) + ' USDC or more; mint smaller amounts yourself' }, 402);
-      const ip = c.req.header('cf-connecting-ip') ?? 'unknown';
-      if (c.env.SPONSOR_RATE_LIMITER && !(await c.env.SPONSOR_RATE_LIMITER.limit({ key: 'cctp-mint:' + ip })).success) return c.json({ ok: false, error: 'Too many mint requests; try again in a minute' }, 429);
     }
 
-    let digest: string | null = null;
-    let alreadyReceived = false;
-    try { ({ digest } = await executeSuiMint(c.env, pick.message, pick.attestation)); }
-    catch (e) {
-      if (e instanceof CctpMintError && e.alreadyReceived) alreadyReceived = true;
-      else return c.json({ ok: false, error: e instanceof Error ? e.message : String(e) }, 502);
-    }
-
-    const result: Record<string, unknown> = {
-      ok: true, status: alreadyReceived ? 'already_minted' : 'minted', digest,
+    const base = {
       sourceChain, txHash, toChain: 'sui', mintRecipient: chk.mintRecipient,
       receivedMicro: chk.receivedMicro.toString(), receivedUsdc: formatUsdcMicro(chk.receivedMicro),
     };
+    let received: boolean;
+    try { received = await nonceUsedOnSui(pick.decoded!.nonce); } catch (e) { return c.json({ ok: false, error: e instanceof Error ? e.message : String(e) }, 502); }
+    if (!received) {
+      return c.json({ ok: true, status: 'ready_to_mint', ...base, message: pick.message, attestation: pick.attestation, gas: 'caller pays Sui gas (≈0.005 SUI)' });
+    }
+
+    const result: Record<string, unknown> = { ok: true, status: 'minted', ...base };
     if (backend && voucher && voucherId) {
       const ref = 'cctp:' + pick.decoded!.sourceDomain + ':' + pick.decoded!.nonce.toLowerCase();
       let funded: StoreResult = voucher.status === 'pending'

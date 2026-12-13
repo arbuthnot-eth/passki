@@ -22,7 +22,7 @@ beforeAll(() => {
       if (u.pathname === '/api/bridge/usdc/complete') {
         const b = body as any;
         if (b.txHash === 'pending') return json({ ok: true, status: 'pending', retryAfterSec: 5 }, 202);
-        return json({ ok: true, status: 'minted', digest: 'MintDigest111', voucher: b.voucherId ? { voucherId: b.voucherId, status: 'funded' } : undefined });
+        return json({ ok: true, status: 'minted', voucher: b.voucherId ? { voucherId: b.voucherId, status: 'funded' } : undefined });
       }
       return json({ ok: false }, 404);
     },
@@ -47,7 +47,7 @@ describe('passki-agent USDC bridge (Circle CCTP V2)', () => {
   test('SDK status + complete (with voucher funding)', async () => {
     expect(await getUsdcBridgeStatus('base', '0x' + 'ab'.repeat(32), { api })).toMatchObject({ status: 'complete', suiMintReady: true });
     const done = await completeUsdcBridge({ sourceChain: 'solana', txHash: 'sig', voucherId: 'iv_' + '1'.repeat(32) }, { api });
-    expect(done).toMatchObject({ status: 'minted', digest: 'MintDigest111', voucher: { status: 'funded' } });
+    expect(done).toMatchObject({ status: 'minted', voucher: { status: 'funded' } });
     expect((await completeUsdcBridge({ sourceChain: 'base', txHash: 'pending' }, { api })).status).toBe('pending');
   });
   test('CLI bridge quote|status|complete', async () => {
@@ -63,4 +63,23 @@ describe('passki-agent USDC bridge (Circle CCTP V2)', () => {
     expect((await cli('bridge', 'complete', 'sui', 'x')).code).toBe(1);
     expect((await cli('bridge', 'nope')).code).toBe(1);
   }, 30_000);
+});
+
+describe('agent claims bridged USDC on Sui with its own key (Passki never signs)', () => {
+  test('ready_to_mint → agent submits its own mint once → minted', async () => {
+    const { PasskiAgent } = await import('./index.js');
+    const agent = PasskiAgent.generate();
+    const seq: Array<Record<string, unknown>> = [
+      { ok: true, status: 'ready_to_mint', message: '0xm', attestation: '0xa', mintRecipient: agent.address },
+      { ok: true, status: 'minted', mintRecipient: agent.address },
+    ];
+    const f = (async () => new Response(JSON.stringify(seq.length > 1 ? seq.shift() : seq[0]), { status: 200 })) as unknown as typeof fetch;
+    const submitted: string[] = [];
+    const r = await agent.claimUsdcBridge({ sourceChain: 'base', txHash: '0x' + '1'.repeat(64) }, {
+      api: 'http://x', fetch: f, intervalMs: 0,
+      submitMint: async (m, a) => { submitted.push(m + a); return 'AgentMintDigest'; },
+    });
+    expect(submitted).toEqual(['0xm0xa']);
+    expect(r).toMatchObject({ status: 'minted', digest: 'AgentMintDigest' });
+  });
 });

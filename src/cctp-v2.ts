@@ -529,3 +529,52 @@ export function encodeCctpMessage(d: Omit<DecodedCctpMessage, 'burn'> & { burn: 
     + u32(d.burn.version) + w(d.burn.burnToken) + w(d.burn.mintRecipient) + u256(d.burn.amount) + w(d.burn.messageSender)
     + u256(d.burn.maxFee) + u256(d.burn.feeExecuted) + u256(d.burn.expirationBlock) + (d.burn.hookData ?? '0x').slice(2);
 }
+
+export const SUI_MINT_GAS_BUDGET_MIST = 30_000_000n; // 0.03 SUI ceiling; actual cost is far lower
+
+export interface ObjectRefLike { objectId: string; version: string; digest: string }
+
+/**
+ * Verified Sui CCTP V2 receive PTB (Circle's Sui quickstart, packages re-checked on mainnet).
+ * The caller's own wallet signs and pays the gas (≈0.005 SUI); receive_message is permissionless
+ * when the burn's destinationCaller is zero, and the USDC always goes to the burn's mintRecipient.
+ */
+export async function buildSuiMintTransaction(p: {
+  message: string; attestation: string; sender: string;
+  gasCoins?: ObjectRefLike[]; gasBudgetMist?: bigint; gasPrice?: bigint;
+  /** initialSharedVersion per shared object id: lets the PTB build offline (tests, pre-resolved callers). */
+  sharedVersions?: Record<string, number>;
+}) {
+  const { Transaction } = await import('@mysten/sui/transactions');
+  const s = CCTP_V2.sui;
+  const tx = new Transaction();
+  tx.setSender(p.sender);
+  if (p.gasBudgetMist !== undefined) tx.setGasBudget(p.gasBudgetMist); // else the wallet estimates it
+  if (p.gasPrice !== undefined) tx.setGasPrice(p.gasPrice);
+  if (p.gasCoins?.length) tx.setGasPayment(p.gasCoins.slice(0, 3));
+  const MUTABLE = new Set([s.objects.messageTransmitterState, s.objects.tokenMessengerMinterState, s.objects.usdcTreasury]);
+  const obj = (id: string) => {
+    const v = p.sharedVersions?.[id];
+    return v === undefined ? tx.object(id) : tx.sharedObjectRef({ objectId: id, initialSharedVersion: v, mutable: MUTABLE.has(id) });
+  };
+  const [receipt] = tx.moveCall({
+    target: s.packages.messageTransmitter + '::receive_message::receive_message',
+    arguments: [tx.pure.vector('u8', Array.from(hexToBytes(p.message))), tx.pure.vector('u8', Array.from(hexToBytes(p.attestation))), obj(s.objects.messageTransmitterState)],
+  });
+  const [mintReceipt] = tx.moveCall({
+    target: s.packages.tokenMessengerMinter + '::handle_receive_message::prepare_mint',
+    typeArguments: [s.usdc],
+    arguments: [receipt, obj(s.objects.tokenMessengerMinterState), obj(s.objects.clock)],
+  });
+  const [ticket] = tx.moveCall({
+    target: s.packages.stablecoinHandler + '::handler::mint',
+    arguments: [obj(s.objects.stablecoinHandlerState), mintReceipt, obj(s.objects.tokenMessengerMinterState), obj(s.objects.usdcTreasury), obj(s.objects.denyList)],
+  });
+  tx.moveCall({
+    target: s.packages.tokenMessengerMinter + '::handle_receive_message::complete_mint',
+    typeArguments: [s.usdc, s.packages.stablecoinHandler + '::handler::Auth'],
+    arguments: [ticket, obj(s.objects.tokenMessengerMinterState), obj(s.objects.messageTransmitterState)],
+  });
+  return tx;
+}
+
