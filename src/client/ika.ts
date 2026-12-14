@@ -659,9 +659,20 @@ export async function loadUserShareEncryptionKeys(
   userAddress: string,
   curve: typeof Curve.SECP256K1 | typeof Curve.ED25519,
   signPersonalMessage?: (message: Uint8Array) => Promise<{ signature: string }>,
+  opts: {
+    /** A login's own non-signature seed source (passkey PRF / local secret). Default: signature. */
+    seedSource?: UserSeedSource;
+    /** Sign twice and require identical signatures (use before publishing a NEW linked-login key). */
+    verify?: boolean;
+    fallback?: Exclude<UserSeedSource, { kind: 'signature' }>;
+  } = {},
 ): Promise<UserShareEncryptionKeys> {
-  const sign = signPersonalMessage ?? (await import('../wallet.js')).signPersonalMessage;
-  const seed = await deriveUserEncryptionSeed(userAddress, sign, { verify: false });
+  if (opts.seedSource && opts.seedSource.kind !== 'signature') {
+    return UserShareEncryptionKeys.fromRootSeedKey(await resolveUserEncryptionSeed(userAddress, opts.seedSource), curve);
+  }
+  const sign = (opts.seedSource?.kind === 'signature' ? opts.seedSource.signPersonalMessage : undefined)
+    ?? signPersonalMessage ?? (await import('../wallet.js')).signPersonalMessage;
+  const seed = await deriveUserEncryptionSeed(userAddress, sign, { verify: opts.verify ?? false, fallback: opts.fallback });
   return UserShareEncryptionKeys.fromRootSeedKey(seed, curve);
 }
 
@@ -1036,6 +1047,93 @@ async function latestSentDigest(sender: string): Promise<string | null> {
   return d.transactions.nodes[0]?.digest ?? null;
 }
 
+/** Every EncryptedUserSecretKeyShare filed under a dWallet (its ObjectTable), as GraphQL JSON. */
+async function listDWalletShares(dWallet: unknown): Promise<import('./dwallet-sign.js').ShareLike[]> {
+  const tableId = (dWallet as any).encrypted_user_secret_key_shares?.id?.id ?? (dWallet as any).encrypted_user_secret_key_shares?.id;
+  const shares = await gqlQuery<{ address: { dynamicFields: { nodes: Array<{ value: { address: string; contents: { json: any } } }> } } }>(
+    `query($t:SuiAddress!){ address(address:$t){ dynamicFields { nodes { value { ... on MoveObject { address contents { json } } } } } } }`, { t: tableId });
+  return shares.address.dynamicFields.nodes.map((n) => ({ ...n.value.contents.json, id: n.value.address }));
+}
+
+/** IKA fee coin lookup + build/sign/confirm for txs sent by `sender` from the user's own wallet. */
+function userTxHelpers(sender: string, signAndExecute: (bytes: Uint8Array & { tx?: unknown }) => Promise<{ digest: string }>) {
+  const ikaCoin = async () => {
+    const coins = await getLocalJsonRpc().getCoins({ owner: sender, coinType: IKA_COIN_TYPE });
+    const c = (coins as any)?.data?.filter((x: any) => BigInt(x.balance) > 0n).sort((a: any, b: any) => (BigInt(b.balance) > BigInt(a.balance) ? 1 : -1))[0];
+    if (!c) throw new Error('This Sui wallet holds no IKA for the signing fee');
+    return c.coinObjectId as string;
+  };
+  const send = async (tx: Transaction, looksRight: (t: { events: Array<{ type: string }>; created: Array<{ type: string }> }) => boolean = () => true) => {
+    tx.setSender(sender);
+    const before = await latestSentDigest(sender);
+    const bytes = Object.assign(await tx.build({ client: jsonRpcClient as never }), { tx });
+    const { digest } = await signAndExecute(bytes);
+    return readSentTx(digest, sender, before, looksRight);
+  };
+  return { ikaCoin, send };
+}
+
+/**
+ * Real Ika port for ika-share-handoff.ts (multi-login dWallet access). `sender` pays: the holder when
+ * registering a linked login's key / re-encrypting, the receiver (or a Sui address alias of a funded
+ * login) when accepting. register_encryption_key and accept_encrypted_user_share only check
+ * signatures, so any funded sender works for them.
+ */
+export async function createShareHandoffIka(opts: {
+  sender: string;
+  curve: 'secp256k1' | 'ed25519';
+  signAndExecute: (bytes: Uint8Array & { tx?: unknown }) => Promise<{ digest: string }>;
+}): Promise<import('./ika-share-handoff.js').ShareHandoffIkaPort> {
+  const [{ reEncryptedShareIdFromEvents }, { coordinatorTransactions, verifyUserShare }, { hexToBytes, IKA_CURVE_NUMBER }] = await Promise.all([
+    import('./dwallet-sign.js'), import('@ika.xyz/sdk'), import('../ika-share-bundle.js'),
+  ]);
+  const client = await getClient();
+  const CURVE = opts.curve === 'ed25519' ? Curve.ED25519 : Curve.SECP256K1;
+  const { ikaCoin, send } = userTxHelpers(opts.sender, opts.signAndExecute);
+  const coordinator = (tx: Transaction) => tx.sharedObjectRef({
+    objectId: client.ikaConfig.objects.ikaDWalletCoordinator.objectID,
+    initialSharedVersion: client.ikaConfig.objects.ikaDWalletCoordinator.initialSharedVersion,
+    mutable: true,
+  });
+  return {
+    async getActiveEncryptionKey(address) {
+      try { return (await client.getActiveEncryptionKey(address)) as never; } catch { return null; }
+    },
+    async registerEncryptionKey(bundle) {
+      const tx = new Transaction();
+      coordinatorTransactions.registerEncryptionKeyTx(client.ikaConfig, coordinator(tx) as never, IKA_CURVE_NUMBER[bundle.curve],
+        hexToBytes(bundle.encryptionKey), hexToBytes(bundle.encryptionKeySignature), hexToBytes(bundle.signerPublicKey), tx as never);
+      return { digest: (await send(tx)).digest };
+    },
+    getDWallet: (id) => client.getDWallet(id),
+    listShares: (dWallet) => listDWalletShares(dWallet),
+    getShare: async (id) => (await client.getEncryptedUserSecretKeyShare(id)) as never,
+    protocolParameters: () => getProtocolPublicParametersDirect(client, CURVE),
+    verifySecretShare: async ({ secretShare, verifiedPublicOutput, protocolParameters }) =>
+      !!(await verifyUserShare(CURVE as never, secretShare, verifiedPublicOutput, protocolParameters)),
+    async requestReEncrypt({ dWallet, destinationEncryptionKeyAddress, sourceShare, sourceSecretShare }) {
+      const tx = new Transaction();
+      const ikaTx = new IkaTransaction({ ikaClient: client, transaction: tx as never });
+      await ikaTx.requestReEncryptUserShareFor({
+        dWallet: dWallet as never,
+        destinationEncryptionKeyAddress,
+        sourceSecretShare,
+        sourceEncryptedUserSecretKeyShare: sourceShare as never,
+        ikaCoin: tx.object(await ikaCoin()),
+        suiCoin: tx.gas,
+      });
+      const r = await send(tx, (t) => !!reEncryptedShareIdFromEvents(t.events as never));
+      return { digest: r.digest, newShareId: reEncryptedShareIdFromEvents(r.events as never)! };
+    },
+    waitShareState: async (id, state) => (await client.getEncryptedUserSecretKeyShareInParticularState(id, state, { timeout: 180_000, interval: 3_000, maxInterval: 10_000 })) as never,
+    async submitAccept({ dWallet, shareId, userOutputSignature }) {
+      const tx = new Transaction();
+      coordinatorTransactions.acceptEncryptedUserShare(client.ikaConfig, coordinator(tx) as never, (dWallet as { id: string }).id, shareId, userOutputSignature, tx as never);
+      return { digest: (await send(tx)).digest };
+    },
+  };
+}
+
 /**
  * The real IKA backend for signMessagesWithDWallet: the user's Sui wallet pays IKA + SUI fees and approves two txs.
  * secp256k1 / ECDSA / KECCAK256 (EVM transactions). The user share is decrypted locally from their wallet-derived keys.
@@ -1047,8 +1145,15 @@ export async function createUserDWalletSignBackend(opts: {
   curve?: 'secp256k1' | 'ed25519';
   signAndExecute: (bytes: Uint8Array & { tx?: unknown }) => Promise<{ digest: string }>;
   signPersonalMessage?: (message: Uint8Array) => Promise<{ signature: string }>;
+  /**
+   * Sign with a linked login: the login whose OWN seed decrypts its re-encrypted share. Defaults to
+   * `sender` (single-login, unchanged). `sender` stays the Sui address that owns the DWalletCap and
+   * pays IKA/SUI; a linked login can only send as it if it is one of its Sui address aliases
+   * (0x2::address_alias) or the cap was relinquished to it.
+   */
+  shareHolder?: { address: string; seedSource?: UserSeedSource; signPersonalMessage?: (message: Uint8Array) => Promise<{ signature: string }> };
 }): Promise<import('./dwallet-sign.js').DWalletSignBackend> {
-  const { pickUserShareId, signIdsByMessage, presignPairsFromCaps, bytesToHexLower, presignMode } = await import('./dwallet-sign.js');
+  const { pickShareForLogin, signIdsByMessage, presignPairsFromCaps, bytesToHexLower, presignMode } = await import('./dwallet-sign.js');
   const { parseSignatureFromSignOutput, SignatureAlgorithm, Hash } = await import('@ika.xyz/sdk');
   const client = await getClient();
   const sender = opts.sender;
@@ -1056,27 +1161,21 @@ export async function createUserDWalletSignBackend(opts: {
   const CURVE = ed ? Curve.ED25519 : Curve.SECP256K1;
   const ALGO = (ed ? SignatureAlgorithm.EdDSA : SignatureAlgorithm.ECDSASecp256k1) as never;
   const HASH = (ed ? Hash.SHA512 : Hash.KECCAK256) as never;
-  const keys = await loadUserShareEncryptionKeys(sender, CURVE, opts.signPersonalMessage);
+  const holder = opts.shareHolder;
+  const linked = !!holder && holder.address.toLowerCase() !== sender.toLowerCase();
+  const keys = await loadUserShareEncryptionKeys(holder?.address ?? sender, CURVE, holder?.signPersonalMessage ?? opts.signPersonalMessage, { seedSource: holder?.seedSource });
   const dWallet = await client.getDWallet(opts.dwalletId);
-  const tableId = (dWallet as any).encrypted_user_secret_key_shares?.id?.id ?? (dWallet as any).encrypted_user_secret_key_shares?.id;
-  const shares = await gqlQuery<{ address: { dynamicFields: { nodes: Array<{ value: { address: string; contents: { json: any } } }> } } }>(
-    `query($t:SuiAddress!){ address(address:$t){ dynamicFields { nodes { value { ... on MoveObject { address contents { json } } } } } } }`, { t: tableId });
-  const shareId = pickUserShareId(shares.address.dynamicFields.nodes.map((n) => ({ ...n.value.contents.json, id: n.value.address })), keys.getSuiAddress());
-  if (!shareId) throw new Error('No key share for this wallet on that dWallet. Sign in with the wallet that created it.');
+  const found = pickShareForLogin(await listDWalletShares(dWallet), keys.getSuiAddress());
+  if (!found || found.status !== 'ready') {
+    if (found?.status === 'needs-accept') throw new Error('A copy of this dWallet\'s key share is waiting for this login. Accept it first (Settings → Linked logins).');
+    if (found?.status === 'pending-network') throw new Error('Ika is still verifying the key share re-encrypted to this login. Try again in a minute.');
+    throw new Error(linked
+      ? 'No key share for this login on that dWallet yet. Link it from a login that already holds the share, then sign in here again.'
+      : 'No key share for this wallet on that dWallet. Sign in with the wallet that created it.');
+  }
+  const shareId = found.id;
 
-  const ikaCoin = async () => {
-    const coins = await getLocalJsonRpc().getCoins({ owner: sender, coinType: IKA_COIN_TYPE });
-    const c = (coins as any)?.data?.filter((x: any) => BigInt(x.balance) > 0n).sort((a: any, b: any) => (BigInt(b.balance) > BigInt(a.balance) ? 1 : -1))[0];
-    if (!c) throw new Error('This Sui wallet holds no IKA for the signing fee');
-    return c.coinObjectId as string;
-  };
-  const send = async (tx: Transaction, looksRight: (t: { events: Array<{ type: string }>; created: Array<{ type: string }> }) => boolean) => {
-    tx.setSender(sender);
-    const before = await latestSentDigest(sender);
-    const bytes = Object.assign(await tx.build({ client: jsonRpcClient as never }), { tx });
-    const { digest } = await opts.signAndExecute(bytes);
-    return readSentTx(digest, sender, before, looksRight);
-  };
+  const { ikaCoin, send } = userTxHelpers(sender, opts.signAndExecute);
 
   let secret: { secretShare: Uint8Array; verifiedPublicOutput: Uint8Array } | null = null;
   const decrypted = async () => {

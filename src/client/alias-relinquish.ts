@@ -53,6 +53,8 @@ export interface AliasVaultApiRecord {
   }>;
   epoch: number;
   lastRelinquishDigest: string | null;
+  /** Ika user-share handoffs for linked logins (multi-login dWallet access). */
+  shareHandoffs?: import('./ika-share-handoff.js').ShareHandoffView[];
 }
 
 const SUINS_REG_FRAGMENT = '::suins_registration::SuinsRegistration';
@@ -227,12 +229,15 @@ export async function buildRelinquishSweepTx(
 }
 
 export function buildClientAliasActionMsg(params: {
-  action: 'link' | 'revoke' | 'relinquish';
+  action: 'link' | 'revoke' | 'relinquish' | 'share-key' | 'share-reencrypt' | 'share-accept';
   actorAddress: string;
   targetAddress: string;
   timestamp: number;
   provider?: string;
   sweepDigest?: string;
+  curve?: string;
+  dwalletId?: string;
+  shareId?: string;
 }): string {
   const actor = normalizeSuiAddress(params.actorAddress).toLowerCase();
   const target = normalizeSuiAddress(params.targetAddress).toLowerCase();
@@ -247,6 +252,9 @@ export function buildClientAliasActionMsg(params: {
     lines.push(`Provider: ${clean}`);
   }
   if (params.sweepDigest) lines.push(`SweepDigest: ${params.sweepDigest.trim()}`);
+  if (params.curve) lines.push(`Curve: ${params.curve.trim().toLowerCase()}`);
+  if (params.dwalletId) lines.push(`DWallet: ${params.dwalletId.trim().toLowerCase()}`);
+  if (params.shareId) lines.push(`Share: ${params.shareId.trim().toLowerCase()}`);
   return lines.join('\n');
 }
 

@@ -8387,10 +8387,14 @@ function renderSkiMenu() {
       const canRevoke = vault.aliases.length > 1;
       const short = `${al.address.slice(0, 8)}\u2026${al.address.slice(-6)}`;
       const badgeLabel = al.label || al.provider || (isPrimary ? 'Primary' : 'Alias');
+      const handoffs = (vault.shareHandoffs ?? []).filter((h) => h.aliasAddress.toLowerCase() === al.address.toLowerCase());
+      const shareLabel: Record<string, string> = { 'pending-key': 'waiting for its sign-in', 'key-published': 'ready for its share', 're-encrypted': 'share sent', accepted: 'holds share' };
+      const shareNote = handoffs.map((h) => `${h.curve === 'ed25519' ? 'SOL' : 'ETH/BTC'}: ${shareLabel[h.status] ?? h.status}`).join(' \u00b7 ');
       return `<div class="wk-alias-row">
         <div class="wk-alias-row-info">
           <span class="wk-alias-badge${isPrimary ? ' wk-alias-badge--primary' : ''}">${esc(badgeLabel)}</span>
           <span class="wk-alias-addr" title="${esc(al.address)}">${esc(short)}${isSelf ? ' (you)' : ''}</span>
+          ${shareNote ? `<span class="wk-settings-value" title="dWallet key share handoff">${esc(shareNote)}</span>` : ''}
         </div>
         ${canRevoke ? `<button type="button" class="wk-settings-button" data-alias-revoke="${esc(al.address)}">Revoke</button>` : `<span class="wk-settings-value">sole key</span>`}
       </div>`;
@@ -8418,6 +8422,19 @@ function renderSkiMenu() {
           if (!res.ok || !j.ok) throw new Error(j.error || `HTTP ${res.status}`);
           showToast('Alias revoked');
           _renderAliasVaultList(j.vault ?? null, cur);
+          // If the revoked login could also send as this address (Sui address alias), offer to remove that too.
+          try {
+            const { fetchAliasStatus, buildRemoveAliasTx } = await import('./client/pq-alias.js');
+            const st = await fetchAliasStatus(cur);
+            const t = targetAddr.toLowerCase();
+            if (st.enabled && st.aliases.includes(t) && st.aliases.length > 1
+              && confirm('That login can still sign Sui transactions as this address (Sui address alias), so it could still use your DWalletCap. Remove it now?')) {
+              await signAndExecuteTransaction(buildRemoveAliasTx(cur, t));
+              showToast('Sui address alias removed');
+            }
+          } catch (e) {
+            showToast(`Could not remove the Sui address alias: ${e instanceof Error ? e.message : String(e)}`, false, true);
+          }
         } catch (err) {
           showToast(`Revoke failed: ${err instanceof Error ? err.message : String(err)}`, false, true);
           btn.disabled = false;
@@ -8427,11 +8444,47 @@ function renderSkiMenu() {
     });
   };
 
+  // Multi-login dWallet access: publish this login's Ika key / re-encrypt the share to a linked
+  // login / accept a share sent here. Seeds and shares stay in this tab's memory.
+  let _shareHandoffBusy = false;
+  const _runShareHandoffsNow = async (vault: AliasVaultApiRecord | null, ask: boolean) => {
+    const cur = getState().address;
+    if (!cur || !vault || _shareHandoffBusy) return;
+    const [{ planShareHandoffs }, { runShareHandoffs }] = await Promise.all([import('./client/ika-share-handoff.js'), import('./client/alias-share-flow.js')]);
+    const plan = planShareHandoffs(vault, cur);
+    const steps = [
+      ...plan.publish.map((c) => `register this login's ${c} dWallet key`),
+      ...plan.reEncrypt.map((h) => `hand the ${h.curve} dWallet share to ${h.aliasAddress.slice(0, 8)}\u2026`),
+      ...plan.accept.map((h) => `accept the ${h.curve} dWallet share sent to this login`),
+    ];
+    if (!steps.length) return;
+    if (ask && !confirm(`Linked logins: ${steps.join('; ')}. Your wallet will ask you to sign. Continue?`)) return;
+    _shareHandoffBusy = true;
+    try {
+      const r = await runShareHandoffs({
+        me: cur,
+        vault,
+        signPersonalMessage,
+        signAndExecute: (b) => signAndExecuteTransaction(b) as Promise<{ digest: string }>,
+        onStatus: (m) => showToast(m),
+      });
+      const done = r.published.length + r.reEncrypted.length + r.accepted.length;
+      if (done) showToast(`\u2713 dWallet share handoff: ${done} step${done === 1 ? '' : 's'} done`);
+      if (r.errors.length) showToast(r.errors[0], false, true);
+      _renderAliasVaultList(await fetchAliasVault(cur), cur);
+    } catch (e) {
+      showToast(`Share handoff failed: ${e instanceof Error ? e.message : String(e)}`, false, true);
+    } finally {
+      _shareHandoffBusy = false;
+    }
+  };
+
   const _loadAliasVaultIntoSettings = async () => {
     const cur = getState().address;
     if (!cur) return;
     const vault = await fetchAliasVault(cur);
     _renderAliasVaultList(vault, cur);
+    void _runShareHandoffsNow(vault, true);
   };
 
   document.getElementById('wk-dd-settings')?.addEventListener('click', () => {
@@ -8504,8 +8557,9 @@ function renderSkiMenu() {
       if (!res.ok || !j.ok) throw new Error(j.error || `HTTP ${res.status}`);
       if (addrInput) addrInput.value = '';
       if (labelInput) labelInput.value = '';
-      showToast(`Linked ${targetAddr.slice(0, 8)}\u2026${targetAddr.slice(-4)} to this Passki Alias`);
+      showToast(`Linked ${targetAddr.slice(0, 8)}\u2026${targetAddr.slice(-4)} to this Passki Alias. It gets a copy of your dWallet share after it signs in here once.`);
       _renderAliasVaultList(j.vault ?? null, cur);
+      void _runShareHandoffsNow(j.vault ?? null, true);
     } catch (err) {
       showToast(`Link failed: ${err instanceof Error ? err.message : String(err)}`, false, true);
     } finally {

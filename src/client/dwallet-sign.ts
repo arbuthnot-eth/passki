@@ -28,13 +28,49 @@ export async function signMessagesWithDWallet(b: DWalletSignBackend, messages: U
   return b.waitSignatures(signIds);
 }
 
-type Share = { id: string; encryption_key_address: string; state?: { '@variant'?: string }; source_encrypted_user_secret_key_share_id?: string | null };
+export type ShareLike = { id: string; encryption_key_address: string; state?: { '@variant'?: string; $kind?: string; [k: string]: unknown }; source_encrypted_user_secret_key_share_id?: string | null };
+type Share = ShareLike;
+
+/** Move enum variant from GraphQL JSON ('@variant') or the SDK's BCS parse ('$kind' / keyed). */
+export function shareStateVariant(s: Share): string | undefined {
+  const st = s.state as Record<string, unknown> | undefined;
+  if (!st) return undefined;
+  if (typeof st['@variant'] === 'string') return st['@variant'] as string;
+  if (typeof st.$kind === 'string') return st.$kind as string;
+  return Object.keys(st).find((k) => st[k] !== undefined && k !== '@variant' && k !== '$kind');
+}
 
 /** The user's share: encrypted to their own encryption key and signed by the key holder; originals before re-encryptions. */
 export function pickUserShareId(shares: Share[], encryptionKeyAddress: string): string | null {
-  const mine = shares.filter((s) => s.encryption_key_address.toLowerCase() === encryptionKeyAddress.toLowerCase() && s.state?.['@variant'] === 'KeyHolderSigned');
+  const mine = shares.filter((s) => s.encryption_key_address.toLowerCase() === encryptionKeyAddress.toLowerCase() && shareStateVariant(s) === 'KeyHolderSigned');
   mine.sort((a, b) => Number(!!a.source_encrypted_user_secret_key_share_id) - Number(!!b.source_encrypted_user_secret_key_share_id));
   return mine[0]?.id ?? null;
+}
+
+/**
+ * "Sign with linked login": the share encrypted to THIS login's key, whatever login created the dWallet.
+ *   ready          → KeyHolderSigned, decrypt and sign
+ *   needs-accept   → re-encrypted to us and network-verified; accept it first (acceptShareForMe)
+ *   pending-network→ re-encrypted to us, Ika still verifying the proof
+ */
+export function pickShareForLogin(shares: Share[], encryptionKeyAddress: string): { id: string; status: 'ready' | 'needs-accept' | 'pending-network' } | null {
+  const ready = pickUserShareId(shares, encryptionKeyAddress);
+  if (ready) return { id: ready, status: 'ready' };
+  const mine = shares.filter((s) => s.encryption_key_address.toLowerCase() === encryptionKeyAddress.toLowerCase());
+  const verified = mine.find((s) => shareStateVariant(s) === 'NetworkVerificationCompleted');
+  if (verified) return { id: verified.id, status: 'needs-accept' };
+  const waiting = mine.find((s) => shareStateVariant(s) === 'AwaitingNetworkVerification');
+  return waiting ? { id: waiting.id, status: 'pending-network' } : null;
+}
+
+/** New EncryptedUserSecretKeyShare id from a re-encrypt tx's EncryptedShareVerificationRequestEvent. */
+export function reEncryptedShareIdFromEvents(events: Array<{ type: string; json: any }>): string | null {
+  for (const e of events) {
+    if (!/::coordinator_inner::EncryptedShareVerificationRequestEvent>?$/.test(e.type)) continue;
+    const d = e.json?.event_data ?? e.json;
+    if (typeof d?.encrypted_user_secret_key_share_id === 'string') return d.encrypted_user_secret_key_share_id;
+  }
+  return null;
 }
 
 const toHex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
