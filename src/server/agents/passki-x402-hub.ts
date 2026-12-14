@@ -59,6 +59,7 @@ import {
   type AliasVaultRecord,
   type SqlStorageLike as AliasSqlStorageLike,
 } from './alias-vault.js';
+import type { EncryptionKeyBundle } from '../../ika-share-bundle.js';
 
 export interface PasskiHubEnv {
   EMAIL?: { send(message: unknown): Promise<{ messageId?: string } | void> };
@@ -427,6 +428,18 @@ export class PasskiX402Hub extends DurableObject<PasskiHubEnv> {
     sweepDigest?: string | null;
   }): Promise<AliasVaultRecord> {
     return this.aliasVaults().relinquishVault(params);
+  }
+
+  async aliasPublishShareKey(params: { aliasAddress: string; bundle: EncryptionKeyBundle }): Promise<AliasVaultRecord> {
+    return this.aliasVaults().publishShareKey(params);
+  }
+
+  async aliasRecordShareReEncryption(params: Parameters<PasskiAliasVaultStore['recordShareReEncryption']>[0]): Promise<AliasVaultRecord> {
+    return this.aliasVaults().recordShareReEncryption(params);
+  }
+
+  async aliasRecordShareAccepted(params: Parameters<PasskiAliasVaultStore['recordShareAccepted']>[0]): Promise<AliasVaultRecord> {
+    return this.aliasVaults().recordShareAccepted(params);
   }
 
   // ── Live TV / OBS Payment Session Handoff ───────────────────────────

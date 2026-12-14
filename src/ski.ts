@@ -1949,16 +1949,62 @@ const _registerEnsName = async (label: string, owner: string, resolver: string =
 //   sweepToUsdc()            // Base
 //   sweepToUsdc('ethereum')
 // Your IKA dWallet signs swap → approve → Circle burn (gas comes out of the ETH); you approve 2 IKA txs, then 1 claim on Sui.
+/**
+ * Sign with linked login: a login linked to a Passki Alias (not its primary) signs with ITS OWN copy of the
+ * dWallet share but sends as the primary (DWalletCap owner), which Sui allows only for the primary's native
+ * address aliases. Single-login users (no alias vault) get { sender: me }, exactly as before.
+ */
+async function dwalletSigningContext(me: string): Promise<{ sender: string; shareHolder?: { address: string } }> {
+  try {
+    const [{ fetchAliasVault }, { linkedSigningContext }, { fetchAliasStatus }] = await Promise.all([
+      import('./client/alias-relinquish.js'), import('./client/alias-share-flow.js'), import('./client/pq-alias.js'),
+    ]);
+    const vault = await fetchAliasVault(me);
+    if (!vault || vault.primaryAddress.toLowerCase() === me.toLowerCase()) return { sender: me };
+    const st = await fetchAliasStatus(vault.primaryAddress).catch(() => null);
+    const ctx = linkedSigningContext(me, vault, st?.aliases ?? []);
+    if (ctx.reason) console.warn('[dwallet-sign]', ctx.reason);
+    return ctx;
+  } catch {
+    return { sender: me };
+  }
+}
+
+// After sign-in: finish any multi-login dWallet share handoff this login can do (publish its key,
+// re-encrypt the share to a linked login, or accept a share sent to it).
+window.addEventListener('ski:locked-in', (ev) => {
+  const me = (ev as CustomEvent<{ address?: string }>).detail?.address;
+  if (!me) return;
+  void (async () => {
+    try {
+      const [{ fetchAliasVault }, { planShareHandoffs }, { runShareHandoffs }] = await Promise.all([
+        import('./client/alias-relinquish.js'), import('./client/ika-share-handoff.js'), import('./client/alias-share-flow.js'),
+      ]);
+      const vault = await fetchAliasVault(me);
+      const plan = planShareHandoffs(vault, me);
+      const n = plan.publish.length + plan.reEncrypt.length + plan.accept.length;
+      if (!n) return;
+      if (!window.confirm(`Linked logins: ${n} dWallet share step${n === 1 ? '' : 's'} waiting for this login (so it can sign with your cross-chain wallet). Your wallet will ask you to sign. Do it now?`)) return;
+      const r = await runShareHandoffs({ me, vault, signPersonalMessage, signAndExecute: (b) => signAndExecuteTransaction(b) as Promise<{ digest: string }>, onStatus: (m) => showToast(m) });
+      if (r.errors.length) showToast(r.errors[0]);
+      else showToast('\u2713 dWallet share handoff done');
+    } catch (e) {
+      console.warn('[share-handoff]', e instanceof Error ? e.message : e);
+    }
+  })();
+});
+
 const _sweepToUsdc = async (chain: 'base' | 'ethereum' = 'base') => {
-  const sender = getState().address;
-  if (!sender) { showToast('Sign in with your Sui wallet first'); return { ok: false, error: 'not signed in' }; }
+  const me = getState().address;
+  if (!me) { showToast('Sign in with your Sui wallet first'); return { ok: false, error: 'not signed in' }; }
+  const { sender, shareHolder } = await dwalletSigningContext(me);
   try {
     const { getCrossChainStatus, createUserDWalletSignBackend } = await import('./client/ika.js');
     const st = await getCrossChainStatus(sender);
     if (!st.ethDWalletId || !st.ethAddress) throw new Error('No ETH dWallet on this Sui wallet');
     const [{ sweepEthToUsdc, createViemSweepReader }, { pollUsdcBridgeComplete, mintUsdcOnSuiFromWallet }] = await Promise.all([import('./client/eth-sweep.js'), import('./client/usdc-bridge.js')]);
     const reader = await createViemSweepReader(chain);
-    const backend = await createUserDWalletSignBackend({ sender, dwalletId: st.ethDWalletId, signAndExecute: (b) => signAndExecuteTransaction(b), signPersonalMessage });
+    const backend = await createUserDWalletSignBackend({ sender, shareHolder, dwalletId: st.ethDWalletId, signAndExecute: (b) => signAndExecuteTransaction(b), signPersonalMessage });
     const fmt = (v: bigint, d: number, p: number) => (Number(v) / 10 ** d).toFixed(p);
     const r = await sweepEthToUsdc({
       chain, ethAddress: st.ethAddress, suiAddress: sender, reader, backend, onStatus: (m) => showToast(m),
@@ -1981,14 +2027,15 @@ const _sweepToUsdc = async (chain: 'base' | 'ethereum' = 'base') => {
 // If the burn landed but the Sui claim did not finish: sweepSolToSui('<burn signature>')
 // Your IKA ed25519 dWallet signs Circle's burn (Solana fee from its own SOL); you approve 2 IKA txs, then 1 claim on Sui.
 const _sweepSolToSui = async (resumeSignature?: string) => {
-  const sender = getState().address;
-  if (!sender) { showToast('Sign in with your Sui wallet first'); return { ok: false, error: 'not signed in' }; }
+  const me = getState().address;
+  if (!me) { showToast('Sign in with your Sui wallet first'); return { ok: false, error: 'not signed in' }; }
+  const { sender, shareHolder } = await dwalletSigningContext(me);
   try {
     const { getCrossChainStatus, createUserDWalletSignBackend } = await import('./client/ika.js');
     const st = await getCrossChainStatus(sender);
     if (!st.solDWalletId || !st.solAddress) throw new Error('No Solana dWallet on this Sui wallet');
     const [{ sweepSolUsdcToSui, createSolSweepReader }, { pollUsdcBridgeComplete, mintUsdcOnSuiFromWallet }] = await Promise.all([import('./client/sol-sweep.js'), import('./client/usdc-bridge.js')]);
-    const backend = await createUserDWalletSignBackend({ sender, dwalletId: st.solDWalletId, curve: 'ed25519', signAndExecute: (b) => signAndExecuteTransaction(b), signPersonalMessage });
+    const backend = await createUserDWalletSignBackend({ sender, shareHolder, dwalletId: st.solDWalletId, curve: 'ed25519', signAndExecute: (b) => signAndExecuteTransaction(b), signPersonalMessage });
     const r = await sweepSolUsdcToSui({
       solAddress: st.solAddress, suiAddress: sender, reader: createSolSweepReader(), backend, resumeSignature, onStatus: (m) => showToast(m),
       confirm: (q) => window.confirm(`Send ${(Number(q.burnMicro) / 1e6).toFixed(2)} USDC from your Solana dWallet (${st.solAddress.slice(0, 6)}\u2026) to your Sui address via Circle?`),

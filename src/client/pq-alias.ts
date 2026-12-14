@@ -55,6 +55,17 @@ export function buildAddAliasTx(sender: string, pqAddress: string): Transaction 
   return tx;
 }
 
+/** Stop `alias` from signing as `sender` (0x2::address_alias::remove). Use when revoking a linked login. */
+export function buildRemoveAliasTx(sender: string, alias: string): Transaction {
+  const tx = new Transaction();
+  tx.setSender(normalizeSuiAddress(sender));
+  tx.moveCall({
+    target: '0x2::address_alias::remove',
+    arguments: [tx.object(aliasObjectId(sender)), tx.pure.address(normalizeSuiAddress(alias))],
+  });
+  return tx;
+}
+
 /** Smallest real proof: the PQ key signs a tx whose SENDER is the classical address (1 MIST to self). */
 export function buildPqAliasProofTx(sender: string): Transaction {
   const tx = new Transaction();
