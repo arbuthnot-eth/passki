@@ -25,13 +25,14 @@ Every rule here is yes/no. A rule that needs "unless" or "use judgment" gets rew
 
 ## Working here
 - Grok works in this repo and deploys the same Worker. Run `git fetch` and read arbuthnot-eth/agent-handoff#1 before starting and before deploying.
-- Deploy only merged master: `bun run build && npx wrangler deploy`. Never `bun run deploy` (it updates dependencies first).
+- Deploy only from a clean checkout whose HEAD equals `origin/master` after `git fetch`. If #1 shows an open LOCK on this repo, do not deploy. Otherwise post LOCK before deploying and DONE after.
+- The deploy command is `bun run build && npx wrangler deploy`. Never `bun run deploy` (it updates dependencies first).
 - After every deploy, check the live site before saying it works.
 - Bugs: write a failing test first, then fix it until the test passes.
 
 ## Network calls
-- New code uses gRPC in the browser and GraphQL in Workers and Durable Objects, which can't use gRPC.
-- Keep the existing JSON-RPC fallbacks (`raceJsonRpc`, `FULLNODE_URL`, `client/ika.ts`).
+- New code uses `SuiGrpcClient` (gRPC-Web) in the browser and GraphQL in Workers and Durable Objects. Native gRPC does not work in Workers.
+- Do not remove the existing JSON-RPC code (`raceJsonRpc`, `sui-jsonrpc-shim.ts`, `client/ika.ts`). Public Sui JSON-RPC is shut down; the shim answers those calls.
 
 ## DeepBook v3 — BalanceManager Black Hole
 - **NEVER create an owned BalanceManager.** Owned BMs become deposit black holes — funds go in, can't come out.
