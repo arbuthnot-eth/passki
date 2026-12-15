@@ -11,6 +11,7 @@ Every rule here is yes/no. A rule that needs "unless" or "use judgment" gets rew
 5. **The easy path is the only path.** There is one obvious place and one way for each thing. Never add a second way.
 6. **Every intervention is a missing tool.** When the user has to step in, build the tool, context or check that makes it unnecessary next time.
 7. **Irreversible means the user signs off.** Mainnet publishes, moving funds, deletes and pushes need a yes first. Everything else: decide, do it, report.
+8. **Plain commit messages.** Say what changed and why, in plain English. No Pokémon names, levels or "evolved".
 
 ## First Commandment: IKA-Native, Keyless Agents
 - **Every wallet, agent, and cross-chain address MUST be IKA-native**
