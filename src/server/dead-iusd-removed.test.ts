@@ -33,7 +33,7 @@ describe('no client code calls a removed route', () => {
 describe('no leftover references to removed routes', () => {
   test('admin gate and public-write allow-lists only name routes that exist', () => {
     const index = read('src/server/index.ts');
-    const lists = index.slice(index.indexOf('const ADMIN_ROUTES'), index.indexOf('const READ_METHODS'));
+    const lists = index.slice(index.indexOf('const PUBLIC_CACHE_WRITES'), index.indexOf('const READ_METHODS'));
     for (const r of REMOVED_ROUTES) expect(lists).not.toContain(`'${r}'`);
     for (const r of ['/api/cache/send-iusd-v2', '/api/cache/bam-mint-v2', '/api/iusd/swap', '/api/ignite']) expect(lists).not.toContain(`'${r}'`);
   });

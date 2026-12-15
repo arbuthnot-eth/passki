@@ -10,4 +10,12 @@ export const REMOVED_ROUTES: readonly string[] = [
   '/api/cache/zero-dust-record', '/api/cache/ultron-transfer-iusd', '/api/ignite', '/api/cache/acquire-ns',
   // Ultron signed sol@ultron / legacy raw-key Solana moves on the server. Gone: owners sign their own Passki dWallets.
   '/api/cache/withdraw-sol-ultron', '/api/cache/sweep-sol-ultron', '/api/cache/ultron-sol-probe',
+  // Ultron-only or unused admin routes: ultron signing for callers, setup, sweeps, rumbles, cache internals.
+  '/api/cache/helius-webhook-delete', '/api/cache/helius-webhook-list', '/api/cache/helius-webhook-register', '/api/cache/kamino-positions',
+  '/api/cache/migrate', '/api/cache/pre-rumble', '/api/cache/quest-fill', '/api/cache/recover-shared-bm',
+  '/api/cache/refund-stranded-ns', '/api/cache/rescan-deposits', '/api/cache/reset-sol-cursor', '/api/cache/rumble-ultron-seed',
+  '/api/cache/shade-create', '/api/cache/shade-purge-stale', '/api/cache/shade-reschedule', '/api/cache/squid-stats',
+  '/api/cache/state', '/api/cache/ultron-roster', '/api/cache/ultron-split-sui', '/api/cache/unwind-ssui',
+  '/api/cache/whelm-ultron-fungibles', '/api/cache/whelm-ultron-objects', '/api/ultron/read-dwallet', '/api/ultron/wasm-spike',
+  '/api/cache/refill-sui', '/api/cache/start', '/api/ultron/accept-share', '/api/ultron/sign',
 ];

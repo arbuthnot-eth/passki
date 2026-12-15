@@ -7494,7 +7494,7 @@ function _skiSettingsHtml(): string {
     </div>`;
 }
 
-// Client-side mirror of ADMIN_ADDRESSES in src/client/whelm-ultron.ts
+// Client-side mirror of ADMIN_ADDRESSES in src/server/ultron-policy.ts
 // — server still enforces the real check.
 const _SKI_ADMIN_ADDRS = new Set([
   '0x3db42086e9271787046859d60af7933fa7ea70148df37c9fd693195533eabb57', // plankton.sui
@@ -7538,14 +7538,6 @@ function _skiAdminGroupHtml(): string {
         <div class="wk-settings-row wk-settings-row--button">
           <span class="wk-settings-label">Paymaster Squid</span>
           <button class="wk-settings-value wk-settings-button" id="wk-rumble-paymaster-squid" type="button" title="Mint the dedicated secp256k1 dWallet that signs paymasterAndData for Weavile stealth sweeps (rotated weekly). Weavile Assurance Move 6.">Rumble Paymaster Squid</button>
-        </div>
-        <div class="wk-settings-row wk-settings-row--button">
-          <span class="wk-settings-label">Ultron</span>
-          <button class="wk-settings-value wk-settings-button" id="wk-whelm-ultron" type="button" title="Sweep fungibles from old Ultron into the new dWallet">Whelm Ultron</button>
-        </div>
-        <div class="wk-settings-row wk-settings-row--button">
-          <span class="wk-settings-label">Squids</span>
-          <button class="wk-settings-value wk-settings-button" id="wk-whelm-ultron-squids" type="button" title="Sweep DWalletCap objects from old Ultron into the new address">Whelm Squids</button>
         </div>
         <div class="wk-settings-row wk-settings-row--button">
           <span class="wk-settings-label">Send Sheet</span>
@@ -8695,24 +8687,6 @@ function renderSkiMenu() {
     }
   });
 
-  // Admin — Whelm Ultron (only present when connected as an admin address)
-  document.getElementById('wk-whelm-ultron')?.addEventListener('click', async (e) => {
-    e.stopPropagation();
-    const btn = e.currentTarget as HTMLButtonElement;
-    const original = btn.textContent;
-    btn.disabled = true;
-    btn.textContent = 'Signing\u2026';
-    try {
-      const { whelmUltronFlow } = await import('./client/whelm-ultron.js');
-      await whelmUltronFlow(showToast);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      showToast(`Whelm Ultron error: ${msg}`);
-    } finally {
-      btn.disabled = false;
-      btn.textContent = original;
-    }
-  });
 
   // Admin — Rumble Paymaster Squid (Weavile Assurance Move 6)
   // Mints the dedicated secp256k1 dWallet that signs paymasterAndData
@@ -8780,24 +8754,6 @@ function renderSkiMenu() {
     });
   }
 
-  // Admin — Whelm Squids (DWalletCap sweep)
-  document.getElementById('wk-whelm-ultron-squids')?.addEventListener('click', async (e) => {
-    e.stopPropagation();
-    const btn = e.currentTarget as HTMLButtonElement;
-    const original = btn.textContent;
-    btn.disabled = true;
-    btn.textContent = 'Signing\u2026';
-    try {
-      const { whelmUltronSquidsFlow } = await import('./client/whelm-ultron.js');
-      await whelmUltronSquidsFlow(showToast);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      showToast(`Whelm Squids error: ${msg}`);
-    } finally {
-      btn.disabled = false;
-      btn.textContent = original;
-    }
-  });
 
   // Admin — Open Send Sheet (Beldum Body Slam preview, hidden from idle)
   // The Send button was removed from the idle bottom row (not ready for
