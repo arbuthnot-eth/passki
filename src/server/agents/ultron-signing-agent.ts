@@ -165,7 +165,7 @@ async function getIkaClient(): Promise<{ ika: IkaClient; sui: SuiGraphQLClient }
 
 /**
  * Derive the deterministic 32-byte encryption seed for ultron's dWallet
- * of the given curve. MUST match /api/cache/rumble-ultron-seed exactly
+ * of the given curve. MUST match the retired /api/cache/rumble-ultron-seed route exactly
  * — any divergence breaks decryption of the existing encrypted share.
  */
 /** ultron's keeper secret (legacy env name): the root of every DKG encryption seed below. Single read site. */

@@ -12,9 +12,7 @@
  *   bun run squids verify <name>    — reads roster and diffs against keystore
  *
  * Signing:
- *   - For the special identity `ultron`, delegates to the Worker endpoint
- *     /api/cache/ultron-roster (ultron's key lives in Worker secrets).
- *   - For any other name, signs via `sui client call` — the active sui cli
+ *   - Signs via `sui client call` — the active sui cli
  *     address must be the intended record owner.
  *
  * Keystore:
@@ -36,7 +34,6 @@ import { keccak_256 } from '@noble/hashes/sha3.js';
 const ROSTER_OBJ = '0x30b45c51a34b20b5ab99e8c493a82c332e9502e5f4380d1be6cc79e712eaab1d';
 const ROSTER_PKG = '0x7bf4438feaf953e94b98dfc2aab0cf1aaad2250ee4e0fe87c9cc251965987de8';
 const SUI_RPC = 'https://sui-rpc.publicnode.com';
-const WORKER_URL = process.env.SKI_WORKER_URL || 'https://sui.ski';
 // Per-repo keystore so snap-sandboxed bun and non-snap sh can both
 // read/write it. Lives at $REPO/.ski/squids.json, gitignored.
 const REPO_ROOT = (() => {
@@ -133,17 +130,6 @@ function publishViaSuiCli(name: string, chains: Chains): string {
   }
 }
 
-async function publishUltronViaWorker(): Promise<string> {
-  const res = await fetch(`${WORKER_URL}/api/cache/ultron-roster`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: '{}',
-  });
-  const j = await res.json() as { ok?: boolean; digest?: string; error?: string };
-  if (!res.ok || !j.ok) throw new Error(j.error ?? `HTTP ${res.status}`);
-  return j.digest ?? 'unknown';
-}
-
 // ─── Roster reads ──────────────────────────────────────────────────────
 
 async function rosterRecordBySuiAddr(suiAddr: string): Promise<Chains | null> {
@@ -211,11 +197,6 @@ function cmdRemove(name: string): void {
 
 async function cmdPublish(name: string): Promise<void> {
   if (!name) { console.error('usage: squids publish <name>'); process.exit(1); }
-  if (name === 'ultron') {
-    const digest = await publishUltronViaWorker();
-    console.log(`✓ ultron published via Worker — digest ${digest}`);
-    return;
-  }
   const ks = loadKeystore();
   const chains = ks[name];
   if (!chains) {
@@ -365,7 +346,7 @@ async function main(): Promise<void> {
       console.log('  bun run squids add    <name> [--sui] [--btc] [--eth] [--sol]');
       console.log('  bun run squids get    <name>');
       console.log('  bun run squids remove <name>');
-      console.log('  bun run squids publish <name>    (ultron → Worker, else → sui cli)');
+      console.log('  bun run squids publish <name>    (signs via sui cli)');
       console.log('  bun run squids bootstrap <name> [chain flags]');
       console.log('  bun run squids verify <name>     (diff keystore vs roster)');
       console.log('  bun run squids chainAt <chain>@<name>   resolve eth@ultron → 0x…');

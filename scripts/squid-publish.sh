@@ -14,13 +14,6 @@ if [[ -z "$NAME" ]]; then
   exit 1
 fi
 
-if [[ "$NAME" == "ultron" ]]; then
-  curl -fsS -X POST "${SKI_WORKER_URL:-https://sui.ski}/api/cache/ultron-roster" \
-    -H 'content-type: application/json' -d '{}'
-  echo
-  exit 0
-fi
-
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 KEYSTORE="$REPO_ROOT/.ski/squids.json"
 if [[ ! -f "$KEYSTORE" ]]; then

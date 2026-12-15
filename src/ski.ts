@@ -604,86 +604,6 @@ window.addEventListener('ski:rumble', async (e) => {
 // — ultron owns the cap but cannot yet sign autonomously without the
 // browser that ran DKG. Autonomous signing is a follow-up.
 const ULTRON_ADDRESS = '0xa84cebfde3f0522cd893263d5208a633cd226a1585249b32f02d77438094b3c3';
-const _rumbleUltron = async (curves: 'ed25519' | 'secp256k1' | 'both' = 'ed25519') => {
-  const ws = getState();
-  if (ws.status !== 'connected' || !ws.address) {
-    showToast('Connect wallet first');
-    return { error: 'not connected' };
-  }
-  const { rumble } = await loadIka();
-  const { Curve } = await import('@ika.xyz/sdk');
-  const curveSet = curves === 'both'
-    ? [Curve.SECP256K1, Curve.ED25519]
-    : curves === 'secp256k1'
-      ? [Curve.SECP256K1]
-      : [Curve.ED25519];
-
-  // Fetch the deterministic encryption seed from the admin-gated server
-  // endpoint. The seed is derived from SHADE_KEEPER_PRIVATE_KEY so a
-  // keeper runtime can reconstruct the same encryption keys and sign
-  // autonomously on ultron's behalf later — no seed storage needed.
-  // Only one curve at a time for now (the endpoint + flow is per-curve).
-  const primaryCurve = curves === 'secp256k1' ? 'secp256k1' : 'ed25519';
-  console.log(`[rumble-ultron] fetching deterministic seed (${primaryCurve})…`);
-  let encryptionSeed: Uint8Array | undefined;
-  try {
-    const today = new Date().toISOString().slice(0, 10);
-    const message = `rumble-ultron:${ULTRON_ADDRESS}:${today}`;
-    const { signPersonalMessage } = await import('./wallet.js');
-    const sig = await signPersonalMessage(new TextEncoder().encode(message));
-    const seedRes = await fetch('/api/cache/rumble-ultron-seed', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        curve: primaryCurve,
-        adminAddress: ws.address,
-        signature: sig.signature,
-        message,
-      }),
-    });
-    const seedJson = await seedRes.json() as { seedHex?: string; error?: string };
-    if (!seedRes.ok || !seedJson.seedHex) {
-      throw new Error(seedJson.error || `HTTP ${seedRes.status}`);
-    }
-    encryptionSeed = new Uint8Array(seedJson.seedHex.match(/.{2}/g)!.map(h => parseInt(h, 16)));
-    console.log('[rumble-ultron] seed fetched, length:', encryptionSeed.length);
-  } catch (err) {
-    console.error('[rumble-ultron] seed fetch failed:', err);
-    showToast(`Seed fetch failed: ${err instanceof Error ? err.message : String(err)}`);
-    return { error: err instanceof Error ? err.message : String(err) };
-  }
-
-  showToast(`Rumble Ultron \u2014 provisioning ${curves} \u2192 ${ULTRON_ADDRESS.slice(0, 10)}\u2026`);
-  try {
-    const result = await rumble(
-      ws.address,
-      (txBytes: Uint8Array) => signAndExecuteTransaction(txBytes),
-      (stage: string) => console.log(`[rumble-ultron] ${stage}`),
-      ULTRON_ADDRESS,
-      { curves: curveSet, encryptionSeed },
-    );
-    console.log('[rumble-ultron] result:', result);
-    const chains: string[] = [];
-    if (result.btcAddress) chains.push('BTC');
-    if (result.ethAddress) chains.push('ETH');
-    if (result.solAddress) chains.push('SOL');
-    if (chains.length) {
-      showToast(`Ultron rumbled \u2014 ${chains.join(' + ')} cap \u2192 ultron`);
-    } else {
-      showToast(`Ultron rumble failed \u2014 ${result.error || 'check console'}`);
-    }
-    return result;
-  } catch (err) {
-    console.error('[rumble-ultron] error:', err);
-    showToast(err instanceof Error ? err.message : 'Rumble Ultron failed');
-    return { error: err instanceof Error ? err.message : String(err) };
-  }
-};
-// Expose on multiple globals so it's reachable from `rumbleUltron()`
-// bare, `window.rumbleUltron()`, and `globalThis.rumbleUltron()`.
-(window as unknown as { rumbleUltron: typeof _rumbleUltron }).rumbleUltron = _rumbleUltron;
-(globalThis as unknown as { rumbleUltron: typeof _rumbleUltron }).rumbleUltron = _rumbleUltron;
-console.log('[ski] rumbleUltron hook installed — call rumbleUltron("ed25519")');
 
 // ─── Paymaster Squid — Weavile Assurance Move 6 ─────────────────────
 // Reuses ultron's existing secp256k1 dWallet (rumbled long ago, owns
@@ -3083,48 +3003,8 @@ const _reapGuest = async (pathLike: string) => {
 (globalThis as unknown as { reapGuest: typeof _reapGuest }).reapGuest = _reapGuest;
 console.log('[ski] v6 hooks installed — privatize("tron","btc") / publicize("eth","sol") / publicizeAll() / guest("pay.brando","eth@merchant","7d") / purgeGuest("pay.brando") / reapGuest("expired.brando")');
 
-// Ultron writes its own SUIAMI Roster entry with all four IKA-native
-// chain addresses. Admin-gated via signed personal message from an
-// allowlisted Sui address; ultron signs the actual roster tx server-side
-// with its own keypair, so no browser session needs to be online past
-// the one admin signature.
-const _ultronRoster = async () => {
-  try {
-    console.log('[ultron-roster] submitting (no-auth, self-referential)...');
-    const res = await fetch('/api/cache/ultron-roster', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: '{}',
-    });
-    const json = await res.json() as {
-      ok?: boolean; error?: string; digest?: string;
-      ultronSuiAddr?: string;
-      chains?: { sui: string; btc: string; eth: string; sol: string };
-      debug?: Record<string, unknown>;
-    };
-    if (!res.ok || json.error) {
-      console.error('[ultron-roster] failed:', json.error);
-      if (json.debug) {
-        console.error('[ultron-roster] debug:');
-        for (const [k, v] of Object.entries(json.debug)) {
-          console.error(`  ${k}:`, v);
-        }
-      }
-      showToast(`Ultron roster failed: ${json.error || `HTTP ${res.status}`}`);
-      return json;
-    }
-    console.log('[ultron-roster] result:', json);
-    showToast(`Ultron roster written \u2014 ${json.digest?.slice(0, 8)}\u2026`);
-    return json;
-  } catch (err) {
-    console.error('[ultron-roster] error:', err);
-    showToast(err instanceof Error ? err.message : 'Ultron roster failed');
-    return { error: err instanceof Error ? err.message : String(err) };
-  }
-};
-(window as unknown as { ultronRoster: typeof _ultronRoster }).ultronRoster = _ultronRoster;
-(globalThis as unknown as { ultronRoster: typeof _ultronRoster }).ultronRoster = _ultronRoster;
-console.log('[ski] ultronRoster hook installed — call ultronRoster()');
+
+
 
 // Nuke every cached Seal session key + reset the circuit breaker so the
 // next Thunder interaction prompts a fresh wallet sign. Use when the
@@ -3232,23 +3112,6 @@ try {
   }
 } catch { /* non-browser */ }
 
-// ─── Auto Pre-Rumble on name registration ──────────────────────────────
-// When a new name is registered, fire pre-rumble in the background so the
-// name immediately has chain addresses (ultron-custodial until user Rumbles).
-window.addEventListener('ski:name-acquired', (e) => {
-  const name = (e as CustomEvent).detail?.name;
-  const ws = getState();
-  if (!name || !ws.address) return;
-  // Fire and forget — don't block the UI
-  fetch('/api/cache/pre-rumble', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ name: name.replace(/\.sui$/, ''), userAddress: ws.address }),
-  }).then(r => r.json()).then((res: any) => {
-    if (res.digest) console.log(`[pre-rumble] ${name} chain addresses provisioned: ${res.digest}`);
-    else if (res.error) console.warn(`[pre-rumble] ${name}: ${res.error}`);
-  }).catch(() => {});
-});
 
 // ─── Sign & Execute Transaction ──────────────────────────────────────
 //

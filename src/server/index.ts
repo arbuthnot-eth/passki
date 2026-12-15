@@ -181,15 +181,6 @@ app.use('/api/*', async (c, next) => {
 // ── Admin route auth gate ──────────────────────────────────────────────
 // Ultron-only routes require x-treasury-auth header matching the keeper-derived token.
 // This prevents external callers from triggering treasury operations directly.
-// Admin-only: treasury management, minting, pool creation, ultron operations.
-// User-facing routes (/api/sponsor-gas, /api/infer, etc.) are NOT gated.
-const ADMIN_ROUTES = [
-  '/api/cache/start', '/api/cache/refill-sui',
-  '/api/rumble-ultron', '/api/migrate',
-  // Make ultron's IKA dWallets sign an arbitrary caller-chosen message
-  // (an ETH/SOL tx hash, say) and spend IKA on every call.
-  '/api/ultron/sign', '/api/ultron/accept-share',
-];
 // Default-deny for treasury writes: every non-GET /api/cache/* route is
 // admin-only unless listed here. These are the browser-facing flows, plus
 // routes that authenticate themselves (requireUltronSig, or a signed
@@ -199,17 +190,13 @@ const PUBLIC_CACHE_WRITES = new Set([
   // browser flows
   '/api/cache/deposit-intent', '/api/cache/initiate', '/api/cache/quest-bounty',
   '/api/cache/shade-cancel', '/api/cache/shade-cancel-stable',
-  // self-authenticating (signature / signed intent checked in the handler)
-  '/api/cache/pre-rumble', '/api/cache/rumble-ultron-seed',
-  '/api/cache/whelm-ultron-fungibles', '/api/cache/whelm-ultron-objects',
-  '/api/cache/debug-mint', '/api/cache/debug-sol-watch', '/api/cache/reset-sol-cursor',
   // NOT force-dispatch-sol: it trusts a caller-supplied lamports figure (admin-only).
 ]);
 const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 app.use('/api/*', async (c, next) => {
   const path = new URL(c.req.url).pathname;
   const isCacheWrite = path.startsWith('/api/cache/') && !READ_METHODS.has(c.req.method);
-  if (ADMIN_ROUTES.includes(path) || (isCacheWrite && !PUBLIC_CACHE_WRITES.has(path))) {
+  if (isCacheWrite && !PUBLIC_CACHE_WRITES.has(path)) {
     const auth = c.req.header('x-treasury-auth') || c.req.header('authorization')?.replace('Bearer ', '');
     const expected = getTreasuryAuth(c.env);
     if (!expected || !constantTimeEqual(auth, expected)) {
@@ -2459,16 +2446,6 @@ app.get('/api/tradeport/listing/:label', async (c) => {
     const listing = nft?.listings?.[0];
     if (!nft || !listing) return c.json({ listing: null });
 
-    // QuestFi: pre-rumble listed names so chain addresses are ready before purchase
-    // Fire and forget — don't block the listing response
-    try {
-      authedTreasuryStub(c).fetch(new Request('https://treasury-do/?pre-rumble', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-partykit-room': 'treasury', ...cfGeoHeaders(c) },
-        body: JSON.stringify({ name: label, source: 'questfi-snipe' }),
-      })).catch(() => {});
-    } catch {}
-
     return c.json({
       listing: {
         listingId: listing.id,
@@ -2585,161 +2562,9 @@ app.post('/api/suiami/verify', async (c) => {
   }
 });
 
-// ── Start treasury agents tick ───────────────────────────────────────
-// ── One-off refund of stranded NS in ultron's wallet ────────────────
-// Specifically to recover the 406.30 NS sent to brando on 2026-04-03
-// via the failed quest fill that then got manually swept to ultron
-// on 2026-04-11 (digest 9TsU2E6VkkEbesP7qjbJJzkXrt3nBhDbtdDPCKnQHLos).
-// That sweep predated the client-side NS→USDC→iUSD PTB, so the NS
-// went to ultron instead of back to brando as iUSD.
-//
-// This endpoint runs ultron-signed + ultron-paid: no user signature
-// needed. PTB: merge all ultron's NS → NS/USDC swap → USDC/iUSD
-// swap → transfer iUSD to the requested recipient. One-shot, hard-
-// gated to the stranded-sweep recipient so nobody else can drain
-// ultron's NS balance via this endpoint.
-app.post('/api/cache/refund-stranded-ns', async (c) => {
-  if (!hasUltronKey(c.env)) return c.json({ error: 'Not configured' }, 503);
-  // Hardcoded recipient — this is a one-off refund for a specific
-  // on-chain event, not a general admin endpoint.
-  const RECIPIENT = '0xbec4fec9d1639fbe5e8ab93bf2475d6907f6534a78407912e618e94195afa057';
-  const NS_TYPE = '0x5145494a5f5100e645e4b0aa950fa6b68f614e8c59e17bc5ded3495123a79178::ns::NS';
-  const USDC_TYPE = '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC';
-  const IUSD_TYPE = '0x2c5653668edefe2a782bf755e02bda56149e7b65b56f6245fb75b718941d2ec9::iusd::IUSD';
-  const DB_PACKAGE = '0x337f4f4f6567fcd778d5454f27c16c70e2f274cc6377ea6249ddf491482ef497';
-  const DB_DEEP_TYPE = '0xdeeb7a4662eec9f2f3def03fb937a663dddaa2e215b8078a284d026b7946c270::deep::DEEP';
-  const DB_NS_USDC_POOL = '0x0c0fdd4008740d81a8a7d4281322aee71a1b62c449eb5b142656753d89ebc060';
-  const DB_NS_USDC_POOL_INITIAL_SHARED_VERSION = 414947421;
-  const DB_IUSD_USDC_POOL = '0x38df72f5d07607321d684ed98c9a6c411c0b8968e100a1cd90a996f912cd6ce1';
-  const DB_IUSD_USDC_POOL_INITIAL_SHARED_VERSION = 832866334;
 
-  try {
-    const keypair = ultronKeypair(c.env);
-    const ultronAddress = normalizeSuiAddress(keypair.toSuiAddress());
-    const graphql = new SuiGraphQLClient({ url: SUINS_GQL_URL, network: 'mainnet' });
 
-    // The 406.30 NS stranded earlier was already converted to
-    // USDC by the existing _sweepNsToIusd alarm tick (ultron's
-    // NS balance dropped from ~406 to ~0.07 and its USDC balance
-    // rose by ~7.43). So the refund path is now: transfer the
-    // equivalent USDC (7_430_000 raw = $7.43) from ultron to the
-    // recipient directly. No swap needed.
-    //
-    // Unused constants for the no-longer-taken swap path, kept
-    // for when this endpoint is ever repurposed for a live sweep.
-    void NS_TYPE; void IUSD_TYPE; void DB_PACKAGE; void DB_DEEP_TYPE;
-    void DB_NS_USDC_POOL; void DB_NS_USDC_POOL_INITIAL_SHARED_VERSION;
-    void DB_IUSD_USDC_POOL; void DB_IUSD_USDC_POOL_INITIAL_SHARED_VERSION;
 
-    const REFUND_USDC_RAW = 7_430_000n; // $7.43 at 6 decimals
-
-    // Fetch ultron's USDC coins; merge and split off the refund amount.
-    const usdcRes = await fetch(SUINS_GQL_URL, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        query: `query($a:SuiAddress!){
-          address(address:$a){
-            objects(filter:{ type: "0x2::coin::Coin<${USDC_TYPE}>" }, first: 50) {
-              nodes { address version digest contents { json } }
-            }
-          }
-        }`,
-        variables: { a: ultronAddress },
-      }),
-    });
-    const usdcJson = await usdcRes.json() as {
-      data?: { address?: { objects?: { nodes?: Array<{ address: string; version: string; digest: string; contents?: { json?: { balance?: string } } }> } } };
-    };
-    const usdcNodes = usdcJson?.data?.address?.objects?.nodes ?? [];
-    const usdcCoins = usdcNodes
-      .map(n => ({ objectId: n.address, version: n.version, digest: n.digest, balance: BigInt(n.contents?.json?.balance ?? '0') }))
-      .filter(n => n.balance > 0n)
-      .sort((a, b) => (a.balance > b.balance ? -1 : 1));
-    if (usdcCoins.length === 0) {
-      return c.json({ error: 'Ultron has no USDC to refund' }, 404);
-    }
-    const totalUsdc = usdcCoins.reduce((s, c2) => s + c2.balance, 0n);
-    if (totalUsdc < REFUND_USDC_RAW) {
-      return c.json({ error: `Ultron only has ${Number(totalUsdc) / 1e6} USDC, need ${Number(REFUND_USDC_RAW) / 1e6}` }, 503);
-    }
-
-    const tx = new Transaction();
-    tx.setSender(ultronAddress);
-
-    const usdcPrimary = tx.objectRef(usdcCoins[0]);
-    if (usdcCoins.length > 1) {
-      tx.mergeCoins(usdcPrimary, usdcCoins.slice(1).map(cc => tx.objectRef(cc)));
-    }
-    const [refundCoin] = tx.splitCoins(usdcPrimary, [tx.pure.u64(REFUND_USDC_RAW.toString())]);
-    tx.transferObjects([refundCoin], tx.pure.address(normalizeSuiAddress(RECIPIENT)));
-    // Leftover merged coin stays with ultron.
-    const totalNs = 0n;
-
-    const txBytes = await tx.build({ client: graphql as never });
-    const { signature } = await keypair.signTransaction(txBytes);
-    const b64 = btoa(String.fromCharCode(...txBytes));
-    const submitRes = await fetch(SUI_RPC_URLS[0], {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        jsonrpc: '2.0', id: 1,
-        method: 'sui_executeTransactionBlock',
-        params: [b64, [signature], { showEffects: true, showBalanceChanges: true }, 'WaitForLocalExecution'],
-      }),
-    });
-    const submitJson = await submitRes.json() as { result?: { digest?: string; balanceChanges?: Array<Record<string, unknown>> }; error?: unknown };
-    const digest = submitJson?.result?.digest;
-    if (!digest) return c.json({ error: 'Refund failed', detail: submitJson?.error }, 500);
-
-    return c.json({
-      success: true,
-      digest,
-      totalNsSwept: String(totalNs),
-      totalNsUi: Number(totalNs) / 1e6,
-      recipient: RECIPIENT,
-      balanceChanges: submitJson.result?.balanceChanges,
-    });
-  } catch (err) {
-    return c.json({ error: err instanceof Error ? err.message : String(err) }, 500);
-  }
-});
-
-app.post('/api/cache/start', async (c) => {
-  try {
-    const res = await authedTreasuryStub(c).fetch(new Request('https://treasury-do/?start', {
-      headers: { 'x-partykit-room': 'treasury' },
-    }));
-    return c.json(await res.json() as any);
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
-
-// ── Cache state (iUSD supply, collateral, ratio, surplus) ───────────
-app.get('/api/cache/state', async (c) => {
-  try {
-    const res = await authedTreasuryStub(c).fetch(new Request('https://treasury-do/?cache-state', {
-      headers: { 'x-partykit-room': 'treasury' },
-    }));
-    return c.json(await res.json() as any);
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
-
-// ── Refill ultron SUI cache (swap USDC→SUI) ─────────────────────────
-app.post('/api/cache/refill-sui', async (c) => {
-  try {
-    const res = await authedTreasuryStub(c).fetch(new Request('https://treasury-do/?refill-sui', {
-      method: 'GET',
-      headers: { 'x-partykit-room': 'treasury' },
-    }));
-    return c.json(await res.json() as any, res.status as any);
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
 
 // ── /api/infer — Intent inference engine ────────────────────────────
 // Reads real on-chain balances, determines best action + payment route,
@@ -3114,189 +2939,9 @@ app.get('/api/balance/sol/:addr', async (c) => {
   });
 });
 
-// ── UltronSigningAgent WASM smoke test (Registeel Toxic Spikes) ─────
-// Spike endpoint to validate that the IKA WASM binary loads inside a
-// Durable Object runtime. Proves/disproves the two claims from the
-// project_ultron_do_signing feasibility study:
-//   1. dwallet_mpc_wasm_bg.wasm imports + initializes in a Worker DO
-//   2. A pure-crypto exported function runs without throwing
-//
-// If this returns {ok:true}, the full UltronSigningAgent plan unlocks
-// (presign + decrypt + sign + submit all layer on top of the same
-// initSync path).
-app.get('/api/ultron/wasm-spike', async (c) => {
-  try {
-    const stub = c.env.UltronSigningAgent.get(
-      c.env.UltronSigningAgent.idFromName('ultron-spike'),
-    );
-    const res = await stub.fetch(new Request('https://ultron-signer/wasm-spike', {
-      method: 'GET',
-      headers: { 'x-partykit-room': 'ultron' },
-    }));
-    const text = await res.text();
-    try { return c.json(JSON.parse(text), res.status as any); }
-    catch { return c.json({ error: text }, 500); }
-  } catch (err) {
-    return c.json({ error: err instanceof Error ? `${err.name}: ${err.message}` : String(err) }, 500);
-  }
-});
 
-// Increment A of the full signing flow: read ultron's ed25519 dWallet
-// via JSON-RPC + IkaClient inside the DO. If this returns the dWallet
-// in Active state with a non-empty public_output, the transport path
-// is proven and every subsequent signing step uses the same surface.
-app.get('/api/ultron/read-dwallet', async (c) => {
-  try {
-    const curve = c.req.query('curve') || 'ed25519';
-    const stub = c.env.UltronSigningAgent.get(
-      c.env.UltronSigningAgent.idFromName('ultron-spike'),
-    );
-    const res = await stub.fetch(new Request(`https://ultron-signer/read-dwallet?curve=${encodeURIComponent(curve)}`, {
-      method: 'GET',
-      headers: { 'x-partykit-room': 'ultron' },
-    }));
-    const text = await res.text();
-    try { return c.json(JSON.parse(text), res.status as any); }
-    catch { return c.json({ error: text }, 500); }
-  } catch (err) {
-    return c.json({ error: err instanceof Error ? `${err.name}: ${err.message}` : String(err) }, 500);
-  }
-});
 
-// Increment B of the signing flow: accept ultron's encrypted user share
-// to transition the dWallet from AwaitingKeyHolderSignature → Active.
-// Re-derives the deterministic seed from SHADE_KEEPER_PRIVATE_KEY,
-// reconstructs UserShareEncryptionKeys, builds a PTB calling
-// IkaTransaction.acceptEncryptedUserShare, signs with ultron's keypair,
-// and submits via JSON-RPC. Admin-gated: this is a one-time mutation.
-// Write ultron's cross-chain identity into the SUIAMI Roster. Chains
-// come from the two IKA DKG ceremonies landed earlier in this session
-// (ed25519 for SOL, secp256k1 for BTC/ETH) — first time ultron is
-// registered roster-side with real IKA-derived addresses, not raw
-// keypair re-encodings. Admin-gated via signed personal message;
-// signs + submits server-side with ultron's own keypair so no browser
-// session needs to be online. Ultron doing its own SUIAMI — finally.
-app.post('/api/cache/ultron-roster', async (c) => {
-  try {
-    if (!hasUltronKey(c.env)) return c.json({ error: 'No keeper key' }, 500);
-    // No auth gate. The endpoint is self-referential: ultron writes its
-    // own IKA-derived addresses to its own roster entry with its own
-    // keypair. There's no path for a caller to extract value — the
-    // worst case is someone rate-spamming ultron into paying trivial
-    // gas for repeated identical writes. Accept {} body.
-    try { await c.req.json(); } catch { /* body optional */ }
 
-    const { Transaction } = await import('@mysten/sui/transactions');
-    const { normalizeSuiAddress } = await import('@mysten/sui/utils');
-    const { keccak_256 } = await import('@noble/hashes/sha3.js');
-    const { SuiGraphQLClient } = await import('@mysten/sui/graphql');
-
-    const keypair = ultronKeypair(c.env);
-    const ultronSuiAddr = normalizeSuiAddress(keypair.getPublicKey().toSuiAddress());
-
-    // IKA-derived addresses from the DKG ceremonies. Hardcoded because
-    // ultron's DWalletCaps are static — any change would require a new
-    // DKG. These exact bytes were verified via on-chain readouts earlier
-    // in the session.
-    const BTC_ULTRON = 'bc1qz5glnvhxacqva2cgydehqhgxjx22jru86gwgp9';
-    const ETH_ULTRON = '0xcaA8d6F00f465129eF0B7D7ABBeA9f2C8a90882d';
-    const SOL_ULTRON = 'GfVzGHiSPyTnX6bawnahJnUPXeASF6qKPd224VQws1DW';
-    const name = 'ultron';
-    const nameHash = Array.from(keccak_256(new TextEncoder().encode(name)));
-
-    const ROSTER_PKG = '0x7bf4438feaf953e94b98dfc2aab0cf1aaad2250ee4e0fe87c9cc251965987de8';
-    const ROSTER_OBJ = '0x30b45c51a34b20b5ab99e8c493a82c332e9502e5f4380d1be6cc79e712eaab1d';
-
-    const tx = new Transaction();
-    tx.setSender(ultronSuiAddr);
-    tx.moveCall({
-      package: ROSTER_PKG,
-      module: 'roster',
-      function: 'set_identity',
-      arguments: [
-        tx.object(ROSTER_OBJ),
-        tx.pure.string(name),
-        tx.pure.vector('u8', nameHash),
-        tx.pure.vector('string', ['sui', 'btc', 'eth', 'sol']),
-        tx.pure.vector('string', [ultronSuiAddr, BTC_ULTRON, ETH_ULTRON, SOL_ULTRON]),
-        tx.pure.vector('address', []),
-        tx.pure.string(''),
-        tx.pure.vector('u8', []),
-        tx.object('0x6'),
-      ],
-    });
-
-    const transport = new SuiGraphQLClient({ url: 'https://graphql.mainnet.sui.io/graphql', network: 'mainnet' });
-    const txBytes = await tx.build({ client: transport as never });
-    const { signature } = await keypair.signTransaction(txBytes);
-
-    // Submit via the JSON-RPC fallback chain shade-executor uses.
-    const rpcEndpoints = [
-      'https://sui-rpc.publicnode.com',
-      'https://sui-mainnet-endpoint.blockvision.org',
-      'https://rpc.ankr.com/sui',
-    ];
-    let digest = '';
-    let lastErr = '';
-    for (const url of rpcEndpoints) {
-      try {
-        const txBytesB64 = btoa(String.fromCharCode(...txBytes));
-        const r = await fetch(url, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({
-            jsonrpc: '2.0',
-            id: 1,
-            method: 'sui_executeTransactionBlock',
-            params: [txBytesB64, [signature], { showEffects: true }, 'WaitForLocalExecution'],
-          }),
-        });
-        const j = await r.json() as {
-          result?: { digest?: string; effects?: { status?: { status?: string; error?: string } } };
-          error?: { message?: string };
-        };
-        if (j.error) { lastErr = j.error.message ?? 'rpc error'; continue; }
-        const effStatus = j.result?.effects?.status?.status;
-        if (effStatus && effStatus !== 'success') {
-          lastErr = j.result?.effects?.status?.error ?? 'effects failed';
-          continue;
-        }
-        digest = j.result?.digest ?? '';
-        if (digest) break;
-      } catch (err) {
-        lastErr = err instanceof Error ? err.message : String(err);
-      }
-    }
-    if (!digest) return c.json({ error: `All RPC endpoints failed: ${lastErr}` }, 502);
-
-    return c.json({
-      ok: true,
-      digest,
-      ultronSuiAddr,
-      chains: { sui: ultronSuiAddr, btc: BTC_ULTRON, eth: ETH_ULTRON, sol: SOL_ULTRON },
-    });
-  } catch (err) {
-    return c.json({ error: err instanceof Error ? `${err.name}: ${err.message}` : String(err) }, 500);
-  }
-});
-
-app.post('/api/ultron/accept-share', async (c) => {
-  try {
-    const curve = c.req.query('curve') || 'ed25519';
-    const stub = c.env.UltronSigningAgent.get(
-      c.env.UltronSigningAgent.idFromName('ultron-spike'),
-    );
-    const res = await stub.fetch(new Request(`https://ultron-signer/accept-share?curve=${encodeURIComponent(curve)}`, {
-      method: 'POST',
-      headers: { 'x-partykit-room': 'ultron' },
-    }));
-    const text = await res.text();
-    try { return c.json(JSON.parse(text), res.status as any); }
-    catch { return c.json({ error: text }, 500); }
-  } catch (err) {
-    return c.json({ error: err instanceof Error ? `${err.name}: ${err.message}` : String(err) }, 500);
-  }
-});
 
 // ── Aggron sync publish (Stone Edge shortcut) ──────────────────────
 // PUT /api/aggron/publish
@@ -3616,229 +3261,10 @@ app.get('/api/admin/paymaster-signer', async (c) => {
   }
 });
 
-// ── Leafeon Increment D glue: full signing chain end-to-end ──────────
-// POST /api/ultron/sign
-// Body: { curve: 'secp256k1'|'ed25519', message: '<hex>', hashScheme: 'KECCAK256'|'SHA256'|... }
-// Chains four DO calls:
-//   1. /request-presign  — Increment C PTB, returns { presignObjectId, presignCapId }
-//   2. /poll-presign     — waits until presign state === Completed
-//   3. /request-sign     — Increment D PTB, returns { signSessionId }
-//   4. /poll-sign        — waits until sign state === Completed, parses signature
-// Returns { ok, presignDigest, presignObjectId, signDigest, signSessionId, signatureHex, durationMs }.
-//
-// Admin-ish: this burns real IKA on every call, so it's POST + gated
-// behind the same DO route guard as accept-share. Callers should already
-// have ultron's dwallet in Active state (run /accept-share first if not).
-app.post('/api/ultron/sign', async (c) => {
-  const t0 = Date.now();
-  try {
-    const body = await c.req.json() as {
-      curve?: 'ed25519' | 'secp256k1';
-      message?: string;
-      hashScheme?: string;
-    };
-    const curve = body.curve ?? 'secp256k1';
-    const messageHex = (body.message ?? '').replace(/^0x/, '');
-    const hashScheme = body.hashScheme ?? (curve === 'ed25519' ? 'SHA512' : 'KECCAK256');
-    if (!messageHex) return c.json({ error: 'message (hex) required' }, 400);
 
-    const stub = c.env.UltronSigningAgent.get(
-      c.env.UltronSigningAgent.idFromName('ultron-spike'),
-    );
-    const headers = { 'content-type': 'application/json', 'x-partykit-room': 'ultron' };
 
-    // 1. Request presign (Increment C)
-    const presignRes = await stub.fetch(new Request(
-      `https://ultron-signer/request-presign?curve=${encodeURIComponent(curve)}`,
-      { method: 'POST', headers },
-    ));
-    const presignJson = await presignRes.json() as {
-      ok?: boolean; error?: string; digest?: string;
-      presignObjectId?: string; presignCapId?: string;
-    };
-    if (!presignJson.ok || !presignJson.presignObjectId || !presignJson.presignCapId) {
-      return c.json({
-        ok: false,
-        step: 'request-presign',
-        error: presignJson.error ?? 'request-presign missing ids',
-        presignJson,
-        durationMs: Date.now() - t0,
-      }, 500);
-    }
-    const presignDigest = presignJson.digest;
-    const presignObjectId = presignJson.presignObjectId;
-    const presignCapId = presignJson.presignCapId;
 
-    // 2. Poll presign until Completed
-    const pollPresignRes = await stub.fetch(new Request(
-      `https://ultron-signer/poll-presign?id=${encodeURIComponent(presignObjectId)}`,
-      { method: 'GET', headers },
-    ));
-    const pollPresignJson = await pollPresignRes.json() as {
-      ok?: boolean; error?: string; completed?: boolean; state?: string;
-    };
-    if (!pollPresignJson.ok || !pollPresignJson.completed) {
-      return c.json({
-        ok: false,
-        step: 'poll-presign',
-        error: pollPresignJson.error ?? 'presign not completed',
-        presignDigest, presignObjectId,
-        pollPresignJson,
-        durationMs: Date.now() - t0,
-      }, 500);
-    }
 
-    // 3. Request sign (Increment D)
-    const signReqBody = JSON.stringify({ curve, presignObjectId, presignCapId, messageHex, hashScheme });
-    const signRes = await stub.fetch(new Request(
-      'https://ultron-signer/request-sign',
-      { method: 'POST', headers, body: signReqBody },
-    ));
-    const signJson = await signRes.json() as {
-      ok?: boolean; error?: string; digest?: string; signSessionId?: string;
-    };
-    if (!signJson.ok || !signJson.signSessionId) {
-      return c.json({
-        ok: false,
-        step: 'request-sign',
-        error: signJson.error ?? 'request-sign missing session id',
-        presignDigest, presignObjectId,
-        signJson,
-        durationMs: Date.now() - t0,
-      }, 500);
-    }
-    const signDigest = signJson.digest;
-    const signSessionId = signJson.signSessionId;
-
-    // 4. Poll sign until Completed and parse signature
-    const pollSignRes = await stub.fetch(new Request(
-      `https://ultron-signer/poll-sign?id=${encodeURIComponent(signSessionId)}&curve=${encodeURIComponent(curve)}`,
-      { method: 'GET', headers },
-    ));
-    const pollSignJson = await pollSignRes.json() as {
-      ok?: boolean; error?: string; completed?: boolean; signatureHex?: string; state?: string;
-    };
-    if (!pollSignJson.ok || !pollSignJson.signatureHex) {
-      return c.json({
-        ok: false,
-        step: 'poll-sign',
-        error: pollSignJson.error ?? 'sign not completed',
-        presignDigest, presignObjectId,
-        signDigest, signSessionId,
-        pollSignJson,
-        durationMs: Date.now() - t0,
-      }, 500);
-    }
-
-    return c.json({
-      ok: true,
-      curve,
-      presignDigest,
-      presignObjectId,
-      signDigest,
-      signSessionId,
-      signatureHex: pollSignJson.signatureHex,
-      durationMs: Date.now() - t0,
-    });
-  } catch (err) {
-    return c.json({
-      ok: false,
-      error: err instanceof Error ? `${err.name}: ${err.message}` : String(err),
-      durationMs: Date.now() - t0,
-    }, 500);
-  }
-});
-
-// ── Split ultron's SUI into multiple small coins for presign payments ──
-// IKA's request_presign Move function consumes a SUI Coin object as a
-// payment arg by VALUE, which means it must be a real on-chain object
-// rather than the output of splitCoins (the SDK's payment helper rejects
-// splitCoins outputs as "Unused result without the drop ability"). To
-// keep ultron's main SUI coin intact for gas, we split it into a handful
-// of small coins ahead of time so each presign call has its own dedicated
-// payment coin. Idempotent: running it again just creates more small
-// coins. No auth needed — this only rearranges ultron's own SUI.
-app.post('/api/cache/ultron-split-sui', async (c) => {
-  try {
-    if (!hasUltronKey(c.env)) return c.json({ error: 'No keeper key' }, 500);
-    const body = await c.req.json().catch(() => ({})) as { count?: number; sizeMist?: string };
-    const count = Math.max(1, Math.min(20, Number(body.count ?? 5)));
-    const sizeMist = BigInt(body.sizeMist ?? '50000000'); // default 0.05 SUI per piece
-
-    const { Transaction } = await import('@mysten/sui/transactions');
-    const { normalizeSuiAddress, toBase64 } = await import('@mysten/sui/utils');
-    const keypair = ultronKeypair(c.env);
-    const ultronAddr = normalizeSuiAddress(keypair.toSuiAddress());
-
-    // Pull ultron's largest SUI coin to use as gas via raw JSON-RPC.
-    const coinsRes = await fetch('https://sui-rpc.publicnode.com', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        jsonrpc: '2.0', id: 1, method: 'suix_getCoins',
-        params: [ultronAddr, '0x2::sui::SUI'],
-      }),
-    });
-    const coinsJson = await coinsRes.json() as { result?: { data?: Array<{ coinObjectId: string; version: string; digest: string; balance: string }> } };
-    const coins = (coinsJson.result?.data ?? []).sort((a, b) => Number(BigInt(b.balance) - BigInt(a.balance)));
-    if (coins.length === 0) return c.json({ error: 'ultron has no SUI coins' }, 400);
-    const gasCoin = coins[0];
-
-    // Reference price for build via raw JSON-RPC.
-    const gasPriceRes = await fetch('https://sui-rpc.publicnode.com', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'suix_getReferenceGasPrice', params: [] }),
-    });
-    const gasPriceJson = await gasPriceRes.json() as { result?: string };
-    const gasPrice = BigInt(gasPriceJson.result ?? '1000');
-
-    // Build the split tx. setGasPayment + setGasPrice + setGasBudget
-    // pin everything explicitly so the SDK doesn't try to do a network
-    // discovery round trip during build (which is what was failing
-    // through the GraphQL transport).
-    const tx = new Transaction();
-    tx.setSender(ultronAddr);
-    tx.setGasPayment([{ objectId: gasCoin.coinObjectId, version: gasCoin.version, digest: gasCoin.digest }]);
-    tx.setGasPrice(gasPrice);
-    tx.setGasBudget(50_000_000n); // 0.05 SUI for split tx
-    const splits: Array<bigint> = [];
-    for (let i = 0; i < count; i++) splits.push(sizeMist);
-    const newCoins = tx.splitCoins(tx.gas, splits.map(s => tx.pure.u64(s)));
-    const recipients: unknown[] = [];
-    for (let i = 0; i < count; i++) recipients.push(newCoins[i]);
-    tx.transferObjects(recipients as never[], tx.pure.address(ultronAddr));
-    const txBytes = await tx.build();
-    const { signature } = await keypair.signTransaction(txBytes);
-    // Submit via JSON-RPC executeTransactionBlock — the blessed exception
-    // for tx submit per CLAUDE.md.
-    const submitRes = await fetch('https://sui-rpc.publicnode.com', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        jsonrpc: '2.0', id: 1, method: 'sui_executeTransactionBlock',
-        params: [toBase64(txBytes), [signature], { showEffects: true }, 'WaitForLocalExecution'],
-      }),
-    });
-    const submitJson = await submitRes.json() as { result?: { digest?: string; effects?: { status?: { status?: string; error?: string } } }; error?: { message?: string } };
-    if (submitJson.error) {
-      return c.json({ error: `submit failed: ${submitJson.error.message}` }, 500);
-    }
-    const status = submitJson.result?.effects?.status?.status;
-    if (status !== 'success') {
-      return c.json({ error: `tx status ${status}: ${submitJson.result?.effects?.status?.error ?? ''}` }, 500);
-    }
-    return c.json({
-      ok: true,
-      digest: submitJson.result?.digest ?? '',
-      ultronAddr,
-      count,
-      sizeMist: sizeMist.toString(),
-    });
-  } catch (err) {
-    return c.json({ error: err instanceof Error ? `${err.name}: ${err.message}` : String(err) }, 500);
-  }
-});
 
 // ── Rumble Ultron seed — deterministic encryption-key seed for ultron's
 //    IKA dWallet. Server derives from SHADE_KEEPER_PRIVATE_KEY so the
@@ -3849,353 +3275,9 @@ app.post('/api/cache/ultron-split-sui', async (c) => {
 //    The seed is effectively a signing credential — never expose without
 //    proof the caller is authorized to act on ultron's behalf.
 const ULTRON_ADDRESS = '0xa84cebfde3f0522cd893263d5208a633cd226a1585249b32f02d77438094b3c3';
-app.post('/api/cache/rumble-ultron-seed', async (c) => {
-  try {
-    if (!hasUltronKey(c.env)) return c.json({ error: 'No keeper key' }, 500);
-    const body = await c.req.json() as {
-      curve: 'ed25519' | 'secp256k1';
-      adminAddress: string;
-      signature: string;
-      message: string;
-    };
-    if (body.curve !== 'ed25519' && body.curve !== 'secp256k1') {
-      return c.json({ error: 'curve must be ed25519 or secp256k1' }, 400);
-    }
-    const denied = await requireUltronAdmin(c, body, {
-      context: 'rumble-ultron-seed',
-      messageFor: () => `rumble-ultron:${ULTRON_ADDRESS}:${todayUtc()}`,
-    });
-    if (denied) return denied;
-    // Derive the deterministic seed. The keeper key is the root secret;
-    // the curve + ultron address discriminate per-dWallet so we can reuse
-    // the same mechanism for secp256k1 later without clobbering ed25519.
-    const { sha256 } = await import('@noble/hashes/sha2.js');
-    const keeperBytes = new TextEncoder().encode(c.env.SHADE_KEEPER_PRIVATE_KEY);
-    const saltBytes = new TextEncoder().encode(`ultron-dkg:${body.curve}:${ULTRON_ADDRESS}`);
-    const seedInput = new Uint8Array(keeperBytes.length + saltBytes.length);
-    seedInput.set(keeperBytes, 0);
-    seedInput.set(saltBytes, keeperBytes.length);
-    const seed = sha256(seedInput);
-    const seedHex = Array.from(seed, (b) => b.toString(16).padStart(2, '0')).join('');
-    return c.json({ seedHex, ultronAddress: ULTRON_ADDRESS });
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
 
-// ── Rumble — server-side IKA dWallet check/provision for ultron.sui ──
-app.post('/api/cache/rumble', async (c) => {
-  try {
-    const res = await authedTreasuryStub(c).fetch(new Request('https://treasury-do/?rumble-ultron', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-partykit-room': 'treasury' },
-      body: JSON.stringify({}),
-    }));
-    const text = await res.text();
-    try { return c.json(JSON.parse(text), res.status as any); } catch { return c.json({ error: text }, 500); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
 
-// ── Whelm Ultron (fungible phase) — relocate Ultron's coins into new dWallet ─
-// First half of the Whelm Ultron ceremony. Admin-gated (same ADMIN_ADDRESSES
-// allowlist as rumble-ultron-seed). Signs with the legacy Ultron key still
-// in env. Transfers IKA / DEEP / NS / USDC / iUSD and all-but-0.05-SUI from
-// old Ultron → new Ultron. Leaves DWalletCaps, BalanceManager, and iusd::
-// RedeemRequest for the second half (re-encrypt ceremony).
-app.post('/api/cache/whelm-ultron-fungibles', async (c) => {
-  try {
-    if (!hasUltronKey(c.env)) return c.json({ error: 'No keeper key' }, 500);
-    if (!c.env.SHADE_KEEPER_PRIVATE_KEY) return c.json({ error: 'Legacy SHADE_KEEPER_PRIVATE_KEY not present — nothing to sweep from' }, 400);
 
-    const body = await c.req.json() as {
-      adminAddress: string;
-      signature: string;
-      message: string;
-      targetAddress: string;
-      dryRun?: boolean;
-    };
-    if (!body.targetAddress || !/^0x[0-9a-fA-F]{64}$/.test(body.targetAddress)) {
-      return c.json({ error: 'targetAddress must be 32-byte hex' }, 400);
-    }
-    const denied = await requireUltronAdmin(c, body, {
-      context: 'whelm-ultron-fungibles',
-      messageFor: (b) => `whelm-ultron-fungibles:${b.targetAddress.toLowerCase()}:${todayUtc()}`,
-    });
-    if (denied) return denied;
-
-    // Build sweep using the LEGACY key explicitly — we want to sign with
-    // old Ultron, even though ultronKeypair() now prefers the new one.
-    const { Ed25519Keypair } = await import('@mysten/sui/keypairs/ed25519');
-    const legacyKp = Ed25519Keypair.fromSecretKey(c.env.SHADE_KEEPER_PRIVATE_KEY);
-    const oldUltron = normalizeSuiAddress(legacyKp.getPublicKey().toSuiAddress());
-    const newUltron = body.targetAddress.toLowerCase();
-    if (oldUltron.toLowerCase() === newUltron) {
-      return c.json({ error: 'targetAddress equals legacy-derived Ultron address — nothing to sweep' }, 400);
-    }
-
-    const SUI_T = '0x2::sui::SUI';
-    // Keep enough SUI on legacy to cover the sweep PTB's own gas budget
-    // plus headroom. 0.05 SUI was too tight — any PTB touching 6 coin
-    // types reserves > 0.05 SUI for gas, and `splitCoins(tx.gas, [total -
-    // 0.05])` underflows at resolution time ("Insufficient coin balance
-    // for operation"). 0.2 SUI leaves comfortable room for a wide PTB.
-    const GAS_DUST_MIST = 200_000_000n;
-    // Don't bother transferring SUI if what's left above gas dust is
-    // dust itself — emits a split/transfer pair that can only trip the
-    // resolver without moving meaningful value.
-    const SUI_MIN_TRANSFER_MIST = 50_000_000n;
-    const COIN_TYPES = [
-      { type: '0x7262fb2f7a3a14c888c438a3cd9b912469a58cf60f367352c46584262e8299aa::ika::IKA', label: 'IKA' },
-      { type: '0xdeeb7a4662eec9f2f3def03fb937a663dddaa2e215b8078a284d026b7946c270::deep::DEEP', label: 'DEEP' },
-      { type: '0x5145494a5f5100e645e4b0aa950fa6b68f614e8c59e17bc5ded3495123a79178::ns::NS', label: 'NS' },
-      { type: '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC', label: 'USDC' },
-      { type: '0x2c5653668edefe2a782bf755e02bda56149e7b65b56f6245fb75b718941d2ec9::iusd::IUSD', label: 'iUSD' },
-      { type: SUI_T, label: 'SUI' },
-    ];
-
-    // Use JSON-RPC for the coin inventory — GraphQL filter shape varies
-    // by release and has returned empty results in the whelm path even
-    // when balances are present (2026-04-17). JSON-RPC suix_getCoins is
-    // schema-stable and consistent with the rest of the treasury path.
-    const RPC = 'https://sui-rpc.publicnode.com';
-    async function listCoins(coinType: string): Promise<Array<{ objectId: string; version: string; digest: string; balance: bigint }>> {
-      const r = await fetch(RPC, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          jsonrpc: '2.0', id: 1, method: 'suix_getCoins',
-          params: [oldUltron, coinType, null, 200],
-        }),
-      });
-      const j = await r.json() as { result?: { data?: Array<{ coinObjectId: string; version: string; digest: string; balance: string }> } };
-      const arr = j?.result?.data ?? [];
-      return arr.map((o) => ({
-        objectId: o.coinObjectId,
-        version: String(o.version),
-        digest: o.digest,
-        balance: BigInt(o.balance),
-      }));
-    }
-
-    interface Plan { type: string; label: string; count: number; total: bigint; transfer: bigint; }
-    const plans: Plan[] = [];
-    const coinsByType = new Map<string, Awaited<ReturnType<typeof listCoins>>>();
-    for (const c2 of COIN_TYPES) {
-      const coins = await listCoins(c2.type);
-      const total = coins.reduce((a, x) => a + x.balance, 0n);
-      if (total === 0n) continue;
-      const keep = c2.type === SUI_T ? GAS_DUST_MIST : 0n;
-      const transfer = total > keep ? total - keep : 0n;
-      // Skip SUI entirely if the amount above gas-dust isn't worth moving.
-      // Prevents a split-from-gas that could underflow at resolution.
-      if (c2.type === SUI_T && transfer < SUI_MIN_TRANSFER_MIST) continue;
-      coinsByType.set(c2.type, coins);
-      plans.push({ type: c2.type, label: c2.label, count: coins.length, total, transfer });
-    }
-
-    if (plans.length === 0) {
-      // Include resolved addresses so the UI shows which address was
-      // checked — catches the case where SHADE_KEEPER_PRIVATE_KEY has
-      // been overwritten to the new key (then oldUltron == newUltron
-      // and there's nothing to find).
-      return c.json({
-        ok: true,
-        dryRun: true,
-        oldUltron,
-        newUltron,
-        plans: [],
-        message: oldUltron === newUltron
-          ? `SHADE_KEEPER_PRIVATE_KEY derives to the NEW address (${oldUltron}) — it was likely overwritten during rotation. The original old-Ultron key is no longer on the Worker.`
-          : `No fungible coins found on ${oldUltron}. Verify balances on-chain.`,
-      });
-    }
-
-    const { Transaction } = await import('@mysten/sui/transactions');
-    const { SuiGraphQLClient } = await import('@mysten/sui/graphql');
-    const gql = new SuiGraphQLClient({ url: 'https://graphql.mainnet.sui.io/graphql', network: 'mainnet' });
-
-    const tx = new Transaction();
-    tx.setSender(oldUltron);
-    for (const p of plans) {
-      const coins = coinsByType.get(p.type)!;
-      if (p.type === SUI_T) {
-        if (p.transfer <= 0n) continue;
-        const nonPrimary = coins.slice(1).map((x) => tx.object(x.objectId));
-        if (nonPrimary.length > 0) tx.mergeCoins(tx.gas, nonPrimary);
-        const [transferable] = tx.splitCoins(tx.gas, [tx.pure.u64(p.transfer.toString())]);
-        tx.transferObjects([transferable], tx.pure.address(newUltron));
-      } else {
-        const [primary, ...rest] = coins;
-        if (rest.length > 0) tx.mergeCoins(tx.object(primary.objectId), rest.map((x) => tx.object(x.objectId)));
-        tx.transferObjects([tx.object(primary.objectId)], tx.pure.address(newUltron));
-      }
-    }
-
-    const txBytes = await tx.build({ client: gql as never });
-    const serialized = plans.map((p) => ({ ...p, total: p.total.toString(), transfer: p.transfer.toString() }));
-
-    if (body.dryRun) {
-      return c.json({ ok: true, dryRun: true, oldUltron, newUltron, plans: serialized, txBytesLen: txBytes.length });
-    }
-
-    const { signature } = await legacyKp.signTransaction(txBytes);
-    const { toBase64: _toBase64 } = await import('@mysten/sui/utils');
-    // Submit via JSON-RPC (PublicNode). gql.core.executeTransaction has
-    // returned BCS schema mismatches on wide sweep PTBs — JSON-RPC is
-    // schema-stable and handles the same payload cleanly.
-    const execResp = await fetch(RPC, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        jsonrpc: '2.0', id: 1, method: 'sui_executeTransactionBlock',
-        params: [
-          _toBase64(txBytes),
-          [signature],
-          { showEffects: true },
-          'WaitForLocalExecution',
-        ],
-      }),
-    });
-    const execJson = await execResp.json() as {
-      result?: { digest?: string; effects?: { status?: { status?: string; error?: string } } };
-      error?: { message?: string };
-    };
-    const digest = execJson?.result?.digest ?? '';
-    const status = execJson?.result?.effects?.status?.status;
-    const execError = execJson?.error?.message
-      ?? (status && status !== 'success' ? execJson?.result?.effects?.status?.error : undefined);
-    return c.json({ ok: !execError, digest, execError, oldUltron, newUltron, plans: serialized });
-  } catch (err) {
-    return c.json({ error: err instanceof Error ? err.message : String(err) }, 500);
-  }
-});
-
-// Whelm the squids — sweep owned DWalletCap objects from old Ultron to
-// new Ultron in a single transferObjects PTB. Non-coin objects that
-// aren't DWalletCaps (BalanceManager, RedeemRequest, etc.) are reported
-// as "skipped" so the caller knows what stayed behind. Coins go through
-// /api/cache/whelm-ultron-fungibles.
-app.post('/api/cache/whelm-ultron-objects', async (c) => {
-  try {
-    if (!hasUltronKey(c.env)) return c.json({ error: 'No keeper key' }, 500);
-    if (!c.env.SHADE_KEEPER_PRIVATE_KEY) return c.json({ error: 'Legacy SHADE_KEEPER_PRIVATE_KEY not present — nothing to sweep from' }, 400);
-
-    const body = await c.req.json() as {
-      adminAddress: string;
-      signature: string;
-      message: string;
-      targetAddress: string;
-      dryRun?: boolean;
-    };
-    if (!body.targetAddress || !/^0x[0-9a-fA-F]{64}$/.test(body.targetAddress)) {
-      return c.json({ error: 'targetAddress must be 32-byte hex' }, 400);
-    }
-    const denied = await requireUltronAdmin(c, body, {
-      context: 'whelm-ultron-objects',
-      messageFor: (b) => `whelm-ultron-objects:${b.targetAddress.toLowerCase()}:${todayUtc()}`,
-    });
-    if (denied) return denied;
-
-    const { Ed25519Keypair } = await import('@mysten/sui/keypairs/ed25519');
-    const legacyKp = Ed25519Keypair.fromSecretKey(c.env.SHADE_KEEPER_PRIVATE_KEY);
-    const oldUltron = normalizeSuiAddress(legacyKp.getPublicKey().toSuiAddress());
-    const newUltron = body.targetAddress.toLowerCase();
-    if (oldUltron.toLowerCase() === newUltron) {
-      return c.json({ error: 'targetAddress equals legacy-derived Ultron address — nothing to sweep' }, 400);
-    }
-
-    const RPC = 'https://sui-rpc.publicnode.com';
-    const allObjs: Array<{ objectId: string; type: string }> = [];
-    let cursor: string | null = null;
-    for (let i = 0; i < 20; i++) {
-      const r = await fetch(RPC, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          jsonrpc: '2.0', id: 1, method: 'suix_getOwnedObjects',
-          params: [oldUltron, { options: { showType: true } }, cursor, 50],
-        }),
-      });
-      const j = await r.json() as {
-        result?: {
-          data?: Array<{ data?: { objectId: string; type?: string } }>;
-          hasNextPage?: boolean;
-          nextCursor?: string;
-        };
-      };
-      const page = j?.result?.data ?? [];
-      for (const row of page) {
-        const d = row?.data;
-        if (!d?.type) continue;
-        allObjs.push({ objectId: d.objectId, type: d.type });
-      }
-      if (!j?.result?.hasNextPage) break;
-      cursor = j?.result?.nextCursor ?? null;
-      if (!cursor) break;
-    }
-
-    // Sweep only DWalletCap — other types may lack `store` ability and
-    // revert the whole PTB. Everything non-coin non-cap is surfaced as
-    // "skipped" so the caller sees what stayed behind.
-    const isCoin = (t: string) => t.startsWith('0x2::coin::Coin<');
-    const isDWalletCap = (t: string) => /::coordinator_inner::DWalletCap$/.test(t);
-
-    const sweep = allObjs.filter((o) => isDWalletCap(o.type));
-    const skipped = allObjs.filter((o) => !isCoin(o.type) && !isDWalletCap(o.type));
-
-    if (sweep.length === 0) {
-      return c.json({
-        ok: true,
-        dryRun: true,
-        oldUltron,
-        newUltron,
-        plans: [],
-        skipped,
-        message: `No DWalletCaps found on ${oldUltron}.${skipped.length ? ` ${skipped.length} other non-coin object(s) stayed behind.` : ''}`,
-      });
-    }
-
-    const { Transaction } = await import('@mysten/sui/transactions');
-    const { SuiGraphQLClient } = await import('@mysten/sui/graphql');
-    const gql = new SuiGraphQLClient({ url: 'https://graphql.mainnet.sui.io/graphql', network: 'mainnet' });
-
-    const tx = new Transaction();
-    tx.setSender(oldUltron);
-    tx.transferObjects(
-      sweep.map((o) => tx.object(o.objectId)),
-      tx.pure.address(newUltron),
-    );
-    const txBytes = await tx.build({ client: gql as never });
-
-    if (body.dryRun) {
-      return c.json({ ok: true, dryRun: true, oldUltron, newUltron, plans: sweep, skipped, txBytesLen: txBytes.length });
-    }
-
-    const { signature } = await legacyKp.signTransaction(txBytes);
-    const { toBase64 } = await import('@mysten/sui/utils');
-    const execResp = await fetch(RPC, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        jsonrpc: '2.0', id: 1, method: 'sui_executeTransactionBlock',
-        params: [toBase64(txBytes), [signature], { showEffects: true }, 'WaitForLocalExecution'],
-      }),
-    });
-    const execJson = await execResp.json() as {
-      result?: { digest?: string; effects?: { status?: { status?: string; error?: string } } };
-      error?: { message?: string };
-    };
-    const digest = execJson?.result?.digest ?? '';
-    const status = execJson?.result?.effects?.status?.status;
-    const execError = execJson?.error?.message
-      ?? (status && status !== 'success' ? execJson?.result?.effects?.status?.error : undefined);
-    return c.json({ ok: !execError, digest, execError, oldUltron, newUltron, plans: sweep, skipped });
-  } catch (err) {
-    return c.json({ error: err instanceof Error ? err.message : String(err) }, 500);
-  }
-});
 
 // ── CF geo extraction helper ─────────────────────────────────────────
 function cfGeoHeaders(c: any): Record<string, string> {
@@ -4208,36 +3290,7 @@ function cfGeoHeaders(c: any): Record<string, string> {
   return h;
 }
 
-// ── Pre-Rumble for new name (auto-provision chain addresses) ────────
-app.post('/api/cache/pre-rumble', async (c) => {
-  try {
-    const body = await c.req.json() as { name: string; userAddress: string };
-    const res = await authedTreasuryStub(c).fetch(new Request('https://treasury-do/?pre-rumble', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-partykit-room': 'treasury', ...cfGeoHeaders(c) },
-      body: JSON.stringify(body),
-    }));
-    const text = await res.text();
-    try { return c.json(JSON.parse(text), res.status as any); } catch { return c.json({ error: text }, 500); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
 
-// ── Squid stats — geo-mapped pre-rumble counter (private) ───────────
-app.get('/api/cache/squid-stats', async (c) => {
-  const denied = await requireUltronSig(c, 'squid-stats');
-  if (denied) return denied;
-  try {
-    const res = await authedTreasuryStub(c).fetch(new Request('https://treasury-do/?squid-stats', {
-      headers: { 'x-partykit-room': 'treasury' },
-    }));
-    const text = await res.text();
-    try { return c.json(JSON.parse(text)); } catch { return c.json({ error: text }, 500); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
 
 // Scan + batch-recall all ShieldedVaults where the caller is sender
 app.post('/api/recall-vaults', async (c) => {
@@ -4294,21 +3347,6 @@ app.post('/api/recall-vaults', async (c) => {
   }
 });
 
-// Recover iUSD/USDC from shared BM → send to recipient
-app.post('/api/cache/recover-shared-bm', async (c) => {
-  try {
-    const body = await c.req.json() as { recipient: string; bmId?: string };
-    const res = await authedTreasuryStub(c).fetch(new Request('https://treasury-do/?recover-shared-bm', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-partykit-room': 'treasury' },
-      body: JSON.stringify(body),
-    }));
-    const text = await res.text();
-    try { return c.json(JSON.parse(text), res.status as any); } catch { return c.json({ error: text }, 500); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
 
 // Shade proxy — ultron fronts the SUI deposit so user never needs SUI
 app.post('/api/cache/shade-proxy', async (c) => {
@@ -4450,23 +3488,6 @@ app.get('/api/timestream/:groupId/ws', async (c) => {
   }));
 });
 
-// Migrate ultron: sweep all assets to new keeper + update ultron.sui target address
-app.post('/api/cache/migrate', async (c) => {
-  try {
-    const body = await c.req.json() as { newKeeper: string };
-    if (!body.newKeeper) return c.json({ error: 'newKeeper required' }, 400);
-    const res = await authedTreasuryStub(c).fetch(new Request('https://treasury-do/?migrate', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-partykit-room': 'treasury' },
-      body: JSON.stringify(body),
-    }));
-    const text = await res.text();
-    try { return c.json(JSON.parse(text), res.status as any); }
-    catch { return c.json({ error: text }, 500); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
 
 // Quest bounty — post a Quest for Chronicoms to fill (register name for user)
 app.post('/api/cache/quest-bounty', async (c) => {
@@ -4513,41 +3534,7 @@ app.post('/api/cache/shade-cancel-stable', async (c) => {
   }
 });
 
-// ── Shade: reschedule a stable order that slipped through ──
-// One-shot recovery path for StableShadeOrder objects that were
-// created before the schedule-stable dispatch was wired in the
-// shade-proxy. Calls the TreasuryAgents DO which verifies the
-// salt is in state, resolves initialSharedVersion on-chain, and
-// pushes scheduleStable() to the ShadeExecutorAgent.
-app.post('/api/cache/shade-reschedule', async (c) => {
-  try {
-    const body = await c.req.json() as { objectId: string; initialSharedVersion?: number };
-    const res = await authedTreasuryStub(c).fetch(new Request('https://treasury-do/?shade-reschedule', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-partykit-room': 'treasury' },
-      body: JSON.stringify(body),
-    }));
-    const text = await res.text();
-    try { return c.json(JSON.parse(text), res.status as any); }
-    catch { return c.json({ error: text }, res.status as any); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
 
-// Kamino positions — proof of reserves (public, read-only)
-app.get('/api/cache/kamino-positions', async (c) => {
-  try {
-    const res = await treasuryStub(c).fetch(new Request('https://treasury-do/?kamino-positions', {
-      headers: { 'x-partykit-room': 'treasury' },
-    }));
-    const text = await res.text();
-    try { return c.json(JSON.parse(text), res.status as any); }
-    catch { return c.json({ error: text }, 500); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
 
 // Quest bounties — list bounties (optionally filter by recipient)
 app.get('/api/cache/quest-bounties', async (c) => {
@@ -4564,60 +3551,8 @@ app.get('/api/cache/quest-bounties', async (c) => {
   }
 });
 
-// Quest fill — manually trigger fill for a bounty
-app.post('/api/cache/quest-fill', async (c) => {
-  try {
-    const body = await c.req.json() as { bountyId: string };
-    if (!body.bountyId) return c.json({ error: 'bountyId required' }, 400);
-    const res = await authedTreasuryStub(c).fetch(new Request('https://treasury-do/?quest-fill', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-partykit-room': 'treasury' },
-      body: JSON.stringify(body),
-    }));
-    const text = await res.text();
-    try { return c.json(JSON.parse(text), res.status as any); }
-    catch { return c.json({ error: text }, 500); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
 
-// Snorunt Lv.30 — reset the sol-watcher's last-processed cursor.
-// One-off fix for deposits stuck in pending because the old filter
-// logic excluded a single sig instead of walking forward from it.
-// Ultron-sig gated (mutates internal watcher state).
-app.post('/api/cache/reset-sol-cursor', async (c) => {
-  const denied = await requireUltronSig(c, 'reset-sol-cursor');
-  if (denied) return denied;
-  try {
-    const res = await authedTreasuryStub(c).fetch(new Request('https://treasury-do/reset-sol-cursor', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-partykit-room': 'treasury' },
-    }));
-    const text = await res.text();
-    try { return c.json(JSON.parse(text), res.status as any); }
-    catch { return c.json({ error: text }, 500); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
 
-// Shuckle Lv.30 (#117) — unwind ultron's sSUI (Scallop receipt) back
-// to liquid SUI. One-time cleanup: ultron should not hold assets the
-// collateral attestation doesn't understand.
-app.post('/api/cache/unwind-ssui', async (c) => {
-  try {
-    const res = await authedTreasuryStub(c).fetch(new Request('https://treasury-do/?unwind-ssui', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-partykit-room': 'treasury' },
-    }));
-    const text = await res.text();
-    try { return c.json(JSON.parse(text), res.status as any); }
-    catch { return c.json({ error: text }, 500); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
 
 // Cancel a shade in Treasury DO state (user-initiated unshade)
 app.post('/api/cache/shade-cancel', async (c) => {
@@ -4636,37 +3571,7 @@ app.post('/api/cache/shade-cancel', async (c) => {
   }
 });
 
-app.post('/api/cache/shade-purge-stale', async (c) => {
-  try {
-    const body = await c.req.json() as { domain: string; holder: string };
-    const res = await authedTreasuryStub(c).fetch(new Request('https://treasury-do/?shade-purge-stale', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-partykit-room': 'treasury' },
-      body: JSON.stringify(body),
-    }));
-    const text = await res.text();
-    try { return c.json(JSON.parse(text), res.status as any); }
-    catch { return c.json({ error: text }, 500); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
 
-app.post('/api/cache/shade-create', async (c) => {
-  try {
-    const body = await c.req.json() as any;
-    const res = await authedTreasuryStub(c).fetch(new Request('https://treasury-do/?shade-create', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-partykit-room': 'treasury' },
-      body: JSON.stringify(body),
-    }));
-    const text = await res.text();
-    try { return c.json(JSON.parse(text), res.status as any); }
-    catch { return c.json({ error: text }, 500); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
 
 // Shade list — get active Shade orders
 app.get('/api/cache/shade-list', async (c) => {
@@ -5092,74 +3997,8 @@ app.post('/api/webhook/weavile/sol', async (c) => {
   return c.json({ ok: true, stub: true });
 });
 
-// ── Helius webhook management ──
-// Register a new webhook subscription through Helius's v0 API. Admin
-// endpoint: requires the internal treasury auth header derived from the
-// ultron keeper key, same gate we use elsewhere.
-app.post('/api/cache/helius-webhook-register', async (c) => {
-  try {
-    if (!c.env.HELIUS_API_KEY) return c.json({ error: 'HELIUS_API_KEY not set' }, 500);
-    const body = await c.req.json() as {
-      accountAddresses: string[];
-      transactionTypes?: string[];
-      webhookType?: string;
-    };
-    if (!Array.isArray(body.accountAddresses) || body.accountAddresses.length === 0) {
-      return c.json({ error: 'accountAddresses required' }, 400);
-    }
-    // Derive our own public webhook URL from the inbound host — works
-    // identically on sui.ski and the dotski-devnet staging worker.
-    const origin = new URL(c.req.url).origin;
-    const webhookURL = `${origin}/api/helius/webhook`;
-    const secret = c.env.HELIUS_WEBHOOK_SECRET;
-    if (!secret) return c.json({ error: 'HELIUS_WEBHOOK_SECRET not set — configure it first' }, 500);
-    const createRes = await fetch(`https://api-mainnet.helius-rpc.com/v0/webhooks?api-key=${c.env.HELIUS_API_KEY}`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        webhookURL,
-        authHeader: `Bearer ${secret}`,
-        webhookType: body.webhookType || 'enhanced',
-        transactionTypes: body.transactionTypes || ['TRANSFER', 'SWAP', 'TOKEN_MINT', 'NFT_SALE'],
-        accountAddresses: body.accountAddresses,
-      }),
-    });
-    const text = await createRes.text();
-    try { return c.json(JSON.parse(text), createRes.status as any); }
-    catch { return c.json({ error: text }, createRes.status as any); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
 
-// List all registered webhooks for this project — read-only, no auth
-// needed (the API key scope already restricts to our project).
-app.get('/api/cache/helius-webhook-list', async (c) => {
-  try {
-    if (!c.env.HELIUS_API_KEY) return c.json({ error: 'HELIUS_API_KEY not set' }, 500);
-    const r = await fetch(`https://api-mainnet.helius-rpc.com/v0/webhooks?api-key=${c.env.HELIUS_API_KEY}`);
-    const text = await r.text();
-    try { return c.json(JSON.parse(text), r.status as any); }
-    catch { return c.json({ error: text }, r.status as any); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
 
-// Delete a webhook by ID — cleanup path for stale subscriptions.
-app.post('/api/cache/helius-webhook-delete', async (c) => {
-  try {
-    if (!c.env.HELIUS_API_KEY) return c.json({ error: 'HELIUS_API_KEY not set' }, 500);
-    const body = await c.req.json() as { webhookID: string };
-    if (!body.webhookID) return c.json({ error: 'webhookID required' }, 400);
-    const r = await fetch(`https://api-mainnet.helius-rpc.com/v0/webhooks/${body.webhookID}?api-key=${c.env.HELIUS_API_KEY}`, { method: 'DELETE' });
-    const text = await r.text();
-    try { return c.json(JSON.parse(text), r.status as any); }
-    catch { return c.json({ ok: r.ok }, r.status as any); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
 
 // ── Helius webhook: instant SOL deposit detection ──
 app.post('/api/sol-webhook', async (c) => {
@@ -5181,20 +4020,6 @@ app.post('/api/sol-webhook', async (c) => {
   }
 });
 
-// ── Manual rescan: recovery endpoint for missed deposits ──
-app.post('/api/cache/rescan-deposits', async (c) => {
-  try {
-    const res = await authedTreasuryStub(c).fetch(new Request('https://treasury-do/rescan-deposits', {
-      method: 'POST',
-      headers: { 'x-partykit-room': 'treasury' },
-    }));
-    const text = await res.text();
-    try { return c.json(JSON.parse(text), res.status as any); }
-    catch { return c.json({ error: text }, 500); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
 
 // Manual sweep endpoint — useful for testing the sweeper without
 // waiting for the cron tick. No auth because the sweep itself is
