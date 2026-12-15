@@ -1,8 +1,7 @@
-# CLAUDE.md — .SKI Project Instructions
+# CLAUDE.md — Passki (passki.xyz)
 
 ## Rule Zero: How We Build
 Every rule here is yes/no. A rule that needs "unless" or "use judgment" gets rewritten or deleted, because nuance leads to slop.
-(Source: Lauren Tan / poteto, Grok Bot at SpaceXAI, via youtube.com/watch?v=iHjiMAGdD9Y and its write-ups.)
 
 1. **Prove it, don't claim it.** Every change ships with a test that failed first and passes now. Then it gets seen working for real: build, deploy, and a live check (curl or browser).
 2. **The author never approves its own work.** A fresh reviewer, in a separate context, checks each branch before it merges.
@@ -24,30 +23,16 @@ Every rule here is yes/no. A rule that needs "unless" or "use judgment" gets rew
 - Batch DKG provisioning for agents = "Rumble your squids"
 - If a dWallet doesn't exist yet, the feature is blocked until DKG is run — no shortcuts
 
-## Bug Reporting Protocol
-When a bug is reported, don't start by trying to fix it. Instead:
-1. Write a test that reproduces the bug
-2. Have subagents try to fix the bug and prove it with a passing test
+## Working here
+- Grok works in this repo and deploys the same Worker. Run `git fetch` and read arbuthnot-eth/agent-handoff#1 before starting and before deploying.
+- Deploy only from a clean checkout whose HEAD equals `origin/master` after `git fetch`. If #1 shows an open LOCK on this repo, do not deploy. Otherwise post LOCK before deploying and DONE after.
+- The deploy command is `bun run build && npx wrangler deploy`. Never `bun run deploy` (it updates dependencies first).
+- After every deploy, check the live site before saying it works.
+- Bugs: write a failing test first, then fix it until the test passes.
 
-## Transport
-- **Prefer gRPC/GraphQL in new code.** `SuiGrpcClient` (gRPC, HTTP/2 required) or `SuiGraphQLClient` (GraphQL).
-- **JSON-RPC is fine in existing races.** `raceJsonRpc` (treasury-agents), `FULLNODE_URL` list (shade-executor), JSON-RPC fallback in `client/ika.ts` — all resilience, all stay. Don't rip them out. The April 2026 sunset affects Mysten's endpoint; PublicNode/BlockVision/Ankr will continue to serve JSON-RPC-compatible APIs from their own backing nodes.
-- **Update 2026-04-13:** `SuiGraphQLClient.core.executeTransaction` works for tx submission — the "GraphQL is read-only" note is stale. New code doesn't need JSON-RPC for `executeTransactionBlock`.
-- CF Workers/DOs can't use gRPC (no HTTP/2 bidi streaming) — use GraphQL there. Browser can use either.
-
-## Terminology
-- "cache" not "treasury/reserve/dao" for fund storage
-- "stables" not "stablecoins"
-- "Sibyl" never "Sybil"
-- "encrypt/decrypt" verb forms, not "encrypted/encryption"
-- chain@name not name@chain: sol@ultron, eth@brando
-- "Rumble" = IKA DKG ceremony only, not multi-token swap routing
-- "Storm" = conversation (not channel/group)
-- "Thunder" = message/signal
-- "SKI Pass" = access/membership proof
-- "Purge" = delete-on-read (not decrypt)
-- "Quest" = the act of reading/opening
-- "Whelm" = relocate ENS ownership + dust ETH into an IKA dWallet (see `whelm()` in `src/ski.ts`). First use: whelm.eth. Engulf, submerge — the Phantom seed goes dormant, the dWallet takes over.
+## Network calls
+- New code uses `SuiGrpcClient` (gRPC-Web) in the browser and GraphQL in Workers and Durable Objects. Native gRPC does not work in Workers.
+- Do not remove the existing JSON-RPC code (`raceJsonRpc`, `sui-jsonrpc-shim.ts`, `client/ika.ts`). Public Sui JSON-RPC is shut down; the shim answers those calls.
 
 ## DeepBook v3 — BalanceManager Black Hole
 - **NEVER create an owned BalanceManager.** Owned BMs become deposit black holes — funds go in, can't come out.
@@ -56,14 +41,6 @@ When a bug is reported, don't start by trying to fix it. Instead:
 - Never leave a deposit in a BM without immediately using it in the same PTB.
 - `swap_exact_quantity` abort code 12 = insufficient pool liquidity, NOT a BM issue.
 
-## Build & Deploy
-```bash
-bun run build && npx wrangler deploy
-```
-ALWAYS deploy after building. Never skip deploy. Never use `bun run deploy`.
-
-## Stack
-- `@mysten/sui` v2.13.0, `@mysten/suins` ^1.0.2
-- Build: `bun build src/ski.ts --outdir public/dist --target browser`
-- Cloudflare Workers + Durable Objects for server
-- Two workers: `dotski` (agents/treasury) and `sui-ski` (subnames/auth)
+## Words customers see
+- "stables", "cache" (fund storage), "MINT" (never "register"), "encrypt/decrypt", "Sibyl".
+- Addresses are chain@name: `sol@ultron`, `eth@brando`.
