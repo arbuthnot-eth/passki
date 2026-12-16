@@ -1,14 +1,13 @@
 // Regigigas Slack Off — fungible asset sweep from old Ultron to new Ultron.
 //
 // Signed with the legacy SHADE_KEEPER_PRIVATE_KEY (still in Worker env).
-// Transfers IKA, DEEP, NS, USDC, and any iUSD (if > 0) to the new Ultron
+// Transfers IKA, DEEP, NS and USDC to the new Ultron
 // address (read from wrangler.jsonc account_id-agnostic lookup or passed
 // as SWEEP_TO arg). Keeps ~0.05 SUI on old for later ceremony gas.
 //
 // Explicitly does NOT touch:
 //   - DWalletCaps                 → re-encrypt ceremony (#170, separate PTB)
 //   - BalanceManager              → needs withdraw_all first, separate PTB
-//   - iusd::RedeemRequest         → inspect before moving (could be pending)
 //
 // Dry-run by default — prints the planned transfers and builds the PTB
 // bytes without signing. Pass `--execute` to sign + submit.
@@ -39,7 +38,6 @@ const SUI_TYPE = '0x2::sui::SUI';
 const IKA_TYPE = '0x7262fb2f7a3a14c888c438a3cd9b912469a58cf60f367352c46584262e8299aa::ika::IKA';
 const NS_TYPE = '0x5145494a5f5100e645e4b0aa950fa6b68f614e8c59e17bc5ded3495123a79178::ns::NS';
 const USDC_TYPE = '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC';
-const IUSD_TYPE = '0x2c5653668edefe2a782bf755e02bda56149e7b65b56f6245fb75b718941d2ec9::iusd::IUSD';
 const DEEP_TYPE = '0xdeeb7a4662eec9f2f3def03fb937a663dddaa2e215b8078a284d026b7946c270::deep::DEEP';
 
 const secret = process.env.SHADE_KEEPER_PRIVATE_KEY ?? process.env.ULTRON_OLD_PRIVATE_KEY;
@@ -87,7 +85,6 @@ async function gatherSweeps(): Promise<Sweep[]> {
         { type: DEEP_TYPE, label: 'DEEP', keepOnSource: 0n },
         { type: NS_TYPE, label: 'NS', keepOnSource: 0n },
         { type: USDC_TYPE, label: 'USDC', keepOnSource: 0n },
-        { type: IUSD_TYPE, label: 'iUSD', keepOnSource: 0n },
         // SUI swept at the end, minus gas dust
         { type: SUI_TYPE, label: 'SUI', keepOnSource: GAS_DUST_MIST },
     ];

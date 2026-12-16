@@ -5,7 +5,6 @@
  * pricing should consume this. Examples:
  *   Mint     — SuiNS registration (NS wholesale + gas + facilitator + margin)
  *   Subcent  — cross-chain routing (bridge + swap + dest-chain gas + margin)
- *   iUSD     — redemption (oracle slippage + gas + margin)
  *   Storm    — paid Thunder send (per-message + AEAD overhead + margin)
  *
  * Pattern:

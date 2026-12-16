@@ -42,7 +42,7 @@ export interface ScheduleClaim {
   executeAfterMs: number;
   targetAddress: string;
   salt: string;
-  /** Expected Move type, e.g. `0x…::shade::ShadeOrder` or `0x…::shade::StableShadeOrder<0x…::iusd::IUSD>`. */
+  /** Expected Move type, e.g. `0x…::shade::ShadeOrder`. */
   expectedType: string;
   initialSharedVersion?: number;
 }

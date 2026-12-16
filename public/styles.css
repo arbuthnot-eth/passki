@@ -2717,18 +2717,12 @@ body::before {
  * backgrounds (the original ski-idle clip) keep the default
  * ~27% offset which reads better over a ski-centered frame. */
 /* BASMR (Paris street) — raise the name row + storm convo
- * toward the top so they don't cover street subjects; hide
- * the iUSD swap circle (only relevant on the ski-idle clip
- * where the circular button reads clearly against the snow
- * background). */
+ * toward the top so they don't cover street subjects. */
 .ski-idle-overlay[data-bg="basmr"] .ski-idle-ns-row {
   top: 8%;
 }
 .ski-idle-overlay[data-bg="basmr"] .ski-idle-thunder-convo {
   top: calc(8% + 36px);
-}
-.ski-idle-overlay[data-bg="basmr"] .ski-idle-iusd-btn {
-  display: none !important;
 }
 /* QR follows the name-row: on BASMR the row is at 8% so the
  * QR sits higher; on ski-idle (default) the row is at 27% so
@@ -2737,7 +2731,7 @@ body::before {
   top: calc(8% + 32px);
 }
 /* SKI-IDLE — default positions (27% for ns-row, inherited
- * for convo). iUSD button visible. Explicit selector so a
+ * for convo). Explicit selector so a
  * missing data-bg (async load gap) still gets the right
  * layout — only BASMR overrides, everything else defaults. */
 
@@ -3258,22 +3252,6 @@ body::before {
 @keyframes ski-idle-session-clock-ghost {
   0%, 100% { opacity: 0.35; }
   50% { opacity: 0.7; }
-}
-.ski-idle-iusd-btn {
-  all: unset;
-  cursor: pointer;
-  position: absolute;
-  top: 8%;
-  left: 8%;
-  z-index: 3;
-  width: 22%;
-  aspect-ratio: 1;
-  border-radius: 50%;
-  background: transparent;
-}
-.ski-idle-iusd-btn:hover {
-  background: rgba(255, 184, 0, 0.08);
-  box-shadow: 0 0 16px rgba(255, 184, 0, 0.3);
 }
 .ski-idle-ns-row {
   display: flex;
@@ -4192,7 +4170,6 @@ body::before {
   margin-left: 4px;
   pointer-events: none;
 }
-.ski-idle-card-iusd { vertical-align: middle; margin-left: 3px; filter: drop-shadow(0 1px 2px rgba(0,0,0,0.5)); }
 .ski-idle-card-name:hover { opacity: 0.85; }
 .ski-idle-card-bal {
   display: inline-flex;
@@ -4959,65 +4936,6 @@ a.ski-idle-bubble-name:hover {
   opacity: 1;
   text-decoration: underline;
 }
-/* iUSD control panel */
-.ski-idle-iusd-panel {
-  position: absolute;
-  bottom: 40px;
-  left: 0;
-  right: 0;
-  z-index: 3;
-  background: rgba(10, 10, 15, 0.92);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  border-radius: 8px 8px 0 0;
-  padding: 8px 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.ski-idle-iusd-panel[hidden] { display: none; }
-.ski-idle-iusd-stats {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, Liberation Mono, monospace;
-  font-size: 0.75rem;
-  font-weight: 700;
-  color: rgba(255, 255, 255, 0.8);
-  text-align: center;
-  letter-spacing: 0.02em;
-}
-.ski-idle-iusd-controls {
-  display: flex;
-  gap: 6px;
-  justify-content: center;
-}
-.ski-idle-iusd-action {
-  border: 1px solid;
-  border-radius: 6px;
-  font-size: 0.7rem;
-  font-weight: 700;
-  padding: 4px 10px;
-  cursor: pointer;
-  line-height: 1;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, Liberation Mono, monospace;
-  transition: background 0.15s;
-}
-.ski-idle-iusd-action--mint {
-  background: rgba(34, 197, 94, 0.2);
-  border-color: rgba(34, 197, 94, 0.4);
-  color: #22c55e;
-}
-.ski-idle-iusd-action--mint:hover { background: rgba(34, 197, 94, 0.4); }
-.ski-idle-iusd-action--burn {
-  background: rgba(239, 68, 68, 0.2);
-  border-color: rgba(239, 68, 68, 0.4);
-  color: #ef4444;
-}
-.ski-idle-iusd-action--burn:hover { background: rgba(239, 68, 68, 0.4); }
-.ski-idle-iusd-action--ignite {
-  background: rgba(255, 184, 0, 0.2);
-  border-color: rgba(255, 184, 0, 0.4);
-  color: #FFB800;
-}
-.ski-idle-iusd-action--ignite:hover { background: rgba(255, 184, 0, 0.4); }
 
 .ski-idle-thunder-row {
   display: flex;
@@ -5143,7 +5061,7 @@ a.ski-idle-bubble-name:hover {
   transition: opacity 0.15s;
 }
 .ski-idle-thunder-at:hover { opacity: 1; }
-.ski-idle-thunder-at-iusd { display: inline-flex; flex-shrink: 0; }
+.ski-idle-thunder-at-amount { display: inline-flex; flex-shrink: 0; }
 .ski-idle-thunder-row.ski-idle-thunder-row--active .ski-idle-thunder-at { display: none; }
 .ski-idle-thunder-input-wrap {
   flex: 1;
@@ -5225,7 +5143,7 @@ a.ski-idle-bubble-name:hover {
   line-height: 1;
   box-sizing: border-box;
 }
-.ski-idle-quick-btn--iusd {
+.ski-idle-quick-btn--amount {
   background: rgba(0, 0, 0, 0.8);
   border: 1px solid rgba(34, 197, 94, 0.4);
   color: #22c55e;
@@ -5234,8 +5152,8 @@ a.ski-idle-bubble-name:hover {
   line-height: 1;
   transition: background 0.15s, border-color 0.15s;
 }
-.ski-idle-quick-btn--iusd:hover { background: rgba(34, 197, 94, 0.2); }
-.ski-idle-quick-btn--iusd.ski-idle-quick-btn--active {
+.ski-idle-quick-btn--amount:hover { background: rgba(34, 197, 94, 0.2); }
+.ski-idle-quick-btn--amount.ski-idle-quick-btn--active {
   background: rgba(34, 197, 94, 0.3);
   border-color: rgba(34, 197, 94, 0.6);
 }
@@ -5549,82 +5467,6 @@ a.ski-idle-bubble-name:hover {
   background: #1a1a1a;
   border-color: rgba(255, 255, 255, 0.4);
 }
-/* Quest Prism — Solana Pay QR overlay */
-.ski-quest-qr-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 9999;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(0, 0, 0, 0.7);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-}
-.ski-quest-qr-card {
-  background: rgba(10, 10, 15, 0.95);
-  border: 2px solid #FFB800;
-  border-radius: 16px;
-  padding: 24px;
-  text-align: center;
-  max-width: 320px;
-  width: 90%;
-  position: relative;
-  box-shadow: 0 0 40px rgba(255, 184, 0, 0.2);
-}
-.ski-quest-qr-title {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, Liberation Mono, monospace;
-  font-size: 1.1rem;
-  font-weight: 700;
-  color: #FFB800;
-  margin-bottom: 4px;
-}
-.ski-quest-qr-subtitle {
-  font-size: 0.75rem;
-  color: rgba(255, 184, 0, 0.6);
-  margin-bottom: 16px;
-}
-.ski-quest-qr-img {
-  border-radius: 12px;
-  background: #FFB800;
-  padding: 12px;
-  display: block;
-  margin: 0 auto 12px;
-}
-.ski-quest-qr-amount {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, Liberation Mono, monospace;
-  font-size: 1rem;
-  font-weight: 700;
-  color: #fff;
-  margin-bottom: 4px;
-}
-.ski-quest-qr-tag {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, Liberation Mono, monospace;
-  font-size: 0.7rem;
-  color: rgba(255, 184, 0, 0.5);
-}
-.ski-quest-qr-addr {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, Liberation Mono, monospace;
-  font-size: 0.7rem;
-  color: rgba(255, 255, 255, 0.4);
-  margin-bottom: 12px;
-}
-.ski-quest-qr-status {
-  font-size: 0.8rem;
-  color: #FFB800;
-  animation: pulse 2s infinite;
-}
-.ski-quest-qr-close {
-  position: absolute;
-  top: 8px;
-  right: 12px;
-  background: none;
-  border: none;
-  color: rgba(255, 255, 255, 0.5);
-  font-size: 1.2rem;
-  cursor: pointer;
-}
-.ski-quest-qr-close:hover { color: #fff; }
 
 /* Inline SOL QR on idle overlay */
 .ski-idle-sol-qr {

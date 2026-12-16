@@ -62,7 +62,6 @@ interface Env {
   NameIndex: DurableObjectNamespace;
   Pokedex: DurableObjectNamespace;
   UltronSigningAgent: DurableObjectNamespace;
-  Aegislash: DurableObjectNamespace;
   SneaselWatcherAgent: DurableObjectNamespace;
   WeavileScannerAgent: DurableObjectNamespace;
   WeavileAssuranceAgent: DurableObjectNamespace;
@@ -188,9 +187,7 @@ app.use('/api/*', async (c, next) => {
 // authedTreasuryStub attaches the internal token server-side.
 const PUBLIC_CACHE_WRITES = new Set([
   // browser flows
-  '/api/cache/deposit-intent', '/api/cache/initiate', '/api/cache/quest-bounty',
-  '/api/cache/shade-cancel', '/api/cache/shade-cancel-stable',
-  // NOT force-dispatch-sol: it trusts a caller-supplied lamports figure (admin-only).
+  '/api/cache/initiate', '/api/cache/quest-bounty',
 ]);
 const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 app.use('/api/*', async (c, next) => {
@@ -298,18 +295,12 @@ function getTreasuryAuth(env: Env): string {
  * Auth-wrapping proxy for the treasury DO stub.
  * Returns an object with a .fetch() that auto-injects x-treasury-auth.
  */
-/** Per-user treasury actions: pass the caller's owner proof, and whether they're an admin. */
-function userTreasuryStub(c: Context) {
-  const isAdmin = constantTimeEqual(c.req.header('x-treasury-auth'), getTreasuryAuth(c.env as Env));
-  return authedTreasuryStub(c as any, { asAdmin: isAdmin, ownerProof: c.req.header('x-ski-owner-proof') });
-}
-
 /**
  * Treasury stub that attaches the internal token. Pass `asUltron` only when
  * this Worker route itself sets `callerAddress` to ultron; otherwise the DO
  * discards any `callerAddress` in the body (it may have come from a client).
  */
-function authedTreasuryStub(c: { env: Env }, opts: { asUltron?: boolean; asAdmin?: boolean; ownerProof?: string } = {}) {
+function authedTreasuryStub(c: { env: Env }, opts: { asUltron?: boolean } = {}) {
   const stub = treasuryStub(c);
   const auth = getTreasuryAuth(c.env);
   return {
@@ -320,9 +311,6 @@ function authedTreasuryStub(c: { env: Env }, opts: { asUltron?: boolean; asAdmin
       headers.delete('x-ski-as-admin');
       headers.delete('x-ski-owner-proof');
       if (opts.asUltron) headers.set('x-ski-as-ultron', auth);
-      // The DO trusts these only because only this Worker can set them.
-      if (opts.asAdmin) headers.set('x-ski-as-admin', auth);
-      if (opts.ownerProof) headers.set('x-ski-owner-proof', opts.ownerProof);
       if (!headers.has('x-partykit-room')) headers.set('x-partykit-room', 'treasury');
       return stub.fetch(new Request(req.url, {
         method: req.method,
@@ -1985,7 +1973,6 @@ app.get('/api/shade/orders/:address', async (c) => {
   const lower = address.toLowerCase();
   const SHADE_V4_PACKAGE = '0xb9227899ff439591c6d51a37bca2a9bde03cea3e28f12866c0d207034d1c9203';
   const SHADE_V5_PACKAGE = '0x9978db0aa0283b4f9fee41a0b98bff91cfed548693766e2036317f9ee77e3837';
-  const IUSD_TYPE = '0x2c5653668edefe2a782bf755e02bda56149e7b65b56f6245fb75b718941d2ec9::iusd::IUSD';
   const USDC_TYPE = '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC';
   const GQL = 'https://graphql.mainnet.sui.io/graphql';
   type OrderNode = {
@@ -2023,13 +2010,9 @@ app.get('/api/shade/orders/:address', async (c) => {
       return json?.data?.objects?.nodes ?? [];
     } catch { return []; }
   };
-  // Scan legacy + stable-over-iUSD + stable-over-USDC in parallel. Stable
-  // type scans are generic per coin type; adding more stables is a matter
-  // of appending to this list. The contract is `StableShadeOrder<T>` so
-  // each instantiation is its own Move type and must be queried separately.
-  const [legacy, stableIusd, stableUsdc] = await Promise.all([
+  // Scan SUI-funded and USDC-funded orders in parallel; each is its own Move type.
+  const [legacy, stableUsdc] = await Promise.all([
     queryType(`${SHADE_V4_PACKAGE}::shade::ShadeOrder`),
-    queryType(`${SHADE_V5_PACKAGE}::shade::StableShadeOrder<${IUSD_TYPE}>`),
     queryType(`${SHADE_V5_PACKAGE}::shade::StableShadeOrder<${USDC_TYPE}>`),
   ]);
   const now = Date.now();
@@ -2058,9 +2041,6 @@ app.get('/api/shade/orders/:address', async (c) => {
     ...legacy
       .filter(n => (n.asMoveObject?.contents?.json?.owner ?? '').toLowerCase() === lower)
       .map(n => toOrder(n, false, 'SUI')),
-    ...stableIusd
-      .filter(n => (n.asMoveObject?.contents?.json?.owner ?? '').toLowerCase() === lower)
-      .map(n => toOrder(n, true, IUSD_TYPE)),
     ...stableUsdc
       .filter(n => (n.asMoveObject?.contents?.json?.owner ?? '').toLowerCase() === lower)
       .map(n => toOrder(n, true, USDC_TYPE)),
@@ -2271,7 +2251,7 @@ import { SuiGraphQLClient } from '@mysten/sui/graphql';
 // SUI to the user so they can pay gas themselves via signAndExecute.
 // Gate: only drip if the user has < DRIP_MIN_MIST SUI, and only once
 // per MIN_INTERVAL_MS per address. Fixed amount per drip.
-const GAS_DRIP_MIST     = 100_000_000n; // 0.1 SUI — covers ~20 standard txs incl. 0.04 iUSD-transfer PTB
+const GAS_DRIP_MIST     = 100_000_000n; // 0.1 SUI — covers ~20 standard txs
 const GAS_DRIP_MIN_MIST = 60_000_000n;  // drip only if below 0.06 SUI
 // 60 s is enough to prevent drip spam but short enough that
 // legitimate retries (sweep attempts, failed gas estimates) don't
@@ -2576,7 +2556,6 @@ app.post('/api/infer', async (c) => {
 
     const GQL = 'https://graphql.mainnet.sui.io/graphql';
     const USDC_TYPE = '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC';
-    const IUSD_TYPE = '0x2c5653668edefe2a782bf755e02bda56149e7b65b56f6245fb75b718941d2ec9::iusd::IUSD';
     const SUI_TYPE = '0x0000000000000000000000000000000000000000000000000000000000000002::sui::SUI';
 
     // ── Step 1: Read ALL on-chain balances ──────────────────────────
@@ -2591,7 +2570,7 @@ app.post('/api/infer', async (c) => {
     const balNodes = balJson?.data?.address?.balances?.nodes ?? [];
 
     const balances: Record<string, { raw: bigint; usd: number }> = {};
-    let suiBal = 0n, usdcBal = 0n, iusdBal = 0n, nsBal = 0n;
+    let suiBal = 0n, usdcBal = 0n, nsBal = 0n;
     // Fetch SUI price
     let suiPrice = 0;
     try {
@@ -2605,14 +2584,12 @@ app.post('/api/infer', async (c) => {
       const raw = BigInt(b.totalBalance ?? '0');
       if (ct.includes('::sui::SUI')) { suiBal = raw; balances['SUI'] = { raw, usd: Number(raw) / 1e9 * suiPrice }; }
       else if (ct.includes('::usdc::USDC')) { usdcBal = raw; balances['USDC'] = { raw, usd: Number(raw) / 1e6 }; }
-      else if (ct.includes('::iusd::IUSD')) { iusdBal = raw; balances['iUSD'] = { raw, usd: Number(raw) / 1e9 }; }
       else if (ct.includes('::ns::NS')) { nsBal = raw; balances['NS'] = { raw, usd: Number(raw) / 1e6 * 0.03 }; }
     }
 
     const suiUsd = Number(suiBal) / 1e9 * suiPrice;
     const usdcUsd = Number(usdcBal) / 1e6;
-    const iusdUsd = Number(iusdBal) / 1e9;
-    const totalUsd = suiUsd + usdcUsd + iusdUsd;
+    const totalUsd = suiUsd + usdcUsd;
 
     // ── Step 2: Check name status + listing ─────────────────────────
     const name = `${label.replace(/\.sui$/, '')}.sui`;
@@ -2661,22 +2638,10 @@ app.post('/api/infer', async (c) => {
       const totalCostSui = listingPriceSui + fee;
       const totalCostUsd = totalCostSui * suiPrice;
 
-      // Preference order favors stables: if the buyer holds
-      // meaningful iUSD (>$5), route through iusd-redeem so the
-      // cache recaptures USDC/iUSD in exchange for the SUI it
-      // advances. Only fall back to SUI-direct when the buyer
-      // has no stables worth mentioning.
-      const hasMeaningfulIusd = iusdUsd >= 5;
-      const canAffordWithStables = iusdUsd + usdcUsd + suiUsd >= totalCostUsd;
-
-      if (hasMeaningfulIusd && canAffordWithStables) {
-        actions.push({ action: 'TRADE', confidence: 0.95, reason: `iUSD + USDC → cache + SUI listing`, route: 'iusd-redeem' });
-      } else if (suiUsd >= totalCostUsd * 1.05) {
+      if (suiUsd >= totalCostUsd * 1.05) {
         actions.push({ action: 'TRADE', confidence: 0.90, reason: `SUI direct — ${totalCostSui.toFixed(2)} SUI`, route: 'sui-direct' });
       } else if (suiUsd + usdcUsd >= totalCostUsd * 1.02) {
         actions.push({ action: 'TRADE', confidence: 0.85, reason: `USDC→SUI swap + purchase`, route: 'usdc-swap' });
-      } else if (canAffordWithStables) {
-        actions.push({ action: 'TRADE', confidence: 0.80, reason: `iUSD redeem→USDC→SUI + purchase`, route: 'iusd-redeem' });
       } else {
         actions.push({ action: 'TRADE', confidence: 0.10, reason: `Insufficient balance ($${totalUsd.toFixed(2)} < $${totalCostUsd.toFixed(2)})`, route: 'blocked' });
       }
@@ -2699,8 +2664,7 @@ app.post('/api/infer', async (c) => {
     let txDescription: string | null = null;
 
     if (best?.action === 'TRADE' && listing && best.route !== 'blocked') {
-      // Delegate to TreasuryAgents DO for server-side TX building
-      // (it has the keypair and can handle iUSD redemption atomically)
+      // TreasuryAgents builds the transaction
       const doRes = await authedTreasuryStub(c).fetch(new Request('https://treasury-do/?build-trade', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -2711,12 +2675,6 @@ app.post('/api/infer', async (c) => {
           route: best.route,
           suiBal: String(suiBal),
           usdcBal: String(usdcBal),
-          iusdBal: String(iusdBal),
-          // Pass the Pyth SUI price so the DO bills the user
-          // against the same number /api/infer saw. CoinGecko
-          // fallback inside the DO would otherwise drift and
-          // leave ultron out-of-pocket on the pre-fund spread.
-          suiPriceUsd: suiPrice,
         }),
       }));
       const doJson = await doRes.json() as any;
@@ -2734,7 +2692,6 @@ app.post('/api/infer', async (c) => {
       balances: {
         sui: { mist: String(suiBal), usd: suiUsd },
         usdc: { raw: String(usdcBal), usd: usdcUsd },
-        iusd: { raw: String(iusdBal), usd: iusdUsd },
         total_usd: totalUsd,
       },
       suiPrice,
@@ -3348,22 +3305,6 @@ app.post('/api/recall-vaults', async (c) => {
 });
 
 
-// Shade proxy — ultron fronts the SUI deposit so user never needs SUI
-app.post('/api/cache/shade-proxy', async (c) => {
-  try {
-    const body = await c.req.json() as { label: string; targetAddress: string; graceEndMs?: number };
-    const res = await authedTreasuryStub(c).fetch(new Request('https://treasury-do/?shade-proxy', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-partykit-room': 'treasury' },
-      body: JSON.stringify(body),
-    }));
-    const text = await res.text();
-    try { return c.json(JSON.parse(text), res.status as any); } catch { return c.json({ error: text }, 500); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
-
 // ── Sableye Lv.10 — Leer ──────────────────────────────────────────────
 // Seal-encrypted counterparty set per wallet. The worker proxies the
 // ciphertext blob to the owner's Chronicom DO as-is; only the browser
@@ -3514,28 +3455,6 @@ app.post('/api/cache/quest-bounty', async (c) => {
   }
 });
 
-// ── Shade: cancel a StableShadeOrder whose salt is lost ──
-// Owner-only (ultron). Refunds the full deposit back to ultron.
-// Used when the preimage is unrecoverable and the order can't
-// execute through the happy path.
-app.post('/api/cache/shade-cancel-stable', async (c) => {
-  try {
-    const body = await c.req.json() as { objectId: string; noForward?: boolean; forwardToAddress?: string };
-    const res = await userTreasuryStub(c).fetch(new Request('https://treasury-do/?shade-cancel-stable', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-partykit-room': 'treasury' },
-      body: JSON.stringify(body),
-    }));
-    const text = await res.text();
-    try { return c.json(JSON.parse(text), res.status as any); }
-    catch { return c.json({ error: text }, res.status as any); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
-
-
-
 // Quest bounties — list bounties (optionally filter by recipient)
 app.get('/api/cache/quest-bounties', async (c) => {
   try {
@@ -3554,78 +3473,10 @@ app.get('/api/cache/quest-bounties', async (c) => {
 
 
 
-// Cancel a shade in Treasury DO state (user-initiated unshade)
-app.post('/api/cache/shade-cancel', async (c) => {
-  try {
-    const body = await c.req.json() as { domain: string; holder: string };
-    const res = await userTreasuryStub(c).fetch(new Request('https://treasury-do/?shade-cancel', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-partykit-room': 'treasury' },
-      body: JSON.stringify(body),
-    }));
-    const text = await res.text();
-    try { return c.json(JSON.parse(text), res.status as any); }
-    catch { return c.json({ error: text }, 500); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
-
-
-
-// Shade list — get active Shade orders
-app.get('/api/cache/shade-list', async (c) => {
-  try {
-    const holder = c.req.query('holder') || '';
-    const res = await authedTreasuryStub(c).fetch(new Request(`https://treasury-do/?shade-list&holder=${encodeURIComponent(holder)}`, {
-      headers: { 'x-partykit-room': 'treasury' },
-    }));
-    const text = await res.text();
-    try { return c.json(JSON.parse(text), res.status as any); }
-    catch { return c.json({ error: text }, 500); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
-
-// Poke — instant hook after sending funds. Fires SOL watcher + fills all open quests.
+// Poke — instant hook after sending funds. Fills all open quests.
 app.all('/api/cache/initiate', async (c) => {
   try {
     const res = await authedTreasuryStub(c).fetch(new Request('https://treasury-do/?initiate', {
-      headers: { 'x-partykit-room': 'treasury' },
-    }));
-    const text = await res.text();
-    try { return c.json(JSON.parse(text), res.status as any); }
-    catch { return c.json({ error: text }, 500); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
-
-// Deposit intent — get steganographic SOL amount with tag for routing
-app.post('/api/cache/deposit-intent', async (c) => {
-  try {
-    const body = await c.req.json() as { suiAddress: string; amountUsd: number };
-    if (!body.suiAddress || !body.amountUsd) return c.json({ error: 'Missing params' }, 400);
-    const res = await authedTreasuryStub(c).fetch(new Request('https://treasury-do/?deposit-intent', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-partykit-room': 'treasury' },
-      body: JSON.stringify(body),
-    }));
-    const text = await res.text();
-    try { return c.json(JSON.parse(text), res.status as any); }
-    catch { return c.json({ error: text }, 500); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
-
-// Deposit status — check if SOL deposit was matched
-app.get('/api/cache/deposit-status', async (c) => {
-  try {
-    const suiAddress = c.req.query('suiAddress') || '';
-    if (!suiAddress) return c.json({ error: 'suiAddress required' }, 400);
-    const res = await authedTreasuryStub(c).fetch(new Request(`https://treasury-do/?deposit-status&suiAddress=${encodeURIComponent(suiAddress)}`, {
       headers: { 'x-partykit-room': 'treasury' },
     }));
     const text = await res.text();
@@ -3653,8 +3504,7 @@ app.get('/api/cache/rumble', async (c) => {
 // ── Helius webhook: general-purpose event receiver ──
 // Auth-gated via HELIUS_WEBHOOK_SECRET. Logs payload and dispatches the
 // set of touched accounts so downstream DOs can trigger balance refresh
-// or event-aware behavior. Separate from /api/sol-webhook, which remains
-// the treasury-specific deposit-detection entry point.
+// or event-aware behavior.
 app.post('/api/helius/webhook', async (c) => {
   // Fail closed: without a configured secret, nobody can post deposits.
   const secret = c.env.HELIUS_WEBHOOK_SECRET;
@@ -3692,28 +3542,14 @@ app.post('/api/helius/webhook', async (c) => {
           if (t.fromUserAccount) touched.add(t.fromUserAccount);
           if (t.toUserAccount) touched.add(t.toUserAccount);
         }
-        // ── Porygon-Z Agility v1 — inbound iUSD SPL credit detection ──
-        // When a user sends iUSD SPL to sol@ultron we log a credit intent
-        // that downstream TreasuryAgents will pick up and process into a
-        // Sui-side BAM v2 mint for the sender's Sui identity. This closes
-        // the Shade cross-chain funding gap: the user can bridge in from
-        // their Solana iUSD balance and the credit lands as Sui iUSD
-        // ready to fund a Shade order. Minting itself happens in the
-        // treasury fan-out below — we only detect + log here.
-        //
-        // ULTRON_SOL_ADDRESS is ultron's IKA-native Solana address from
-        // the Registeel Hyper Beam sweep; the iUSD SPL mint address is
-        // whatever OpenCLOB's createIusdSolMint minted first (stored in
-        // TreasuryAgents DO state). We don't hardcode the mint here —
-        // let the downstream handler compare against DO state so a fresh
-        // mint deployment doesn't require a redeploy of this file.
+        // Log tokens arriving at sol@ultron.
         const ULTRON_SOL = 'GfVzGHiSPyTnX6bawnahJnUPXeASF6qKPd224VQws1DW';
         for (const t of tokenTransfers) {
           if (t.toUserAccount !== ULTRON_SOL) continue;
           if (!t.fromUserAccount || t.fromUserAccount === ULTRON_SOL) continue;
           const amount = Number(t.tokenAmount ?? 0);
           if (amount <= 0) continue;
-          console.log(`[agility] inbound SPL credit to sol@ultron: ${amount} of mint ${t.mint} from ${t.fromUserAccount} (sig ${sig})`);
+          console.log(`[helius-webhook] inbound SPL credit to sol@ultron: ${amount} of mint ${t.mint} from ${t.fromUserAccount} (sig ${sig})`);
 
           // ── Sableye Lv.40 — Astonish (SOL leg) ──
           // Append cross-chain touch to ultron's Chronicom xchainLog so the
@@ -3740,27 +3576,6 @@ app.post('/api/helius/webhook', async (c) => {
           } catch (e) {
             console.warn('[sableye] append failed:', e instanceof Error ? e.message : e);
           }
-
-          // Porygon-Z Agility v2 — fan out to TreasuryAgents.processAgilityInbound
-          // which verifies the mint, resolves the Solana sender to a Sui
-          // identity via SUIAMI roster, records the credit in DO state,
-          // and would call mintIusd on the Sui side. v2 stops short of
-          // the real mint and only logs `[agility-v2] WOULD mint …`.
-          // Fire-and-forget so the webhook response isn't blocked.
-          const fromSolAddress = t.fromUserAccount;
-          const mintAddress = t.mint ?? '';
-          // Convert human-readable tokenAmount → raw units (9 decimals for iUSD SPL).
-          // Helius' tokenAmount is already divided by decimals; we ceil to avoid
-          // rounding-down to 0 on tiny transfers.
-          const amountRaw = String(Math.ceil(amount * 1e9));
-          const inboundSig = sig ?? '';
-          c.executionCtx.waitUntil(
-            authedTreasuryStub(c).fetch(new Request('https://treasury-do/?agility-inbound', {
-              method: 'POST',
-              headers: { 'content-type': 'application/json', 'x-partykit-room': 'treasury' },
-              body: JSON.stringify({ fromSolAddress, amountRaw, mintAddress, sig: inboundSig }),
-            })).catch((e) => console.warn('[agility-v2] fan-out failed:', e?.message ?? e)),
-          );
         }
       }
       console.log(`[helius-webhook] ${type ?? 'UNKNOWN'} ${sig ?? ''} touched ${touched.size} accounts`);
@@ -3784,31 +3599,11 @@ app.post('/api/helius/webhook', async (c) => {
   }
 });
 
-// ── Porygon-Z Agility v2 — inbound credit status for a Sui address ──
-// Returns recent iUSD SPL credits detected into sol@ultron that the
-// worker has resolved to the caller's Sui identity via SUIAMI roster.
-// v2 status is always 'detected' — v3 will surface 'minted' + digest.
-app.get('/api/agility/status/:address', async (c) => {
-  const address = c.req.param('address');
-  const limit = c.req.query('limit') ?? '20';
-  try {
-    const res = await authedTreasuryStub(c).fetch(new Request(
-      `https://treasury-do/?agility-status&address=${encodeURIComponent(address)}&limit=${encodeURIComponent(limit)}`,
-      { headers: { 'x-partykit-room': 'treasury' } },
-    ));
-    const text = await res.text();
-    try { return c.json(JSON.parse(text), res.status as any); }
-    catch { return c.json({ error: text }, 500); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
-
 // ── Alchemy webhook — ETH leg of Porygon-Z Conversion Beam ──
 // Address Activity notifications for eth@ultron. Verifies the HMAC-SHA256
 // signature Alchemy attaches to the raw body, parses inbound credits,
 // and delegates to eth-inbound.ts for the 95/5 split + Uniswap swap +
-// cross-chain iUSD mint. Returns 200 fast so Alchemy doesn't retry while
+// downstream handling. Returns 200 fast so Alchemy doesn't retry while
 // we process — the actual swap/mint work happens in waitUntil.
 app.post('/api/alchemy/webhook', async (c) => {
   const { verifyAlchemySignature, parseInboundCredits, computeSplit, formatEth, ETH_ULTRON_ADDRESS } =
@@ -3860,10 +3655,6 @@ app.post('/api/alchemy/webhook', async (c) => {
     } catch (e) {
       console.warn('[sableye] append failed:', e instanceof Error ? e.message : e);
     }
-    // TODO (Porygon-Z Tri Attack): kick off the Uniswap v3 swap + iUSD mint
-    // via a dedicated ConversionBeamAgent DO. For v1 scaffold we just log;
-    // the actual swap requires the eth@ultron dWallet signing path
-    // (UltronSigningAgent Increment C/D) before we can move real funds.
   }
   return c.json({ ok: true, received: payload.event?.activity?.length ?? 0, qualifying: credits.length });
 });
@@ -4000,27 +3791,6 @@ app.post('/api/webhook/weavile/sol', async (c) => {
 
 
 
-// ── Helius webhook: instant SOL deposit detection ──
-app.post('/api/sol-webhook', async (c) => {
-  // Fail closed: without a configured secret, nobody can post deposits.
-  const secret = c.env.HELIUS_WEBHOOK_SECRET;
-  if (!secret || !constantTimeEqual(c.req.header('Authorization'), `Bearer ${secret}`)) {
-    return c.json({ error: 'Unauthorized' }, 401);
-  }
-  try {
-    const body = await c.req.text();
-    const res = await authedTreasuryStub(c).fetch(new Request('https://treasury-do/sol-webhook', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-partykit-room': 'treasury' },
-      body,
-    }));
-    return c.json({ ok: true }, res.status as any);
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
-
-
 // Manual sweep endpoint — useful for testing the sweeper without
 // waiting for the cron tick. No auth because the sweep itself is
 // permissionless (anyone can call iou::recall after TTL), so this
@@ -4105,7 +3875,6 @@ export { NameIndex } from './agents/name-index.js';
 export { Pokedex } from './agents/pokedex.js';
 export { UltronSigningAgent } from './agents/ultron-signing-agent.js';
 export { SponsorQuota } from './agents/sponsor-quota.js';
-export { Aegislash } from './agents/aegislash.js';
 export { SneaselWatcherAgent } from './agents/sneasel-watcher.js';
 export { WeavileScannerAgent } from './agents/weavile-scanner.js';
 export { WeavileAssuranceAgent } from './agents/weavile-assurance.js';

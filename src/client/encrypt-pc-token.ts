@@ -90,10 +90,10 @@ export interface BuildConfidentialTransferOpts {
   from: string;
   /** Recipient Solana pubkey (base58). */
   to: string;
-  /** Transfer amount in smallest units (e.g. 1 iUSD = 1_000_000_000 @ 9dp). */
+  /** Transfer amount in smallest units (e.g. 1 USDC = 1_000_000 @ 6dp). */
   amount: bigint;
-  /** SPL mint address (base58). Defaults to iUSD devnet mint placeholder. */
-  mint?: string;
+  /** SPL mint address (base58). */
+  mint: string;
 }
 
 /**
@@ -131,12 +131,6 @@ export interface ConfidentialTransferCostEstimate {
 // Constants
 // ---------------------------------------------------------------------------
 
-/**
- * Placeholder iUSD mint on Solana devnet. Real mint address will be
- * written here once the iUSD SPL mint ceremony runs against devnet.
- */
-export const DEFAULT_IUSD_MINT = 'iUSD1111111111111111111111111111111111111111';
-
 // ---------------------------------------------------------------------------
 // Public API
 // ---------------------------------------------------------------------------
@@ -158,7 +152,7 @@ export async function buildConfidentialTransferTx(
   opts: BuildConfidentialTransferOpts,
 ): Promise<BuildConfidentialTransferResult> {
   const { from, to, amount } = opts;
-  const mint = opts.mint ?? DEFAULT_IUSD_MINT;
+  const mint = opts.mint;
 
   const client = getEncryptClient();
   const mode = await detectEncryptMode(client);

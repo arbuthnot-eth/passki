@@ -2598,7 +2598,7 @@ console.log('[ski] authorizeRouter / revokeRouter hooks installed — await auth
 // swaps in the same shape (separate hook per chain; parse once, route).
 //
 //   await sendWhelm('ultron', 5)                    // 5 WAL → ultron
-//   await sendWhelm('iusd.whelm.eth', 10)            // trailing .whelm.eth accepted
+//   await sendWhelm('brando.whelm.eth', 10)           // trailing .whelm.eth accepted
 //   await sendWhelm('ultron', 1, { coinType: SUI })  // 1 SUI → ultron
 const WAL_COIN_TYPE = '0x356a26eb9e012a68958082340d4c4116e7f55615cf27affcff209cf0ae544f59::wal::WAL';
 const SUI_COIN_TYPE = '0x2::sui::SUI';
@@ -3547,19 +3547,6 @@ import('./waap.js').then(async ({ registerWaaP, purgeWaaPState, reinitWaaP }) =>
     }
     connectToSponsor(sponsorAddr);
   } catch {}
-})();
-
-// Handle ?prism= URL param — Prism intent QR code
-// Format: prism=usdc:10.006296 → send 10.006296 USDC to ultron, triggers quest fill
-(async () => {
-  const prismParam = new URLSearchParams(location.search).get('prism');
-  if (!prismParam) return;
-  // Store prism intent — the UI will pick it up when wallet connects
-  try { sessionStorage.setItem('ski:prism-intent', prismParam); } catch {}
-  // Clean URL
-  const url = new URL(location.href);
-  url.searchParams.delete('prism');
-  history.replaceState(null, '', url.pathname + url.search);
 })();
 
 // Handle ?send=<name|0x…>&amount=<n>&coin=SUI|USDC — a send link. Stored until the
