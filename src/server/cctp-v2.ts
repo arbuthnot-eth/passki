@@ -238,14 +238,24 @@ function micro(v: unknown): bigint | null {
 
 const SOLANA_SYSTEM_PROGRAM = '1'.repeat(32);
 const NOT_A_SOLANA_WALLET = 'recipient must be a Solana wallet address, not a token account or program address';
+/** Free public servers each refuse some requests from Cloudflare's shared addresses, so ask them together. */
+const EVM_RPCS = {
+  base: ['https://base-rpc.publicnode.com', 'https://base.drpc.org', 'https://mainnet.base.org'],
+  ethereum: ['https://ethereum-rpc.publicnode.com', 'https://eth.drpc.org', 'https://1rpc.io/eth'],
+} as const;
+
 async function defaultIsBlockedByCircle(chain: 'base' | 'ethereum', address: string, env: BridgeEnv | undefined, f: typeof fetch): Promise<boolean> {
-  // mainnet.base.org does not answer Cloudflare Workers.
-  const rpc = chain === 'base' ? env?.BASE_RPC_URL || 'https://base-rpc.publicnode.com' : 'https://ethereum-rpc.publicnode.com';
   const data = '0xfe575a87' + address.slice(2).toLowerCase().padStart(64, '0'); // isBlacklisted(address)
-  const res = await f(rpc, { method: 'POST', signal: AbortSignal.timeout(IRIS_TIMEOUT_MS), headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_call', params: [{ to: CCTP_V2[chain].usdc, data }, 'latest'] }) });
-  const { result } = await res.json() as { result?: string };
-  if (!result || !/^0x0{63}[01]$/.test(result)) throw new Error('unexpected answer from ' + chain);
-  return result.endsWith('1');
+  const ask = async (rpc: string) => {
+    const res = await f(rpc, { method: 'POST', signal: AbortSignal.timeout(4_000), headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_call', params: [{ to: CCTP_V2[chain].usdc, data }, 'latest'] }) });
+    const { result } = await res.json() as { result?: string };
+    if (!result || !/^0x0{63}[01]$/.test(result)) throw new Error('unexpected answer from ' + rpc);
+    return result.endsWith('1');
+  };
+  const own = chain === 'base' && env?.BASE_RPC_URL ? [env.BASE_RPC_URL] : [];
+  const answers = (await Promise.allSettled([...own, ...EVM_RPCS[chain]].map(ask))).flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
+  if (!answers.length) throw new Error('no answer from ' + chain);
+  return answers.includes(true); // one "blocked" outweighs a stale or wrong "not blocked"
 }
 
 export function createUsdcBridgeApp(deps: UsdcBridgeDeps = {}) {

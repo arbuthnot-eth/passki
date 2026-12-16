@@ -52,12 +52,14 @@ export function pickIkaCoins(coins: Array<{ coinObjectId: string; balance: strin
 }
 
 /** null = already holds enough IKA. `asks` = [USDC per IKA, IKA available], best first (DeepBook indexer level 2). */
-export function planIkaBuy(p: { ikaHeldMist: bigint; usdcHeldMicro: bigint; asks: Array<[string, string]> }): { usdcInMicro: bigint; minIkaOutMist: bigint } | null {
-  if (p.ikaHeldMist >= IKA_FOR_DKG_MIST) return null;
-  const usdcInMicro = costWithSlack(p.asks, IKA_BUY_TARGET_MIST);
-  if (usdcInMicro === null) throw new Error('Not enough IKA for sale on DeepBook right now to create a dWallet; try again later');
-  if (p.usdcHeldMicro < usdcInMicro) throw new Error(`Creating a dWallet needs about $${(Number(usdcInMicro) / 1e6).toFixed(2)} USDC on Sui for the IKA fee (or 4 IKA); this wallet has $${(Number(p.usdcHeldMicro) / 1e6).toFixed(2)}`);
-  return { usdcInMicro, minIkaOutMist: IKA_LOT_MIST };
+export function planIkaBuy(p: { ikaHeldMist: bigint; usdcHeldMicro: bigint; asks: Array<[string, string]>; needMist?: bigint }): { usdcInMicro: bigint; minIkaOutMist: bigint } | null {
+  const need = p.needMist ?? IKA_FOR_DKG_MIST;
+  if (p.ikaHeldMist >= need) return null;
+  const lots = (n: bigint) => ((n + IKA_LOT_MIST - 1n) / IKA_LOT_MIST) * IKA_LOT_MIST;
+  const usdcInMicro = costWithSlack(p.asks, need > IKA_BUY_TARGET_MIST ? lots(need) : IKA_BUY_TARGET_MIST);
+  if (usdcInMicro === null) throw new Error('Network fees can\'t be paid with USDC right now (no IKA for sale). Try again later.');
+  if (p.usdcHeldMicro < usdcInMicro) throw new Error(`The network fee needs about $${(Number(usdcInMicro) / 1e6).toFixed(2)} USDC on Sui; this wallet has $${(Number(p.usdcHeldMicro) / 1e6).toFixed(2)}`);
+  return { usdcInMicro, minIkaOutMist: lots(need) };
 }
 
 /** The DKG's SUI fee coin (part is refunded). */
