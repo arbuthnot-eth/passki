@@ -2571,7 +2571,7 @@ const BF_MIN_SQRT_PRICE = 4295048017n;   // MIN + 1
  * Live price of a Bluefin or Cetus pool. `limit` stops a swap once it has moved the price about 2%
  * (Bluefin returns what wasn't sold; Cetus cancels the whole swap). `usdcFor` is the least USDC to expect for selling `amount` of coin X.
  */
-async function poolPrice(poolId: string): Promise<{ limit: (xToY: boolean) => bigint; usdcFor: (amount: bigint) => bigint }> {
+export async function poolPrice(poolId: string): Promise<{ sqrt: bigint; limit: (xToY: boolean) => bigint; usdcFor: (amount: bigint) => bigint }> {
   const res = await fetch(GQL_URL, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -2581,6 +2581,7 @@ async function poolPrice(poolId: string): Promise<{ limit: (xToY: boolean) => bi
   const sqrt = BigInt(json.data?.object?.asMoveObject?.contents?.json?.current_sqrt_price ?? 0);
   if (sqrt <= 0n) throw new Error('Could not get a price for this swap. Try again in a moment.');
   return {
+    sqrt,
     limit: (xToY) => (sqrt * (xToY ? 99n : 101n)) / 100n,
     usdcFor: (amount) => (((amount * sqrt * sqrt) >> 128n) * 97n) / 100n,
   };

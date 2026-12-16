@@ -427,37 +427,19 @@ export async function provisionDWallet(
   // Step 4: One transaction for every wallet, paid by the user: (swap USDC → IKA if needed) + register key + DKG.
   // No server key funds, sponsors or signs anything.
   log('Building...');
-  const { pickIkaCoins, planIkaBuy, planSuiBuy, addUsdcToIkaSwap, addUsdcToSuiSwap, mergeUsdcCoins, fetchAsks, IKA_TYPE, SUI_USDC_TYPE, IKA_FOR_DKG_MIST, DKG_SUI_FEE_MIST } = await import('./ika-buy.js');
-  const rpc = getLocalJsonRpc();
-  const [ikaRes, usdcRes, suiBal] = await Promise.all([
-    rpc.getCoins({ owner: userAddress, coinType: IKA_TYPE }),
-    rpc.getCoins({ owner: userAddress, coinType: SUI_USDC_TYPE }),
-    rpc.getBalance({ owner: userAddress }),
-  ]);
-  const ikaCoins = ((ikaRes as any)?.data ?? []) as Array<{ coinObjectId: string; balance: string }>;
-  const usdcCoins = ((usdcRes as any)?.data ?? []) as Array<{ coinObjectId: string; balance: string }>;
-  const ownIka = pickIkaCoins(ikaCoins);
-  const suiMist = BigInt((suiBal as any)?.totalBalance ?? 0);
-  const usdcHeld = usdcCoins.reduce((t, c) => t + BigInt(c.balance), 0n);
-  const buy = ownIka.heldMist >= IKA_FOR_DKG_MIST ? null : planIkaBuy({ ikaHeldMist: ownIka.heldMist, usdcHeldMicro: usdcHeld, asks: await fetchAsks('IKA_USDC') });
-  // Low on SUI: the DKG's 0.1 SUI fee comes from USDC too (gas itself must already be in the wallet).
-  const suiBuy = planSuiBuy({ suiHeldMist: suiMist, usdcSpareMicro: usdcHeld - (buy?.usdcInMicro ?? 0n), asks: suiMist >= DKG_SUI_NEEDED_MIST ? [] : await fetchAsks('SUI_USDC') });
-
+  const [{ planSuiBuy, addUsdcToSuiSwap, mergeUsdcCoins, fetchAsks, DKG_SUI_FEE_MIST }, { addIkaFee, readFeeWallet, IKA_NEED }] = await Promise.all([import('./ika-buy.js'), import('./ika-fee.js')]);
+  const wallet = await readFeeWallet(userAddress, getLocalJsonRpc() as never);
+  const usdcHeld = wallet.usdc.reduce((t, c) => t + BigInt(c.balance), 0n);
   const dkgTx = new Transaction();
   dkgTx.setSender(userAddress);
-  const usdc = buy || suiBuy ? mergeUsdcCoins(dkgTx, usdcCoins.map((c) => c.coinObjectId)) : null;
-  const ikaCoin2 = buy
-    ? addUsdcToIkaSwap(dkgTx, { usdcCoin: usdc!, usdcInMicro: buy.usdcInMicro, minIkaOutMist: buy.minIkaOutMist, owner: userAddress })
-    : (() => {
-      const [first, ...rest] = ownIka.coinIds.map((id) => dkgTx.object(id));
-      if (rest.length) dkgTx.mergeCoins(first, rest);
-      return first;
-    })();
+  const ikaFee = await addIkaFee(dkgTx, { owner: userAddress, needMist: IKA_NEED.dkg, wallet });
+  // Low on SUI: the DKG's 0.1 SUI fee comes from USDC too (gas itself must already be in the wallet).
+  const suiBuy = planSuiBuy({ suiHeldMist: wallet.suiMist, usdcSpareMicro: usdcHeld, asks: wallet.suiMist >= DKG_SUI_NEEDED_MIST ? [] : await fetchAsks('SUI_USDC') });
   // The DKG's SUI fee coin: bought with USDC, or split from the gas coin (so the builder can still use it for gas).
   const suiCoin2 = suiBuy
-    ? addUsdcToSuiSwap(dkgTx, { usdcCoin: usdc!, usdcInMicro: suiBuy.usdcInMicro, minSuiOutMist: suiBuy.minSuiOutMist, owner: userAddress })
+    ? addUsdcToSuiSwap(dkgTx, { usdcCoin: ikaFee.usdcCoin ?? mergeUsdcCoins(dkgTx, wallet.usdc.map((c) => c.coinObjectId)), usdcInMicro: suiBuy.usdcInMicro, minSuiOutMist: suiBuy.minSuiOutMist, owner: userAddress })
     : dkgTx.splitCoins(dkgTx.gas, [dkgTx.pure.u64(DKG_SUI_FEE_MIST)]);
-  if (buy || suiBuy) log(`Paying the network fees with $${(Number((buy?.usdcInMicro ?? 0n) + (suiBuy?.usdcInMicro ?? 0n)) / 1e6).toFixed(2)} USDC in the same transaction...`);
+  if (ikaFee.paidWith === 'usdc' || suiBuy) log('Paying the network fees with USDC in the same transaction...');
   const ikaTx2 = new IkaTransaction({ ikaClient: client, transaction: dkgTx as never, userShareEncryptionKeys });
 
   // A failed earlier attempt may have registered this encryption key already; registering it again aborts
@@ -473,13 +455,14 @@ export async function provisionDWallet(
     curve,
     dkgRequestInput: dkgInput,
     sessionIdentifier: ikaTx2.registerSessionIdentifier(sessionIdentifier),
-    ikaCoin: ikaCoin2 as never,
+    ikaCoin: ikaFee.coin as never,
     suiCoin: suiCoin2 as never,
     dwalletNetworkEncryptionKeyId: encKey.id,
   });
   const capOwner = callbacks.targetOwner ?? userAddress;
   dkgTx.transferObjects([dkgResult[0]], dkgTx.pure.address(capOwner));
-  dkgTx.transferObjects(buy ? [suiCoin2, ikaCoin2] : [suiCoin2], dkgTx.pure.address(userAddress));
+  dkgTx.transferObjects([suiCoin2], dkgTx.pure.address(userAddress));
+  ikaFee.finish();
 
   log(capOwner !== userAddress ? `Signing (cap → ${capOwner.slice(0, 8)}…)...` : 'Signing...');
   let txBytes: Uint8Array;
@@ -1004,7 +987,6 @@ function comparePubkeys(a: Uint8Array, b: Uint8Array): number {
 
 // ─── User-dWallet signing (Sweep to USDC) ────────────────────────────
 const SUI_GQL = 'https://graphql.mainnet.sui.io/graphql';
-const IKA_COIN_TYPE = '0x7262fb2f7a3a14c888c438a3cd9b912469a58cf60f367352c46584262e8299aa::ika::IKA';
 
 async function gqlQuery<T>(query: string, variables: Record<string, unknown>): Promise<T> {
   const r = await fetch(SUI_GQL, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ query, variables }) });
@@ -1055,13 +1037,11 @@ async function listDWalletShares(dWallet: unknown): Promise<import('./dwallet-si
   return shares.address.dynamicFields.nodes.map((n) => ({ ...n.value.contents.json, id: n.value.address }));
 }
 
-/** IKA fee coin lookup + build/sign/confirm for txs sent by `sender` from the user's own wallet. */
+/** IKA fee coin (bought with SUI or USDC when the wallet has none) + build/sign/confirm for txs sent by `sender` from the user's own wallet. */
 function userTxHelpers(sender: string, signAndExecute: (bytes: Uint8Array & { tx?: unknown }) => Promise<{ digest: string }>) {
-  const ikaCoin = async () => {
-    const coins = await getLocalJsonRpc().getCoins({ owner: sender, coinType: IKA_COIN_TYPE });
-    const c = (coins as any)?.data?.filter((x: any) => BigInt(x.balance) > 0n).sort((a: any, b: any) => (BigInt(b.balance) > BigInt(a.balance) ? 1 : -1))[0];
-    if (!c) throw new Error('This Sui wallet holds no IKA for the signing fee');
-    return c.coinObjectId as string;
+  const ikaFee = async (tx: Transaction, what: 'presign' | 'sign' | 'reEncrypt', times = 1) => {
+    const { addIkaFee, readFeeWallet, IKA_NEED } = await import('./ika-fee.js');
+    return addIkaFee(tx, { owner: sender, needMist: IKA_NEED[what] * BigInt(times), wallet: await readFeeWallet(sender, getLocalJsonRpc() as never) });
   };
   const send = async (tx: Transaction, looksRight: (t: { events: Array<{ type: string }>; created: Array<{ type: string }> }) => boolean = () => true) => {
     tx.setSender(sender);
@@ -1070,7 +1050,7 @@ function userTxHelpers(sender: string, signAndExecute: (bytes: Uint8Array & { tx
     const { digest } = await signAndExecute(bytes);
     return readSentTx(digest, sender, before, looksRight);
   };
-  return { ikaCoin, send };
+  return { ikaFee, send };
 }
 
 /**
@@ -1089,7 +1069,7 @@ export async function createShareHandoffIka(opts: {
   ]);
   const client = await getClient();
   const CURVE = opts.curve === 'ed25519' ? Curve.ED25519 : Curve.SECP256K1;
-  const { ikaCoin, send } = userTxHelpers(opts.sender, opts.signAndExecute);
+  const { ikaFee, send } = userTxHelpers(opts.sender, opts.signAndExecute);
   const coordinator = (tx: Transaction) => tx.sharedObjectRef({
     objectId: client.ikaConfig.objects.ikaDWalletCoordinator.objectID,
     initialSharedVersion: client.ikaConfig.objects.ikaDWalletCoordinator.initialSharedVersion,
@@ -1114,14 +1094,16 @@ export async function createShareHandoffIka(opts: {
     async requestReEncrypt({ dWallet, destinationEncryptionKeyAddress, sourceShare, sourceSecretShare }) {
       const tx = new Transaction();
       const ikaTx = new IkaTransaction({ ikaClient: client, transaction: tx as never });
+      const fee = await ikaFee(tx, 'reEncrypt');
       await ikaTx.requestReEncryptUserShareFor({
         dWallet: dWallet as never,
         destinationEncryptionKeyAddress,
         sourceSecretShare,
         sourceEncryptedUserSecretKeyShare: sourceShare as never,
-        ikaCoin: tx.object(await ikaCoin()),
+        ikaCoin: fee.coin as never,
         suiCoin: tx.gas,
       });
+      fee.finish();
       const r = await send(tx, (t) => !!reEncryptedShareIdFromEvents(t.events as never));
       return { digest: r.digest, newShareId: reEncryptedShareIdFromEvents(r.events as never)! };
     },
@@ -1175,7 +1157,7 @@ export async function createUserDWalletSignBackend(opts: {
   }
   const shareId = found.id;
 
-  const { ikaCoin, send } = userTxHelpers(sender, opts.signAndExecute);
+  const { ikaFee, send } = userTxHelpers(sender, opts.signAndExecute);
 
   let secret: { secretShare: Uint8Array; verifiedPublicOutput: Uint8Array } | null = null;
   const decrypted = async () => {
@@ -1191,12 +1173,13 @@ export async function createUserDWalletSignBackend(opts: {
     async requestPresigns(n) {
       const tx = new Transaction();
       const ikaTx = new IkaTransaction({ ikaClient: client, transaction: tx as never, userShareEncryptionKeys: keys });
-      const coin = tx.object(await ikaCoin());
+      const fee = await ikaFee(tx, 'presign', n);
       const mode = presignMode(dWallet as never, ed ? 'ed25519' : 'secp256k1');
       const caps = Array.from({ length: n }, () => mode === 'dwallet'
-        ? ikaTx.requestPresign({ dWallet: dWallet as never, signatureAlgorithm: ALGO, ikaCoin: coin, suiCoin: tx.gas })
-        : ikaTx.requestGlobalPresign({ dwalletNetworkEncryptionKeyId: (dWallet as any).dwallet_network_encryption_key_id, curve: CURVE as never, signatureAlgorithm: ALGO, ikaCoin: coin, suiCoin: tx.gas }));
+        ? ikaTx.requestPresign({ dWallet: dWallet as never, signatureAlgorithm: ALGO, ikaCoin: fee.coin as never, suiCoin: tx.gas })
+        : ikaTx.requestGlobalPresign({ dwalletNetworkEncryptionKeyId: (dWallet as any).dwallet_network_encryption_key_id, curve: CURVE as never, signatureAlgorithm: ALGO, ikaCoin: fee.coin as never, suiCoin: tx.gas }));
       tx.transferObjects(caps as never, tx.pure.address(sender));
+      fee.finish();
       return presignPairsFromCaps((await send(tx, (t) => presignPairsFromCaps(t.created as never).length === n)).created);
     },
     async prepare() { await decrypted(); },
@@ -1207,12 +1190,13 @@ export async function createUserDWalletSignBackend(opts: {
       const { secretShare, verifiedPublicOutput } = await decrypted();
       const tx = new Transaction();
       const ikaTx = new IkaTransaction({ ikaClient: client, transaction: tx as never, userShareEncryptionKeys: keys });
-      const coin = tx.object(await ikaCoin());
+      const fee = await ikaFee(tx, 'sign', items.length);
       for (const it of items) {
         const messageApproval = ikaTx.approveMessage({ dWalletCap: (dWallet as any).dwallet_cap_id, curve: CURVE as never, signatureAlgorithm: ALGO, hashScheme: HASH, message: it.message });
         const verifiedPresignCap = ikaTx.verifyPresignCap({ unverifiedPresignCap: it.presign.capId });
-        await ikaTx.requestSign({ dWallet: dWallet as never, messageApproval, hashScheme: HASH, verifiedPresignCap, presign: it.presign.presign as never, secretShare, publicOutput: verifiedPublicOutput, message: it.message, signatureScheme: ALGO, ikaCoin: coin, suiCoin: tx.gas });
+        await ikaTx.requestSign({ dWallet: dWallet as never, messageApproval, hashScheme: HASH, verifiedPresignCap, presign: it.presign.presign as never, secretShare, publicOutput: verifiedPublicOutput, message: it.message, signatureScheme: ALGO, ikaCoin: fee.coin as never, suiCoin: tx.gas });
       }
+      fee.finish();
       const byMsg = signIdsByMessage((await send(tx, (t) => signIdsByMessage(t.events as never).size === items.length)).events);
       return items.map((it) => {
         const id = byMsg.get(bytesToHexLower(it.message));
