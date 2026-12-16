@@ -973,8 +973,9 @@ export async function checkDomainStatus(
       }
     }
     return { avail: 'taken', targetAddress, expirationMs };
-  } catch {
-    return { avail: 'available', targetAddress: null };
+  } catch (err) {
+    if ((err as { code?: string })?.code === 'notFound') return { avail: 'available', targetAddress: null };
+    throw err; // a failed lookup says nothing about the name, so never offer to MINT it
   }
 }
 
@@ -2568,7 +2569,7 @@ const BF_MIN_SQRT_PRICE = 4295048017n;   // MIN + 1
 
 /**
  * Live price of a Bluefin or Cetus pool. `limit` stops a swap once it has moved the price about 2%
- * (what wasn't sold comes back). `usdcFor` is the least USDC to expect for selling `amount` of coin X.
+ * (Bluefin returns what wasn't sold; Cetus cancels the whole swap). `usdcFor` is the least USDC to expect for selling `amount` of coin X.
  */
 async function poolPrice(poolId: string): Promise<{ limit: (xToY: boolean) => bigint; usdcFor: (amount: bigint) => bigint }> {
   const res = await fetch(GQL_URL, {
@@ -2954,6 +2955,7 @@ export async function buildSwapTx(
     }
   } catch (e) {
     // Route discovery failed — fall through to error
+    if (e instanceof Error && /abort code: 1\b.*::router::swap/is.test(e.message)) throw new Error('This would move the price too much. Try a smaller amount.');
     if (e instanceof Error && e.message !== 'No route found') throw e;
   }
 

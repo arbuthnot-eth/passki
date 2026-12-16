@@ -153,6 +153,8 @@ describe('Passki Viral Handle Profile (/u/:handle)', () => {
     expect(tvHtml).toContain('brando<span class="tld">.passki.eth</span>');
     expect(tvHtml).toContain('$25');
     expect(tvHtml).toContain('/api/tv/');
+    expect(tvHtml).toContain('Payer says they sent'); // a button press is not proof of payment
+    expect(tvHtml).not.toContain('Settled to');
     expect(tvHtml).toContain('Apple Pay');
 
     const obsHtml = await renderTvPayScreenHtml(SAMPLE_BRANDO, { payment: p25, sessionId: 'tv-demo1234', obs: true });
@@ -175,7 +177,7 @@ describe('Passki Viral Handle Profile (/u/:handle)', () => {
   });
 
   test('renders unclaimed handle USDC gift banner, gift form, and /partners B2B portal', () => {
-    const unclaimedWithGift: HandleProfileData = {
+    const unclaimed: HandleProfileData = {
       ...SAMPLE_BRANDO,
       label: 'alice',
       ensName: 'alice.passki.eth',
@@ -189,16 +191,13 @@ describe('Passki Viral Handle Profile (/u/:handle)', () => {
       url: 'https://passki.xyz/u/alice',
       roster: [],
       chains: [],
-      pendingEscrowUsd: 15,
-      pendingEscrowCount: 2,
     };
-    const html = renderHandleProfileHtml(unclaimedWithGift);
-    expect(html).toContain('$15 USDC Waiting for @alice');
-    expect(html).toContain('id="escrow-gift-form"');
+    const html = renderHandleProfileHtml(unclaimed);
+    expect(html).not.toContain('escrow'); // gifts are paused: nothing may ask for USDC that can't be paid out
     expect(html).toContain('/partners');
 
-    const card = renderHandleFlexCardSvg(unclaimedWithGift);
-    expect(card).toContain('$15 USDC WAITING');
+    const card = renderHandleFlexCardSvg(unclaimed);
+    expect(card).not.toContain('USDC WAITING');
 
     const partnersHtml = renderPartnersPortalHtml([
       {

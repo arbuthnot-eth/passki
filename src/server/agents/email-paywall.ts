@@ -17,6 +17,7 @@
  * above-cap spends escalate to human-in-the-loop Passkey approval over email.
  */
 
+import { bondMessage } from '../email-bond-payment.js';
 import type { AgentEmail } from 'agents/email';
 
 // ─── Constants ────────────────────────────────────────────────────────
@@ -719,7 +720,6 @@ export type ApproveAgentSpendResult =
 
 export interface PayToAddresses {
   suiAddress: string;
-  baseAddress: string;
 }
 
 export interface EmailPaywallEngineOptions {
@@ -1025,7 +1025,6 @@ export class EmailPaywallEngine {
       ? await this.resolvePayTo(identity)
       : {
           suiAddress: identity.suiName,
-          baseAddress: `ika:${identity.handle}.${this.domain}`,
         };
 
     const challenge: X402PaymentRequired = {
@@ -1049,24 +1048,9 @@ export class EmailPaywallEngine {
             gasSponsored: true,
             rail: 'sui-sponsored-usdc',
             bondId,
+            signMessage: bondMessage(bondId), // the paying wallet signs this and sends it as proof.signature
             handle: identity.handle,
             suiName: identity.suiName,
-          },
-        },
-        {
-          scheme: 'exact',
-          network: BASE_MAINNET_NETWORK,
-          asset: BASE_MAINNET_USDC_ADDRESS,
-          amount: amountStr,
-          payTo: payTo.baseAddress,
-          maxTimeoutSeconds: 86_400,
-          extra: {
-            name: 'USD Coin',
-            version: '2',
-            decimals: 6,
-            rail: 'base-eip3009',
-            bondId,
-            handle: identity.handle,
           },
         },
       ],
@@ -1120,7 +1104,6 @@ export class EmailPaywallEngine {
         '',
         `Accepted rails (x402 v2):`,
         `  - Sui mainnet gas-sponsored USDC (${SUI_MAINNET_NETWORK}, $0 gas)`,
-        `  - Base mainnet USDC EIP-3009 (${BASE_MAINNET_NETWORK})`,
         '',
         `AI email agents: parse the PAYMENT-REQUIRED or X-Passki-X402 header to auto-pay and release this bond (${bondId}).`,
         `Legitimate senders receive a 1-click refund from ${identity.handle}.`,

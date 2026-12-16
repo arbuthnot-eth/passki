@@ -3133,9 +3133,16 @@ const _decimalsCache: Record<string, number> = {
   // Hardcoded values always win
   [USDC_TYPE]: 6,
   [NS_TYPE]: 6,
+  '0xdeeb7a4662eec9f2f3def03fb937a663dddaa2e215b8078a284d026b7946c270::deep::DEEP': 6,
 };
+/** For showing a balance. Spending goes through spendDecimals, which never guesses. */
 function coinDecimals(coinType: string): number {
   return _decimalsCache[coinType] ?? 9;
+}
+function spendDecimals(coinType: string): number {
+  const d = /::sui::SUI$/.test(coinType) ? 9 : _decimalsCache[coinType];
+  if (d === undefined) throw new Error('Still loading this coin. Try again in a moment.');
+  return d;
 }
 const _coinMetaCache: Record<string, { name?: string; symbol?: string; iconUrl?: string }> = (() => {
   try { return JSON.parse(localStorage.getItem('ski:coin-meta') ?? '{}'); } catch { return {}; }
@@ -3199,7 +3206,7 @@ function _planLiquidSend(usd: number): Array<{ coinType: string; amount: bigint;
   let remaining = usd;
   if (l.usdcType && l.usdc > 0) {
     const fromUsdc = Math.min(remaining, l.usdc);
-    parts.push({ coinType: l.usdcType, amount: BigInt(Math.floor(fromUsdc * 1e6)), symbol: 'USDC' });
+    parts.push({ coinType: l.usdcType, amount: BigInt(Math.floor(fromUsdc * 1e6 + 1e-3)), symbol: 'USDC' });
     remaining -= fromUsdc;
   }
   if (remaining > 0.000001) {
@@ -3235,9 +3242,7 @@ function _getSwapInCoinType(): string {
 }
 function _getSwapInDecimals(): number {
   const ct = _getSwapInCoinType();
-  if (ct.includes('::usdc::')) return 6;
-  if (ct.includes('::ns::')) return 6;
-  return 9;
+  return coinDecimals(ct);
 }
 
 async function _fetchSwapQuote(amountInDecimal: string, tokenIn: string, tokenOut: string) {
@@ -3558,7 +3563,7 @@ function _renderNetworkSelect() {
 const _COINGECKO_IDS: Record<string, string> = { NS: 'suins-token', WAL: 'walrus-2', DEEP: 'deep', XAUM: 'matrixdock-gold', IKA: 'ika', SOL: 'solana', BTC: 'bitcoin', ETH: 'ethereum' };
 // Conservative default prices so dust filtering works before live prices arrive.
 // These are intentionally LOW — better to undervalue and filter dust than overvalue and show it.
-const _DEFAULT_TOKEN_PRICES: Record<string, number> = { SUI: 0.9, NS: 0.018, WAL: 0.069, DEEP: 0.026, XAUM: 4492, IKA: 0.003, SOL: 82, BTC: 100000, ETH: 3500 };
+const _DEFAULT_TOKEN_PRICES: Record<string, number> = { NS: 0.018, WAL: 0.069, DEEP: 0.026, XAUM: 4492, IKA: 0.003, SOL: 82, BTC: 100000, ETH: 3500 };
 let tokenPriceCache: Record<string, { price: number; fetchedAt: number }> = (() => {
   try {
     const raw = localStorage.getItem('ski:token-prices');
@@ -3585,7 +3590,7 @@ function _canAffordMint(priceUsd: number): boolean {
   const usdc = walletCoins.find(c => c.symbol === 'USDC')?.balance ?? 0;
   return canAffordMint({ sui: app.sui, suiPrice: suiPriceCache?.price, usdc, priceUsd });
 }
-function getSuiPriceWithFallback(): number { return suiPriceCache?.price || _DEFAULT_TOKEN_PRICES.SUI || 0; }
+function getSuiPriceWithFallback(): number { return suiPriceCache?.price || 0; }
 
 /** Fetch prices for all non-SUI, non-stable tokens via CoinGecko + DexScreener fallback. */
 async function fetchTokenPrices(): Promise<void> {
@@ -5287,7 +5292,7 @@ async function fetchAndShowNsPrice(label: string, opts?: { force?: boolean }) {
   // Lombre Mega Drain — `opts.force` skips the cache short-circuit so
   // click-to-refresh / visibilitychange / online whips can always get
   // fresh status, even when price is already cached.
-  if (!opts?.force && label === nsPriceFetchFor && nsPriceUsd != null) return;
+  if (!opts?.force && label === nsPriceFetchFor && nsPriceUsd != null && nsAvail != null) return;
   nsPriceFetchFor = label;
   if (nsAvail !== 'owned') { nsAvail = null; _patchNsStatus(); }
   // Clear sessionStorage cache after first fetch — it was only for instant first render
@@ -7774,7 +7779,8 @@ function renderSkiMenu() {
       for (const c of eligible) {
         if (['NS', 'WAL', 'XAUM', 'IKA'].includes(c.symbol)) continue; // already handled above
         if (c.coinType === USDC_CT) continue;
-        const decimals = coinDecimals(c.coinType);
+        const decimals = _decimalsCache[c.coinType];
+        if (decimals === undefined) continue; // unknown decimals could sell 1,000 times too much
         const amountMist = BigInt(Math.floor(c.balance * Math.pow(10, decimals)));
         if (amountMist <= 0n) continue;
         try {
@@ -10229,7 +10235,7 @@ function renderSkiMenu() {
           const suiP = suiPriceCache?.price ?? 0;
           if (suiP <= 0) throw new Error('SUI price unavailable — cannot estimate swap');
           const suiNeeded = Number(swapAmount) / 1e9;
-          const inputDecimals = _getSwapInDecimals();
+          const inputDecimals = spendDecimals(inCoinType);
           let inputAmount: bigint;
           const USDC_TYPE = '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC';
           if (inCoinType === USDC_TYPE) {
@@ -11429,36 +11435,12 @@ function bindEvents() {
       });
       const _observeRoot = _idleOverlay ?? document.body;
       _reapplyObserver.observe(_observeRoot, { childList: true, subtree: true });
-      // Lombre Ice Beam — the SUIAMI chip becomes the single scribe-all
-      // button when the record has unpublished chains. One tap →
-      // `buildScribeAllChainsTx` writes every derivable chain in one
-      // PTB, reusing existing caps. Falls back to Rumble only when no
-      // caps exist.
-      let _scribeInFlight = false;
-      const _runScribeAll = async () => {
-        if (_scribeInFlight) return;
-        const ws = getState();
-        if (!ws.address) { showToast('Connect wallet first'); return; }
-        _scribeInFlight = true;
-        showToast('\u{1F58B} Scribing all squids to SUIAMI…');
-        try {
-          const { buildScribeAllChainsTx } = await import('./suins.js');
-          const tx = await buildScribeAllChainsTx(ws.address);
-          if (!tx) {
-            const rumbleBtn = document.getElementById('ski-idle-rumble') as HTMLButtonElement | null;
-            if (rumbleBtn) rumbleBtn.click();
-            else showToast('No dWallet caps — Rumble first to provision');
-            return;
-          }
-          const { digest } = await signAndExecuteTransaction(tx);
-          showToast(`\u{2713} Squids scribed${digest ? ` — ${digest.slice(0, 8)}…` : ''}`);
-          window.dispatchEvent(new CustomEvent('ski:roster-updated'));
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
-          if (!/reject|cancel/i.test(msg)) showToast(`Scribe failed: ${msg.slice(0, 120)}`);
-        } finally {
-          _scribeInFlight = false;
-        }
+      // The SUIAMI chip starts Rumble when some addresses aren't published yet.
+      const _runScribeAll = () => {
+        if (!getState().address) { showToast('Connect wallet first'); return; }
+        const rumbleBtn = document.getElementById('ski-idle-rumble') as HTMLButtonElement | null;
+        if (rumbleBtn) rumbleBtn.click();
+        else showToast('Some of your addresses are not published yet');
       };
       document.addEventListener('click', (ev) => {
         const t = ev.target as HTMLElement | null;
@@ -11467,7 +11449,7 @@ function bindEvents() {
         if (!chip) return;
         ev.stopPropagation();
         ev.preventDefault();
-        void _runScribeAll();
+        _runScribeAll();
       }, true);
       void _syncRosterHealth();
 
@@ -13768,7 +13750,8 @@ function bindEvents() {
       window.addEventListener('ski:balance-updated', () => {
         if (_isStaleIdleMount()) return;
         _updateQaTitles();
-        _updateIdleStatus(); // MINT depends on what the wallet holds
+        // MINT depends on what the wallet holds. Leave the button alone while it is doing anything else.
+        if (_idleActionBtn?.textContent === 'MINT' && _idleActionBtn.dataset.signing !== '1') _updateIdleStatus();
       });
 
       // Hang the helper off the overlay so the identity card's
@@ -14482,7 +14465,7 @@ function bindEvents() {
       function parseRecipient(raw: string): { bare: string; kind: 'whelm' | 'sui' | 'addr' | 'bare' } | null {
         const s = raw.trim().toLowerCase();
         if (!s) return null;
-        if (s.startsWith('0x') && s.length >= 42) return { bare: s, kind: 'addr' };
+        if (/^0x([0-9a-f]{40}|[0-9a-f]{64})$/.test(s)) return { bare: s, kind: 'addr' }; // Base or Sui
         if (s.endsWith('.whelm.eth')) return { bare: s.replace(/\.whelm\.eth$/, ''), kind: 'whelm' };
         if (s.endsWith('.sui')) return { bare: s.replace(/\.sui$/, ''), kind: 'sui' };
         return { bare: s, kind: 'bare' };
@@ -14594,7 +14577,7 @@ function bindEvents() {
         goBtn.textContent = 'Signing\u2026';
         try {
           const sendWhelm = (window as unknown as {
-            sendWhelm?: (name: string, amount: number | string, opts?: { coinType?: string }) => Promise<{ ok: boolean; digest?: string; error?: string }>;
+            sendWhelm?: (name: string, amount: number | string, opts?: { coinType?: string }) => Promise<{ ok: boolean; digest?: string; error?: string; unconfirmed?: boolean }>;
           }).sendWhelm;
           if (!sendWhelm) throw new Error('sendWhelm not loaded');
           const result = await sendWhelm(parsed.bare, amountInput.value.trim(), { coinType });
@@ -14602,6 +14585,9 @@ function bindEvents() {
             showToast(`\u2713 Sent ${amount} ${selectedCoin} \u2192 ${parsed.bare}`);
             pushRecent(parsed.bare);
             closeSendSheet();
+          } else if (result.unconfirmed) {
+            closeSendSheet(); // it may have gone through, so don't leave Send one tap away
+            showToast(result.error ?? 'Check your wallet activity before sending again');
           } else if (!(result.error || '').toLowerCase().match(/reject|cancel/)) {
             showToast(`Send failed: ${result.error ?? 'unknown'}`);
           }
@@ -15293,6 +15279,15 @@ function bindEvents() {
               _renderThunderComposePreview();
               return;
             }
+            // Only fire the "sent" toast if at least one recipient
+            // actually completed. When every recipient bailed out
+            // via `continue` (e.g. "Not enough USDC"), the loop
+            // still reaches this block but nothing went on-chain.
+            if (_completedCount === 0) {
+              _thunderComposeStage = 'confirmed';
+              _renderThunderComposePreview();
+              return;
+            }
             // Success: clear the input completely. Re-query from the live
             // DOM — the closure-captured _idleThunderInput can be stale if
             // the overlay was re-rendered, and setting its .value wouldn't
@@ -15303,15 +15298,6 @@ function bindEvents() {
               _liveInput.dispatchEvent(new Event('input', { bubbles: true }));
             }
             _clearPendingFiles();
-            // Only fire the "sent" toast if at least one recipient
-            // actually completed. When every recipient bailed out
-            // via `continue` (e.g. "Not enough USDC"), the loop
-            // still reaches this block but nothing went on-chain.
-            if (_completedCount === 0) {
-              _thunderComposeStage = 'confirmed';
-              _renderThunderComposePreview();
-              return;
-            }
             const names = recipients.join(', ');
             if (transferAmtUsd) {
               showToast(`$${transferAmtUsd} Thunder to ${names} sent`);

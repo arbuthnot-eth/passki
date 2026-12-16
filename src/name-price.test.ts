@@ -40,13 +40,14 @@ describe('who can afford to mint', () => {
   });
   test('a few cents short still needs a 1 SUI swap, because DeepBook fills nothing smaller', () => {
     expect(suiToSwapForMint(0.01, 0.5)).toBe(1.05);
+    expect(suiToSwapForMint(0.53, 0.5255)).toBeCloseTo(1.15, 9); // 1.089 would fill only 1 SUI and fall short
     expect(at(1, 9.99)).toBe(false);
     expect(at(1.1, 9.99)).toBe(true);
   });
   test('the MINT button is worked out again when balances arrive', () => {
     const ui = read('./ui.ts');
     expect(ui).toContain("if (app.usd != null) window.dispatchEvent(new Event('ski:balance-updated'));");
-    expect(ui.split("window.addEventListener('ski:balance-updated'")[1].slice(0, 160)).toContain('_updateIdleStatus()');
+    expect(ui.split("window.addEventListener('ski:balance-updated'")[1].slice(0, 400)).toContain('_updateIdleStatus()');
   });
   test('an unknown SUI price counts SUI as nothing', () => {
     expect(canAffordMint({ sui: 1000, usdc: 0, suiPrice: null, priceUsd: 10 })).toBe(false);

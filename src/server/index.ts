@@ -1228,66 +1228,11 @@ app.get('/api/escrow/handle/:handle', async (c) => {
   }, 200, { 'access-control-allow-origin': '*', 'cache-control': 'no-store' });
 });
 
-app.post('/api/escrow/create', async (c) => {
-  const { normalizeHandleLabel, parsePaymentAmountUsd } = await import('./handle-profile.js');
-  if (!c.env.PASSKI_X402_HUB) return c.json({ ok: false, error: 'Hub unavailable' }, 503);
-  const body = await c.req.json().catch(() => ({})) as {
-    targetHandle?: string;
-    amountUsd?: string | number;
-    senderLabel?: string | null;
-    senderAddress?: string | null;
-    note?: string | null;
-    txDigest?: string | null;
-  };
-  const label = normalizeHandleLabel(String(body.targetHandle || ''));
-  if (!label) return c.json({ ok: false, error: 'Invalid target handle' }, 400);
-  const parsed = parsePaymentAmountUsd(String(body.amountUsd ?? ''));
-  if (!parsed || parsed.numeric > 10_000) {
-    return c.json({ ok: false, error: 'Amount must be between $0.01 and $10,000 USD' }, 400);
-  }
-  const escrowId = `gift-${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`;
-  const stub = c.env.PASSKI_X402_HUB.get(c.env.PASSKI_X402_HUB.idFromName('handle-escrow'));
-  const escrow = await stub.escrowCreate({
-    escrowId,
-    targetHandle: label,
-    amountUsd: parsed.numeric,
-    senderLabel: body.senderLabel ?? null,
-    senderAddress: body.senderAddress ?? null,
-    note: body.note ?? null,
-    txDigest: body.txDigest ?? null,
-  });
-  const escrowVaultSui = c.env.ULTRON_SUI_RECEIVER || PASSKI_ESCROW_SUI_VAULT;
-  return c.json({
-    ok: true,
-    escrow,
-    escrowVaultSui,
-    rail: 'sui:mainnet',
-    asset: 'USDC',
-    gasSponsored: true,
-    shareUrl: `https://passki.xyz/u/${encodeURIComponent(label)}?gift=${encodeURIComponent(escrowId)}`,
-  }, 200, { 'access-control-allow-origin': '*' });
-});
-
-app.post('/api/escrow/claim', async (c) => {
-  const { normalizeHandleLabel, resolveHandleProfile } = await import('./handle-profile.js');
-  if (!c.env.PASSKI_X402_HUB) return c.json({ ok: false, error: 'Hub unavailable' }, 503);
-  const body = await c.req.json().catch(() => ({})) as {
-    targetHandle?: string;
-    claimantAddress?: string;
-  };
-  const label = normalizeHandleLabel(String(body.targetHandle || ''));
-  const claimant = String(body.claimantAddress || '').trim().toLowerCase();
-  if (!label || !/^0x[0-9a-f]{64}$/.test(claimant)) {
-    return c.json({ ok: false, error: 'Valid handle and 64-hex Sui claimantAddress required' }, 400);
-  }
-  const profile = await resolveHandleProfile(label, c.env);
-  if (!profile || !profile.registered || profile.suiAddress?.toLowerCase() !== claimant) {
-    return c.json({ ok: false, error: `Claim ${label}.passki.eth with ${claimant.slice(0, 10)}… first before unlocking escrowed gifts` }, 403);
-  }
-  const stub = c.env.PASSKI_X402_HUB.get(c.env.PASSKI_X402_HUB.idFromName('handle-escrow'));
-  const claimed = await stub.escrowClaimHandle({ targetHandle: label, claimantAddress: claimant });
-  return c.json({ ok: true, targetHandle: label, claimantAddress: claimant, ...claimed });
-});
+// Gift links took USDC into Passki's wallet, never checked that it arrived, and had no way to pay it out.
+// Off until gifts are held by a contract. Records stay readable above so any funded gift can be traced.
+const giftsPaused = (c: Context) => c.json({ ok: false, error: 'Gift links are paused. Nothing was charged.' }, 503, { 'access-control-allow-origin': '*' });
+app.post('/api/escrow/create', giftsPaused);
+app.post('/api/escrow/claim', giftsPaused);
 
 // ── Passki Manifesto (`/manifesto`) & Web4 AI Agent Spec (`/llms.txt`) ──
 app.get('/manifesto', async () => {
