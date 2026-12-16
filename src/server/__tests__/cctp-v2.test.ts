@@ -165,6 +165,13 @@ describe('POST /quote toward an EVM chain asks the USDC contract about the recip
     expect(r.status).toBe(502);
     expect(r.j.burn).toBeUndefined();
   });
+  test('does not ask mainnet.base.org, which refuses Cloudflare Workers', async () => {
+    const asked: string[] = [];
+    const bridge = createUsdcBridgeApp({ fetchFees: async () => [{ finalityThreshold: 2000, minimumFee: 0, forwardFeeMicro: 52_000 }], fetch: (async (u: string) => { asked.push(new URL(u).hostname); return Response.json({ result: '0x' + '0'.repeat(64) }); }) as unknown as typeof fetch });
+    const res = await bridge.request('/quote', { method: 'POST', body: JSON.stringify({ fromChain: 'sui', toChain: 'base', forward: true, amountUsdcMicro: 5_000_000, recipient: '0x1111111111111111111111111111111111111111' }) }, {});
+    expect(res.status).toBe(200);
+    expect(asked).toEqual(['base-rpc.publicnode.com']);
+  });
   test('an ordinary address gets its quote', async () => { expect((await ask(false)).status).toBe(200); });
 });
 
