@@ -2270,24 +2270,35 @@ function legendGroupOpen(key: string, fallback: boolean): boolean {
   return fallback;
 }
 
-/** Select the legend row for the key the detail card shows, so the highlighted row and the card always agree. */
-function syncLegendSelection(displayedAddr: string, walletName: string): void {
-  const rows = Array.from(document.querySelectorAll<HTMLElement>('.ski-legend-row'));
-  const idx = legendIdxForDisplayed(
-    rows.map((r) => ({ idx: Number(r.dataset.legendIdx), wallet: r.dataset.legendWallet, addr: r.dataset.legendAddr })),
-    displayedAddr, walletName,
-  );
-  if (idx < 0) return;
-  rows.forEach((r) => { const on = r.dataset.legendIdx === String(idx); r.classList.toggle('active', on); r.setAttribute('aria-selected', on ? 'true' : 'false'); });
-  activeLegendIdx = idx;
+/** The login the menu has selected. Kept as the login itself: row numbers shift when another wallet loads. */
+let selectedLogin: { addr: string; wallet: string; create?: boolean } | null = null;
+
+/** Highlight exactly one legend row (or none). */
+function highlightLegendRow(row: HTMLElement | null | undefined): void {
+  document.querySelectorAll<HTMLElement>('.ski-legend-row').forEach((r) => {
+    r.classList.toggle('active', r === row);
+    r.setAttribute('aria-selected', r === row ? 'true' : 'false');
+  });
+  activeLegendIdx = row ? Number(row.dataset.legendIdx) : -1;
 }
 
-/** Re-apply the selected row's markers after the legend is re-rendered. */
+/** Highlight the selected login's row. Also run after every legend re-render. */
 function markLegendSelection(): void {
-  const row = document.querySelector<HTMLElement>(`.ski-legend-row[data-legend-idx="${activeLegendIdx}"]`);
-  if (!row) return;
-  row.classList.add('active');
-  row.setAttribute('aria-selected', 'true');
+  if (!selectedLogin) return;
+  const rows = Array.from(document.querySelectorAll<HTMLElement>('.ski-legend-row'));
+  if (selectedLogin.create) { highlightLegendRow(rows.find((r) => r.dataset.legendCreateWaap)); return; }
+  const idx = legendIdxForDisplayed(
+    rows.map((r) => ({ idx: Number(r.dataset.legendIdx), wallet: r.dataset.legendWallet, addr: r.dataset.legendAddr })),
+    selectedLogin.addr, selectedLogin.wallet,
+  );
+  highlightLegendRow(rows.find((r) => r.dataset.legendIdx === String(idx)));
+}
+
+/** Select the login the detail card shows, so the highlighted row and the card always agree. */
+function syncLegendSelection(displayedAddr: string, walletName: string): void {
+  if (!displayedAddr) return; // no login on the card: keep the row the user picked
+  selectedLogin = { addr: displayedAddr, wallet: walletName };
+  markLegendSelection();
 }
 
 const WALLET_ICON_SLUSH = `<svg width="38" height="38" viewBox="0 0 38 38" xmlns="http://www.w3.org/2000/svg"><rect width="38" height="38" rx="8" fill="#0f172a"/><path d="M24.2 13.4c-1.1-1.3-2.9-2-5.1-2-3.4 0-5.8 1.8-5.8 4.4 0 2.5 1.8 3.7 5.2 4.4l1.5.3c2.2.5 3.1 1.1 3.1 2.2 0 1.4-1.5 2.4-3.7 2.4-2.1 0-3.7-.9-4.5-2.3l-2.3 1.4c1.2 2.1 3.6 3.4 6.7 3.4 3.9 0 6.6-2 6.6-5 0-2.5-1.6-4-5.2-4.7l-1.5-.3c-2.2-.4-3.1-1-3.1-2 0-1.1 1.1-1.9 3-1.9 1.5 0 2.7.5 3.4 1.4l1.7-1.7z" fill="#38bdf8"/></svg>`;
@@ -2342,11 +2353,9 @@ function activateLegendRow(idx: number, fromHover = false) {
   const row = rows.find(r => r.dataset.legendIdx === String(idx));
   // Locked: hovering never moves the selection off the row the card shows.
   if (fromHover && detailLocked) return;
-  rows.forEach((r) => { r.classList.remove('active'); r.setAttribute('aria-selected', 'false'); });
   if (!row) return;
-  row.classList.add('active');
-  row.setAttribute('aria-selected', 'true');
-  activeLegendIdx = idx;
+  selectedLogin = { addr: row.dataset.legendAddr || '', wallet: row.dataset.legendWallet || '', create: !!row.dataset.legendCreateWaap };
+  highlightLegendRow(row);
   const walletName = row.dataset.legendWallet;
   // Remember last key-in for next modal open
   if (walletName) try { localStorage.setItem('ski:last-keyin', walletName); } catch {}
@@ -18947,7 +18956,7 @@ export function initUI() {
     } else if (ke.key === 'Escape') {
       closeModal();
     } else if (ke.key === 'Enter') {
-      const row = rows[activeLegendIdx];
+      const row = rows[curVisIdx];
       if (row?.dataset.legendWallet && row.dataset.legendAddr) {
         // Keyed row (has address) — connect directly
         const wallet = getSuiWallets().find((w) => w.name === row.dataset.legendWallet);
