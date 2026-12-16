@@ -15888,11 +15888,22 @@ function bindEvents() {
         return { bare: s, kind: 'bare' };
       }
 
+      // 0x + 40 hex is an EVM address; Sui addresses have 64. Checksums are verified before any quote.
+      const isBaseRecipient = (raw: string) => /^0x[0-9a-f]{40}$/i.test(raw.trim());
+
       async function resolveAndPreview(raw: string): Promise<void> {
         if (!resolvedEl) return;
         const ticket = ++resolveInFlight;
         const parsed = parseRecipient(raw);
         if (!parsed) { resolvedEl.textContent = ''; resolvedEl.className = 'ski-send-resolved'; resolvedAddr = null; updateGoBtn(); return; }
+        if (isBaseRecipient(raw)) {
+          const ok = selectedCoin === 'USDC';
+          resolvedAddr = ok ? raw.trim() : null;
+          resolvedEl.textContent = ok ? `\u2192 ${raw.trim().slice(0, 10)}\u2026${raw.trim().slice(-6)} on Base` : 'Only USDC can be sent to a Base address';
+          resolvedEl.className = `ski-send-resolved ski-send-resolved--${ok ? 'ok' : 'err'}`;
+          updateGoBtn();
+          return;
+        }
         if (parsed.kind === 'addr') {
           resolvedAddr = parsed.bare;
           resolvedEl.textContent = `\u2192 ${parsed.bare.slice(0, 10)}\u2026${parsed.bare.slice(-6)} (direct)`;
@@ -15945,6 +15956,7 @@ function bindEvents() {
           coinPillsEl.querySelectorAll('.ski-send-coin-pill').forEach(p => p.classList.remove('ski-send-coin-pill--active'));
           pill.classList.add('ski-send-coin-pill--active');
           selectedCoin = (pill.dataset.coin as typeof selectedCoin) || 'SUI';
+          if (recipientInput && isBaseRecipient(recipientInput.value)) void resolveAndPreview(recipientInput.value);
         });
       });
 
@@ -15965,6 +15977,16 @@ function bindEvents() {
         if (!parsed) { showToast('Recipient required'); return; }
         const amount = parseFloat(amountInput.value);
         if (!isFinite(amount) || amount <= 0) { showToast('Amount required'); return; }
+        if (isBaseRecipient(rawRecipient)) {
+          const from = getState().address;
+          const { parseSendIntent } = await import('./client/send-intent.js');
+          const intent = parseSendIntent(new URLSearchParams({ send: rawRecipient, amount: amountInput.value, coin: selectedCoin, chain: 'base' }));
+          if (!from) { showToast('Sign in first'); return; }
+          if (!intent) { showToast('Check the Base address and amount. The most you can send at once is 1,000 USDC.'); return; }
+          closeSendSheet();
+          await confirmSend(intent, from);
+          return;
+        }
         const coinType = COIN_TYPES[selectedCoin];
         const original = goBtn.textContent;
         goBtn.disabled = true;
@@ -19782,6 +19804,33 @@ function bindEvents() {
 // ─── Init ────────────────────────────────────────────────────────────
 
 /**
+ * Confirm dialog for a send link, or for USDC to a Base address from the Send sheet.
+ */
+async function confirmSend(intent: import('./client/send-intent.js').SendIntent, from: string): Promise<void> {
+  const [{ showSendIntentDialog }, { quoteSuiToBase, sendUsdcSuiToBase, waitForBase }] = await Promise.all([
+    import('./client/send-intent.js'), import('./client/usdc-out.js'),
+  ]);
+  await showSendIntentDialog({
+    intent,
+    from,
+    toast: showToast,
+    send: async (to, coinType, amount) => {
+      const bytes = await buildSendTx(from, to, coinType, amount);
+      const { digest } = await signAndExecuteTransaction(bytes);
+      return digest;
+    },
+    base: {
+      quote: (amount, to) => quoteSuiToBase(amount, to),
+      send: async (to, q) => (await sendUsdcSuiToBase({
+        sender: from, recipient: to, amountMicro: q.amountMicro, shownFeeMicro: q.feeMicro,
+        signAndExecute: (b) => signAndExecuteTransaction(b),
+      })).digest,
+      wait: (digest) => waitForBase(digest),
+    },
+  });
+}
+
+/**
  * Run a send link stored by ski.ts (?send=<name|0x>&amount=&coin=), if any and
  * if a wallet is connected. Reads and clears the stored link in one step, so it
  * runs at most once even when called from both the connect hook and ski.ts.
@@ -19793,20 +19842,10 @@ export async function runPendingSendIntent(): Promise<void> {
   try { raw = sessionStorage.getItem('ski:send-intent'); sessionStorage.removeItem('ski:send-intent'); } catch {}
   if (!raw) return;
   try {
-    const { parseSendIntent, showSendIntentDialog } = await import('./client/send-intent.js');
+    const { parseSendIntent } = await import('./client/send-intent.js');
     const intent = parseSendIntent(new URLSearchParams(raw));
     if (!intent) return;
-    const from = ws.address;
-    await showSendIntentDialog({
-      intent,
-      from,
-      toast: showToast,
-      send: async (to, coinType, amount) => {
-        const bytes = await buildSendTx(from, to, coinType, amount);
-        const { digest } = await signAndExecuteTransaction(bytes);
-        return digest;
-      },
-    });
+    await confirmSend(intent, ws.address);
   } catch (err) {
     showToast(err instanceof Error ? err.message : 'Send link failed');
   }

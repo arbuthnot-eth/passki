@@ -85,7 +85,7 @@ describe('32-byte address encoding', () => {
   });
   test('usdcBytes32 per chain', () => {
     expect(usdcBytes32('base')).toBe(addressToBytes32('base', CCTP_V2.base.usdc));
-    expect(usdcBytes32('sui')).toBe(CCTP_V2.sui.usdcPackage);
+    expect(usdcBytes32('sui')).toBe('0x3f2e28d163e25042ac7c9543c15675af5aa5d3c27dbc656a67f37f4293a3fdef'); // burnToken on real Sui burns
     expect(bytes32ToAddress('solana', usdcBytes32('solana'))).toBe(CCTP_V2.solana.usdc);
   });
 });

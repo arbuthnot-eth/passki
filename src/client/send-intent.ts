@@ -1,11 +1,14 @@
 /**
  * Send links: passki.xyz/?send=<name or 0x…>&amount=<n>&coin=SUI|USDC
+ *             passki.xyz/?send=<Base address>&amount=<n>&coin=USDC&chain=base
  *
  * Opens a confirm dialog (once the wallet is connected) that shows who the
  * name resolves to before anything is signed. Names: <label>.passki.eth (or a
  * bare label), resolved with /api/agent/resolve; or a raw 0x Sui address.
  * Works with any connected wallet through the app's normal signer.
  */
+
+import { isEvmAddress, type BaseQuote } from './usdc-out.js';
 
 export type SendCoin = 'SUI' | 'USDC';
 
@@ -20,7 +23,7 @@ export const SEND_LINK_MAX: Record<SendCoin, bigint> = {
   USDC: 1_000n * 10n ** 6n,
 };
 
-export interface SendIntent { to: string; amount: string; coin: SendCoin }
+export interface SendIntent { to: string; amount: string; coin: SendCoin; /** Omitted for a send on Sui. */ chain?: 'base' }
 
 export const SEND_INTENT_KEY = 'ski:send-intent';
 
@@ -47,13 +50,15 @@ export function parseRecipient(raw: string): { kind: 'address'; address: string 
 
 export function parseSendIntent(params: URLSearchParams): SendIntent | null {
   const to = (params.get('send') || '').trim();
-  if (!to || !parseRecipient(to)) return null;
   const coin = ((params.get('coin') || 'SUI').toUpperCase()) as SendCoin;
   if (!(coin in SEND_COINS)) return null;
+  const chain = params.get('chain');
+  if (chain !== null && chain !== 'sui' && chain !== 'base') return null;
+  if (chain === 'base' ? coin !== 'USDC' || !isEvmAddress(to) : !parseRecipient(to)) return null;
   const amount = (params.get('amount') || '').trim();
   const units = toBaseUnits(amount, SEND_COINS[coin].decimals);
   if (units == null || units <= 0n || units > SEND_LINK_MAX[coin]) return null;
-  return { to, amount, coin };
+  return { to, amount, coin, ...(chain === 'base' ? { chain } : {}) };
 }
 
 /** Resolve to a Sui address. Names must be claimed .passki.eth names with a Sui address. */
@@ -78,10 +83,17 @@ export function showSendIntentDialog(opts: {
   intent: SendIntent;
   from: string;
   send: (to: string, coinType: string, amount: bigint) => Promise<string>;
+  /** Needed when intent.chain is 'base'. */
+  base?: {
+    quote: (amount: bigint, to: string) => Promise<BaseQuote>;
+    send: (to: string, quote: BaseQuote) => Promise<string>;
+    wait: (digest: string) => Promise<string>;
+  };
   fetch?: typeof fetch;
   toast?: (msg: string) => void;
 }): Promise<void> {
   const { intent, from } = opts;
+  const toBase = intent.chain === 'base';
   const coin = SEND_COINS[intent.coin];
   const units = toBaseUnits(intent.amount, coin.decimals)!;
   return new Promise((done) => {
@@ -92,11 +104,11 @@ export function showSendIntentDialog(opts: {
     wrap.style.cssText = 'position:fixed;inset:0;z-index:2147483000;display:flex;align-items:center;justify-content:center;background:rgba(2,6,15,.72);font:15px/1.5 Inter,system-ui,sans-serif;color:#eef2f7';
     wrap.innerHTML = `
       <div style="width:min(420px,calc(100vw - 32px));background:#0d111b;border:1px solid rgba(148,163,184,.25);border-radius:16px;padding:20px">
-        <div style="font:700 .72rem ui-monospace,monospace;letter-spacing:.1em;color:#7dd3a8;margin-bottom:8px">SEND LINK</div>
+        <div style="font:700 .72rem ui-monospace,monospace;letter-spacing:.1em;color:#7dd3a8;margin-bottom:8px">${toBase ? 'SEND TO BASE' : 'SEND LINK'}</div>
         <div style="font-size:1.6rem;font-weight:700;margin-bottom:12px">${esc(intent.amount)} ${esc(intent.coin)}</div>
         <div style="font-size:.85rem;color:#8f9bb0">To</div>
         <div id="ski-si-to" style="margin-bottom:4px">${esc(intent.to)}</div>
-        <div id="ski-si-addr" style="font:.78rem ui-monospace,monospace;color:#8f9bb0;word-break:break-all;margin-bottom:12px">resolving…</div>
+        <div id="ski-si-addr" style="font:.78rem ui-monospace,monospace;color:#8f9bb0;word-break:break-all;margin-bottom:12px">${toBase ? 'checking Circle\u2019s fee…' : 'resolving…'}</div>
         <div style="font-size:.85rem;color:#8f9bb0">From</div>
         <div style="font:.78rem ui-monospace,monospace;color:#8f9bb0;word-break:break-all;margin-bottom:16px">${esc(from)}</div>
         <div id="ski-si-status" style="font-size:.85rem;min-height:1.3em;margin-bottom:12px"></div>
@@ -114,7 +126,17 @@ export function showSendIntentDialog(opts: {
     $('ski-si-cancel').addEventListener('click', close);
     wrap.addEventListener('click', (e) => { if (e.target === wrap) close(); });
 
-    resolveSendTarget(intent.to, opts.fetch).then(({ address, name }) => {
+    let quote: BaseQuote | null = null;
+    const usdc = (v: bigint) => `${v / 1_000_000n}.${(v % 1_000_000n).toString().padStart(6, '0')}`.replace(/(\.\d\d\d*?)0+$/, '$1');
+    const ready: Promise<{ address: string; name: string | null }> = toBase
+      ? Promise.resolve().then(async () => {
+          if (!opts.base) throw new Error('Sending to Base is not available here');
+          quote = await opts.base.quote(units, intent.to);
+          status.textContent = `${usdc(quote.arrivesMicro)} USDC arrives on Base. Circle\u2019s fee is ${usdc(quote.feeMicro)} USDC. The Sui network fee needs a little SUI.`;
+          return { address: intent.to, name: 'Base address' };
+        })
+      : resolveSendTarget(intent.to, opts.fetch);
+    ready.then(({ address, name }) => {
       if (address === from.toLowerCase()) throw new Error('That name points at this wallet');
       target = address;
       $('ski-si-to').textContent = name ?? 'Sui address';
@@ -134,6 +156,21 @@ export function showSendIntentDialog(opts: {
       status.style.color = '#8f9bb0';
       status.textContent = 'Confirm in your wallet';
       try {
+        if (toBase) {
+          const burn = await opts.base!.send(target, quote!);
+          sendBtn.textContent = 'Sent';
+          ($('ski-si-cancel') as HTMLButtonElement).textContent = 'Close';
+          // The USDC has left Sui: from here never offer Send again, whatever the wait says.
+          if (!burn) { status.textContent = 'Sent. Check your wallet activity for the transaction.'; return; }
+          status.textContent = 'Sent from Sui. Waiting for Circle to deliver it on Base\u2026';
+          try {
+            const hash = await opts.base!.wait(burn);
+            status.style.color = '#7dd3a8';
+            status.innerHTML = `Delivered on Base. <a href="https://basescan.org/tx/${esc(hash)}" target="_blank" rel="noopener" style="color:#9cc7ff">View transaction</a>`;
+            opts.toast?.(`Sent ${intent.amount} USDC to Base`);
+          } catch (err) { status.textContent = err instanceof Error ? err.message : String(err); }
+          return;
+        }
         const digest = await opts.send(target, coin.type, units);
         status.style.color = '#7dd3a8';
         // WaaP can report success with an empty digest; only link a real one.
