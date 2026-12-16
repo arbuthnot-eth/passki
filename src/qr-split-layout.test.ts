@@ -53,3 +53,8 @@ describe('primary card layout, round 2', () => {
     expect(ui).toContain('syncLegendSelection(addr0, w.name)');
   });
 });
+
+test('menus anchored from the right ignore the scrollbar, or they jump left when the page has one', () => {
+  expect(ui).toContain('document.documentElement.clientWidth - anchorRect.right');
+  expect(ui).not.toMatch(/window\.innerWidth - (anchorRect|rect)\.right/);
+});
