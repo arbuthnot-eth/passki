@@ -239,7 +239,8 @@ function micro(v: unknown): bigint | null {
 const SOLANA_SYSTEM_PROGRAM = '1'.repeat(32);
 const NOT_A_SOLANA_WALLET = 'recipient must be a Solana wallet address, not a token account or program address';
 async function defaultIsBlockedByCircle(chain: 'base' | 'ethereum', address: string, env: BridgeEnv | undefined, f: typeof fetch): Promise<boolean> {
-  const rpc = chain === 'base' ? env?.BASE_RPC_URL || 'https://mainnet.base.org' : 'https://ethereum-rpc.publicnode.com';
+  // mainnet.base.org does not answer Cloudflare Workers.
+  const rpc = chain === 'base' ? env?.BASE_RPC_URL || 'https://base-rpc.publicnode.com' : 'https://ethereum-rpc.publicnode.com';
   const data = '0xfe575a87' + address.slice(2).toLowerCase().padStart(64, '0'); // isBlacklisted(address)
   const res = await f(rpc, { method: 'POST', signal: AbortSignal.timeout(IRIS_TIMEOUT_MS), headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_call', params: [{ to: CCTP_V2[chain].usdc, data }, 'latest'] }) });
   const { result } = await res.json() as { result?: string };
