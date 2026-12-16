@@ -273,7 +273,8 @@ export function createUsdcBridgeApp(deps: UsdcBridgeDeps = {}) {
       amountUsdc: formatUsdcMicro(amount), minReceivedUsdc: formatUsdcMicro(BigInt(quote.minReceivedMicro)),
       next: toChain === 'sui'
         ? 'Sign the burn, then POST /api/bridge/usdc/complete { sourceChain, txHash }: when it answers ready_to_mint, claim on Sui with your own wallet (≈0.005 SUI gas).'
-        : 'Sign the burn, poll GET /api/bridge/usdc/status/' + fromChain + '/<txHash>, then call receiveMessage on ' + CCTP_V2[toChain].name + ' with the attestation.',
+        : 'Sign the burn, poll GET /api/bridge/usdc/status/' + fromChain + '/<txHash>, then call receiveMessage on ' + CCTP_V2[toChain].name + ' with the attestation.'
+          + (toChain === 'solana' ? ' The recipient must already have a USDC token account on Solana, or the claim fails until one is created.' : ''),
     });
   });
 

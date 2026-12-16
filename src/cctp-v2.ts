@@ -27,6 +27,7 @@
 
 import { encodeFunctionData, type Hex } from 'viem';
 import { base58 } from '@scure/base';
+import { associatedTokenAddress, isOnCurve } from './solana-cctp.js';
 
 // ── Registry ──────────────────────────────────────────────────────────
 
@@ -170,7 +171,20 @@ export function bytes32ToAddress(chain: CctpChain, b32: string): string {
 export function isValidRecipient(chain: CctpChain, address: unknown): address is string {
   if (typeof address !== 'string') return false;
   try { addressToBytes32(chain, address); } catch { return false; }
+  // A Solana recipient must be a wallet. Token accounts are off the curve, so this refuses them.
+  if (chain === 'solana') return isOnCurve(base58.decode(address));
   return chain !== 'sui' || /^0x[0-9a-fA-F]{64}$/.test(address);
+}
+
+/**
+ * The bytes32 mintRecipient for a burn toward `chain`. `recipient` is always the wallet address.
+ * On Solana, Circle mints to the wallet's USDC token account. A burn that names the wallet itself can't be claimed:
+ * https://developers.circle.com/cctp/references/solana-programs#mint-recipient-for-solana-as-destination-chain-transfers
+ */
+export function mintRecipientBytes32(chain: CctpChain, recipient: string): string {
+  if (chain !== 'solana') return addressToBytes32(chain, recipient);
+  if (!isValidRecipient('solana', recipient)) throw new Error('Solana recipient must be a wallet address, not a token account');
+  return addressToBytes32('solana', associatedTokenAddress(recipient, CCTP_V2.solana.usdc));
 }
 
 export const ZERO_BYTES32 = '0x' + '0'.repeat(64);
@@ -288,7 +302,7 @@ export function grossUpForFee(targetMicro: bigint, bps: number): bigint {
 export interface BurnArgs {
   fromChain: CctpChain; toChain: CctpChain;
   amountMicro: bigint;
-  /** Recipient on the destination chain (native format). */
+  /** Recipient wallet on the destination chain (native format). For Solana, the wallet, not its token account. */
   recipient: string;
   maxFeeMicro: bigint;
   minFinalityThreshold: number;
@@ -322,7 +336,7 @@ export interface EvmBurnPayload {
 export function buildEvmBurn(a: BurnArgs): EvmBurnPayload {
   if (a.fromChain !== 'ethereum' && a.fromChain !== 'base') throw new Error('buildEvmBurn needs an EVM source chain');
   const c = CCTP_V2[a.fromChain];
-  const mintRecipient = addressToBytes32(a.toChain, a.recipient) as Hex;
+  const mintRecipient = mintRecipientBytes32(a.toChain, a.recipient) as Hex;
   const destCaller = (a.destinationCaller ? addressToBytes32(a.toChain, a.destinationCaller) : ZERO_BYTES32) as Hex;
   const approve = encodeFunctionData({ abi: ERC20_APPROVE, functionName: 'approve', args: [c.tokenMessenger as Hex, a.amountMicro] });
   const burn = encodeFunctionData({
@@ -361,7 +375,7 @@ export function buildSolanaBurn(a: BurnArgs & { owner?: string }): SolanaBurnPay
     kind: 'solana', program: s.tokenMessengerMinter, instruction: 'deposit_for_burn',
     params: {
       amount: a.amountMicro.toString(), destinationDomain: domain,
-      mintRecipient: toB58(addressToBytes32(a.toChain, a.recipient)),
+      mintRecipient: toB58(mintRecipientBytes32(a.toChain, a.recipient)),
       destinationCaller: toB58(a.destinationCaller ? addressToBytes32(a.toChain, a.destinationCaller) : ZERO_BYTES32),
       maxFee: a.maxFeeMicro.toString(), minFinalityThreshold: a.minFinalityThreshold,
     },
@@ -415,7 +429,7 @@ export function buildSuiBurnPlan(a: BurnArgs): SuiBurnPlan {
   const auth = s.packages.stablecoinHandler + '::handler::Auth';
   const params = {
     amount: a.amountMicro.toString(), destinationDomain: CCTP_DOMAIN[a.toChain],
-    mintRecipient: addressToBytes32(a.toChain, a.recipient),
+    mintRecipient: mintRecipientBytes32(a.toChain, a.recipient),
     destinationCaller: a.destinationCaller ? addressToBytes32(a.toChain, a.destinationCaller) : ZERO_BYTES32,
     maxFee: a.maxFeeMicro.toString(), minFinalityThreshold: a.minFinalityThreshold,
   };
