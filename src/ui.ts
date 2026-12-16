@@ -63,8 +63,8 @@ import {
   getActiveSponsoredList,
   resolveNameToAddress,
 } from './sponsor.js';
-import { fetchOwnedDomains, buildBurnExpiredDomainTx, buildSubnameTx, buildRegisterSplashNsTx, buildConsolidateToUsdcTx, buildSendTx, buildSelfSwapTx, buildSwapTx, buildTransferNftTx, fetchDomainPriceUsd, checkDomainStatus, buildSetDefaultNsTx, buildSetTargetAddressTx, buildSubnameTxBytes, lookupNftOwner, buildCreateShadeOrderTx, buildExecuteShadeOrderTx, buildCancelShadeOrderTx, buildCancelRefundShadeOrderTx, buildKioskPurchaseTx, buildTradeportPurchaseTx, buildSwapAndPurchaseTx, findShadeOrder, addShadeOrder, removeShadeOrder, removeShadeOrderByDomain, pruneShadeOrders, findCreatedShadeOrderId, extractShadeOrderIdFromEffects, getShadeOrders, fetchOnChainShadeOrders, resolveSuiNSName, fetchTradeportListing, type OwnedDomain, type DomainStatusResult, type ShadeOrderInfo, type TradeportListing } from './suins.js';
-import { connectShadeExecutor, scheduleShadeExecution, cancelShadeExecution, resetFailedShadeOrders, reapCancelledShadeOrder, disconnectShadeExecutor, pokeIouSweeper, type ShadeExecutorState, type ShadeExecutorOrder } from './client/shade.js';
+import { fetchOwnedDomains, buildBurnExpiredDomainTx, buildSubnameTx, buildRegisterSplashNsTx, buildConsolidateToUsdcTx, buildSendTx, buildSelfSwapTx, buildSwapTx, buildTransferNftTx, fetchDomainPriceUsd, checkDomainStatus, buildSetDefaultNsTx, buildSetTargetAddressTx, buildSubnameTxBytes, lookupNftOwner, buildKioskPurchaseTx, buildTradeportPurchaseTx, buildSwapAndPurchaseTx, resolveSuiNSName, fetchTradeportListing, type OwnedDomain, type DomainStatusResult, type TradeportListing } from './suins.js';
+import { pokeIouSweeper } from './client/iou-sweep.js';
 import { isRetiredCoin } from './client/retired-coins.js';
 import { buildSuiamiMessage, createSuiamiProof, type SuiamiProof } from './suiami.js';
 import { ethToTron } from './client/chains.js';
@@ -98,8 +98,6 @@ const ACTION_TOAST_DISMISS_MS   = 10_000;   // retry-action toast dismiss
 const COPY_FEEDBACK_MS          = 2_200;    // "Copied" label reset
 const COPY_ADDR_FEEDBACK_MS     = 1_800;    // address copy toast
 const SWAP_QUOTE_DEBOUNCE_MS    = 500;      // delay before fetching swap quote
-const TX_INDEX_WAIT_MS          = 2_000;    // wait for on-chain tx indexing
-const PORTFOLIO_REFRESH_SHORT_MS = 1_200;   // quick balance refresh after tx
 const PORTFOLIO_REFRESH_MED_MS  = 2_000;    // medium balance refresh after tx
 const PORTFOLIO_REFRESH_LONG_MS = 5_000;    // delayed balance refresh after tx
 const TOKEN_PRICE_CACHE_TTL_MS  = 3_600_000; // 1 hour — token price localStorage cache
@@ -107,7 +105,6 @@ const TOKEN_PRICE_STALE_MS      = 5 * 60 * 1000; // 5 min — refetch threshold
 const OWNED_DOMAINS_CACHE_MS    = 10 * 60 * 1000; // 10 min — nsOwnedDomains refresh
 const THUNDER_POLL_MS           = 5_000;    // thunder signal count polling
 const NFT_POPOVER_HIDE_MS       = 300;      // delay before hiding NFT popover
-const SHADE_COUNTDOWN_MS        = 1_000;    // shade chip countdown tick
 const DROPDOWN_DISMISS_MS       = 150;      // @ autocomplete dropdown blur dismiss
 const HYDRATING_SAFETY_MS       = 1_500;    // max wait for hydration before proceeding
 const LONG_PRESS_MS             = 2_200;    // long-press to open suiscan
@@ -2502,7 +2499,7 @@ window.addEventListener('ski:locked-in', () => {
 /**
  * LOCKIN: make `wallet` the connected wallet (if it isn't), then sign the
  * .SKI session message. That signature is the owner proof the server checks
- * for shade status/cancel and the session agent, so "locked in" means the
+ * for the session agent, so "locked in" means the
  * device can actually prove it controls the address.
  */
 async function lockInWallet(wallet: Wallet, address: string): Promise<void> {
@@ -3842,24 +3839,10 @@ export async function refreshPortfolio(force = false) {
     const ethUsdcUsd = app.ethUsdc > 0 ? app.ethUsdc : 0;
     const tronUsdtUsd = app.tronUsdt > 0 ? app.tronUsdt : 0;
     const crossChainUsd = btcUsd + ethUsd + ethUsdcUsd + tronUsdtUsd;
-    // Pending SUI shade deposits
-    let shadePendingUsd = 0;
-    try {
-      if (_shadeDoState && _shadeDoState.orders?.length) {
-        const px = suiPrice ?? 0;
-        for (const o of _shadeDoState.orders) {
-          if (o.status !== 'pending') continue;
-          const raw = Number(BigInt(o.depositMist || '0'));
-          if (px > 0) {
-            shadePendingUsd += (raw / 1e9) * px;
-          }
-        }
-      }
-    } catch { /* non-fatal */ }
     if (suiUsd != null) {
-      app.usd = suiUsd + app.stableUsd + tokensUsd + solUsd + crossChainUsd + shadePendingUsd;
+      app.usd = suiUsd + app.stableUsd + tokensUsd + solUsd + crossChainUsd;
     } else if (app.usd == null) {
-      const nonNullTotal = app.stableUsd + tokensUsd + solUsd + crossChainUsd + shadePendingUsd;
+      const nonNullTotal = app.stableUsd + tokensUsd + solUsd + crossChainUsd;
       app.usd = nonNullTotal > 0 ? nonNullTotal : null;
     }
 
@@ -5056,14 +5039,7 @@ function _nsListing(): { priceMist: string; seller?: string; source: 'kiosk' | '
   if (nsTradeportListing) return { priceMist: nsTradeportListing.priceMist, seller: nsTradeportListing.seller, source: 'tradeport' };
   return null;
 }
-let nsShadeOrder: ShadeOrderInfo | null = null; // active shade order for current domain
-let nsShadeOrdersPruned = false; // true once we've validated orders against on-chain state
-const _shadeCancelledIds = new Set<string>((() => { // cancelled order IDs — persisted to suppress on-chain re-discovery
-  try { const v = localStorage.getItem('ski:shade-cancelled'); return v ? JSON.parse(v) as string[] : []; } catch { return []; }
-})());
-function _persistShadeCancelled() {
-  try { localStorage.setItem('ski:shade-cancelled', JSON.stringify([..._shadeCancelledIds])); } catch {}
-}
+let _iouSweepPoked = false; // the expired-escrow recall runs once per page load
 let nsRosterOpen = false; // always start collapsed
 // Target address row: hidden until the ▾ arrow beside the name is toggled.
 let nsRouteOpen = false;
@@ -5203,11 +5179,6 @@ let skiSettingsOpen = false;
 let skiTreasuryOpen = false;
 function _saveRosterScroll() { try { const g = document.querySelector('.wk-ns-owned-grid') as HTMLElement | null; if (g) localStorage.setItem('ski:roster-scroll', String(g.scrollLeft)); } catch {} }
 function _restoreRosterScroll() { try { const g = document.querySelector('.wk-ns-owned-grid') as HTMLElement | null; const v = localStorage.getItem('ski:roster-scroll'); if (g && v) g.scrollLeft = Number(v); } catch {} }
-let _shadeCountdownTimer: ReturnType<typeof setInterval> | null = null; // live ticking countdown
-let _shadeChipTimer: ReturnType<typeof setInterval> | null = null; // roster chip countdown
-let _shadeDoState: ShadeExecutorState | null = null; // live DO state from WebSocket
-let _shadeFailedToastShown = new Set<string>(); // dedupe failed toasts per objectId
-let nsShadeOrders: Array<ShadeOrderInfo & { orphaned?: boolean; sealedPayload?: string; commitment?: string }> = []; // merged localStorage + on-chain shade orders for roster
 
 // ─── Wishlist (black-diamond names the user is watching) ─────────────
 let nsWishlist: string[] = (() => {
@@ -5551,7 +5522,7 @@ function _nsRouteHtml(): string {
   const iconTitle = canEditTarget ? ' title="Change target address"' : '';
 
   let extra = '';
-  if (nsAvail === 'grace') extra = `<span class="wk-ns-target-grace">${nsShadeOrder ? _graceCountdownPrecise() : _graceEndDate()}</span>`;
+  if (nsAvail === 'grace') extra = `<span class="wk-ns-target-grace">${_graceEndDate()}</span>`;
 
   // Transfer input mode — replace target row with recipient input
   if (nsTransferInputOpen && canEditTarget) {
@@ -5797,7 +5768,7 @@ function _nsOwnedListHtml(): string {
   const ownedNames = new Set(allDomains.map(d => d.name.replace(/\.sui$/, '').toLowerCase()));
   const wishItems = _rosterFilter === 'expired' ? [] : nsWishlist.filter(w => !ownedNames.has(w));
 
-  const totalAll = allDomains.length + nsWishlist.filter(w => !ownedNames.has(w)).length + nsShadeOrders.length;
+  const totalAll = allDomains.length + nsWishlist.filter(w => !ownedNames.has(w)).length;
   if (totalAll === 0) return '';
 
   // Filter query from current input — ONLY dim non-matches when at least one
@@ -5868,36 +5839,6 @@ function _nsOwnedListHtml(): string {
     }
   }
 
-  // Shade order chips (red-hexagon) — shown when not strictly filtering expired-only
-  const shadeChips: string[] = [];
-  if (_rosterFilter !== 'expired') {
-    const sortedShades = [...nsShadeOrders].sort((a, b) => (a.executeAfterMs || Infinity) - (b.executeAfterMs || Infinity));
-    for (const shade of sortedShades) {
-      const bare = shade.domain || '???';
-      const shadeSvg = _shapeOnlySvg('red-hexagon', 12);
-      let countdownHtml = '';
-      if (shade.executeAfterMs > 0) {
-        const msLeft = shade.executeAfterMs - now;
-        if (msLeft > 0) {
-          const h = Math.floor(msLeft / 3_600_000);
-          const m = Math.floor((msLeft % 3_600_000) / 60_000);
-          const s = Math.floor((msLeft % 60_000) / 1000);
-          const txt = `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-          countdownHtml = `<span class="wk-ns-owned-expiry wk-ns-owned-expiry--urgent wk-shade-chip-cd" data-shade-cd="${shade.executeAfterMs}">${txt}</span>`;
-        } else {
-          countdownHtml = `<span class="wk-ns-owned-expiry wk-ns-owned-expiry--urgent">ready</span>`;
-        }
-      }
-      const depositSui = Number(shade.depositMist) / 1e9;
-      const doMatch = _shadeDoState?.orders.find(o => o.objectId === shade.objectId);
-      const isFailed = doMatch?.status === 'failed';
-      const failedBadge = isFailed ? '<span class="wk-ns-owned-expiry" style="color:#f44">failed</span>' : '';
-      const title = bare === '???' ? `Orphaned shade order — ${depositSui.toFixed(2)} SUI escrowed` : `${bare}.sui shade — ${depositSui.toFixed(2)} SUI escrowed${isFailed ? ' (FAILED — click to retry)' : ''}`;
-      const dataAttrs = `data-domain="${esc(bare === '???' ? '' : bare)}" data-shade-id="${esc(shade.objectId)}" data-shade="1"`;
-      shadeChips.push(`<button class="wk-ns-owned-chip wk-ns-owned-chip--shade" ${dataAttrs} type="button" title="${esc(title)}">${shadeSvg}<span class="wk-ns-owned-chip-name">${esc(bare)}</span>${countdownHtml || failedBadge}</button>`);
-    }
-  }
-
   // Wishlist chips (black-diamond)
   for (const w of wishItems) {
     const matches = !anyMatches || w.includes(filterQ);
@@ -5910,7 +5851,7 @@ function _nsOwnedListHtml(): string {
   }
 
   if (anyMatches) chipEntries.sort((a, b) => (a.matches === b.matches ? 0 : a.matches ? -1 : 1));
-  const chips = [...shadeChips, ...chipEntries.map(e => e.html)];
+  const chips = chipEntries.map(e => e.html);
 
   // Estimate yearly renewal cost for ACTIVE non-cap domains only
   let yearlyUsd = 0;
@@ -5962,7 +5903,6 @@ function _clearNsInput() {
   nsNftOwner = null;
   nsLastDigest = '';
   nsKioskListing = null; nsTradeportListing = null;
-  nsShadeOrder = null;
   nsPriceFetchFor = '';
   if (nsPriceDebounce) clearTimeout(nsPriceDebounce);
   // Clear amount + red styling when listing was populating it
@@ -6012,31 +5952,7 @@ function _patchNsOwnedList() {
   _attachOwnedGridWheel();
   _attachNftPopoverListeners();
   _restoreRosterScroll();
-  _syncShadeChipTimer();
   _loadRosterQr();
-}
-
-/** Start/stop the 1s roster shade chip countdown timer based on whether chips exist. */
-function _syncShadeChipTimer() {
-  const hasChips = document.querySelector('.wk-shade-chip-cd') !== null;
-  if (hasChips && !_shadeChipTimer) {
-    _shadeChipTimer = setInterval(() => {
-      const now = Date.now();
-      const els = document.querySelectorAll<HTMLElement>('.wk-shade-chip-cd');
-      if (els.length === 0) { clearInterval(_shadeChipTimer!); _shadeChipTimer = null; return; }
-      els.forEach(el => {
-        const target = Number(el.dataset.shadeCd);
-        const ms = target - now;
-        if (ms <= 0) { el.textContent = 'ready'; el.classList.remove('wk-shade-chip-cd'); return; }
-        const h = Math.floor(ms / 3_600_000);
-        const m = Math.floor((ms % 3_600_000) / 60_000);
-        const s = Math.floor((ms % 60_000) / 1000);
-        el.textContent = `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-      });
-    }, SHADE_COUNTDOWN_MS);
-  } else if (!hasChips && _shadeChipTimer) {
-    clearInterval(_shadeChipTimer); _shadeChipTimer = null;
-  }
 }
 
 /** Attach horizontal wheel-scroll to the owned names grid. */
@@ -6284,119 +6200,6 @@ async function _fetchOwnedDomains() {
   } catch {
     // Silently fail — cached data (if any) still showing
   }
-
-  // Fetch shade orders (localStorage + on-chain reconciliation)
-  _fetchShadeOrdersForRoster(fetchAddr);
-}
-
-async function _fetchShadeOrdersForRoster(address: string) {
-  try {
-    const local = getShadeOrders(address);
-    const onChain = await fetchOnChainShadeOrders(address);
-    const localIds = new Set(local.map(o => o.objectId));
-
-    // Merge: keep all localStorage orders, add orphaned on-chain orders not in localStorage
-    // Also reconcile placeholder IDs with real on-chain IDs
-    const merged: Array<ShadeOrderInfo & { orphaned?: boolean; sealedPayload?: string; commitment?: string }> = local
-      .filter(o => !_shadeCancelledIds.has(o.objectId))
-      .map(o => ({ ...o }));
-    // Build set of on-chain IDs for stale-detection
-    const onChainIds = new Set(onChain.map(o => o.objectId));
-    // Track which merged entries have been matched to an on-chain order
-    const matchedMergedIdx = new Set<number>();
-
-    // Reconcile on-chain orders with local orders
-    for (const oc of onChain) {
-      if (_shadeCancelledIds.has(oc.objectId)) continue;
-      // Direct ID match — already in merged
-      if (localIds.has(oc.objectId)) continue;
-
-      // Strategy 1: match a local order with a stale/placeholder objectId by deposit amount
-      const staleIdx = merged.findIndex((m, i) =>
-        !matchedMergedIdx.has(i)
-        && m.domain
-        && !onChainIds.has(m.objectId) // local objectId doesn't exist on-chain (stale)
-        && String(m.depositMist) === String(oc.depositMist),
-      );
-      if (staleIdx >= 0) {
-        matchedMergedIdx.add(staleIdx);
-        const old = merged[staleIdx];
-        removeShadeOrder(address, old.objectId);
-        old.objectId = oc.objectId;
-        addShadeOrder(address, old);
-        continue;
-      }
-
-      // Strategy 2: use DO state to recover domain info
-      const doMatch = _shadeDoState?.orders.find(o => o.objectId === oc.objectId);
-
-      // Strategy 3: match a local order by domain (from DO) when local has wrong objectId
-      if (doMatch) {
-        const domainIdx = merged.findIndex((m, i) =>
-          !matchedMergedIdx.has(i) && m.domain === doMatch.domain && !onChainIds.has(m.objectId),
-        );
-        if (domainIdx >= 0) {
-          matchedMergedIdx.add(domainIdx);
-          removeShadeOrder(address, merged[domainIdx].objectId);
-          merged[domainIdx].objectId = oc.objectId;
-          addShadeOrder(address, merged[domainIdx]);
-          continue;
-        }
-      }
-
-      // No match — add (orphaned if no DO info, recovered if DO knows the domain)
-      const recovered: ShadeOrderInfo & { orphaned?: boolean; sealedPayload?: string; commitment?: string } = {
-        objectId: oc.objectId,
-        domain: doMatch?.domain ?? '',
-        owner: address,
-        depositMist: BigInt(oc.depositMist),
-        executeAfterMs: doMatch?.executeAfterMs ?? 0,
-        targetAddress: doMatch?.targetAddress ?? '',
-        salt: doMatch?.salt ?? '',
-        orphaned: !doMatch,
-        sealedPayload: oc.sealedPayload,
-        commitment: oc.commitment,
-      };
-      merged.push(recovered);
-      // Persist DO-recovered orders to localStorage so findShadeOrder() works
-      if (doMatch?.domain) {
-        addShadeOrder(address, recovered);
-      }
-    }
-    // Prune completed orders — on-chain ShadeOrder consumed (no longer exists)
-    // An order is completed if: (a) DO says completed, OR (b) the domain is now owned
-    const completedDomains: string[] = [];
-    for (let i = merged.length - 1; i >= 0; i--) {
-      const m = merged[i];
-      if (onChainIds.has(m.objectId)) continue; // still exists on-chain, not consumed
-      const doMatch = _shadeDoState?.orders.find(o =>
-        (o.objectId === m.objectId || o.domain === m.domain) && o.status === 'completed',
-      );
-      const domainNowOwned = m.domain && nsOwnedDomains.some(d =>
-        d.name.replace(/\.sui$/, '').toLowerCase() === m.domain.toLowerCase(),
-      );
-      if (doMatch || domainNowOwned) {
-        completedDomains.push(m.domain || doMatch?.domain || '');
-        removeShadeOrder(address, m.objectId);
-        merged.splice(i, 1);
-      }
-    }
-    if (completedDomains.length > 0) {
-      for (const d of completedDomains) if (d) showToast(`${d}.sui shade completed \u2713`);
-    }
-
-    // Prune cancelled IDs that no longer exist on-chain (order was actually deleted)
-    let pruned = false;
-    for (const cid of _shadeCancelledIds) {
-      if (!onChainIds.has(cid)) { _shadeCancelledIds.delete(cid); pruned = true; }
-    }
-    if (pruned) _persistShadeCancelled();
-
-    nsShadeOrders = merged;
-    _patchNsOwnedList();
-  } catch {
-    // Silently fail — roster still works without shade chips
-  }
 }
 
 /** Input emptied → peeked roster falls back to the keyed-in user's roster. */
@@ -6466,8 +6269,6 @@ function _nsVariant(): SkiDotVariant {
   const label = nsLabel.trim();
   // Invalid or empty label → always black diamond
   if (!label || !isValidNsLabel(label)) return 'black-diamond';
-  // Shade order overrides — show red hexagon if we have an active shade order for this domain
-  if (nsShadeOrder && nsShadeOrder.domain === label) return 'red-hexagon';
   if (nsAvail === 'available') return 'green-circle';
   if (nsAvail === 'grace') return 'red-hexagon';
   if (nsAvail === 'taken' || nsAvail === 'owned') return 'blue-square';
@@ -6487,10 +6288,9 @@ function _patchNsStatus() {
   try { localStorage.setItem('ski:ns-variant', variant); } catch {}
   const sec = document.getElementById('wk-dd-ns-section');
   const isOwned = nsAvail === 'owned';
-  const hasActiveShade = !!nsShadeOrder && nsShadeOrder.domain === nsLabel.trim();
-  const isGrace = nsAvail === 'grace' || hasActiveShade;
+  const isGrace = nsAvail === 'grace';
   // --available: only when confirmed available (not pending)
-  const looksAvailable = nsAvail === 'available' && !hasActiveShade;
+  const looksAvailable = nsAvail === 'available';
   const walletAddrLower = getState().address?.toLowerCase() ?? '';
   const isSelfTarget = walletAddrLower !== '' && (
     (!!nsTargetAddress && nsTargetAddress.toLowerCase() === walletAddrLower) ||
@@ -6502,117 +6302,27 @@ function _patchNsStatus() {
   sec?.classList.toggle('wk-dd-ns-section--taken',        nsAvail === 'taken');
   sec?.classList.toggle('wk-dd-ns-section--grace',        isGrace);
   sec?.classList.toggle('wk-dd-ns-section--self-target',  isSelfTarget);
-  const graceClickable = isGrace && !!nsShadeOrder;
-  icon.style.cursor = (isSelfTarget || isOwned || graceClickable) ? 'pointer' : 'default';
-  icon.title = graceClickable ? `Cancel all Shade orders` : isSelfTarget ? `Set ${nsLabel.trim()}.sui as primary name` : isOwned ? `Manage ${nsLabel.trim()}.sui` : '';
+  icon.style.cursor = (isSelfTarget || isOwned) ? 'pointer' : 'default';
+  icon.title = isSelfTarget ? `Set ${nsLabel.trim()}.sui as primary name` : isOwned ? `Manage ${nsLabel.trim()}.sui` : '';
   const btn = document.getElementById('wk-dd-ns-register') as HTMLButtonElement | null;
   const sendBtnNs = document.getElementById('wk-send-btn') as HTMLElement | null;
   if (btn) {
     const isPurple = isOwned || isSelfTarget;
 
-    // ── Shade: grace-period or shaded domains get special button states ──
     if (isGrace) {
-      // Look up shade order for this domain — localStorage first, then roster, then DO
-      const addr = getState().address;
-      nsShadeOrder = addr ? findShadeOrder(addr, nsLabel.trim()) : null;
-      if (!nsShadeOrder) {
-        const rosterMatch = nsShadeOrders.find(o => o.domain === nsLabel.trim());
-        if (rosterMatch) nsShadeOrder = rosterMatch;
-      }
-      if (!nsShadeOrder && _shadeDoState) {
-        const doMatch = _shadeDoState.orders.find(
-          o => o.domain === nsLabel.trim() && o.ownerAddress === addr && (o.status === 'pending' || o.status === 'executing' || o.status === 'failed'),
-        );
-        if (doMatch) {
-          nsShadeOrder = {
-            objectId: doMatch.objectId,
-            domain: doMatch.domain,
-            executeAfterMs: doMatch.executeAfterMs,
-            targetAddress: doMatch.targetAddress,
-            salt: doMatch.salt,
-            depositMist: doMatch.depositMist,
-          };
-        }
-      }
-      const graceExpired = nsGraceEndMs > 0 && Date.now() >= nsGraceEndMs;
-
-      // Remove old shade classes
-      btn.classList.remove('wk-shade-ready', 'wk-shade-active', 'wk-shade-execute');
-
-      // If localStorage has no order, check on-chain (async) — handles cases
-      // where findCreatedShadeOrderId failed after tx submission.
-      // Filter out recently cancelled IDs so GraphQL indexing lag doesn't re-add them.
-      if (!nsShadeOrder && addr) {
-        fetchOnChainShadeOrders(addr).then(onChain => {
-          const live = onChain.filter(o => !_shadeCancelledIds.has(o.objectId));
-          if (live.length > 0 && nsAvail === 'grace') {
-            // Found on-chain order(s) — persist to localStorage so findShadeOrder
-            // picks it up on the next _patchNsStatus() call (avoids overwrite loop)
-            const recovered: ShadeOrderInfo = {
-              objectId: live[0].objectId,
-              domain: nsLabel.trim(),
-              executeAfterMs: nsGraceEndMs,
-              targetAddress: addr,
-              salt: '',
-              depositMist: live[0].depositMist,
-            };
-            addShadeOrder(addr, recovered);
-            nsShadeOrder = recovered;
-            // Re-render the button now that we know about the on-chain order
-            _patchNsStatus();
-          }
-        }).catch(() => {});
-      }
-
-      // Also check DO state for an active order on this domain (covers cases
-      // where localStorage was cleared but the DO still tracks the order)
-      if (!nsShadeOrder && _shadeDoState) {
-        const doMatch = _shadeDoState.orders.find(
-          o => o.domain === nsLabel.trim() && o.ownerAddress === addr && (o.status === 'pending' || o.status === 'executing'),
-        );
-        if (doMatch) {
-          nsShadeOrder = {
-            objectId: doMatch.objectId,
-            domain: doMatch.domain,
-            executeAfterMs: doMatch.executeAfterMs,
-            targetAddress: doMatch.targetAddress,
-            salt: doMatch.salt,
-            depositMist: doMatch.depositMist,
-          };
-        }
-      }
-
-      if (!nsShadeOrder) {
-        // No order → nothing to do until the grace period ends
-        btn.disabled = true;
-        btn.textContent = '\u2192';
-        btn.title = `${nsLabel.trim()}.sui is in its grace period`;
-      } else if (graceExpired) {
-        // Order exists + grace expired → green bright arrow — "Execute now"
-        btn.disabled = false;
-        btn.textContent = '\u2192'; // → arrow
-        btn.title = `Execute Shade — register ${nsLabel.trim()}.sui now`;
-        btn.classList.add('wk-shade-execute');
-      } else {
-        // Order exists + grace active → green check, red ✕ on hover — "Cancel Shade"
-        btn.disabled = false;
-        btn.textContent = ''; // content handled by CSS ::after (✓ → ✕ on hover)
-        btn.title = `Cancel Shade \u2014 refund ${(Number(nsShadeOrder.depositMist) / 1e9).toFixed(2)} SUI`;
-        btn.classList.add('wk-shade-active');
-        _startShadeCountdown();
-      }
-      // Grace: show the order button if there is an order, hide send
-      btn.style.display = nsShadeOrder ? '' : 'none';
+      // Nobody can register the name until the grace period ends
+      btn.disabled = true;
+      btn.textContent = '\u2192';
+      btn.title = `${nsLabel.trim()}.sui is in its grace period`;
+      btn.style.display = 'none';
       if (sendBtnNs) sendBtnNs.style.display = 'none';
     } else if (_nsListing()) {
       // Marketplace listing — let wk-send-btn handle BUY mode, hide register button
-      btn.classList.remove('wk-shade-ready', 'wk-shade-active', 'wk-shade-execute');
       btn.disabled = true;
       btn.style.display = 'none';
       if (sendBtnNs) sendBtnNs.style.display = '';
     } else {
       // Non-grace states — standard behavior
-      btn.classList.remove('wk-shade-ready', 'wk-shade-active', 'wk-shade-execute');
       // Always hide the old register button — MINT/SEND/SUIAMI buttons handle all actions
       btn.disabled = true;
       btn.textContent = '\u2192';
@@ -6653,207 +6363,6 @@ function _graceEndDate(): string {
   return `${mo} ${day} ${h12}:${m}${ap}`;
 }
 
-/** Format precise countdown: "2d 14h 32m 07s" ticking every second. */
-function _graceCountdownPrecise(): string {
-  const ms = nsGraceEndMs - Date.now();
-  if (ms <= 0) return '0s';
-  const totalSec = Math.floor(ms / 1000);
-  const days = Math.floor(totalSec / 86400);
-  const hrs = Math.floor((totalSec % 86400) / 3600);
-  const mins = Math.floor((totalSec % 3600) / 60);
-  const secs = totalSec % 60;
-  if (days >= 1) return `${days}d ${hrs}h ${mins}m ${String(secs).padStart(2, '0')}s`;
-  if (hrs >= 1) return `${hrs}h ${mins}m ${String(secs).padStart(2, '0')}s`;
-  return `${mins}m ${String(secs).padStart(2, '0')}s`;
-}
-
-/** Cancel all shade orders for the current address. Extracted so QR click can reuse. */
-async function _shadeCancel(address: string, label: string, btn?: HTMLButtonElement | null) {
-  let existingOrder = nsShadeOrder ?? findShadeOrder(address, label);
-  if (!existingOrder) {
-    const onChain = await fetchOnChainShadeOrders(address);
-    if (onChain.length > 0) {
-      existingOrder = {
-        objectId: onChain[0].objectId,
-        domain: label,
-        executeAfterMs: nsGraceEndMs,
-        targetAddress: address,
-        salt: '',
-        depositMist: BigInt(onChain[0].depositMist),
-        owner: address,
-      };
-    }
-  }
-  if (!existingOrder) { showToast('No shade order found'); return; }
-  if (btn) { btn.disabled = true; btn.textContent = '\u2026'; }
-  try {
-    const isWaapWallet = /waap/i.test(getState().walletName || '');
-    const allOnChain = await fetchOnChainShadeOrders(address);
-    const ordersToCxl = allOnChain.length > 0 ? allOnChain : [{ objectId: existingOrder.objectId, depositMist: String(existingOrder.depositMist) }];
-    let refundedSui = 0;
-    let cancelled = 0;
-    let lastDigest = '';
-    let firstErr = '';
-    for (const o of ordersToCxl) {
-      try {
-        if (btn) btn.textContent = `\u270f ${ordersToCxl.indexOf(o) + 1}/${ordersToCxl.length}`;
-        const tx = isWaapWallet
-          ? await buildCancelRefundShadeOrderTx(address, o.objectId)
-          : await buildCancelShadeOrderTx(address, o.objectId);
-        const result = await signAndExecuteTransaction(tx);
-        if (isWaapWallet) {
-          const cleanup = await reapCancelledShadeOrder(address, o.objectId);
-          if (!cleanup.success) {
-            const msg = (cleanup.error || 'Failed to delete cancelled shade object').toLowerCase();
-            if (!msg.includes('not found') && !msg.includes('already')) {
-              throw new Error(cleanup.error || 'Failed to delete cancelled shade object');
-            }
-          }
-          if (cleanup.digest) lastDigest = cleanup.digest;
-        } else if (result.digest) {
-          lastDigest = result.digest;
-        }
-        _shadeCancelledIds.add(o.objectId); _persistShadeCancelled();
-        removeShadeOrder(address, o.objectId);
-        try { cancelShadeExecution(o.objectId); } catch { /* best-effort */ }
-        refundedSui += Number(o.depositMist) / 1e9;
-        cancelled++;
-      } catch (err) {
-        const raw = err instanceof Error ? err.message : String(err);
-        if (raw.toLowerCase().includes('reject')) break;
-        if (!firstErr) firstErr = raw;
-      }
-    }
-    if (cancelled > 0) {
-      nsShadeOrder = null;
-      _stopShadeCountdown();
-      removeShadeOrderByDomain(address, label);
-      nsShadeOrders = nsShadeOrders.filter(o => !_shadeCancelledIds.has(o.objectId) && o.domain !== label);
-      _patchNsOwnedList();
-      _patchNsStatus();
-      _patchNsPrice();
-      _patchNsRoute();
-      showToast(`${cancelled} shade order${cancelled > 1 ? 's' : ''} cancelled \u2014 ${refundedSui.toFixed(2)} SUI refunded ${lastDigest ? lastDigest.slice(0, 8) + '\u2026' : ''}`);
-      setTimeout(() => refreshPortfolio(true), PORTFOLIO_REFRESH_SHORT_MS);
-    } else if (firstErr) {
-      showToast(firstErr);
-    }
-  } catch (err) {
-    const raw = err instanceof Error ? err.message : String(err);
-    if (!raw.toLowerCase().includes('reject')) showToast(raw);
-  } finally {
-    if (btn) { btn.disabled = false; _patchNsStatus(); }
-  }
-}
-
-/** Start live countdown that ticks every second when Shade is active + grace running.
- *  Also connects to ShadeExecutorAgent DO for real-time state updates. */
-function _startShadeCountdown() {
-  _stopShadeCountdown();
-  if (!nsShadeOrder || !nsGraceEndMs || nsGraceEndMs <= Date.now()) return;
-
-  // Connect to DO for live state updates (order status, execution results)
-  const addr = getState().address;
-  if (addr) {
-    try {
-      connectShadeExecutor(addr, (state: ShadeExecutorState) => {
-        _shadeDoState = state;
-
-        // ── Roster-wide: prune completed shade orders from the roster + localStorage ──
-        let rosterChanged = false;
-        for (const doOrder of state.orders) {
-          if (doOrder.status !== 'completed') continue;
-          const idx = nsShadeOrders.findIndex(o => o.objectId === doOrder.objectId || o.domain === doOrder.domain);
-          if (idx >= 0) {
-            const removed = nsShadeOrders.splice(idx, 1)[0];
-            removeShadeOrder(addr, removed.objectId);
-            rosterChanged = true;
-            const digest = doOrder.digest ? ` ${doOrder.digest.slice(0, 8)}\u2026` : '';
-            showToast(`${removed.domain || doOrder.domain}.sui auto-registered \u2713${digest}`);
-          }
-        }
-        if (rosterChanged) _patchNsOwnedList();
-
-        // ── Focused domain: update status/price/route when the active shade completes ──
-        if (nsShadeOrder) {
-          const doOrder = state.orders.find(o => o.objectId === nsShadeOrder!.objectId);
-          if (doOrder?.status === 'completed') {
-            removeShadeOrder(addr, nsShadeOrder.objectId);
-            nsShadeOrder = null;
-            _stopShadeCountdown();
-            nsAvail = 'owned';
-            _patchNsStatus();
-            _patchNsPrice();
-            _patchNsRoute();
-            if (!rosterChanged) _patchNsOwnedList(); // avoid double-patch
-            return;
-          }
-          if (doOrder?.status === 'failed') {
-            _patchNsStatus();
-            if (!_shadeFailedToastShown.has(doOrder.objectId)) {
-              _shadeFailedToastShown.add(doOrder.objectId);
-              const errMsg = doOrder.error ? ` (${doOrder.error.slice(0, 50)})` : '';
-              showToastWithRetry(`Shade failed${errMsg}`, 'Retry', async () => {
-                _shadeFailedToastShown.delete(doOrder.objectId);
-                const a = getState().address;
-                if (!a) return;
-                try {
-                  await resetFailedShadeOrders(a, doOrder.objectId);
-                  showToast('Retrying shade execution\u2026');
-                } catch { showToast('Retry request failed'); }
-              });
-            }
-            return;
-          }
-          // If DO doesn't know about this order yet, schedule it
-          if (!doOrder && nsShadeOrder && nsShadeOrder.salt) {
-            scheduleShadeExecution({
-              objectId: nsShadeOrder.objectId,
-              domain: nsShadeOrder.domain,
-              executeAfterMs: nsShadeOrder.executeAfterMs,
-              targetAddress: nsShadeOrder.targetAddress,
-              salt: nsShadeOrder.salt,
-              ownerAddress: addr,
-              depositMist: String(nsShadeOrder.depositMist),
-              preferredRoute: 'sui-ns',
-            }).catch(() => {});
-          }
-        }
-      });
-    } catch { /* non-blocking */ }
-  }
-
-  _shadeCountdownTimer = setInterval(() => {
-    const now = Date.now();
-    // Update the pill text
-    const pill = document.querySelector('.wk-shade-pill:not(.wk-shade-pill--ready)') as HTMLElement | null;
-    if (pill) pill.textContent = _graceCountdownPrecise();
-    // Update grace date in route row
-    const graceSpan = document.querySelector('.wk-ns-target-grace') as HTMLElement | null;
-    if (graceSpan) graceSpan.textContent = _graceCountdownPrecise();
-    // Update button title
-    const btn = document.getElementById('wk-dd-ns-register');
-    if (btn?.classList.contains('wk-shade-active')) btn.title = `Shaded! ${_graceCountdownPrecise()} remaining`;
-    // Show DO order status in title if available
-    if (btn?.classList.contains('wk-shade-active') && _shadeDoState && nsShadeOrder) {
-      const doOrder = _shadeDoState.orders.find(o => o.objectId === nsShadeOrder!.objectId);
-      if (doOrder?.status === 'executing') btn.title = `Executing\u2026 ${_graceCountdownPrecise()}`;
-    }
-    // Auto-flip to "ready/execute" when countdown hits zero
-    if (now >= nsGraceEndMs) {
-      _stopShadeCountdown();
-      _patchNsStatus();
-      _patchNsPrice();
-    }
-  }, SHADE_COUNTDOWN_MS);
-}
-
-function _stopShadeCountdown() {
-  if (_shadeCountdownTimer) { clearInterval(_shadeCountdownTimer); _shadeCountdownTimer = null; }
-  if (_shadeChipTimer) { clearInterval(_shadeChipTimer); _shadeChipTimer = null; }
-  _shadeDoState = null;
-}
-
 function _nsPriceHtml(): string {
   if (nsLabel.length < 3) return '';
   const variant = _nsVariant();
@@ -6868,13 +6377,8 @@ function _nsPriceHtml(): string {
     const priceText = usdVal != null ? `<span class="wk-ns-price-minus">-$</span>${usdVal.toFixed(2)}` : `<span class="wk-ns-price-minus">-</span>${fmtSui(totalSui)} SUI`;
     return `<span class="wk-ns-price-val wk-ns-kiosk-pill">${priceText}</span>`;
   }
-  // Grace period (no marketplace listing) — shade countdown or registration cost
+  // Grace period (no marketplace listing) — registration cost
   if (nsAvail === 'grace') {
-    if (nsShadeOrder) {
-      const graceExpired = nsGraceEndMs > 0 && Date.now() >= nsGraceEndMs;
-      if (graceExpired) return `<span class="wk-ns-price-val wk-shade-pill wk-shade-pill--ready">ready</span>`;
-      return `<span class="wk-ns-price-val wk-shade-pill">${_graceCountdownPrecise()}</span>`;
-    }
     if (nsPriceUsd != null) {
       if (balView === 'sui' && suiPriceCache) {
         const sui = nsPriceUsd / suiPriceCache.price * 1.05;
@@ -7617,7 +7121,6 @@ function renderSkiMenu() {
   const ws = getState();
 
   if (!ws.address || !app.skiMenuOpen) {
-    _stopShadeCountdown();
     els.skiMenu.innerHTML = '';
     return;
   }
@@ -7824,34 +7327,6 @@ function renderSkiMenu() {
     _coinChipsCache.push({ icon: stableIcon, val: app.stableUsd, html: _usdMode ? _fmtUsdChipHtml(app.stableUsd) : _fmtCoinHtml(app.stableUsd, 'wk-coin-frac--usd'), key: 'usd', colorCls: 'wk-coin-item--usd', tooltip: `${stableBal} USDC` });
   }
 
-  // Pending shade deposits — SUI locked in ShadeOrder
-  // objects waiting to execute. Surfaces in the dropdown so the
-  // user sees the $ attributed to their pending registrations,
-  // even though it isn't liquid.
-  try {
-    const _pendingShade = _coinChipsCache.some(c => c.key === 'shade');
-    if (!_pendingShade && _shadeDoState && _shadeDoState.orders?.length) {
-      const _suiPx = getSuiPriceWithFallback();
-      let _shadeUsd = 0;
-      for (const o of _shadeDoState.orders) {
-        if (o.status !== 'pending') continue;
-        const raw = Number(BigInt(o.depositMist || '0'));
-        _shadeUsd += (raw / 1e9) * _suiPx;
-      }
-      if (_shadeUsd >= 0.01) {
-        const _shadeTip = `${_shadeUsd.toFixed(2)} pending in shades`;
-        _coinChipsCache.push({
-          icon: stableIcon,
-          val: _shadeUsd,
-          html: _usdMode ? _fmtUsdChipHtml(_shadeUsd) : _fmtCoinHtml(_shadeUsd, 'wk-coin-frac--usd'),
-          key: 'shade',
-          colorCls: 'wk-coin-item--usd wk-coin-item--shade-pending',
-          tooltip: _shadeTip,
-        });
-      }
-    }
-  } catch { /* best-effort */ }
-
   _coinChipsCache.sort((a, b) => b.val - a.val);
   // Auto-select: if 'USD' (balView default), match the first stablecoin chip; otherwise highest value
   if (selectedCoinSymbol === 'USD' && _coinChipsCache.length) {
@@ -7939,14 +7414,9 @@ function renderSkiMenu() {
   const _parentBare = nsSubnameParent ? nsSubnameParent.name.replace(/\.sui$/, '') : '';
   const _dotSuiText = _subnameMode ? `.${_parentBare}.sui` : '.sui';
   const _inputPlaceholder = _subnameMode ? 'subname' : 'name';
-  // Look up shade order for initial render state
-  const _nsInitShadeOrder = (nsAvail === 'grace' && ws.address) ? findShadeOrder(ws.address, nsLabel.trim()) : null;
-  const _nsInitGraceExpired = nsAvail === 'grace' && nsGraceEndMs > 0 && Date.now() >= nsGraceEndMs;
   const _registerTitle = _subnameMode
     ? (nsLabel ? `Create ${esc(nsLabel)}.${_parentBare}.sui` : 'Create subname')
     : (_nsListing() ? (() => { const _l = _nsListing()!; const _s = Number(BigInt(_l.priceMist)) / 1e9; const _f = _l.source === 'tradeport' ? _s * 0.03 : 0; const _t = _s + _f; const _u = suiPriceCache ? (_t * suiPriceCache.price) : null; return `Trade ${_u != null ? `$${_u.toFixed(2)}` : `${_t.toFixed(2)} SUI`} for ${esc(nsLabel)}.sui`; })()
-      : nsAvail === 'grace' && _nsInitShadeOrder && _nsInitGraceExpired ? `Execute Shade \u2014 register ${esc(nsLabel)}.sui now`
-      : nsAvail === 'grace' && _nsInitShadeOrder ? `Shaded! Execute after ${_graceEndDate()}`
       : nsAvail === 'grace' ? `${esc(nsLabel)}.sui is in its grace period`
       : _nsInitVariant === 'black-diamond' && nsLabel ? 'Invalid SuiNS name'
       : nsLabel ? `Mint ${esc(nsLabel)}.sui` : 'Mint .sui');
@@ -7962,7 +7432,7 @@ function renderSkiMenu() {
           ${_inputHtml}
           <span class="wk-ns-dot-sui">${esc(_dotSuiText)}</span>
           <button id="wk-thunder-quick" class="wk-thunder-quick" type="button" title="Thunder" hidden>\u26a1</button><button id="wk-send-btn" class="wk-send-btn wk-send-btn--suiami" type="button" title="SUIAMI" disabled>SUIAMI</button>
-          <button id="wk-dd-ns-register" class="wk-dd-ns-register-btn${nsAvail === 'grace' && _nsInitShadeOrder && _nsInitGraceExpired ? ' wk-shade-execute' : nsAvail === 'grace' && _nsInitShadeOrder ? ' wk-shade-active' : ''}" type="button"${_registerDisabled ? ' disabled' : ''} title="${_registerTitle}" style="display:none">${nsAvail === 'grace' && _nsInitShadeOrder && !_nsInitGraceExpired ? '\u2713' : '\u2192'}</button>
+          <button id="wk-dd-ns-register" class="wk-dd-ns-register-btn" type="button"${_registerDisabled ? ' disabled' : ''} title="${_registerTitle}" style="display:none">\u2192</button>
         </div>
         <div id="wk-ns-route" class="wk-ns-route-wrap${nsRouteOpen ? '' : ' wk-ns-route-wrap--hidden'}">${_nsRouteInitHtml}</div>
         <div id="ski-nft-inline" class="ski-nft-inline" hidden></div>
@@ -10152,7 +9622,6 @@ function renderSkiMenu() {
     nsNftOwner = null;
     nsLastDigest = '';
     nsKioskListing = null; nsTradeportListing = null;
-    nsShadeOrder = null;
     _patchNsPrice();
     _patchNsStatus();
     _patchNsRoute();
@@ -10579,72 +10048,6 @@ function renderSkiMenu() {
     // Green circle (available) → toggle target address row
     if (nsAvail === 'available' && label) return; // target row is the ▾ arrow's job
 
-    // Red hexagon (shade active) → cancel ALL on-chain shade orders for this wallet
-    if (nsShadeOrder) {
-      const icon = document.getElementById('wk-ns-status');
-      if (icon) icon.style.opacity = '0.4';
-      try {
-        const isWaapWallet = /waap/i.test(ws2.walletName || '');
-        const allOnChain = await fetchOnChainShadeOrders(ws2.address);
-        if (allOnChain.length === 0) {
-          showToast('No shade orders found on-chain');
-          return;
-        }
-        let totalRefund = 0;
-        let cancelled = 0;
-        let firstErr = '';
-        for (const o of allOnChain) {
-          try {
-            const tx = isWaapWallet
-              ? await buildCancelRefundShadeOrderTx(ws2.address, o.objectId)
-              : await buildCancelShadeOrderTx(ws2.address, o.objectId);
-            if (icon) icon.style.opacity = `${0.2 + 0.6 * (cancelled / allOnChain.length)}`;
-            await signAndExecuteTransaction(tx);
-            if (isWaapWallet) {
-              const cleanup = await reapCancelledShadeOrder(ws2.address, o.objectId);
-              if (!cleanup.success) {
-                const msg = (cleanup.error || 'Failed to delete cancelled shade object').toLowerCase();
-                if (!msg.includes('not found') && !msg.includes('already')) {
-                  throw new Error(cleanup.error || 'Failed to delete cancelled shade object');
-                }
-              }
-            }
-            _shadeCancelledIds.add(o.objectId); _persistShadeCancelled();
-            removeShadeOrder(ws2.address, o.objectId);
-            try { cancelShadeExecution(o.objectId); } catch { /* best-effort */ }
-            totalRefund += Number(o.depositMist) / 1e9;
-            cancelled++;
-          } catch (err) {
-            const raw = err instanceof Error ? err.message : String(err);
-            if (raw.toLowerCase().includes('reject')) break;
-            if (!firstErr) firstErr = raw;
-          }
-        }
-        const label = nsLabel.trim();
-        nsShadeOrder = null;
-        _stopShadeCountdown();
-        if (cancelled > 0) {
-          if (label) removeShadeOrderByDomain(ws2.address, label);
-          nsShadeOrders = nsShadeOrders.filter(o => !_shadeCancelledIds.has(o.objectId) && o.domain !== label);
-          _patchNsOwnedList();
-        }
-        _patchNsStatus();
-        _patchNsPrice();
-        _patchNsRoute();
-        if (cancelled > 0) {
-          showToast(`${cancelled} shade order${cancelled > 1 ? 's' : ''} cancelled \u2014 ${totalRefund.toFixed(2)} SUI refunded`);
-        } else if (firstErr) {
-          showToast(firstErr);
-        }
-      } catch (err) {
-        const raw = err instanceof Error ? err.message : String(err);
-        if (!raw.toLowerCase().includes('reject')) showToast(raw);
-      } finally {
-        if (icon) icon.style.opacity = '1';
-      }
-      return;
-    }
-
     // For non-owned, non-self-target names: toggle target address row
     const isSelfTarget = !!nsTargetAddress && nsTargetAddress.toLowerCase() === ws2.address.toLowerCase();
     if (!isSelfTarget && nsAvail !== 'owned') return; // target row is the ▾ arrow's job
@@ -10887,100 +10290,8 @@ function renderSkiMenu() {
       return;
     }
 
-    // ── Shade mode: grace-period domain OR existing shade order ──
-    // Auto-recover nsShadeOrder if the label matches a known shade order
-    if (!nsShadeOrder) {
-      const shadeMatch = findShadeOrder(ws2.address, label)
-        ?? nsShadeOrders.find(o => o.domain === label)
-        ?? (() => {
-          const doMatch = _shadeDoState?.orders.find(o => o.domain === label && (o.status === 'pending' || o.status === 'executing'));
-          return doMatch ? {
-            objectId: doMatch.objectId,
-            domain: doMatch.domain,
-            executeAfterMs: doMatch.executeAfterMs,
-            targetAddress: doMatch.targetAddress,
-            salt: doMatch.salt,
-            depositMist: BigInt(doMatch.depositMist),
-            owner: ws2.address,
-          } : null;
-        })();
-      if (shadeMatch) {
-        nsShadeOrder = shadeMatch;
-        nsGraceEndMs = nsGraceEndMs || shadeMatch.executeAfterMs || 0;
-      }
-    }
-    if (nsAvail === 'grace' || nsShadeOrder) {
-      const graceExpired = nsGraceEndMs > 0 && Date.now() >= nsGraceEndMs;
-      // Use nsShadeOrder (populated by on-chain fallback) OR localStorage
-      let existingOrder = nsShadeOrder ?? findShadeOrder(ws2.address, label);
-      // Last resort: check on-chain
-      if (!existingOrder) {
-        if (btn) { btn.disabled = true; btn.textContent = '\u2026'; }
-        const onChain = await fetchOnChainShadeOrders(ws2.address);
-        if (onChain.length > 0) {
-          existingOrder = {
-            objectId: onChain[0].objectId,
-            domain: label,
-            executeAfterMs: nsGraceEndMs,
-            targetAddress: ws2.address,
-            salt: '',
-            depositMist: BigInt(onChain[0].depositMist),
-            owner: ws2.address,
-          };
-          nsShadeOrder = existingOrder;
-        }
-        if (btn) { btn.disabled = false; }
-      }
-
-      if (!existingOrder) {
-        showToast(`${label}.sui is in its grace period`);
-        return;
-      }
-
-      if (graceExpired) {
-        // Shade order + grace expired → execute registration
-        if (btn) { btn.disabled = true; btn.textContent = '\u2026'; }
-        try {
-          const tx = await buildExecuteShadeOrderTx(ws2.address, existingOrder);
-          if (btn) btn.textContent = '\u270f';
-          const { digest, effects: shadeEff } = await signAndExecuteTransaction(tx);
-          // Remove shade order — it's consumed
-          removeShadeOrder(ws2.address, existingOrder.objectId);
-          nsShadeOrder = null;
-          // Update state to owned
-          nsAvail = 'owned';
-          nsTargetAddress = ws2.address;
-          nsLastDigest = digest ?? '';
-          _patchNsStatus();
-          _patchNsRoute();
-          const domain = `${label}.sui`;
-          app.suinsName = app.suinsName || domain;
-          suinsCache[ws2.address] = app.suinsName;
-          try { localStorage.setItem(`ski:suins:${ws2.address}`, app.suinsName); } catch {}
-          updateSkiDot('blue-square', app.suinsName);
-          nsOwnedFetchedFor = '';
-          _fetchOwnedDomains();
-          // Notify idle overlay to refresh status (MINT → SUIAMI transition)
-          _preRumbledNames.add(label.toLowerCase());
-          try { localStorage.setItem('ski:pre-rumbled', JSON.stringify([..._preRumbledNames])); } catch {}
-          window.dispatchEvent(new CustomEvent('ski:name-acquired', { detail: { name: label } }));
-          showMintToast(domain, digest, shadeEff);
-          if (ws2.address) try { localStorage.removeItem(`ski:balances:${ws2.address}`); } catch {}
-          refreshPortfolio(true);
-        } catch (err) {
-          const raw = err instanceof Error ? err.message : String(err);
-          if (!raw.toLowerCase().includes('reject')) {
-            const { display, full } = parseNsError(raw);
-            showCopyableToast(display, full);
-          }
-        } finally {
-          if (btn) { btn.disabled = false; _patchNsStatus(); }
-        }
-        return;
-      }
-
-      // Shade order + grace still active → cancel
-      await _shadeCancel(ws2.address, label, btn);
+    if (nsAvail === 'grace') {
+      showToast(`${label}.sui is in its grace period`);
       return;
     }
 
@@ -11089,11 +10400,8 @@ function renderSkiMenu() {
   _thunderCounts = {};
   try { localStorage.removeItem('ski:thunder-counts'); } catch {}
 
-  // Prune stale shade orders (consumed/cancelled) on first menu open
-  // + auto-schedule any unscheduled orders with the ShadeExecutorAgent DO
-  if (!nsShadeOrdersPruned && ws.address) {
-    nsShadeOrdersPruned = true;
-    pruneShadeOrders(ws.address).catch(() => {});
+  if (!_iouSweepPoked && ws.address) {
+    _iouSweepPoked = true;
     // Aggressive recall: poke the server-side iou-sweeper so any
     // expired Thunder IOU / ShieldedVault outbound from this wallet
     // (or anyone) comes home immediately instead of waiting up to
@@ -11103,44 +10411,6 @@ function renderSkiMenu() {
         showToast(`Recalled ${r.recalled} expired Thunder escrow${r.recalled > 1 ? 's' : ''}`);
       }
     }).catch(() => {});
-    nsShadeOrder = findShadeOrder(ws.address, nsLabel.trim());
-
-    // Auto-schedule recovery — ensure all pending orders are registered with the DO
-    const allOrders = getShadeOrders(ws.address);
-    if (allOrders.length > 0) {
-      (async () => {
-        try {
-          connectShadeExecutor(ws.address, (state: ShadeExecutorState) => {
-            _shadeDoState = state;
-            // If DO reports a completed order, refresh the UI
-            for (const doOrder of state.orders) {
-              if (doOrder.status === 'completed' && nsShadeOrder?.objectId === doOrder.objectId) {
-                nsShadeOrder = null;
-                _stopShadeCountdown();
-                nsAvail = 'owned';
-                _patchNsStatus();
-                _patchNsPrice();
-                showToast(`${doOrder.domain}.sui auto-registered \u2713 ${doOrder.digest ? doOrder.digest.slice(0, 8) + '\u2026' : ''}`);
-              }
-            }
-          });
-        } catch { /* WS optional */ }
-        for (const o of allOrders) {
-          try {
-            await scheduleShadeExecution({
-              objectId: o.objectId,
-              domain: o.domain,
-              executeAfterMs: o.executeAfterMs,
-              targetAddress: o.targetAddress,
-              salt: o.salt,
-              ownerAddress: ws.address,
-              depositMist: String(o.depositMist),
-              preferredRoute: 'sui-ns',
-            });
-          } catch { /* idempotent — DO skips if already tracked */ }
-        }
-      })();
-    }
   }
 
   // Owned domain list — click to populate input or remove wishlist
@@ -11242,70 +10512,6 @@ function renderSkiMenu() {
     }
     const btn = t.closest('.wk-ns-owned-chip') as HTMLElement | null;
     if (!btn) return;
-
-    // Shade chip clicked
-    if (btn.dataset.shade === '1') {
-      const domain = btn.dataset.domain;
-      const shadeId = btn.dataset.shadeId;
-      // Orphaned shade order (no domain info in localStorage)
-      if (!domain && shadeId) {
-        showToast('Orphaned order — domain info was lost from localStorage');
-        return;
-      }
-      // Failed shade order — offer retry
-      if (shadeId && _shadeDoState?.orders.find(o => o.objectId === shadeId && o.status === 'failed')) {
-        const addr = getState().address;
-        if (addr) {
-          resetFailedShadeOrders(addr, shadeId).then(() => {
-            showToast('Retrying shade execution\u2026');
-          }).catch(() => showToast('Retry request failed'));
-        }
-        return;
-      }
-      // Named shade order — populate input + pre-set shade state
-      if (domain) {
-        const ws2 = getState();
-        // Match shade info by objectId OR domain (objectId may be stale pending: placeholder)
-        const shadeInfo = nsShadeOrders.find(o => (o.objectId === shadeId || o.domain === domain) && o.domain === domain);
-        nsLabel = domain;
-        try { localStorage.setItem('ski:ns-label', domain); } catch {}
-        nsPriceFetchFor = '';  // force fresh fetch
-        if (shadeInfo) {
-          nsShadeOrder = shadeInfo;
-          nsAvail = 'grace';
-          nsGraceEndMs = shadeInfo.executeAfterMs || 0;
-          nsTargetAddress = shadeInfo.targetAddress || ws2.address || null;
-        } else {
-          // Even without roster match, set shade state from DO
-          const doMatch = _shadeDoState?.orders.find(o => o.domain === domain);
-          if (doMatch) {
-            nsShadeOrder = {
-              objectId: doMatch.objectId,
-              domain: doMatch.domain,
-              executeAfterMs: doMatch.executeAfterMs,
-              targetAddress: doMatch.targetAddress,
-              salt: doMatch.salt,
-              depositMist: doMatch.depositMist,
-            };
-            nsAvail = 'grace';
-            nsGraceEndMs = doMatch.executeAfterMs || 0;
-            nsTargetAddress = doMatch.targetAddress || ws2.address || null;
-          }
-        }
-        _patchNsPrice();
-        _patchNsStatus();
-        _patchNsRoute();
-        skipNextFocusClear = true;
-        const nsInput = document.getElementById('wk-ns-label-input') as HTMLInputElement | null;
-        if (nsInput) {
-          nsInput.value = domain;
-          nsInput.focus();
-        }
-        // Still fetch fresh status in background
-        fetchAndShowNsPrice(domain);
-      }
-      return;
-    }
 
     const domain = btn.dataset.domain;
     if (!domain) return;
@@ -11442,7 +10648,6 @@ function renderSkiMenu() {
       nsNftOwner = null;
       nsLastDigest = '';
       nsKioskListing = null; nsTradeportListing = null;
-      nsShadeOrder = null;
       pendingSendAmount = '';
       const _ai = document.getElementById('wk-send-amount') as HTMLInputElement | null;
       if (_ai) { _ai.value = ''; _ai.classList.remove('wk-send-amount--over'); }
@@ -11490,7 +10695,6 @@ function renderSkiMenu() {
 // ─── Disconnect handler ──────────────────────────────────────────────
 
 async function handleDisconnect(reopenModal = false) {
-  _stopShadeCountdown();
   _clearRosterView(false);
   app.skiMenuOpen = false;
   try { localStorage.setItem('ski:lift', '0'); } catch {}
@@ -11884,7 +11088,6 @@ function bindEvents() {
             <div id="ski-idle-card" class="ski-idle-card"></div>
             <button class="ski-idle-card-dismiss" id="ski-idle-card-dismiss" type="button" title="Clear">\u2715</button>
           </div>
-          <div id="ski-idle-sol-qr" class="ski-idle-sol-qr" hidden></div>
           <div class="ski-idle-ns-sweep" id="ski-idle-ns-sweep" hidden><button class="ski-idle-ns-sweep-btn" id="ski-idle-ns-sweep-btn" type="button" title="Swap NS to USDC in your wallet"><span class="ski-idle-ns-sweep-icon">\u{1F9F9}</span><span class="ski-idle-ns-sweep-label">Cache $<span id="ski-idle-ns-sweep-amt">0</span> NS</span></button></div>
           <div class="ski-idle-thunder-quick-amts" id="ski-idle-thunder-quick-amts">
             <div class="ski-idle-thunder-quick-amts-top">
@@ -12362,25 +11565,16 @@ function bindEvents() {
             _idleActionBtn.disabled = false;
   
           } else {
-            _idleActionBtn.textContent = 'Quest';
-            _idleActionBtn.className = 'ski-idle-ns-action ski-idle-ns-action--quest-bounty';
-            _idleActionBtn.title = `Need $${_mintCost.toFixed(2)} — post a Quest for Chronicoms to fill`;
-            _idleActionBtn.disabled = false;
+            _idleActionBtn.textContent = 'MINT';
+            _idleActionBtn.className = 'ski-idle-ns-action ski-idle-ns-action--trade-unaffordable';
+            _idleActionBtn.title = `Insufficient balance — $${_mintCost.toFixed(2)}`;
+            _idleActionBtn.disabled = true;
           }
         } else if (nsAvail === 'grace') {
-          if (nsShadeOrder) {
-            // Shade already placed — show confirmation, not payment QR
-            _idleActionBtn.textContent = 'Shaded';
-            _idleActionBtn.className = 'ski-idle-ns-action ski-idle-ns-action--shade';
-            _idleActionBtn.title = `${label}.sui shade confirmed \u2014 fires at grace expiry`;
-            _idleActionBtn.disabled = true;
-            _showShadeConfirmation(label);
-          } else {
-            _idleActionBtn.textContent = 'Grace';
-            _idleActionBtn.className = 'ski-idle-ns-action ski-idle-ns-action--suiami';
-            _idleActionBtn.title = `${label}.sui is in its grace period`;
-            _idleActionBtn.disabled = true;
-          }
+          _idleActionBtn.textContent = 'Grace';
+          _idleActionBtn.className = 'ski-idle-ns-action ski-idle-ns-action--suiami';
+          _idleActionBtn.title = `${label}.sui is in its grace period`;
+          _idleActionBtn.disabled = true;
         } else if (nsAvail === 'taken' && !isOwned) {
           // Check if Storm exists for this conversation. Group ID is
           // address-keyed (nsTargetAddress resolved during the NS lookup);
@@ -12431,8 +11625,6 @@ function bindEvents() {
           _idleActionBtn.title = `SUIAMI? I AM ${_iamName}`;
           _idleActionBtn.disabled = true;
         }
-
-        if (!(nsAvail === 'grace' && nsShadeOrder)) _hideShadeCard();
 
         // Update price row
         const priceRow = _idleOverlay?.querySelector('#ski-idle-price') as HTMLElement | null;
@@ -13474,49 +12666,18 @@ function bindEvents() {
         return `<button class="ski-idle-roster-item${itemCls}" data-name="${esc(name)}" type="button">${shape} ${esc(name)}${expiryTag}</button>`;
       };
 
-      // Render a shade order chip for the idle roster — red-hexagon variant
-      // with countdown to grace expiry. Mirrors the SKI menu roster's shade
-      // chip but uses the idle roster's chip CSS so it slots into the grid
-      // cleanly. Always rendered first so users see in-flight shades at a
-      // glance without opening the SKI menu.
-      const _renderIdleShadeChip = (shade: ShadeOrderInfo) => {
-        const bare = shade.domain || '???';
-        const shape = _shapeOnlySvg('red-hexagon', 14);
-        let countdownTag = '';
-        if (shade.executeAfterMs > 0) {
-          const msLeft = shade.executeAfterMs - Date.now();
-          if (msLeft > 0) {
-            const h = Math.floor(msLeft / 3_600_000);
-            const m = Math.floor((msLeft % 3_600_000) / 60_000);
-            const s = Math.floor((msLeft % 60_000) / 1000);
-            const txt = `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-            countdownTag = `<span class="ski-idle-roster-expiry ski-idle-roster-expiry--urgent">${txt}</span>`;
-          } else {
-            countdownTag = `<span class="ski-idle-roster-expiry ski-idle-roster-expiry--urgent">ready</span>`;
-          }
-        }
-        return `<button class="ski-idle-roster-item ski-idle-roster-item--shade" data-name="${esc(bare)}" data-shade="1" type="button">${shape} ${esc(bare)}${countdownTag}</button>`;
-      };
-
       const _populateRoster = (rosterPanel: HTMLElement, names: _RosterEntry[], targetAddr: string) => {
-        if (names.length === 0 && nsShadeOrders.length === 0) {
+        if (names.length === 0) {
           rosterPanel.innerHTML = '<div class="ski-idle-roster-empty">No names found</div>';
         } else {
           // Split: primary into its own top row, others into the grid below.
-          // Shade orders go in the grid at the very front so they're visible
-          // without opening the SKI menu. Sort shades by executeAfterMs asc
-          // (most urgent first).
           const primaryEntry = names.find(n => n.primary);
           const otherEntries = names.filter(n => !n.primary);
-          const sortedShades = [...nsShadeOrders].sort(
-            (a, b) => (a.executeAfterMs || Infinity) - (b.executeAfterMs || Infinity),
-          );
-          const shadeChipsHtml = sortedShades.map(_renderIdleShadeChip).join('');
           const otherChipsHtml = otherEntries.map(n => _renderRosterChip(n)).join('');
           const primaryRowHtml = primaryEntry
             ? `<div class="ski-idle-roster-primary-row">${_renderRosterChip(primaryEntry)}</div>`
             : '';
-          const gridHtml = `<div class="ski-idle-roster-grid">${shadeChipsHtml}${otherChipsHtml}</div>`;
+          const gridHtml = `<div class="ski-idle-roster-grid">${otherChipsHtml}</div>`;
           rosterPanel.innerHTML = primaryRowHtml + gridHtml;
         }
 
@@ -13698,7 +12859,6 @@ function bindEvents() {
         nsGraceEndMs = 0;
         nsTargetAddress = null;
         nsKioskListing = null; nsTradeportListing = null;
-        nsShadeOrder = null;
         nsExpirationMs = 0;
         nsNftOwner = null;
         _updateIdleStatus();
@@ -14186,137 +13346,6 @@ function bindEvents() {
           } finally {
             _idleActionBtn!.disabled = false;
           }
-        } else if (btnText === 'Quest') {
-          // Quest Prism — user signs registration PTB upfront.
-          // When a t2000 fills (sends NS), ultron submits the pre-signed tx. One signature, walk away.
-          e.stopPropagation();
-          if (!label) return;
-          const ws = getState();
-          if (!ws.address) { showToast('Connect wallet first'); return; }
-          _idleActionBtn!.disabled = true;
-          _idleActionBtn!.textContent = 'Signing\u2026';
-          try {
-            // Step 1: Build the registration PTB and have user sign it NOW
-            // This pre-signs the "register name with NS" transaction before NS arrives
-            showToast(`\u26a1 Sign to Quest ${label}.sui — agents handle the rest`);
-            let preSignedBytes: string | null = null;
-            let preSignedSig: string | null = null;
-            try {
-              const freshPrice = await fetchSuiPrice() ?? suiPriceCache?.price;
-              const regResult = await buildRegisterSplashNsTx(ws.address, `${label}.sui`, freshPrice, true, 'NS');
-              if (regResult) {
-                const bytes = regResult instanceof Uint8Array ? regResult : regResult;
-                const { signature } = await signTransaction(bytes);
-                preSignedBytes = btoa(String.fromCharCode(...bytes));
-                preSignedSig = signature;
-              }
-            } catch (signErr) {
-              const msg = signErr instanceof Error ? signErr.message : 'Sign failed';
-              if (msg.toLowerCase().includes('reject')) {
-                _idleActionBtn!.textContent = 'Quest';
-                _idleActionBtn!.disabled = false;
-                return;
-              }
-              // If sign fails (e.g. no NS yet), fall back to post-fill registration
-              console.log('[SKI] Pre-sign skipped:', msg);
-            }
-
-            // Step 2: Post the Quest with optional pre-signed registration
-            const commitment = await crypto.subtle.digest(
-              'SHA-256',
-              new TextEncoder().encode(`${label}.sui:${ws.address}`),
-            );
-            const commitHex = Array.from(new Uint8Array(commitment))
-              .map(b => b.toString(16).padStart(2, '0')).join('');
-            const mintCost = nsPriceUsd ?? 7.50;
-            const res = await fetch('/api/cache/quest-bounty', {
-              method: 'POST',
-              headers: { 'content-type': 'application/json' },
-              body: JSON.stringify({
-                commitment: commitHex,
-                amount: mintCost,
-                accepted: ['SOL', 'USDC', 'SUI', 'ETH', 'BTC'],
-                recipient: ws.address,
-                // Pre-signed registration tx — ultron submits after sending NS
-                preSignedTx: preSignedBytes,
-                preSignedSig: preSignedSig,
-              }),
-            });
-            if (res.ok) {
-              const { id: bountyId } = await res.json() as { id: string };
-
-              _idleActionBtn!.textContent = 'Hunting\u2026';
-              _idleActionBtn!.className = 'ski-idle-ns-action ski-idle-ns-action--quest-bounty';
-
-              // Poll for fill
-              const _pollFill = async () => {
-                for (let i = 0; i < 90; i++) { // poll up to ~180s
-                  await new Promise(r => setTimeout(r, TX_INDEX_WAIT_MS));
-                  try {
-                    // Check bounty status (Sui side)
-                    const pollRes = await fetch(`/api/cache/quest-bounties?recipient=${encodeURIComponent(ws.address!)}`);
-                    if (!pollRes.ok) continue;
-                    const { bounties } = await pollRes.json() as { bounties: Array<{ id: string; status: string; digest?: string; error?: string }> };
-                    const mine = bounties.find(b => b.id === bountyId);
-                    if (!mine) continue;
-                    if (mine.status === 'filled') {
-                      showToast(`\u26a1 NS received — registering ${label}.sui\u2026`);
-                      _idleActionBtn!.textContent = 'Minting\u2026';
-                      try {
-                        const regResult = await buildRegisterSplashNsTx(ws.address!, `${label}.sui`, undefined, true, 'NS');
-                        if (regResult) {
-                          const { digest: questDigest, effects: questEff } = await signAndExecuteTransaction(regResult instanceof Uint8Array ? regResult : regResult);
-                          showMintToast(`${label}.sui`, questDigest, questEff);
-                          nsAvail = 'owned';
-                          nsTargetAddress = ws.address!;
-                          app.suinsName = app.suinsName || `${label}.sui`;
-                          suinsCache[ws.address!] = app.suinsName;
-                          try { localStorage.setItem(`ski:suins:${ws.address!}`, app.suinsName); } catch {}
-                          updateSkiDot('blue-square', app.suinsName);
-                          _patchNsPrice();
-                          _patchNsStatus();
-                          nsOwnedFetchedFor = '';
-                          _fetchOwnedDomains();
-                          _updateIdleStatus();
-                          _updateIdleCard(label);
-                          _preRumbledNames.add(label.toLowerCase());
-                          try { localStorage.setItem('ski:pre-rumbled', JSON.stringify([..._preRumbledNames])); } catch {}
-                          window.dispatchEvent(new CustomEvent('ski:name-acquired', { detail: { name: label } }));
-                        }
-                      } catch (regErr) {
-                        const msg = regErr instanceof Error ? regErr.message : 'Registration failed';
-                        showToast(`NS received but registration failed: ${msg}`);
-                        _idleActionBtn!.textContent = 'MINT';
-                        _idleActionBtn!.className = 'ski-idle-ns-action ski-idle-ns-action--mint';
-                        _idleActionBtn!.disabled = false;
-                      }
-                      return;
-                    }
-                    if (mine.status === 'error') {
-                      showToast(mine.error || 'Hunt failed — retry');
-                      _idleActionBtn!.textContent = 'Quest';
-                      _idleActionBtn!.disabled = false;
-                      return;
-                    }
-                  } catch { /* retry */ }
-                }
-                _idleActionBtn!.textContent = 'Quested';
-                _idleActionBtn!.disabled = true;
-                showToast('Quest posted');
-              };
-              _pollFill();
-            } else {
-              const err = await res.json().catch(() => ({ error: 'Failed' })) as { error?: string };
-              showToast(err.error || 'Quest failed');
-              _idleActionBtn!.textContent = 'Quest';
-              _idleActionBtn!.disabled = false;
-            }
-          } catch (err) {
-            const msg = err instanceof Error ? err.message : 'Quest failed';
-            if (!msg.toLowerCase().includes('reject')) showToast(msg);
-            _idleActionBtn!.textContent = 'Quest';
-            _idleActionBtn!.disabled = false;
-          }
         } else if (btnText === 'Storm') {
           // Toggle Storm convo — open/close conversation with history.
           // Mirror the lightning quick-action: always pre-fill the thunder
@@ -14456,8 +13485,6 @@ function bindEvents() {
           // Close roster
           const rp = _idleOverlay?.querySelector('#ski-idle-roster') as HTMLElement | null;
           if (rp && !rp.hasAttribute('hidden')) rp.setAttribute('hidden', '');
-          // Hide shade card
-          _hideShadeCard();
           // Restore to primary SuiNS name
           const _primaryName = (app.suinsName || '').replace(/\.sui$/, '');
           if (_primaryName && _idleNsInput) {
@@ -16372,110 +15399,6 @@ function bindEvents() {
           if (!errMsg.toLowerCase().includes('reject')) showToast(errMsg);
         }
       };
-      // Card shown while a Shade order is active
-      function _showShadeConfirmation(label: string) {
-        const qrEl = _idleOverlay?.querySelector('#ski-idle-sol-qr') as HTMLElement | null;
-        if (!qrEl) return;
-        const deposit = nsShadeOrder ? `${(Number(nsShadeOrder.depositMist) / 1e9).toFixed(2)} SUI` : '?';
-        const objId = nsShadeOrder?.objectId ?? '';
-        const shadeLink = objId && !objId.startsWith('proxy:')
-          ? `<a href="https://suiscan.xyz/mainnet/object/${esc(objId)}" target="_blank" rel="noopener" style="color:#c084fc;text-decoration:underline">shade</a>`
-          : 'shade';
-        // Days-left pill, color-coded by urgency
-        let daysLeft = 0;
-        let daysColor = '#4ade80'; // green
-        let daysBg = 'rgba(74,222,128,0.15)';
-        if (nsGraceEndMs > 0) {
-          daysLeft = Math.max(0, Math.ceil((nsGraceEndMs - Date.now()) / 86_400_000));
-          if (daysLeft <= 3) { daysColor = '#f87171'; daysBg = 'rgba(248,113,113,0.15)'; }
-          else if (daysLeft <= 7) { daysColor = '#fbbf24'; daysBg = 'rgba(251,191,36,0.15)'; }
-          else if (daysLeft <= 14) { daysColor = '#a78bfa'; daysBg = 'rgba(167,139,250,0.15)'; }
-        }
-        const daysPill = `<span style="display:inline-block;padding:3px 10px;border-radius:10px;background:${daysBg};color:${daysColor};font-size:0.75rem;font-weight:700">${daysLeft}d</span>`;
-        const _myName = esc(app.suinsName?.replace(/\.sui$/, '') || 'you');
-        qrEl.innerHTML = `
-          <div class="ski-idle-sol-qr-inner" style="padding:16px 20px 12px;max-width:240px;position:relative">
-            <button type="button" id="ski-shade-cancel" style="position:absolute;top:8px;right:10px;width:20px;height:20px;padding:0;border-radius:50%;background:rgba(239,68,68,0.15);border:1px solid rgba(239,68,68,0.3);color:#f87171;font-size:0.7rem;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;transition:all 0.2s;overflow:hidden;white-space:nowrap">\u2715</button>
-            <div style="font-size:3rem;line-height:1">\u{1F6E1}\ufe0f</div>
-            <div style="color:#fff;font-weight:800;font-size:0.9rem;margin:6px 0 8px">${esc(label)}</div>
-            <div style="display:flex;align-items:center;gap:6px">
-              <span id="ski-shade-check" style="display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:50%;background:rgba(34,197,94,0.2);border:1px solid rgba(34,197,94,0.4);color:#4ade80;font-size:0.7rem;font-weight:700;flex-shrink:0;cursor:pointer;transition:all 0.15s">\u2713</span>
-              <span style="color:#c084fc;font-weight:800;font-size:0.9rem">${shadeLink} confirmed</span>
-            </div>
-            <div style="display:flex;align-items:center;gap:8px;margin-top:8px">
-              ${daysPill}
-              <span style="color:#fff;font-weight:700;font-size:0.8rem">${deposit}</span>
-              <span style="color:#64748b;font-size:0.65rem">sol@${_myName}</span>
-            </div>
-          </div>
-        `;
-        qrEl.removeAttribute('hidden');
-        // Checkmark hover → red X (unshade affordance)
-        const _checkEl = qrEl.querySelector('#ski-shade-check') as HTMLElement | null;
-        if (_checkEl) {
-          _checkEl.addEventListener('mouseenter', () => {
-            _checkEl.textContent = '\u2715';
-            _checkEl.style.background = 'rgba(239,68,68,0.2)';
-            _checkEl.style.borderColor = 'rgba(239,68,68,0.4)';
-            _checkEl.style.color = '#f87171';
-          });
-          _checkEl.addEventListener('mouseleave', () => {
-            _checkEl.textContent = '\u2713';
-            _checkEl.style.background = 'rgba(34,197,94,0.2)';
-            _checkEl.style.borderColor = 'rgba(34,197,94,0.4)';
-            _checkEl.style.color = '#4ade80';
-          });
-          _checkEl.addEventListener('click', (ev) => {
-            ev.stopPropagation();
-            qrEl.querySelector<HTMLButtonElement>('#ski-shade-cancel')?.click();
-          });
-        }
-        // Unshade button: X → expands to "Unshade" on hover
-        const _cancelBtn = qrEl.querySelector('#ski-shade-cancel') as HTMLButtonElement | null;
-        if (_cancelBtn) {
-          _cancelBtn.addEventListener('mouseenter', () => {
-            _cancelBtn.style.width = 'auto';
-            _cancelBtn.style.borderRadius = '10px';
-            _cancelBtn.style.padding = '0 10px';
-            _cancelBtn.style.fontSize = '0.6rem';
-            _cancelBtn.textContent = 'Unshade';
-          });
-          _cancelBtn.addEventListener('mouseleave', () => {
-            _cancelBtn.style.width = '20px';
-            _cancelBtn.style.borderRadius = '50%';
-            _cancelBtn.style.padding = '0';
-            _cancelBtn.style.fontSize = '0.7rem';
-            _cancelBtn.textContent = '\u2715';
-          });
-        }
-        // Cancel handler
-        const _doUnshade = async (btn: HTMLButtonElement) => {
-          btn.disabled = true;
-          btn.textContent = 'Unshading\u2026';
-          try {
-            const ws = getState();
-            if (!ws.address || !nsShadeOrder) throw new Error('No shade to cancel');
-            await _shadeCancel(ws.address, label); // signs, refunds and reports
-            if (nsShadeOrder) { btn.disabled = false; btn.textContent = 'Unshade'; return; } // rejected or failed
-            _hideShadeCard();
-            _updateIdleStatus();
-          } catch (err) {
-            const msg = err instanceof Error ? err.message : 'Cancel failed';
-            showToast(msg);
-            btn.disabled = false;
-            btn.textContent = 'Unshade';
-          }
-        };
-        qrEl.querySelector('#ski-shade-cancel')?.addEventListener('click', (ev) => {
-          ev.stopPropagation();
-          _doUnshade(ev.target as HTMLButtonElement);
-        });
-      }
-      function _hideShadeCard() {
-        const qrEl = _idleOverlay?.querySelector('#ski-idle-sol-qr') as HTMLElement | null;
-        if (qrEl) qrEl.setAttribute('hidden', '');
-      }
-
       let _convoPollTimer: ReturnType<typeof setInterval> | null = null;
       let _convoStreamHandle: { close(): void } | null = null;
       let _convoLastCount = 0;
@@ -19414,11 +18337,6 @@ export function initUI() {
 
       // Send link (?send=…) stored by ski.ts: confirm dialog, then sign.
       runPendingSendIntent();
-
-      // Background Quest fulfillment disabled — too aggressive, fires on page load
-      // for names the user didn't explicitly Quest. Registration should only happen
-      // when the user clicks MINT or Quest and explicitly signs.
-      // TODO: re-enable with explicit Quest session tracking (not localStorage label)
 
       // Restore idle overlay if it was open before refresh
       if (!_idleOverlay && localStorage.getItem('ski:idle-open') === '1') {

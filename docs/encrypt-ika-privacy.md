@@ -5,7 +5,6 @@
 | Layer | Primitive | What it hides |
 |-------|-----------|---------------|
 | Thunder | AES-256-GCM + NFT-masked key | Message content, sender identity |
-| Shade | Commitment-reveal (keccak256) | Domain, target, timing |
 | Prisms | AES-GCM + Walrus blob + commitment | Intent, amount, recipient mapping |
 | Seal | 2-of-3 threshold decryption | Decryption gating (Overclock, NodeInfra, Studio Mirai) |
 | OpenCLOB | Sub-cent steganographic tags | Cross-chain order matching (tag hidden in lamport dust) |

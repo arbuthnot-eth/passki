@@ -23,7 +23,6 @@
  * Related files:
  *   - contracts/suiami/sources/roster.move       — Move-side guest_stealth (Ice Shard)
  *   - src/client/sneasel-guest.ts                — browser PTB builder (Feint Attack)
- *   - src/server/agents/shade-executor.ts        — reference alarm-driven sweep DO
  *   - src/server/agents/chronicom.ts             — reference webhook-driven DO
  *   - src/server/ultron-policy.ts                — requireUltronAdmin gate
  */
@@ -152,8 +151,7 @@ export class SneaselWatcherAgent extends Agent<Env, SneaselWatcherState> {
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
-    // Chain our alarm after the agents-base alarm (same pattern as
-    // ShadeExecutorAgent — the base class uses `this.alarm` for its
+    // Chain our alarm after the agents-base alarm (the base class uses `this.alarm` for its
     // cf_agents_schedules system).
     const agentAlarm = this.alarm.bind(this);
     this.alarm = async () => {

@@ -12,8 +12,8 @@ Every action on SKI produces a Prism. Not a raw PTB. A Prism.
 │                                                          │
 │  ┌─────────────────────────────────────────────────┐    │
 │  │ intent          Seal-encrypted action type       │    │
-│  │                 TRADE | MINT | Quest | Thunder   │    │
-│  │                 | Swap | Send | Shade            │    │
+│  │                 TRADE | MINT | Thunder           │    │
+│  │                 | Swap | Send                    │    │
 │  └─────────────────────────────────────────────────┘    │
 │                                                          │
 │  ┌──────────────┐  ┌──────────────┐  ┌─────────────┐   │
@@ -27,7 +27,7 @@ Every action on SKI produces a Prism. Not a raw PTB. A Prism.
 │  │ amount         steganographic encoding           │    │
 │  │                real value in upper digits         │    │
 │  │                intent tag in last 4 digits        │    │
-│  │                e.g. 7500000000 + 0777 = Quest    │    │
+│  │                e.g. 7500000000 + 0777            │    │
 │  └─────────────────────────────────────────────────┘    │
 │                                                          │
 │  ┌──────────────┐  ┌──────────────┐  ┌─────────────┐   │
@@ -69,7 +69,7 @@ Thunder gate: recipient must have signals to claim
 
 ### One Primitive: Thunder
 
-Everything is a Thunder. A Thunder is an encrypted signal between two identities that optionally carries value, proofs, and gates. There is no "Send", no "Swap", no "Quest" as separate types. There is only Thunder with different attachments.
+Everything is a Thunder. A Thunder is an encrypted signal between two identities that optionally carries value, proofs, and gates. There is no "Send", no "Swap" as separate types. There is only Thunder with different attachments.
 
 ```
 Thunder {
@@ -77,7 +77,7 @@ Thunder {
   coins:    optional (makes it a payment)
   proof:    optional (makes it verified — ZK location, SUIAMI identity)
   gate:     optional (makes it conditional — signal count, time lock, agent fill)
-  intent:   tag (what the UI calls it — TRADE/MINT/Quest/Shade/SUIAMI/Swap)
+  intent:   tag (what the UI calls it — TRADE/MINT/SUIAMI/Swap)
 }
 ```
 
@@ -85,10 +85,8 @@ Thunder {
 |-------------------|---------------------|
 | **TRADE** | Thunder to seller. Coins = listing price. Gate = Tradeport listing exists. |
 | **MINT** | Thunder to SuiNS. Coins = NS registration cost. Payload = domain. |
-| **Quest** | Thunder to agents. Coins = bounty. Gate = first agent to fill wins. |
 | **Send** | Thunder to recipient. Coins = transfer amount. That's it. |
 | **Swap** | Thunder to ultron. Coins = USDC. Return Thunder = SUI. Two Thunders. |
-| **Shade** | Thunder to future self. Coins = escrow. Gate = grace period expiry. |
 | **SUIAMI** | Thunder to the chain. Coins = 0. Proof = cross-chain identity ZK. |
 | **Message** | Thunder with no coins. Just encrypted text. The base case. |
 
@@ -105,7 +103,6 @@ The intent tag exists for the UI and agents to interpret. On-chain, it's all the
 When a Prism is decrypted, it "plays" in the idle overlay — the GIF area becomes a canvas:
 - TRADE Prisms show the name card with purchase animation
 - Thunder Prisms reveal the encrypted message
-- Quest Prisms show the bounty being filled by agents
 - SUIAMI Prisms display the cross-chain identity proof
 
 The idle overlay is a Prism player.
@@ -126,7 +123,7 @@ The idle overlay is a Prism player.
 │  │                    NS Row                              │              │
 │  │  [status] [name input] [.sui] [ACTION BUTTON]         │              │
 │  │                                                        │              │
-│  │  Actions: SUIAMI | MINT | TRADE | Quest | Thunder     │              │
+│  │  Actions: SUIAMI | MINT | TRADE | Thunder             │              │
 │  └───────────────────────┬───────────────────────────────┘              │
 │                           │                                              │
 │  ┌────────────────────────┴──────────────────────────────┐              │
@@ -158,29 +155,29 @@ The idle overlay is a Prism player.
 │  │  Output: { actions[], recommended, tx?, balances }           │       │
 │  └──────────────────────────────────────────────────────────────┘       │
 │                                                                          │
-│  ┌────────────┐  ┌────────────┐  ┌────────────┐                       │
-│  │ SUI Direct │  │ USDC Swap  │  │ Quest      │                       │
-│  │ Route      │  │ Route      │  │ Bounty     │                       │
-│  │ splitGas   │  │ DB→SUI     │  │ agents     │                       │
-│  └────────────┘  └────────────┘  └────────────┘                       │
+│  ┌────────────┐  ┌────────────┐                                       │
+│  │ SUI Direct │  │ USDC Swap  │                                       │
+│  │ Route      │  │ Route      │                                       │
+│  │ splitGas   │  │ DB→SUI     │                                       │
+│  └────────────┘  └────────────┘                                       │
 └─────────────────────────────────────────────────────────────────────────┘
                                     │
                                     ▼
 ┌─────────────────────────────────────────────────────────────────────────┐
-│                        AGENT LAYER (QuestFi)                             │
+│                        AGENT LAYER                                       │
 │                                                                          │
 │  ┌──────────────────────────────────────────────────────────────┐       │
 │  │              TreasuryAgents Durable Object                    │       │
 │  │                                                               │       │
 │  │  ultron.sui — keeper wallet, autonomous signer               │       │
 │  │                                                               │       │
-│  │  ┌─────────┐ ┌─────────┐ ┌─────────┐ ┌─────────┐           │       │
-│  │  │ Arb     │ │ Yield   │ │ Sweep   │ │ Shade   │           │       │
-│  │  │ Scanner │ │ Rotator │ │ Dust    │ │ Sniper  │           │       │
-│  │  │ NAVI FL │ │ NAVI/   │ │ USDC→   │ │ Grace   │           │       │
-│  │  │ + Cetus │ │ Scallop │ │ SUI     │ │ period  │           │       │
-│  │  │ + DB    │ │ + DB    │ │         │ │ execute │           │       │
-│  │  └─────────┘ └─────────┘ └─────────┘ └─────────┘           │       │
+│  │  ┌─────────┐ ┌─────────┐ ┌─────────┐                       │       │
+│  │  │ Arb     │ │ Yield   │ │ Sweep   │                       │       │
+│  │  │ Scanner │ │ Rotator │ │ Dust    │                       │       │
+│  │  │ NAVI FL │ │ NAVI/   │ │ USDC→   │                       │       │
+│  │  │ + Cetus │ │ Scallop │ │ SUI     │                       │       │
+│  │  │ + DB    │ │ + DB    │ │         │                       │       │
+│  │  └─────────┘ └─────────┘ └─────────┘                       │       │
 │  │                                                               │       │
 │  │  ┌───────────────────────────────────────────┐               │       │
 │  │  │ t2000 Armory (derived objects on-chain)    │               │       │
@@ -194,32 +191,32 @@ The idle overlay is a Prism player.
 │  │  └───────────────────────────────────────────┘               │       │
 │  └──────────────────────────────────────────────────────────────┘       │
 │                                                                          │
-│  ┌────────────┐  ┌────────────┐  ┌────────────┐                        │
-│  │ Chronicom  │  │ Shade      │  │ Hunter     │                        │
-│  │ DO         │  │ Executor   │  │ Stalker    │                        │
-│  │ per-wallet │  │ DO Alarm   │  │ offer→fill │                        │
-│  │ thunder ⚡ │  │ grace exec │  │ spread     │                        │
-│  │ count poll │  │ commitment │  │            │                        │
-│  └────────────┘  └────────────┘  └────────────┘                        │
+│  ┌────────────┐  ┌────────────┐                                        │
+│  │ Chronicom  │  │ Hunter     │                                        │
+│  │ DO         │  │ Stalker    │                                        │
+│  │ per-wallet │  │ offer→fill │                                        │
+│  │ thunder ⚡ │  │ spread     │                                        │
+│  │ count poll │  │            │                                        │
+│  └────────────┘  └────────────┘                                        │
 └─────────────────────────────────────────────────────────────────────────┘
                                     │
                                     ▼
 ┌─────────────────────────────────────────────────────────────────────────┐
 │                       ON-CHAIN LAYER (Sui Mainnet)                       │
 │                                                                          │
-│  ┌────────┐ ┌────────┐ ┌────────┐ ┌────────┐ ┌────────┐             │
-│  │Thunder │ │ Storm  │ │ Shade  │ │ t2000  │ │Balance │             │
-│  │ v2     │ │ v1     │ │ v4     │ │ v2     │ │ Seal   │             │
-│  │ Zapdos │ │        │ │        │ │ Arceus │ │ Lugia  │             │
-│  │Signal  │ │Cross-  │ │Commit- │ │Deploy  │ │Seal    │             │
-│  │V2 dof  │ │chain   │ │reveal  │ │Quest   │ │Approve │             │
-│  │Claim   │ │Seal    │ │Seal    │ │Report  │ │Store   │             │
-│  │Relay   │ │dWallet │ │Execute │ │Cull    │ │Balance │             │
-│  │Private │ │gate    │ │Escrow  │ │Spawn   │ │Decrypt │             │
-│  │Sweep   │ │        │ │        │ │Distrib │ │        │             │
-│  └───┬────┘ └───┬────┘ └───┬────┘ └───┬────┘ └───┬────┘             │
-│      │          │          │          │          │                    │
-│  ┌───┴──────────┴──────────┴──────────┴──────────┴───────────────┐   │
+│  ┌────────┐ ┌────────┐ ┌────────┐ ┌────────┐                        │
+│  │Thunder │ │ Storm  │ │ t2000  │ │Balance │                        │
+│  │ v2     │ │ v1     │ │ v2     │ │ Seal   │                        │
+│  │ Zapdos │ │        │ │ Arceus │ │ Lugia  │                        │
+│  │Signal  │ │Cross-  │ │Deploy  │ │Seal    │                        │
+│  │V2 dof  │ │chain   │ │Quest   │ │Approve │                        │
+│  │Claim   │ │Seal    │ │Report  │ │Store   │                        │
+│  │Relay   │ │dWallet │ │Cull    │ │Balance │                        │
+│  │Private │ │gate    │ │Spawn   │ │Decrypt │                        │
+│  │Sweep   │ │        │ │Distrib │ │        │                        │
+│  └───┬────┘ └───┬────┘ └───┬────┘ └───┬────┘                        │
+│      │          │          │          │                               │
+│  ┌───┴──────────┴──────────┴──────────┴──────────────────────────┐   │
 │  │                    SUIAMI (v2)                                  │   │
 │  │  Cross-chain identity: SuiNS → BTC/ETH/SOL via IKA dWallets  │   │
 │  │  Roster on-chain • SUIAMI NFT = universal access pass         │   │
@@ -267,13 +264,11 @@ The idle overlay is a Prism player.
 
 **Card** — The identity+balance pill at the bottom of the idle overlay. Shows: `[$141] [stables] [30D] [⚡3]`. Balance in front (large, green $, white number), name, expiry days, thunder count. For other people's names, shows their balance and expiry.
 
-**NS Row** — The name input row. Status dot, text input, `.sui` suffix, action button. The action button morphs: SUIAMI (verify), MINT (register), TRADE (buy listing), Quest (bounty), Thunder (when composing a signal). One row, five modes.
+**NS Row** — The name input row. Status dot, text input, `.sui` suffix, action button. The action button morphs: SUIAMI (verify), MINT (register), TRADE (buy listing), Thunder (when composing a signal). One row, five modes.
 
 **Coin Chips** — Token balance selectors. SUI, USDC, NS, IKA, XAUM. Click to select payment method. The selected chip drives what token is used for registration, swaps, or trades.
 
 **Thunder Row** — The encrypted messaging input. `@` button for tagging names, text input for the message, `⚡` send button. Messages are Seal-encrypted, stored on Walrus, keys XOR-masked with the recipient's NFT ID.
-
-**QR Prism** — Solana Pay QR code for cross-chain Quest deposits. Shows in the bottom-right when Quest mode is active. Encodes a steganographic tag in the lamport amount for matching deposits to intents.
 
 **Splash Sponsor** — Gas sponsorship indicator. When active, a sponsor wallet pays gas for all transactions. The user signs, sponsor pays. WaaP users are excluded (v1/v2 BCS mismatch).
 
@@ -284,19 +279,16 @@ The idle overlay is a Prism player.
 **Payment Routes** — Four atomic routes the infer engine selects from:
 - **SUI Direct** — enough SUI in gas coins, split and pay
 - **USDC Swap** — swap USDC→SUI via DeepBook, merge into gas, then pay
-- **Quest Bounty** — post intent, agents compete to fill, winner keeps spread
 
 ### Agent Components
 
-**TreasuryAgents DO** — The central Durable Object. Runs ultron.sui's server-side jobs on a 15-second tick: quest fills and retries, stranded registrations, name trades and expired-IOU sweeps.
+**TreasuryAgents DO** — The central Durable Object. Runs ultron.sui's server-side jobs name trades, dWallet provisioning and a 5-minute expired-IOU sweep.
 
-**ultron.sui** — The keeper wallet (`0xa84c...b3c3`). Signs all server-side transactions.  Executor for Shade orders. Relay for Thunder strikes. The single autonomous agent that runs 24/7.
+**ultron.sui** — The keeper wallet (`0xa84c...b3c3`). Signs all server-side transactions.  Relay for Thunder strikes. The single autonomous agent that runs 24/7.
 
 **t2000 Armory** — On-chain shared object with agents as derived objects (dynamic_object_field). The parent keeps 1% of all profit and redistributes proportional to performance. Agents with 50+ runs and zero profit get culled. Bold new agents spawn focused on tokenized RWAs (XAUM, XAGM, TSLAx, NVIDIA, META).
 
 **Chronicom DO** — Per-wallet Durable Object that caches Thunder signal counts. Polls on 5-second alarm intervals. Serves cached counts instantly to the UI.
-
-**ShadeExecutorAgent DO** — Executes Shade orders at grace period expiry via DO Alarms. Reads the commitment, decrypts the sealed payload (domain + target), and calls the on-chain `execute()` function when the timer fires.
 
 ### On-Chain Components (Move Contracts)
 
@@ -305,8 +297,6 @@ The idle overlay is a Prism player.
 **Thunder** (`0x1171e0...` v2 Zapdos) — Encrypted signals between SuiNS identities. Storm is the shared infrastructure object. v1: signals as dynamic_field vectors per name_hash. v2: SignalV2 as dynamic_object_field derived objects keyed by (recipient_address, idx) — each signal is a visible on-chain object queryable via GraphQL. AES keys XOR-masked with recipient's NFT ID. SUIAMI-verified signals are free (no fee).
 
 **Storm** (`0xa3ed4f...` v1) — Cross-chain Thunder extension. IKA dWallet-gated Seal decryption for BTC/SOL/ETH addresses. Enables sending encrypted messages to any chain address, not just SuiNS names.
-
-**Shade** (`0xb92278...` v4) — Privacy-preserving SuiNS grace-period sniping. Commitment-reveal pattern: hash(domain:holder) stored on-chain, domain hidden until execution. Seal encryption hides target/timing. Execute is permissionless — anyone with the preimage can call. Escrow in SUI. Existing orders can be executed or cancelled; the app does not open new ones.
 
 **t2000** (`0x1a160f...` v2 Arceus) — QuestFi agent deployment contract. v1: agents as owned objects. v2: agents as derived objects under Armory via dynamic_object_field. `deploy_quest` creates agents, `report_quest` logs profit with 1% parent cut, `cull` kills underperformers, `spawn_rwa` creates RWA-focused replacements, `distribute` sends accumulated parent cache proportional to lifetime profit.
 
@@ -318,7 +308,7 @@ The idle overlay is a Prism player.
 
 ### Privacy Components
 
-**Seal** — Decentralized secrets management on Sui. 2-of-3 threshold encryption via key servers. Used for: balance cards, Thunder messages, Shade payloads, Roster entries. Only the SuiNS name owner can decrypt. SessionKey with 10-min TTL for time-limited access.
+**Seal** — Decentralized secrets management on Sui. 2-of-3 threshold encryption via key servers. Used for: balance cards, Thunder messages, Roster entries. Only the SuiNS name owner can decrypt. SessionKey with 10-min TTL for time-limited access.
 
 **IKA dWallet** — Threshold-signed cross-chain keys via 2PC-MPC. One DKG ceremony produces keys for all chains (secp256k1 for BTC/ETH, ed25519 for SOL/SUI). Fresh derived address per transaction = unlinkable.
 
@@ -334,7 +324,7 @@ The idle overlay is a Prism player.
 /// The universal transaction envelope. Every SKI action wraps in a Prism.
 public struct Prism has key, store {
     id: UID,
-    /// Seal-encrypted intent type (TRADE/MINT/Quest/Thunder/Swap/Send/Shade/SUIAMI)
+    /// Seal-encrypted intent type (TRADE/MINT/Thunder/Swap/Send/SUIAMI)
     intent: vector<u8>,
     /// Seal-encrypted sender identity
     sender: vector<u8>,
@@ -408,10 +398,6 @@ entry fun sweep_prism(
     // Delete if unclaimed and older than 30 days
 }
 ```
-
-| Action | What happens |
-|--------|-------------|
-| **Quest** | Agents compete to fill — swap collateral → NS → register name. Winner keeps the spread. |
 
 ### Solana Integration
 

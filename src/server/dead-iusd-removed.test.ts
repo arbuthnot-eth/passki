@@ -20,7 +20,7 @@ const ALLOWED = [
 ];
 // "iusd" that isn't part of a longer name such as suiUsd or multiUsd.
 const NAMES_IT = /(?<![a-z])iusd|(?<![A-Za-z])iUSD|(?<![A-Z])IUSD/;
-const DEAD_TICK_WORK = ['_scanArb', 'sweepDust', '_yieldRotate', '_rebalance', 'attestLiveCollateral', '_scanOpenBundles', '_watchSolDeposits', '_watchSuiUsdcDeposits', '_deliberateShades'];
+const DEAD_TICK_WORK = ['_scanArb', 'sweepDust', '_yieldRotate', '_rebalance', 'attestLiveCollateral', '_scanOpenBundles', '_watchSolDeposits', '_watchSuiUsdcDeposits', '_deliberateShades', '_retryOpenQuests', '_retryStrandedRegistrations'];
 
 describe('iUSD is gone from Passki', () => {
   test('nothing in the app, server, scripts, contracts or docs names it', () => {
@@ -46,6 +46,29 @@ describe('iUSD is gone from Passki', () => {
   });
 });
 
+describe('Shade and Quest are gone from Passki', () => {
+  const live = files.filter((f) => /^(src|scripts|contracts)\/.*\.(ts|mjs|move)$/.test(f) && !ALLOWED.some((a) => a.test(f)) || f === 'public/styles.css');
+  const GONE = /Shade(Order|Executor)|shade::|shade-executor|agents\/shade|fillQuestBounty|quest_bount|quest-bount|QuestBount|'Quest'|'Shaded'|wk-shade/;
+  test('no order, bounty, button or style is left', () => {
+    expect(live.length).toBeGreaterThan(100);
+    expect(live.flatMap((f) => read(f).split('\n').flatMap((l, i) => (GONE.test(l) ? [`${f}:${i + 1}: ${l.trim().slice(0, 100)}`] : [])))).toEqual([]);
+  });
+  test('no Worker config binds the Shade object, and both delete it', () => {
+    for (const f of ['wrangler.jsonc', 'wrangler.devnet.jsonc']) {
+      const t = read(f);
+      expect(t).not.toMatch(/"class_name": "ShadeExecutorAgent"/);
+      expect(t).toMatch(/"deleted_classes": \["ShadeExecutorAgent"\]/);
+    }
+  });
+  test('a name you cannot afford shows a disabled MINT, not a dead end', () => {
+    const ui = read('src/ui.ts');
+    const i = ui.indexOf('if (_spendable >= _mintCost)');
+    const cant = ui.slice(ui.indexOf('} else {', i), ui.indexOf("nsAvail === 'grace'", i));
+    expect(cant).toContain("textContent = 'MINT'");
+    expect(cant).toContain('disabled = true');
+  });
+});
+
 describe('removed routes stay removed', () => {
   const index = read('src/server/index.ts');
   test('the Worker does not serve them', () => {
@@ -54,11 +77,11 @@ describe('removed routes stay removed', () => {
   test('browser code never calls them', () => {
     for (const f of ['src/ui.ts', 'src/ski.ts', 'src/suins.ts']) { const t = read(f); for (const r of REMOVED_ROUTES) expect(t.includes(`'${r}'`) || t.includes(`\`${r}`)).toBe(false); }
   });
-  test('the public-write list only names routes that exist', () => {
-    const list = index.slice(index.indexOf('const PUBLIC_CACHE_WRITES'), index.indexOf('const READ_METHODS'));
-    for (const [, r] of list.matchAll(/'(\/api\/[^']+)'/g)) expect(index).toMatch(new RegExp(`app\\.(post|all)\\('${r}'`));
+  test('every /api/cache write needs the admin token, with no exceptions list', () => {
+    expect(index).not.toContain('PUBLIC_CACHE_WRITES');
+    expect(index).toContain('if (isCacheWrite) {');
   });
-  test('the treasury timer no longer runs arb, yield, deposits or shade deliberation', () => {
+  test('the treasury timer only sweeps expired IOUs', () => {
     const t = read('src/server/agents/treasury-agents.ts');
     const tick = t.slice(t.indexOf('// ─── Core Tick'), t.indexOf('this.ctx.storage.setAlarm(Date.now() + ms);'));
     expect(tick.length).toBeGreaterThan(100);
