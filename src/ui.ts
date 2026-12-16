@@ -10750,26 +10750,10 @@ function renderSkiMenu() {
     if (btn) { btn.disabled = true; btn.textContent = '\u2026'; }
     const effectiveMs = executeAfterMs ?? nsGraceEndMs;
     try {
-      // Three-path Shade builder via Porygon-Z Barrier auto-dispatcher:
-      //   1. iUSD on Sui ≥ deposit → user signs, user owns.
-      //   2. iUSD short but SUI present → swap SUI → iUSD in-PTB, user
-      //      still signs and owns the resulting order.
-      //   3. Neither iUSD nor SUI → throw with an Agility hint pointing
-      //      the user at the cross-chain bridge (Solana → Sui iUSD).
-      // ALL THREE paths produce a brando-owned order. The legacy
-      // ultron-funded /api/cache/shade-proxy fallback is gone — it
-      // created ultron-owned orders that the user couldn't cancel and
-      // didn't show up in /api/shade/orders/:address for brando. Agility
-      // (#140) is the long-term answer for users with zero Sui-side
-      // liquidity.
+      // Shade orders escrow iUSD, so only someone who already holds enough can open one.
       let txBytes: Uint8Array;
       let orderInfo: Omit<ShadeOrderInfo, 'objectId'> & { coinType?: string };
       try {
-        // Pre-compute the deposit target in iUSD mist (9 decimals + 10%
-        // slippage buffer). The auto dispatcher uses this as the swap
-        // target when routing through SUI; it ignores it when iUSD is
-        // already sufficient (case 1) since the legacy builder
-        // recomputes its own.
         const priceUsd = await fetchDomainPriceUsd(label);
         const targetStableMist = BigInt(Math.ceil(priceUsd * 1.10 * 1e9));
         const result = await buildCreateStableShadeOrderAutoTx(
@@ -10779,11 +10763,7 @@ function renderSkiMenu() {
         orderInfo = result.orderInfo;
       } catch (buildErr) {
         const msg = buildErr instanceof Error ? buildErr.message : String(buildErr);
-        if (/no\s+iusd\s+or\s+sui/i.test(msg) || /fund.*agility/i.test(msg)) {
-          showToast(`\u26a1 Need iUSD or SUI on Sui side to shade ${label}.sui. Bridge from Solana via Agility.`);
-        } else {
-          showToast(`Shade failed: ${msg.length > 80 ? msg.slice(0, 80) + '\u2026' : msg}`);
-        }
+        showToast(/paused/.test(msg) ? msg : `Shade failed: ${msg.length > 80 ? msg.slice(0, 80) + '\u2026' : msg}`);
         if (btn) { btn.disabled = false; btn.textContent = 'Shade'; }
         return;
       }
@@ -12113,7 +12093,7 @@ function bindEvents() {
             <button class="ski-idle-card-dismiss" id="ski-idle-card-dismiss" type="button" title="Clear">\u2715</button>
           </div>
           <div id="ski-idle-sol-qr" class="ski-idle-sol-qr" hidden></div>
-          <div class="ski-idle-ns-sweep" id="ski-idle-ns-sweep" hidden><button class="ski-idle-ns-sweep-btn" id="ski-idle-ns-sweep-btn" type="button" title="Swap NS to iUSD in your wallet"><span class="ski-idle-ns-sweep-icon">\u{1F9F9}</span><span class="ski-idle-ns-sweep-label">Cache $<span id="ski-idle-ns-sweep-amt">0</span> NS</span></button></div>
+          <div class="ski-idle-ns-sweep" id="ski-idle-ns-sweep" hidden><button class="ski-idle-ns-sweep-btn" id="ski-idle-ns-sweep-btn" type="button" title="Swap NS to USDC in your wallet"><span class="ski-idle-ns-sweep-icon">\u{1F9F9}</span><span class="ski-idle-ns-sweep-label">Cache $<span id="ski-idle-ns-sweep-amt">0</span> NS</span></button></div>
           <div class="ski-idle-thunder-quick-amts" id="ski-idle-thunder-quick-amts">
             <div class="ski-idle-thunder-quick-amts-top">
               <button class="ski-idle-thunder-quick-amt" data-amt="0.01" type="button" title="Send $0.01">$0.01</button>
@@ -12292,7 +12272,7 @@ function bindEvents() {
           if (!helper) throw new Error('Sweep helper unavailable');
           const r = await helper();
           if (r && r.digest) {
-            showToast(`\u{1F9F9} Swept ${r.swept} NS \u2192 ultron`);
+            showToast(`\u{1F9F9} Swapped ${r.swept} NS to USDC`);
             _idleNsSweepBtn.innerHTML = '<span class="ski-idle-ns-sweep-icon">\u2705</span><span class="ski-idle-ns-sweep-label">Swept</span>';
             setTimeout(() => {
               const banner = _idleOverlay?.querySelector('#ski-idle-ns-sweep') as HTMLElement | null;
@@ -15019,69 +14999,17 @@ function bindEvents() {
         }, 120);
       };
 
-      // Mint-context for the quick-amount buttons. The card is now
-      // driven purely by user intent — blank when nothing is typed,
-      // filled once a name is searched. When there's no active typed
-      // label and no open storm conversation, clicking a quick amount
-      // mints that USD of USDC → iUSD via PSM. As soon as the user
-      // types any name to search/trade, the context flips back to
-      // thunder-send (where each amount sends to the typed target).
-      //
-      // This also catches the case where the user types their own
-      // primary — sending a thunder to yourself is nonsensical, so
-      // we'd rather reclaim the interaction for a mint.
+      // True when no one is picked to send to: nothing typed, or the user's own name.
+      // The quick amounts then ask for a name instead of doing anything with money.
       const _isSelfCardContext = (): boolean => {
         if (_activeStormCounterparty) return false;
         const typed = nsLabel.trim().replace(/\.sui$/, '').toLowerCase();
-        if (!typed) return true; // blank input = mint-appropriate
+        if (!typed) return true;
         const primary = (app.suinsName || '').replace(/\.sui$/, '').toLowerCase();
         return !!primary && typed === primary;
       };
 
-      // PSM mint of `amtUsd` USD worth of USDC → iUSD via Volcarodon.
-      // Used by the quick-amount buttons when the card is showing the
-      // user's own primary. Each mint grows the Reserve's s_balance by
-      // the full USDC amount and grows burn capacity for future trades.
-      const _qaMint = async (amtUsd: string) => {
-        const ws = getState();
-        if (!ws.address) { showToast('Connect wallet first'); return; }
-        const usd = Number(amtUsd);
-        if (!Number.isFinite(usd) || usd <= 0) { showToast('Invalid amount'); return; }
-        try {
-          const usdcAmountMist = BigInt(Math.round(usd * 1e6));
-          const { normalizeSuiAddress } = await import('@mysten/sui/utils');
-          const addr = normalizeSuiAddress(ws.address);
-          const { USDC_TYPE, queryReserveState, quoteMintOutIusdMist, buildPsmMintTx } = await import('./client/psm.js');
-          const rpc = await fetch('https://sui-rpc.publicnode.com', {
-            method: 'POST', headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'suix_getCoins', params: [addr, USDC_TYPE] }),
-          });
-          const rpcData = await rpc.json() as any;
-          const coins = (rpcData?.result?.data ?? []).filter((c: any) => BigInt(c.balance) > 0n);
-          if (!coins.length) { showToast('No USDC in wallet'); return; }
-          const totalUsdc = coins.reduce((s: bigint, c: any) => s + BigInt(c.balance), 0n);
-          if (usdcAmountMist > totalUsdc) {
-            showToast(`Need $${usd.toFixed(2)} USDC — wallet has $${(Number(totalUsdc) / 1e6).toFixed(2)}`);
-            return;
-          }
-          const state = await queryReserveState();
-          const expectedIusd = quoteMintOutIusdMist(usdcAmountMist, state.feeBps);
-          const minIusdOut = (expectedIusd * 9990n) / 10000n;
-          showToast(`\u{1F4B5} Minting $${usd.toFixed(2)} USDC \u2192 \u2248${(Number(expectedIusd) / 1e9).toFixed(4)} iUSD via PSM\u2026`);
-          const { bytes } = await buildPsmMintTx({
-            sender: addr,
-            usdcCoinIds: coins.map((c: any) => c.coinObjectId),
-            usdcAmountMist,
-            minIusdOutMist: minIusdOut,
-          });
-          await signAndExecuteTransaction(bytes);
-          showToast(`\u2728 ${(Number(expectedIusd) / 1e9).toFixed(4)} iUSD minted \u2014 reserve +$${usd.toFixed(2)}`);
-          refreshPortfolio(true);
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : 'Mint failed';
-          if (!msg.toLowerCase().includes('reject')) showToast(msg.slice(0, 200));
-        }
-      };
+      const _qaNoRecipient = (_amt: string) => { showToast('Type a name first, then pick an amount'); };
 
       let _qaOutsideHandler: ((ev: Event) => void) | null = null;
       const _qaCollapse = () => {
@@ -15111,11 +15039,7 @@ function bindEvents() {
           const amt = btn.dataset.amt ?? '';
           if (!amt) return;
           const isExpanded = _topRow?.classList.contains(EXPANDED_CLS) ?? false;
-          // Context-sensitive dispatch. If the card is on the user's
-          // own primary (self-context), the quick amounts become PSM
-          // mint actions (USDC → iUSD). Otherwise they keep the
-          // original thunder-send behavior.
-          const action = _isSelfCardContext() ? _qaMint : _qaSend;
+          const action = _isSelfCardContext() ? _qaNoRecipient : _qaSend;
           // $0.01 — first click expands, second click (while expanded) fires.
           if (amt === '0.01') {
             if (isExpanded) {
@@ -15132,14 +15056,13 @@ function bindEvents() {
         });
       });
 
-      // Dynamic titles on the quick-amount buttons so hover tells the
-      // user whether they're about to send a thunder or mint iUSD.
+      // Hover text: says who-first when there is nobody to send to.
       const _updateQaTitles = () => {
-        const mint = _isSelfCardContext();
+        const noRecipient = _isSelfCardContext();
         _idleOverlay?.querySelectorAll<HTMLButtonElement>('.ski-idle-thunder-quick-amt').forEach((btn) => {
           const amt = btn.dataset.amt ?? '';
           if (!amt || btn.id === 'ski-idle-recall-btn') return;
-          btn.title = mint ? `Mint $${amt} USDC \u2192 iUSD` : `Send $${amt}`;
+          btn.title = noRecipient ? `Type a name to send $${amt}` : `Send $${amt}`;
         });
       };
       _updateQaTitles();
@@ -16556,19 +16479,8 @@ function bindEvents() {
               const groupUuid = makeThunderGroupId(_myAddrForSend, _recipAddrForGid);
 
               if (transferAmtUsd) {
-                // $amount transfer. Two routes:
-                //
-                //   SUI-native (preferred): split SUI from the user's
-                //     own coin into a shielded vault; recipient claims.
-                //     Requires ~5% overprovisioned SUI balance.
-                //
-                //   iUSD-native (fallback): when the user has no SUI
-                //     (or not enough to cover the transfer + gas),
-                //     split $amount from their iUSD coin and transfer
-                //     it directly to the recipient. Gas is sponsored
-                //     by ultron. Privacy is reduced — amount and
-                //     recipient are visible on-chain — but it's the
-                //     only route for a wallet holding stables only.
+                // $amount transfer: split SUI from the user's own coin into a
+                // shielded vault; the recipient claims it.
                 const recipAddr = await lookupRecipientAddress(recip);
                 if (!recipAddr) { showToast(`Cannot resolve address for ${recip}`); continue; }
                 const suiPrice = suiPriceCache?.price ?? 0;
@@ -16583,96 +16495,11 @@ function bindEvents() {
                 // swap version of the shielded path.
                 const requiredSui = (transferAmtUsd / suiPrice) + 0.05;
                 const userSui = app.sui || 0;
-                const needsIusdRoute = userSui < requiredSui;
 
                 const _hasTransferAttachments = _pendingThunderFiles.length > 0;
 
-                if (needsIusdRoute) {
-                  // Fetch user's iUSD coins via GraphQL. iUSD is 1:1
-                  // USD at 9 decimals.
-                  const _iusdInnerType = '0x2c5653668edefe2a782bf755e02bda56149e7b65b56f6245fb75b718941d2ec9::iusd::IUSD';
-                  const _iusdCoinType = `0x2::coin::Coin<${_iusdInnerType}>`;
-                  const _iusdMist = BigInt(Math.ceil(transferAmtUsd * 1e9));
-                  let _iusdCoins: Array<{ objectId: string; balance: bigint }> = [];
-                  try {
-                    const _cq = await fetch('https://graphql.mainnet.sui.io/graphql', {
-                      method: 'POST',
-                      headers: { 'content-type': 'application/json' },
-                      body: JSON.stringify({ query: `{
-                        address(address: "${_myAddrForSend}") {
-                          objects(filter: { type: "${_iusdCoinType}" }, first: 20) {
-                            nodes { address contents { json } }
-                          }
-                        }
-                      }` }),
-                    });
-                    const _cj = await _cq.json() as { data?: { address?: { objects?: { nodes?: Array<{ address: string; contents?: { json?: { balance?: string } } }> } } } };
-                    _iusdCoins = (_cj?.data?.address?.objects?.nodes ?? [])
-                      .map(n => ({ objectId: n.address, balance: BigInt(n.contents?.json?.balance ?? '0') }))
-                      .filter(c => c.balance > 0n)
-                      .sort((a, b) => (a.balance > b.balance ? -1 : 1));
-                  } catch {}
-                  const _iusdTotal = _iusdCoins.reduce((a, c) => a + c.balance, 0n);
-                  if (_iusdTotal < _iusdMist) {
-                    showToast(`Not enough iUSD to send $${transferAmtUsd}`);
-                    continue;
-                  }
-                  // Take the largest coin as primary; any others get
-                  // merged if the largest alone can't cover.
-                  const _primary = _iusdCoins[0];
-                  const _mergeIds: string[] = [];
-                  if (_primary.balance < _iusdMist) {
-                    let _running = _primary.balance;
-                    for (const c of _iusdCoins.slice(1)) {
-                      _mergeIds.push(c.objectId);
-                      _running += c.balance;
-                      if (_running >= _iusdMist) break;
-                    }
-                  }
-                  // WaaP can't do dual-sig sponsorship — its iframe
-                  // re-serializes bytes, breaking the sponsor
-                  // signature. For WaaP users, rely on the SUI
-                  // drip from ultron (0.1 SUI, bumped above) and
-                  // have WaaP pay gas itself using the dripped
-                  // coin pinned via gasPayment. Non-WaaP users
-                  // take the true sponsor path.
-                  const _iusdIsWaaP = /waap/i.test(getState().walletName || '');
-                  if (_cancelled) break;
-                  await sendThunder({
-                    groupRef: { uuid: groupUuid },
-                    text: draft.raw || msgText,
-                    recipientAddress: recipAddr,
-                    senderName,
-                    recipientName: recip,
-                    iusdTransfer: {
-                      recipientAddress: recipAddr,
-                      amountMist: _iusdMist,
-                      primaryCoinId: _primary.objectId,
-                      mergeCoinIds: _mergeIds.length ? _mergeIds : undefined,
-                    },
-                    intentUsd: transferAmtUsd,
-                    sponsored: !_iusdIsWaaP,
-                    gasPayment: _iusdIsWaaP && _dripGasCoin ? [_dripGasCoin] : undefined,
-                    files: _hasTransferAttachments
-                      ? _pendingThunderFiles.map(f => ({
-                          fileName: f.fileName,
-                          mimeType: f.mimeType,
-                          data: f.data,
-                        }))
-                      : undefined,
-                    signAndExecute: async (txOrBytes: any) => {
-                      if (sendBtn) sendBtn.innerHTML = `\u26a1 $${transferAmtUsd}\u2026`;
-                      showToast(`\u26a1 Sending $${transferAmtUsd} iUSD to ${recip}`);
-                      const bytes = txOrBytes instanceof Uint8Array ? txOrBytes : txOrBytes;
-                      const result = _iusdIsWaaP
-                        ? await signAndExecuteTransaction(bytes)
-                        : await signAndExecuteSponsoredTx(bytes as Uint8Array);
-                      _markStormExists(groupUuid);
-                      return result;
-                    },
-                  });
-                  _addThunderContact(recip);
-                  _completedCount++;
+                if (userSui < requiredSui) {
+                  showToast(`Not enough SUI to send $${transferAmtUsd} this way. To send USDC, use Send.`);
                   continue;
                 }
 

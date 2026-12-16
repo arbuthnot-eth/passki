@@ -2431,140 +2431,6 @@ export async function buildIusdBurnAndPurchaseTx(
   return await buildWithTx(tx, transport);
 }
 
-// ─── Cold-start SUI → iUSD via DeepBook + Volcarodon PSM ────────────
-//
-// Single-PTB path for a user who holds SUI but zero USDC and zero
-// iUSD on Sui. Swaps SUI → USDC via the DeepBook SUI/USDC pool (the
-// only liquid stable pool on Sui right now), then mints USDC → iUSD
-// via Volcarodon PSM at 1:1 minus 50 bps. Both legs execute in one
-// signature, so the user never has to manage intermediate USDC.
-//
-// Crucially: `mint_from_usdc` is an `entry` function (not a
-// composable returns-Coin variant), so its output can't be chained
-// further in the same PTB. That's fine for this flow — mint is the
-// terminal step and the iUSD auto-transfers to the sender.
-//
-// Every successful call grows the Volcarodon reserve's `s_balance`
-// by the full USDC amount (not just the fee), so this path also
-// acts as permissionless self-funding for the reserve. A user
-// cold-starting from SUI with no bridging simultaneously unlocks
-// more PSM burn capacity for future trades.
-//
-// Slippage budget:
-//   - DeepBook SUI/USDC: 2% min floor on USDC output
-//   - PSM mint: 10 bps on top of the contract's own 50 bps fee
-//                (gives a tiny rounding-tolerance buffer)
-export async function buildSuiToIusdTx(opts: {
-  sender: string;
-  suiAmountMist: bigint;
-  suiPriceUsd: number;
-}): Promise<Uint8Array & { tx?: InstanceType<typeof Transaction> }> {
-  if (opts.suiAmountMist <= 0n) throw new Error('buildSuiToIusdTx: amount must be > 0');
-  if (!opts.suiPriceUsd || opts.suiPriceUsd <= 0) throw new Error('buildSuiToIusdTx: invalid SUI price');
-
-  const walletAddress = normalizeSuiAddress(opts.sender);
-  const transport = gqlClient;
-
-  const tx = new Transaction();
-  tx.setSender(walletAddress);
-
-  // Step 1 — split the requested SUI amount off the gas coin. gas
-  // keeps whatever's left over to pay for the tx itself.
-  const [suiForSwap] = tx.splitCoins(tx.gas, [tx.pure.u64(opts.suiAmountMist)]);
-
-  // Step 2 — DeepBook SUI/USDC swap. swap_exact_base_for_quote
-  // returns (base_change=SUI, quote_out=USDC, deep_change=DEEP) —
-  // base_change is whatever SUI the pool couldn't consume and
-  // deep_change is unused DEEP gas (we passed zero so it'll be zero).
-  //
-  // DeepBook SUI/USDC constraints (verified on-chain 2026-04-14):
-  //   lot_size : 0.1 SUI  (100_000_000 mist)
-  //   min_size : 1.0 SUI  (1_000_000_000 mist)
-  //   asks len : 1127 / bids len : 1218 — deeply liquid
-  //
-  // Slippage floor is intentionally min_quote_out = 1 mist (accept
-  // any positive output). Reasons:
-  //   1. The caller's suiPriceUsd is an oracle hint, not a book
-  //      midpoint. Applying a 2% floor against a stale hint can
-  //      abort with DeepBook error 12 even when the pool would
-  //      happily serve a slightly-wider spread. We saw exactly
-  //      that in the pre-deploy dry-run.
-  //   2. The downstream PSM mint enforces its own min_iusd_out,
-  //      so slippage protection isn't actually missing — it's
-  //      just moved to the terminal op where the numbers we're
-  //      comparing are on the same scale.
-  //   3. Cold-start UX prioritizes "works on the first try" over
-  //      "catches exotic MEV sandwich attacks" — a user running
-  //      this path is converting ~$1-50 of SUI, not ripping whales.
-  const USDC_TYPE = suinsCfg().coins.USDC.type;
-
-  const [zeroDeep] = tx.moveCall({
-    target: '0x2::coin::zero',
-    typeArguments: [DB_DEEP_TYPE],
-  });
-  const [suiChange, usdcOut, deepChange] = tx.moveCall({
-    target: `${DB_PACKAGE}::pool::swap_exact_base_for_quote`,
-    typeArguments: [SUI_TYPE, USDC_TYPE],
-    arguments: [
-      tx.sharedObjectRef({
-        objectId: DB_SUI_USDC_POOL,
-        initialSharedVersion: DB_SUI_USDC_POOL_INITIAL_SHARED_VERSION,
-        mutable: true,
-      }),
-      suiForSwap,
-      zeroDeep,
-      tx.pure.u64(1),
-      tx.object.clock(),
-    ],
-  });
-
-  // Step 3 — return any SUI change + DEEP dust to the sender.
-  tx.transferObjects([suiChange, deepChange], tx.pure.address(walletAddress));
-
-  // Step 4 — Volcarodon PSM mint_from_usdc. Consumes the usdcOut
-  // by value, grows reserve.s_balance by the full USDC amount, and
-  // auto-transfers freshly-minted iUSD to the sender. No further
-  // PTB commands needed after this — it's the terminal op.
-  //
-  // We use the v1 mint_from_usdc (entry, self-transferring) because
-  // v2 does not ship a composable mint_from_usdc_coin variant; only
-  // burn was upgraded to return Coin<S>.
-  //
-  // Slippage floor uses the contract's convert_s_to_t math minus
-  // 10 bps to tolerate any u64 rounding on tiny amounts.
-  const PSM_PKG = '0xe0e0113e44c38ef5cfbbac826cfff0cf0438109b0358b0039aca8d183065f5af';
-  const PSM_RESERVE = '0x62fcd184ef68d7267e4cf45f8af5ff7f23511c4741f26674875e691389ca264c';
-  const PSM_RESERVE_INITIAL_SHARED_VERSION = 843442664;
-  const IUSD_TYPE = '0x2c5653668edefe2a782bf755e02bda56149e7b65b56f6245fb75b718941d2ec9::iusd::IUSD';
-
-  // PSM mint slippage floor is 1 mist — accept whatever iUSD the
-  // contract produces from the actual post-swap USDC balance. The
-  // Move function enforces `s_out >= min_s_out` against its own
-  // convert_t_to_s math, so even with a 1-mist floor the output
-  // is always 1:1 minus the contract's fee_bps. Reusing a
-  // pre-computed floor here would be double-accounting: the DeepBook
-  // swap's real USDC output is unknown at PTB build time, so any
-  // derived iUSD floor would be an oracle-based guess against an
-  // already-unknown quantity.
-  tx.moveCall({
-    target: `${PSM_PKG}::psm::mint_from_usdc`,
-    typeArguments: [IUSD_TYPE, USDC_TYPE],
-    arguments: [
-      tx.sharedObjectRef({
-        objectId: PSM_RESERVE,
-        initialSharedVersion: PSM_RESERVE_INITIAL_SHARED_VERSION,
-        mutable: true,
-      }),
-      usdcOut,
-      tx.pure.u64(1),
-    ],
-  });
-
-  const bytes = await buildWithTx(tx, transport);
-  const out = bytes as Uint8Array & { tx?: InstanceType<typeof Transaction> };
-  out.tx = tx;
-  return out;
-}
 
 // ─── Post-trade configure — privacy-preserving records for a newly acquired name ─────
 //
@@ -3058,293 +2924,26 @@ export async function buildCreateStableShadeOrderTx(
 }
 
 /**
- * Build a user-signed PTB to create a StableShadeOrder<IUSD>, funded from
- * native SUI. Swaps SUI → iUSD inside the same PTB before depositing,
- * so users who hold only SUI can open a stable shade order without first
- * swapping manually.
- *
- * Routing strategy:
- *   1. Try Aftermath aggregator with `getCompleteTradeRouteGivenAmountOut`
- *      (exact iUSD output → computed SUI input). Composes the trade via
- *      `addTransactionForCompleteTradeRoute`.
- *   2. On failure, fall back to a direct two-hop DeepBook path:
- *      SUI → USDC (SUI/USDC pool) then USDC → iUSD (iUSD/USDC pool).
- *      Over-specifies the SUI input relative to a caller-supplied
- *      `suiPriceUsd` with a 15% slippage buffer.
- *
- * After the swap, any pre-existing iUSD from the user's wallet is merged
- * with the swapped iUSD, exactly `targetStableMist` is split off as the
- * deposit coin for `shade::create_stable<IUSD>`, and any leftover iUSD is
- * returned to the caller. Leftover SUI change is refunded to the gas coin.
- *
- * @param rawAddress         User wallet address (sender)
- * @param domain             Bare domain name (no `.sui`) for the order
- * @param graceEndMs         SuiNS grace-period expiry timestamp (ms)
- * @param targetStableMist   Exact iUSD deposit amount (9 decimals mist)
- * @param suiPriceUsd        Optional SUI/USD price used to size the
- *                           DeepBook fallback. Ignored when Aftermath
- *                           routing succeeds. Default: $2.00.
- */
-export async function buildCreateStableShadeOrderFromSuiTx(
-  rawAddress: string,
-  domain: string,
-  graceEndMs: number,
-  targetStableMist: bigint,
-  suiPriceUsd: number = 2.0,
-): Promise<{ txBytes: Uint8Array; orderInfo: Omit<ShadeOrderInfo, 'objectId'> & { coinType: string } }> {
-  const walletAddress = normalizeSuiAddress(rawAddress);
-  const transport = gqlClient;
-  const USDC_TYPE = suinsCfg().coins.USDC.type;
-
-  if (targetStableMist <= 0n) {
-    throw new Error('targetStableMist must be > 0');
-  }
-
-  // Pre-existing iUSD the user may already hold — merged into the swap output
-  // so we don't waste dust from prior balances.
-  const existingIusdCoins = (await listCoinsOfType(transport, walletAddress, IUSD_TYPE))
-    .filter(c => c.balance > 0n);
-  const existingIusdTotal = existingIusdCoins.reduce((s, c) => s + c.balance, 0n);
-
-  // How much iUSD still needs to come from the SUI swap to reach target.
-  const iusdGapMist = existingIusdTotal >= targetStableMist
-    ? 0n
-    : targetStableMist - existingIusdTotal;
-
-  // Salt + commitment — identical keccak256 preimage to stable create path.
-  const salt = generateSalt();
-  const commitment = await buildCommitment(domain, graceEndMs, walletAddress, salt);
-
-  const tx = new Transaction();
-  tx.setSender(walletAddress);
-
-  // Compose the SUI → iUSD swap. Produces an `iusdFromSwap` move-call result
-  // referencing a `Coin<IUSD>` we can merge with pre-existing iUSD below.
-  // If the user already has enough iUSD (iusdGapMist === 0n) we skip the swap.
-  let iusdFromSwap: any = null;
-
-  if (iusdGapMist > 0n) {
-    // ── Aftermath aggregator path (preferred) ──
-    let aftermathComposed = false;
-    try {
-      const { Aftermath } = await import('aftermath-ts-sdk');
-      const af = new Aftermath('MAINNET');
-      await af.init();
-      const router = af.Router();
-
-      const route = await router.getCompleteTradeRouteGivenAmountOut({
-        coinInType: SUI_TYPE,
-        coinOutType: IUSD_TYPE,
-        // 2% slippage buffer baked into the requested amountOut so the
-        // resulting swap overshoots the gap slightly.
-        coinOutAmount: (iusdGapMist * 102n) / 100n,
-        slippage: 0.02,
-      });
-
-      if (route && route.coinIn?.amount && BigInt(route.coinIn.amount) > 0n) {
-        // Split the required SUI from gas for the aggregator input.
-        const suiInMist = BigInt(route.coinIn.amount);
-        // Extra 2% on the input side to absorb price movement between
-        // route fetch and execution.
-        const suiInBuffered = (suiInMist * 102n) / 100n;
-        const [suiPayment] = tx.splitCoins(tx.gas, [tx.pure.u64(suiInBuffered)]);
-        const { coinOutId } = await router.addTransactionForCompleteTradeRoute({
-          tx,
-          walletAddress,
-          completeRoute: route,
-          slippage: 0.02,
-          coinInId: suiPayment,
-        });
-        if (coinOutId) {
-          iusdFromSwap = coinOutId;
-          aftermathComposed = true;
-        }
-      }
-    } catch {
-      // Aftermath failed — fall through to DeepBook
-    }
-
-    // ── DeepBook fallback: SUI → USDC → iUSD ──
-    if (!aftermathComposed) {
-      // Size SUI input from suiPriceUsd with a 15% buffer.
-      // iusdGapMist is 9-decimal iUSD mist; 1 iUSD ≈ $1.
-      const gapUsd = Number(iusdGapMist) / 1e9;
-      const suiNeededFloat = (gapUsd * 1.15) / suiPriceUsd;
-      const suiNeededMist = BigInt(Math.ceil(suiNeededFloat * 1e9));
-      if (suiNeededMist <= 0n) {
-        throw new Error('Computed SUI input is zero — check suiPriceUsd and targetStableMist');
-      }
-      const [suiPayment] = tx.splitCoins(tx.gas, [tx.pure.u64(suiNeededMist)]);
-
-      // Hop 1: SUI → USDC via DeepBook SUI/USDC pool
-      const [zeroDeepSui] = tx.moveCall({
-        target: '0x2::coin::zero',
-        typeArguments: [DB_DEEP_TYPE],
-      });
-      const [suiChange, usdcFromSui, deepChangeSui] = tx.moveCall({
-        target: `${DB_PACKAGE}::pool::swap_exact_base_for_quote`,
-        typeArguments: [SUI_TYPE, USDC_TYPE],
-        arguments: [
-          tx.sharedObjectRef({
-            objectId: DB_SUI_USDC_POOL,
-            initialSharedVersion: DB_SUI_USDC_POOL_INITIAL_SHARED_VERSION,
-            mutable: true,
-          }),
-          suiPayment,
-          zeroDeepSui,
-          tx.pure.u64(1), // min out — DeepBook reverts on 0, so 1
-          tx.object.clock(),
-        ],
-      });
-
-      // Hop 2: USDC → iUSD via DeepBook iUSD/USDC pool
-      // iUSD is the *base* side of this pool; USDC is the quote. To go
-      // quote → base we use swap_exact_quote_for_base.
-      const [zeroDeepIusd] = tx.moveCall({
-        target: '0x2::coin::zero',
-        typeArguments: [DB_DEEP_TYPE],
-      });
-      const [iusdOut, usdcChange, deepChangeIusd] = tx.moveCall({
-        target: `${DB_PACKAGE}::pool::swap_exact_quote_for_base`,
-        typeArguments: [IUSD_TYPE, USDC_TYPE],
-        arguments: [
-          tx.sharedObjectRef({
-            objectId: DB_IUSD_USDC_POOL,
-            initialSharedVersion: DB_IUSD_USDC_POOL_INITIAL_SHARED_VERSION,
-            mutable: true,
-          }),
-          usdcFromSui,
-          zeroDeepIusd,
-          tx.pure.u64(1), // min out
-          tx.object.clock(),
-        ],
-      });
-
-      iusdFromSwap = iusdOut;
-
-      // Return DeepBook dust & change to the user. SUI change is merged
-      // back into gas. USDC change goes to the wallet as a coin object.
-      tx.mergeCoins(tx.gas, [suiChange]);
-      tx.transferObjects(
-        [usdcChange, deepChangeSui, deepChangeIusd],
-        tx.pure.address(walletAddress),
-      );
-    }
-  }
-
-  // Merge any pre-existing iUSD into the swapped iUSD (or use them
-  // directly when the swap was skipped entirely).
-  let mergedIusd: any;
-  if (iusdFromSwap) {
-    mergedIusd = iusdFromSwap;
-    if (existingIusdCoins.length > 0) {
-      tx.mergeCoins(
-        mergedIusd,
-        existingIusdCoins.map(c => tx.objectRef({
-          objectId: c.objectId, version: c.version, digest: c.digest,
-        })),
-      );
-    }
-  } else {
-    // Swap skipped — user already held enough iUSD. Mirror the behaviour
-    // of buildCreateStableShadeOrderTx and merge the existing coins.
-    if (existingIusdCoins.length === 0) {
-      throw new Error('No iUSD to fund deposit and SUI swap was not composed');
-    }
-    const primary = tx.objectRef({
-      objectId: existingIusdCoins[0].objectId,
-      version: existingIusdCoins[0].version,
-      digest: existingIusdCoins[0].digest,
-    });
-    if (existingIusdCoins.length > 1) {
-      tx.mergeCoins(
-        primary,
-        existingIusdCoins.slice(1).map(c => tx.objectRef({
-          objectId: c.objectId, version: c.version, digest: c.digest,
-        })),
-      );
-    }
-    mergedIusd = primary;
-  }
-
-  // Split the exact deposit amount and hand it to shade::create_stable.
-  const [depositCoin] = tx.splitCoins(mergedIusd, [tx.pure.u64(targetStableMist)]);
-  tx.moveCall({
-    target: `${SHADE_V5_PACKAGE}::shade::create_stable`,
-    typeArguments: [IUSD_TYPE],
-    arguments: [
-      depositCoin,
-      tx.pure.vector('u8', Array.from(commitment)),
-      tx.pure.vector('u8', []),
-    ],
-  });
-
-  // Any leftover iUSD (swap overshoot + pre-existing) → back to caller.
-  tx.transferObjects([mergedIusd], tx.pure.address(walletAddress));
-
-  const txBytes = await buildWithTx(tx, transport);
-
-  const orderInfo = {
-    domain,
-    owner: walletAddress,
-    depositMist: targetStableMist,
-    executeAfterMs: graceEndMs,
-    targetAddress: walletAddress,
-    salt,
-    coinType: IUSD_TYPE,
-  };
-
-  return { txBytes, orderInfo };
-}
-
-/**
- * Smart dispatcher: picks the cheapest builder to open a StableShadeOrder
- * based on the caller's on-chain balances.
- *
- *   1. If user's Sui iUSD ≥ targetStableMist → use buildCreateStableShadeOrderTx
- *      (no swap, direct deposit).
- *   2. Else if user has any SUI balance → use buildCreateStableShadeOrderFromSuiTx
- *      (SUI → iUSD in-PTB, deposits target amount).
- *   3. Else throw — user must fund the wallet. Error mentions Agility as the
- *      recommended route (fund from Solana → Sui via Agility bridge).
- *
- * Note: case (1) computes its own deposit amount from SuiNS pricing and
- * ignores the caller-supplied `targetStableMist`, matching existing
- * buildCreateStableShadeOrderTx semantics. Case (2) honours
- * `targetStableMist` exactly.
+ * Opens a StableShadeOrder from iUSD the user already holds. Shade orders escrow iUSD, and Passki no longer
+ * buys it for anyone: its cash-out reserve is empty, so a cancelled order would leave the user stuck with it.
  */
 export async function buildCreateStableShadeOrderAutoTx(
   rawAddress: string,
   domain: string,
   graceEndMs: number,
   targetStableMist: bigint,
-  suiPriceUsd: number = 2.0,
 ): Promise<{ txBytes: Uint8Array; orderInfo: Omit<ShadeOrderInfo, 'objectId'> & { coinType: string } }> {
   const walletAddress = normalizeSuiAddress(rawAddress);
   const transport = gqlClient;
 
-  const [iusdCoins, suiCoins] = await Promise.all([
-    listCoinsOfType(transport, walletAddress, IUSD_TYPE),
-    listCoinsOfType(transport, walletAddress, SUI_TYPE),
-  ]);
+  const iusdCoins = await listCoinsOfType(transport, walletAddress, IUSD_TYPE);
   const iusdTotal = iusdCoins.reduce((s, c) => s + (c.balance > 0n ? c.balance : 0n), 0n);
-  const suiTotal = suiCoins.reduce((s, c) => s + (c.balance > 0n ? c.balance : 0n), 0n);
 
   if (iusdTotal >= targetStableMist) {
     return buildCreateStableShadeOrderTx(rawAddress, domain, graceEndMs);
   }
 
-  if (suiTotal > 0n) {
-    return buildCreateStableShadeOrderFromSuiTx(
-      rawAddress, domain, graceEndMs, targetStableMist, suiPriceUsd,
-    );
-  }
-
-  throw new Error(
-    `No iUSD or SUI on Sui side for ${walletAddress.slice(0, 8)}… ` +
-    `Need ${(Number(targetStableMist) / 1e9).toFixed(2)} iUSD (or SUI to swap). ` +
-    `Fund via Agility (Solana → Sui bridge) first.`,
-  );
+  throw new Error('New shade orders are paused');
 }
 
 /**
@@ -4075,11 +3674,13 @@ export async function buildSwapTx(
 ): Promise<SwapResult> {
   // Same token — no swap needed
   if (inputCoinType === outputCoinType) throw new Error('Input and output are the same token');
+  // Selling iUSD is fine; nothing may swap into it (its cash-out reserve is empty).
+  if (outputCoinType === IUSD_TYPE) throw new Error('iUSD is retired and cannot be bought');
 
   // iUSD is a mainnet-only Move package — reject testnet swaps touching it
   // with a clear error instead of silently building a PTB that references
   // nonexistent objects.
-  if ((inputCoinType === IUSD_TYPE || outputCoinType === IUSD_TYPE) && !isMainnet()) {
+  if (inputCoinType === IUSD_TYPE && !isMainnet()) {
     throw new Error('iUSD swaps are mainnet-only — the iUSD package is not deployed on testnet');
   }
 
@@ -4119,28 +3720,6 @@ export async function buildSwapTx(
     addSwapFee(tx, dbResult[0], amount, USDC_TYPE);
     tx.transferObjects([dbResult[0], dbResult[1], dbResult[2], nsCoin], tx.pure.address(walletAddress));
     return { txBytes: await buildWithTx(tx, transport), fromSymbol: 'NS', toSymbol: 'USDC', tx };
-  }
-
-  // USDC → iUSD (DeepBook: iUSD is base, USDC is quote — buy iUSD with USDC)
-  // Stable pair: 1 USDC (6 dec) ≈ 1 iUSD (9 dec), min_out = 98% adjusted for decimals
-  if (inputCoinType === USDC_TYPE && outputCoinType === IUSD_TYPE) {
-    const usdcCoins = await listCoinsOfType(transport, walletAddress, USDC_TYPE);
-    if (!usdcCoins.length) throw new Error('No USDC found');
-    const usdcCoin = tx.objectRef(usdcCoins[0]);
-    if (usdcCoins.length > 1) tx.mergeCoins(usdcCoin, usdcCoins.slice(1).map(c => tx.objectRef(c)));
-    const [usdcForSwap] = tx.splitCoins(usdcCoin, [tx.pure.u64(amount)]);
-    const expectedIusd = amount * 1000n; // 6 dec → 9 dec
-    const [zeroDEEP] = tx.moveCall({ target: '0x2::coin::zero', typeArguments: [DB_DEEP_TYPE] });
-    const dbResult = tx.moveCall({
-      target: `${DB_PACKAGE}::pool::swap_exact_quote_for_base`,
-      typeArguments: [IUSD_TYPE, USDC_TYPE],
-      arguments: [
-        tx.sharedObjectRef({ objectId: DB_IUSD_USDC_POOL, initialSharedVersion: DB_IUSD_USDC_POOL_INITIAL_SHARED_VERSION, mutable: true }),
-        usdcForSwap, zeroDEEP, tx.pure.u64(withSlip(expectedIusd)), tx.object.clock(),
-      ],
-    });
-    tx.transferObjects([dbResult[0], dbResult[1], dbResult[2], usdcCoin], tx.pure.address(walletAddress));
-    return { txBytes: await buildWithTx(tx, transport), fromSymbol: 'USDC', toSymbol: 'iUSD', tx };
   }
 
   // iUSD → USDC (DeepBook: iUSD is base, USDC is quote — sell iUSD for USDC)

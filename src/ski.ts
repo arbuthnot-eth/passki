@@ -3337,18 +3337,8 @@ import('./waap.js').then(async ({ registerWaaP, purgeWaaPState, reinitWaaP }) =>
         const { getCachedKeyVersion } = await import('./client/thunder.js');
         return getCachedKeyVersion(uuid).toString();
       },
-      /** Cache $X NS → cash the user's entire NS balance into iUSD
-       *  delivered back to their own wallet via a single atomic PTB:
-       *
-       *    merge NS coins
-       *    → DeepBook swap_exact_base_for_quote (NS → USDC)
-       *    → DeepBook swap_exact_base_for_quote (USDC → iUSD)
-       *    → transferObjects [iUSD, change coins] to sender
-       *
-       *  The user ends up with iUSD in their own wallet — NOT in
-       *  ultron's cache. iUSD is the system's cross-chain stable,
-       *  so from there it's redeemable via the existing Ignite
-       *  path to any chain's gas token or USDC equivalent.
+      /** Swap the user's entire NS balance to USDC in their own wallet, in one PTB:
+       *    merge NS coins → DeepBook NS/USDC → transfer USDC and change to sender
        *
        *  Gas: sponsored path for non-WaaP (ultron is gas payer via
        *  signTransaction + /api/sponsor-gas); drip-then-execute for
@@ -3394,13 +3384,10 @@ import('./waap.js').then(async ({ registerWaaP, purgeWaaPState, reinitWaaP }) =>
         const DB_PACKAGE = '0x337f4f4f6567fcd778d5454f27c16c70e2f274cc6377ea6249ddf491482ef497';
         const DB_NS_USDC_POOL = '0x0c0fdd4008740d81a8a7d4281322aee71a1b62c449eb5b142656753d89ebc060';
         const DB_NS_USDC_POOL_INITIAL_SHARED_VERSION = 414947421;
-        const DB_IUSD_USDC_POOL = '0x38df72f5d07607321d684ed98c9a6c411c0b8968e100a1cd90a996f912cd6ce1';
-        const DB_IUSD_USDC_POOL_INITIAL_SHARED_VERSION = 832866334;
         const DB_DEEP_TYPE = '0xdeeb7a4662eec9f2f3def03fb937a663dddaa2e215b8078a284d026b7946c270::deep::DEEP';
         const USDC_TYPE = '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC';
-        const IUSD_TYPE = '0x2c5653668edefe2a782bf755e02bda56149e7b65b56f6245fb75b718941d2ec9::iusd::IUSD';
 
-        /** Build the cache PTB: NS → USDC → iUSD → sender. */
+        /** Build the PTB: NS → USDC → sender. */
         const buildSweepTx = (opts: { gasOwner?: string; gasCoins?: Array<{ objectId: string; version: string; digest: string }> }) => {
           const tx = new Transaction();
           tx.setSender(normalizeSuiAddress(addr));
@@ -3435,34 +3422,9 @@ import('./waap.js').then(async ({ registerWaaP, purgeWaaPState, reinitWaaP }) =>
               tx.object('0x6'),         // clock
             ],
           });
-          // 3. DeepBook swap USDC → iUSD (iUSD is base, USDC is quote).
-          //    Use swap_exact_quote_for_base: spend all USDC for as
-          //    much iUSD as we can get.
-          const [zeroDeep2] = tx.moveCall({
-            target: '0x2::coin::zero',
-            typeArguments: [DB_DEEP_TYPE],
-          });
-          const [iusdOut, usdcChange, deepChange2] = tx.moveCall({
-            target: `${DB_PACKAGE}::pool::swap_exact_quote_for_base`,
-            typeArguments: [IUSD_TYPE, USDC_TYPE],
-            arguments: [
-              tx.sharedObjectRef({
-                objectId: DB_IUSD_USDC_POOL,
-                initialSharedVersion: DB_IUSD_USDC_POOL_INITIAL_SHARED_VERSION,
-                mutable: true,
-              }),
-              usdcOut,
-              zeroDeep2,
-              tx.pure.u64(0),
-              tx.object('0x6'),
-            ],
-          });
-          // 4. Transfer everything back to the sender. iUSD is the
-          //    win; the *change coins (NS/USDC/DEEP slivers) all
-          //    return to the user too so no dust stays stuck in
-          //    the PTB.
+          // 3. Send the USDC and any change back to the sender.
           tx.transferObjects(
-            [iusdOut, nsChange, usdcChange, deepChange1, deepChange2],
+            [usdcOut, nsChange, deepChange1],
             tx.pure.address(normalizeSuiAddress(addr)),
           );
           return tx;
@@ -3492,7 +3454,7 @@ import('./waap.js').then(async ({ registerWaaP, purgeWaaPState, reinitWaaP }) =>
                 signatures: [userSig.signature, sponsorSig],
               });
               const digest = (exec as any)?.digest ?? (exec as any)?.Transaction?.digest ?? '';
-              console.log(`[.SKI] swept ${Number(totalNs) / 1e6} NS → ultron gaslessly (${digest || 'no digest'})`);
+              console.log(`[.SKI] swept ${Number(totalNs) / 1e6} NS → USDC gaslessly (${digest || 'no digest'})`);
               return { swept: Number(totalNs) / 1e6, digest };
             }
             console.warn('[.SKI] sponsored sweep rejected — falling back to drip path');
