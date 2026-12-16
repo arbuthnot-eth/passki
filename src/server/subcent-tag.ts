@@ -37,9 +37,9 @@ export const ROUTES = {
   CACHE: 0,
   /** Run IKA DKG for the target address's squids. */
   RUMBLE: 1,
-  /** Post / fill a Quest bounty for name registration. */
+  /** Retired (Quest). Number kept so old tags still decode. */
   QUEST: 2,
-  /** Create a Shade grace-period order. */
+  /** Retired (Shade). Number kept so old tags still decode. */
   SHADE: 3,
   /** Place a DeepBook limit order (Phase 3 OpenCLOB hook). */
   DEEPBOOK: 4,

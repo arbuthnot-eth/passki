@@ -1550,83 +1550,6 @@ body::before {
 .wk-ns-kiosk-pill {
   color: #ffffff !important;
 }
-/* Shade — privacy-preserving grace-period escrow states */
-
-/* Shade ready — no order yet, amber pulsing crosshair */
-.wk-shade-ready {
-  cursor: pointer !important;
-  border-color: rgba(245, 158, 11, 0.6) !important;
-  background: linear-gradient(135deg, rgba(120, 53, 15, 0.7), rgba(180, 83, 9, 0.6)) !important;
-  color: #fbbf24 !important;
-  animation: wk-shade-pulse 2s ease-in-out infinite;
-}
-@keyframes wk-shade-pulse {
-  0%, 100% { box-shadow: 0 0 4px rgba(245, 158, 11, 0.3); }
-  50% { box-shadow: 0 0 12px rgba(245, 158, 11, 0.6), 0 0 24px rgba(245, 158, 11, 0.2); }
-}
-
-/* Shade active — order exists, grace still running, green steady check */
-.wk-shade-active {
-  cursor: pointer !important;
-  border-color: rgba(34, 197, 94, 0.5) !important;
-  background: linear-gradient(135deg, rgba(20, 83, 45, 0.7), rgba(22, 101, 52, 0.6)) !important;
-  color: transparent !important;
-  box-shadow: 0 0 6px rgba(34, 197, 94, 0.25);
-  position: relative;
-}
-.wk-shade-active::after {
-  content: '\2713';
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: #4ade80;
-  font-size: 16px;
-}
-.wk-shade-active:hover {
-  border-color: rgba(239, 68, 68, 0.6) !important;
-  background: linear-gradient(135deg, rgba(127, 29, 29, 0.7), rgba(153, 27, 27, 0.6)) !important;
-  box-shadow: 0 0 6px rgba(239, 68, 68, 0.3);
-}
-.wk-shade-active:hover::after { content: '\2715'; color: #f87171; }
-
-/* Shade execute — order exists, grace expired, bright green arrow */
-.wk-shade-execute {
-  cursor: pointer !important;
-  border-color: rgba(34, 197, 94, 0.7) !important;
-  background: linear-gradient(135deg, rgba(20, 83, 45, 0.8), rgba(22, 163, 74, 0.7)) !important;
-  color: #22c55e !important;
-  animation: wk-shade-glow 1.5s ease-in-out infinite;
-}
-@keyframes wk-shade-glow {
-  0%, 100% { box-shadow: 0 0 6px rgba(34, 197, 94, 0.4); }
-  50% { box-shadow: 0 0 16px rgba(34, 197, 94, 0.7), 0 0 32px rgba(34, 197, 94, 0.3); }
-}
-
-/* Shade pill in price chip — green for active orders */
-.wk-shade-pill {
-  color: #4ade80 !important;
-  font-size: 0.72em;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-}
-.wk-shade-pill--ready {
-  color: #22c55e !important;
-  animation: wk-shade-glow-text 1.5s ease-in-out infinite;
-}
-@keyframes wk-shade-glow-text {
-  0%, 100% { opacity: 0.8; }
-  50% { opacity: 1; }
-}
-
-/* Override grace disabled styles when shade is active */
-.wk-dd-ns-section--grace .wk-shade-ready,
-.wk-dd-ns-section--grace .wk-shade-active,
-.wk-dd-ns-section--grace .wk-shade-execute {
-  cursor: pointer !important;
-}
-
 /* Target address matches connected wallet — .sui + button go purple (high specificity to override --available/--taken) */
 .wk-dd-ns-section.wk-dd-ns-section--self-target .wk-ns-dot-sui {
   color: rgba(192, 132, 252, 0.6);
@@ -1649,10 +1572,6 @@ body::before {
 @keyframes wk-spin { to { transform: rotate(360deg); } }
 
 /* Instant pricing tier hint (shown while async price loads) */
-/* Shade countdown monospace for ticking seconds */
-.wk-shade-pill {
-  font-variant-numeric: tabular-nums;
-}
 
 .wk-dd-ns-register-btn {
   flex-shrink: 0;
@@ -2588,17 +2507,6 @@ body::before {
   line-height: 1;
 }
 .wk-ns-wish-rm:hover { color: rgba(239, 68, 68, 0.8); }
-/* Shade order chips — red #ef4444 */
-.wk-ns-owned-chip--shade {
-  border-color: rgba(239, 68, 68, 0.75);
-  background: rgba(239, 68, 68, 0.08);
-}
-@media (hover: hover) {
-  .wk-ns-owned-chip--shade:hover {
-    border-color: rgba(239, 68, 68, 1);
-    background: rgba(239, 68, 68, 0.16);
-  }
-}
 /* ─── NFT Card Popover (roster chip hover) ────────────────────────── */
 
 /* Inline NFT card slot (inside roster) */
@@ -2723,12 +2631,6 @@ body::before {
 }
 .ski-idle-overlay[data-bg="basmr"] .ski-idle-thunder-convo {
   top: calc(8% + 36px);
-}
-/* QR follows the name-row: on BASMR the row is at 8% so the
- * QR sits higher; on ski-idle (default) the row is at 27% so
- * the QR shifts down to avoid covering the input. */
-.ski-idle-overlay[data-bg="basmr"] .ski-idle-sol-qr {
-  top: calc(8% + 32px);
 }
 /* SKI-IDLE — default positions (27% for ns-row, inherited
  * for convo). Explicit selector so a
@@ -3445,18 +3347,6 @@ body::before {
 .ski-idle-ns-action--signing:hover .ski-signing-text { display: none; }
 .ski-idle-ns-action--signing:hover .ski-signing-cancel { display: inline; }
 @keyframes ski-mint-spin { to { transform: rotate(360deg); } }
-.ski-idle-ns-action--quest-bounty {
-  background: linear-gradient(135deg, rgba(59, 130, 246, 0.3), rgba(77, 162, 255, 0.25));
-  border: 1px solid rgba(77, 162, 255, 0.5);
-  color: #93c5fd;
-}
-.ski-idle-ns-action--shade {
-  background: linear-gradient(135deg, rgba(220, 38, 38, 0.7), rgba(180, 30, 60, 0.65));
-  border: 1px solid rgba(220, 38, 38, 0.9);
-  color: #fff;
-  font-weight: 700;
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
-}
 .ski-idle-ns-action--thunder {
   background: rgba(10, 10, 15, 0.85);
   border: 1px solid rgba(255, 184, 0, 0.55);
@@ -3669,20 +3559,6 @@ body::before {
   background: #4a3800;
   border-color: rgba(218, 165, 32, 1);
   color: #fff;
-}
-/* Shade order chip in the idle roster — red-hexagon variant. Always
- * appears at the front of the grid (sortedShades.map first in
- * _populateRoster) so users see in-flight shades without opening the
- * SKI menu. */
-.ski-idle-roster-item--shade {
-  border-color: rgba(239, 68, 68, 0.85);
-  background: rgba(239, 68, 68, 0.12);
-  color: #fca5a5;
-}
-.ski-idle-roster-item--shade:hover {
-  border-color: rgba(239, 68, 68, 1);
-  background: rgba(239, 68, 68, 0.2);
-  color: #fecaca;
 }
 .ski-idle-roster-expiry {
   font-size: 0.72rem;
@@ -5466,57 +5342,6 @@ a.ski-idle-bubble-name:hover {
   color: #fff;
   background: #1a1a1a;
   border-color: rgba(255, 255, 255, 0.4);
-}
-
-/* Inline SOL QR on idle overlay */
-.ski-idle-sol-qr {
-  position: absolute;
-  top: calc(27% + 32px);
-  left: 0;
-  right: 0;
-  bottom: 0;
-  display: flex;
-  align-items: flex-start;
-  justify-content: center;
-  z-index: 10;
-  pointer-events: auto;
-}
-.ski-idle-sol-qr[hidden] { display: none; }
-.ski-idle-sol-qr-inner {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  background: rgba(10, 10, 15, 0.85);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  border: 1px solid rgba(0, 255, 163, 0.2);
-  border-radius: 12px;
-  padding: 8px 10px 6px;
-}
-.ski-idle-sol-qr-img {
-  border-radius: 8px;
-  display: block;
-  opacity: 0.85;
-  transition: opacity 0.2s, transform 0.2s;
-}
-.ski-idle-sol-qr-img:hover { opacity: 1; transform: scale(1.04); }
-.ski-idle-sol-qr-label {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 1px;
-  font-size: 0.7rem;
-  line-height: 1.3;
-}
-.ski-idle-sol-qr-amt {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, Liberation Mono, monospace;
-  font-size: 0.75rem;
-  font-weight: 700;
-  background: linear-gradient(135deg, #00FFA3, #DC1FFF);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  background-clip: text;
 }
 
 .ski-idle-bottom-row {

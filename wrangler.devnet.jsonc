@@ -28,7 +28,6 @@
       { "name": "SessionAgent", "class_name": "SessionAgent" },
       { "name": "SponsorAgent", "class_name": "SponsorAgent" },
       { "name": "SplashDeviceAgent", "class_name": "SplashDeviceAgent" },
-      { "name": "ShadeExecutorAgent", "class_name": "ShadeExecutorAgent" },
       { "name": "TreasuryAgents", "class_name": "TreasuryAgents" },
       { "name": "Chronicom", "class_name": "Chronicom" },
       { "name": "TimestreamAgent", "class_name": "TimestreamAgent" },
@@ -46,7 +45,8 @@
     { "tag": "v6", "new_sqlite_classes": ["Chronicom"] },
     { "tag": "v7", "new_sqlite_classes": ["TimestreamAgent"] },
     { "tag": "v8", "new_sqlite_classes": ["NameIndex"] },
-    { "tag": "v9", "new_sqlite_classes": ["Pokedex"] }
+    { "tag": "v9", "new_sqlite_classes": ["Pokedex"] },
+    { "tag": "v10", "deleted_classes": ["ShadeExecutorAgent"] }
   ],
 
   "triggers": {

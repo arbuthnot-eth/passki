@@ -125,7 +125,7 @@ function getSealClientGql(): SealClient {
 
 /** Race a Seal operation across gRPC + GraphQL transports, halting
  *  on first success. Returns the winning result; throws only if both
- *  transports fail. Matches the treasury/shade-executor race pattern.
+ *  transports fail. Matches the treasury race pattern.
  *
  *  Both SealClient instances share the same SessionKey (which is
  *  transport-agnostic) and the same key-server responses, so the

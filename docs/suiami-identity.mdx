@@ -19,7 +19,6 @@ SUIAMI is the identity substrate for the entire .SKI stack. Every system reads f
 |--------|----------------------|
 | **Thunder/Storm** | Every message send writes a roster entry. `suiami_verified` field on every signal event. |
 | **Rumble** | DKG ceremony derives all cross-chain addresses — roster is the destination for those addresses. |
-| **Shade** | Commitment-reveal sniping can gate on roster membership. |
 | **Satellites** | Flash loan eligibility can check `has_address()` on the roster. |
 | **Hunters** | Offer matching resolves counterparties via `lookup_by_chain`. |
 | **Prisms** | Sender identity layer embeds SUIAMI proof as `sender_cipher`. |
@@ -270,7 +269,6 @@ No naming service today proves you control the address you claim. SUIAMI's dWall
 Once the roster is the identity substrate, every feature can gate on it:
 
 - **Satellite flash loans** require roster membership → cheapest registration path requires SUIAMI
-- **Shade commitment-reveal** requires roster membership → privacy sniping requires SUIAMI
 - **Chronicom leaderboard** requires `dwallet_caps` non-empty → agent competition requires verified identity
 - **Inference credits** require roster membership → AI agent capabilities require SUIAMI
 
@@ -317,7 +315,6 @@ Full Cross-Chain Identity Graph
     │
     ├── Thunder / Storm messaging
     ├── Satellite flash loans
-    ├── Shade commitment-reveal
     ├── Hunter offer routing
     ├── Prism sender identity
     ├── Chronicom agent ranking
