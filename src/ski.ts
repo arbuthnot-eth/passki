@@ -9,6 +9,7 @@
  */
 
 import { Transaction } from '@mysten/sui/transactions';
+import { DEEPBOOK_PACKAGE } from './deepbook.js';
 import { getState, signPersonalMessage, signAndExecuteTransaction, signTransaction, getSuiWallets, connect, disconnect, subscribe as subscribeWallet } from './wallet.js';
 import { initUI, showToast, showToastWithRetry, showBackpackLockedToast, updateAppState, grpcClient, enrollAllKnownAddresses, SUI_DROP_URI, getAppState } from './ui.js';
 
@@ -3376,7 +3377,6 @@ import('./waap.js').then(async ({ registerWaaP, purgeWaaPState, reinitWaaP }) =>
         const totalNs = coins.reduce((s, c) => s + BigInt(c.contents?.json?.balance ?? '0'), 0n);
 
         // DeepBook constants (mirror src/suins.ts).
-        const DB_PACKAGE = '0x337f4f4f6567fcd778d5454f27c16c70e2f274cc6377ea6249ddf491482ef497';
         const DB_NS_USDC_POOL = '0x0c0fdd4008740d81a8a7d4281322aee71a1b62c449eb5b142656753d89ebc060';
         const DB_NS_USDC_POOL_INITIAL_SHARED_VERSION = 414947421;
         const DB_DEEP_TYPE = '0xdeeb7a4662eec9f2f3def03fb937a663dddaa2e215b8078a284d026b7946c270::deep::DEEP';
@@ -3403,7 +3403,7 @@ import('./waap.js').then(async ({ registerWaaP, purgeWaaPState, reinitWaaP }) =>
             typeArguments: [DB_DEEP_TYPE],
           });
           const [usdcOut, nsChange, deepChange1] = tx.moveCall({
-            target: `${DB_PACKAGE}::pool::swap_exact_base_for_quote`,
+            target: `${DEEPBOOK_PACKAGE}::pool::swap_exact_base_for_quote`,
             typeArguments: [NS_TYPE, USDC_TYPE],
             arguments: [
               tx.sharedObjectRef({

@@ -4,6 +4,7 @@
  */
 
 import { Agent, callable } from 'agents';
+import { DEEPBOOK_PACKAGE } from '../../deepbook.js';
 // Namespace import: resolved at call time (keeps test stubs of 'agents' linkable).
 import * as agentsSdk from 'agents';
 import { SuiGraphQLClient } from '@mysten/sui/graphql';
@@ -982,7 +983,6 @@ export class TreasuryAgents extends Agent<Env, TreasuryAgentsState> {
       // buy consumes the entire coin — destroy zero remainder
       t.moveCall({ target: '0x2::coin::destroy_zero', typeArguments: [SUI_TYPE], arguments: [coin] });
     };
-    const DB_PKG = '0x337f4f4f6567fcd778d5454f27c16c70e2f274cc6377ea6249ddf491482ef497';
     const DB_SUI_USDC = '0xe05dafb5133bcffb8d59f4e12465dc0e9faeaa05e3e342a08fe135800e3e4407';
     const DB_SUI_USDC_ISV = 389750322;
     const DB_DEEP_TYPE = '0xdeeb7a4662eec9f2f3def03fb937a663dddaa2e215b8078a284d026b7946c270::deep::DEEP';
@@ -1083,7 +1083,7 @@ export class TreasuryAgents extends Agent<Env, TreasuryAgentsState> {
       const minSuiOut = shortfall * 95n / 100n; // 5% slippage
       const [zeroDEEP] = tx.moveCall({ target: '0x2::coin::zero', typeArguments: [DB_DEEP_TYPE] });
       const dbResult = tx.moveCall({
-        target: `${DB_PKG}::pool::swap_exact_quote_for_base`,
+        target: `${DEEPBOOK_PACKAGE}::pool::swap_exact_quote_for_base`,
         typeArguments: [SUI_TYPE, USDC_TYPE],
         arguments: [
           tx.sharedObjectRef({ objectId: DB_SUI_USDC, initialSharedVersion: DB_SUI_USDC_ISV, mutable: true }),

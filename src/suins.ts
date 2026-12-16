@@ -9,6 +9,8 @@
  */
 
 import { coinWithBalance, Transaction } from '@mysten/sui/transactions';
+import { DEEPBOOK_PACKAGE, addDeepbookSwap } from './deepbook.js';
+import { IKA_TYPE, IKA_USDC_POOL, IKA_LOT_MIST } from './client/ika-buy.js';
 import { SuiGrpcClient } from '@mysten/sui/grpc';
 import { SuiGraphQLClient } from '@mysten/sui/graphql';
 import { normalizeSuiAddress, normalizeStructTag } from '@mysten/sui/utils';
@@ -1116,15 +1118,12 @@ const NS_PYTH_PRICE_INFO_OBJECT = '0xc6352e1ea55d7b5acc3ed690cc3cdf8007978071d7b
 const NS_PYTH_PRICE_INFO_INITIAL_SHARED_VERSION = 417086474;
 
 // ─── DeepBook v3 mainnet constants ────────────────────────────────────
-const DB_PACKAGE = '0x337f4f4f6567fcd778d5454f27c16c70e2f274cc6377ea6249ddf491482ef497';
 const DB_NS_USDC_POOL = '0x0c0fdd4008740d81a8a7d4281322aee71a1b62c449eb5b142656753d89ebc060';
 const DB_NS_USDC_POOL_INITIAL_SHARED_VERSION = 414947421;
 const DB_SUI_USDC_POOL = '0xe05dafb5133bcffb8d59f4e12465dc0e9faeaa05e3e342a08fe135800e3e4407';
 const DB_SUI_USDC_POOL_INITIAL_SHARED_VERSION = 389750322;
 const DB_DEEP_TYPE = '0xdeeb7a4662eec9f2f3def03fb937a663dddaa2e215b8078a284d026b7946c270::deep::DEEP';
 const SUI_TYPE = '0x0000000000000000000000000000000000000000000000000000000000000002::sui::SUI';
-// DeepBook v3 WAL/USDC pool (different package deployment than NS pools)
-const DB2_PACKAGE = '0x2c8d603bc51326b8c13cef9dd07031a408a48dddb541963357661df5d3204809';
 const DB_WAL_USDC_POOL = '0x56a1c985c1f1123181d6b881714793689321ba24301b3585eec427436eb1c76d';
 const DB_WAL_USDC_POOL_INITIAL_SHARED_VERSION = 414947427;
 
@@ -1252,7 +1251,7 @@ export async function buildRegisterSplashNsTx(rawAddress: string, domain = 'spla
 
     const [zeroDEEP] = tx.moveCall({ target: '0x2::coin::zero', typeArguments: [DB_DEEP_TYPE] });
     const [nsCoin, usdcSwapChange, deepChange] = tx.moveCall({
-      target: `${DB_PACKAGE}::pool::swap_exact_quote_for_base`,
+      target: `${DEEPBOOK_PACKAGE}::pool::swap_exact_quote_for_base`,
       typeArguments: [suinsCfg().coins.NS.type, suinsCfg().coins.USDC.type],
       arguments: [dbPool, usdcForSwap, zeroDEEP, tx.pure.u64(0), tx.object.clock()],
     });
@@ -1358,7 +1357,7 @@ export async function buildRegisterSplashNsTx(rawAddress: string, domain = 'spla
       const [suiPayment] = tx.splitCoins(tx.gas, [tx.pure.u64(suiNeededMist)]);
       const [zeroDEEP_sui] = tx.moveCall({ target: '0x2::coin::zero', typeArguments: [DB_DEEP_TYPE] });
       const [suiChange, usdcFromSui, deepChange_sui] = tx.moveCall({
-        target: `${DB_PACKAGE}::pool::swap_exact_base_for_quote`,
+        target: `${DEEPBOOK_PACKAGE}::pool::swap_exact_base_for_quote`,
         typeArguments: ['0x0000000000000000000000000000000000000000000000000000000000000002::sui::SUI', suinsCfg().coins.USDC.type],
         arguments: [
           tx.sharedObjectRef({ objectId: DB_SUI_USDC_POOL, initialSharedVersion: DB_SUI_USDC_POOL_INITIAL_SHARED_VERSION, mutable: true }),
@@ -1385,7 +1384,7 @@ export async function buildRegisterSplashNsTx(rawAddress: string, domain = 'spla
       });
       const [zeroDEEP] = tx.moveCall({ target: '0x2::coin::zero', typeArguments: [DB_DEEP_TYPE] });
       const [nsOut, usdcChange, deepChange] = tx.moveCall({
-        target: `${DB_PACKAGE}::pool::swap_exact_quote_for_base`,
+        target: `${DEEPBOOK_PACKAGE}::pool::swap_exact_quote_for_base`,
         typeArguments: [suinsCfg().coins.NS.type, suinsCfg().coins.USDC.type],
         arguments: [dbPool, usdcForSwap, zeroDEEP, tx.pure.u64(0), tx.object.clock()],
       });
@@ -1463,7 +1462,7 @@ export async function buildRegisterSplashNsTx(rawAddress: string, domain = 'spla
     const [zeroDEEP] = tx.moveCall({ target: '0x2::coin::zero', typeArguments: [DB_DEEP_TYPE] });
     // swap_exact_quote_for_base: USDC (quote) → SUI (base)
     const [suiFromSwap, usdcChange, deepChange] = tx.moveCall({
-      target: `${DB_PACKAGE}::pool::swap_exact_quote_for_base`,
+      target: `${DEEPBOOK_PACKAGE}::pool::swap_exact_quote_for_base`,
       typeArguments: ['0x0000000000000000000000000000000000000000000000000000000000000002::sui::SUI', suinsCfg().coins.USDC.type],
       arguments: [
         tx.sharedObjectRef({ objectId: DB_SUI_USDC_POOL, initialSharedVersion: DB_SUI_USDC_POOL_ISV, mutable: true }),
@@ -1537,7 +1536,7 @@ export async function buildRegisterSplashNsTx(rawAddress: string, domain = 'spla
       const [suiPayment] = tx.splitCoins(tx.gas, [tx.pure.u64(suiNeededMist)]);
       const [zeroDEEP] = tx.moveCall({ target: '0x2::coin::zero', typeArguments: [DB_DEEP_TYPE] });
       const [suiChange, usdcFromSui, deepChange] = tx.moveCall({
-        target: `${DB_PACKAGE}::pool::swap_exact_base_for_quote`,
+        target: `${DEEPBOOK_PACKAGE}::pool::swap_exact_base_for_quote`,
         typeArguments: ['0x0000000000000000000000000000000000000000000000000000000000000002::sui::SUI', suinsCfg().coins.USDC.type],
         arguments: [
           tx.sharedObjectRef({ objectId: DB_SUI_USDC_POOL, initialSharedVersion: DB_SUI_USDC_POOL_INITIAL_SHARED_VERSION, mutable: true }),
@@ -2032,7 +2031,7 @@ export async function buildSwapAndPurchaseTx(
         const [usdcForSwap] = tx.splitCoins(usdcCoin, [tx.pure.u64(onChainBal)]);
         const [zeroDEEP1] = tx.moveCall({ target: '0x2::coin::zero', typeArguments: [DB_DEEP_TYPE] });
         const dbResult1 = tx.moveCall({
-          target: `${DB_PACKAGE}::pool::swap_exact_quote_for_base`,
+          target: `${DEEPBOOK_PACKAGE}::pool::swap_exact_quote_for_base`,
           typeArguments: [SUI_TYPE, suinsCfg().coins.USDC.type],
           arguments: [
             tx.sharedObjectRef({ objectId: DB_SUI_USDC_POOL, initialSharedVersion: DB_SUI_USDC_POOL_INITIAL_SHARED_VERSION, mutable: true }),
@@ -2079,7 +2078,7 @@ export async function buildSwapAndPurchaseTx(
         const minSuiFromXaum = withSlippage(expectedSuiFromXaum);
         const [zeroDEEP2] = tx.moveCall({ target: '0x2::coin::zero', typeArguments: [DB_DEEP_TYPE] });
         const dbResult2 = tx.moveCall({
-          target: `${DB_PACKAGE}::pool::swap_exact_quote_for_base`,
+          target: `${DEEPBOOK_PACKAGE}::pool::swap_exact_quote_for_base`,
           typeArguments: [SUI_TYPE, suinsCfg().coins.USDC.type],
           arguments: [
             tx.sharedObjectRef({ objectId: DB_SUI_USDC_POOL, initialSharedVersion: DB_SUI_USDC_POOL_INITIAL_SHARED_VERSION, mutable: true }),
@@ -2111,7 +2110,7 @@ export async function buildSwapAndPurchaseTx(
         const [usdcForSwap] = tx.splitCoins(usdcCoin, [tx.pure.u64(usdcAmount)]);
         const [zeroDEEP3] = tx.moveCall({ target: '0x2::coin::zero', typeArguments: [DB_DEEP_TYPE] });
         const dbResult3 = tx.moveCall({
-          target: `${DB_PACKAGE}::pool::swap_exact_quote_for_base`,
+          target: `${DEEPBOOK_PACKAGE}::pool::swap_exact_quote_for_base`,
           typeArguments: [SUI_TYPE, suinsCfg().coins.USDC.type],
           arguments: [
             tx.sharedObjectRef({ objectId: DB_SUI_USDC_POOL, initialSharedVersion: DB_SUI_USDC_POOL_INITIAL_SHARED_VERSION, mutable: true }),
@@ -2413,7 +2412,6 @@ export async function buildConsolidateToUsdcTx(
   const USDC_TYPE = suinsCfg().coins.USDC.type;
 
   // Fetch all swappable coins + sponsor info in parallel
-  const IKA_TYPE = '0x7262fb2f7a3a14c888c438a3cd9b912469a58cf60f367352c46584262e8299aa::ika::IKA';
   const [nsCoins, walCoins, suiCoins, xaumCoins, ikaCoins, sponsorInfo] = await Promise.all([
     listCoinsOfType(transport, walletAddress, suinsCfg().coins.NS.type),
     listCoinsOfType(transport, walletAddress, WAL_TYPE),
@@ -2434,7 +2432,7 @@ export async function buildConsolidateToUsdcTx(
   const shouldSwapWal = totalWal > 100_000_000n && want('WAL'); // > 0.1 WAL
   const shouldSwapSui = includeSui && totalSui > 500_000_000n && want('SUI');
   const shouldSwapXaum = totalXaum > 0n && want('XAUM');
-  const shouldSwapIka = totalIka > 100_000_000n && want('IKA'); // > 0.1 IKA
+  const shouldSwapIka = totalIka >= IKA_LOT_MIST && want('IKA'); // the pool only fills whole 10-IKA lots
 
   if (!shouldSwapNs && !shouldSwapWal && !shouldSwapSui && !shouldSwapXaum && !shouldSwapIka) {
     throw new Error('No eligible tokens to consolidate into USDC.');
@@ -2464,7 +2462,7 @@ export async function buildConsolidateToUsdcTx(
 
     const [zeroDEEP] = tx.moveCall({ target: '0x2::coin::zero', typeArguments: [DB_DEEP_TYPE] });
     const nsSwapResult = tx.moveCall({
-      target: `${DB_PACKAGE}::pool::swap_exact_base_for_quote`,
+      target: `${DEEPBOOK_PACKAGE}::pool::swap_exact_base_for_quote`,
       typeArguments: [suinsCfg().coins.NS.type, USDC_TYPE],
       arguments: [
         tx.sharedObjectRef({ objectId: DB_NS_USDC_POOL, initialSharedVersion: DB_NS_USDC_POOL_INITIAL_SHARED_VERSION, mutable: true }),
@@ -2485,7 +2483,7 @@ export async function buildConsolidateToUsdcTx(
 
     const [zeroDEEP] = tx.moveCall({ target: '0x2::coin::zero', typeArguments: [DB_DEEP_TYPE] });
     const walSwapResult = tx.moveCall({
-      target: `${DB_PACKAGE}::pool::swap_exact_base_for_quote`,
+      target: `${DEEPBOOK_PACKAGE}::pool::swap_exact_base_for_quote`,
       typeArguments: [WAL_TYPE, USDC_TYPE],
       arguments: [
         tx.sharedObjectRef({ objectId: DB_WAL_USDC_POOL, initialSharedVersion: DB_WAL_USDC_POOL_INITIAL_SHARED_VERSION, mutable: true }),
@@ -2504,7 +2502,7 @@ export async function buildConsolidateToUsdcTx(
 
     const [zeroDEEP] = tx.moveCall({ target: '0x2::coin::zero', typeArguments: [DB_DEEP_TYPE] });
     const suiSwapResult = tx.moveCall({
-      target: `${DB_PACKAGE}::pool::swap_exact_base_for_quote`,
+      target: `${DEEPBOOK_PACKAGE}::pool::swap_exact_base_for_quote`,
       typeArguments: [SUI_TYPE, USDC_TYPE],
       arguments: [
         tx.sharedObjectRef({ objectId: DB_SUI_USDC_POOL, initialSharedVersion: DB_SUI_USDC_POOL_INITIAL_SHARED_VERSION, mutable: true }),
@@ -2546,32 +2544,12 @@ export async function buildConsolidateToUsdcTx(
     swaps.push({ symbol: 'XAUM', amount: Number(totalXaum) / 1e9 });
   }
 
-  // ── IKA → SUI (Cetus single hop — SUI gets swept to USDC by the SUI step above) ──
+  // ── IKA → USDC (DeepBook: IKA is base) ──
   if (shouldSwapIka) {
-    const CETUS_ROUTER = '0xb2db7142fa83210a7d78d9c12ac49c043b3cbbd482224fea6e3da00aa5a5ae2d';
-    const CETUS_GLOBAL_CONFIG = '0xdaa46292632c3c4d8f31f23ea0f9b36a28ff3677e9684980e4438403a67a3d8f';
-    const CETUS_IKA_SUI_POOL = '0xc23e7e8a74f0b18af4dfb7c3280e2a56916ec4d41e14416f85184a8aab6b7789';
-    const CETUS_MIN_SQRT = '4295048016';
-
     const ikaCoin = tx.objectRef(ikaCoins[0]);
-    if (ikaCoins.length > 1) {
-      tx.mergeCoins(ikaCoin, ikaCoins.slice(1).map(c => tx.objectRef(c)));
-    }
-    // IKA → SUI via Cetus (Pool<IKA, SUI>, a_to_b = true)
-    const [zeroSui] = tx.moveCall({ target: '0x2::coin::zero', typeArguments: [SUI_TYPE] });
-    const [ikaValue] = tx.moveCall({ target: '0x2::coin::value', typeArguments: [IKA_TYPE], arguments: [ikaCoin] });
-    const [ikaDust, suiFromIka] = tx.moveCall({
-      target: `${CETUS_ROUTER}::router::swap`,
-      typeArguments: [IKA_TYPE, SUI_TYPE],
-      arguments: [
-        tx.object(CETUS_GLOBAL_CONFIG), tx.object(CETUS_IKA_SUI_POOL),
-        ikaCoin, zeroSui,
-        tx.pure.bool(true), tx.pure.bool(true), ikaValue,
-        tx.pure.u128(CETUS_MIN_SQRT), tx.pure.bool(false), tx.object('0x6'),
-      ],
-    });
-    // Transfer SUI + IKA dust back to wallet — SUI gets included in the 75% SUI→USDC sweep
-    tx.transferObjects([suiFromIka, ikaDust], tx.pure.address(walletAddress));
+    if (ikaCoins.length > 1) tx.mergeCoins(ikaCoin, ikaCoins.slice(1).map(c => tx.objectRef(c)));
+    const out = addDeepbookSwap(tx, { pool: IKA_USDC_POOL, baseType: IKA_TYPE, quoteType: USDC_TYPE, sell: true, coin: ikaCoin, minOut: 0n });
+    tx.transferObjects([...out], tx.pure.address(walletAddress));
     swaps.push({ symbol: 'IKA', amount: Number(totalIka) / 1e9 });
   }
 
@@ -2598,7 +2576,7 @@ export async function buildSelfSwapTx(
     const [suiPayment] = tx.splitCoins(tx.gas, [tx.pure.u64(amount)]);
     const [zeroDEEP] = tx.moveCall({ target: '0x2::coin::zero', typeArguments: [DB_DEEP_TYPE] });
     const suiSwapResult = tx.moveCall({
-      target: `${DB_PACKAGE}::pool::swap_exact_base_for_quote`,
+      target: `${DEEPBOOK_PACKAGE}::pool::swap_exact_base_for_quote`,
       typeArguments: [SUI_TYPE, USDC_TYPE],
       arguments: [
         tx.sharedObjectRef({ objectId: DB_SUI_USDC_POOL, initialSharedVersion: DB_SUI_USDC_POOL_INITIAL_SHARED_VERSION, mutable: true }),
@@ -2626,7 +2604,7 @@ export async function buildSelfSwapTx(
     const [usdcForSwap] = tx.splitCoins(usdcCoin, [tx.pure.u64(amount)]);
     const [zeroDEEP] = tx.moveCall({ target: '0x2::coin::zero', typeArguments: [DB_DEEP_TYPE] });
     const [suiOut, usdcSwapChange, deepChange] = tx.moveCall({
-      target: `${DB_PACKAGE}::pool::swap_exact_quote_for_base`,
+      target: `${DEEPBOOK_PACKAGE}::pool::swap_exact_quote_for_base`,
       typeArguments: [SUI_TYPE, USDC_TYPE],
       arguments: [
         tx.sharedObjectRef({ objectId: DB_SUI_USDC_POOL, initialSharedVersion: DB_SUI_USDC_POOL_INITIAL_SHARED_VERSION, mutable: true }),
@@ -2692,7 +2670,7 @@ export async function buildSwapTx(
     const [nsForSwap] = tx.splitCoins(nsCoin, [tx.pure.u64(amount)]);
     const [zeroDEEP] = tx.moveCall({ target: '0x2::coin::zero', typeArguments: [DB_DEEP_TYPE] });
     const dbResult = tx.moveCall({
-      target: `${DB_PACKAGE}::pool::swap_exact_base_for_quote`,
+      target: `${DEEPBOOK_PACKAGE}::pool::swap_exact_base_for_quote`,
       typeArguments: [inputCoinType, USDC_TYPE],
       arguments: [
         tx.sharedObjectRef({ objectId: DB_NS_USDC_POOL, initialSharedVersion: DB_NS_USDC_POOL_INITIAL_SHARED_VERSION, mutable: true }),
@@ -2713,7 +2691,7 @@ export async function buildSwapTx(
     const [walForSwap] = tx.splitCoins(walCoin, [tx.pure.u64(amount)]);
     const [zeroDEEP] = tx.moveCall({ target: '0x2::coin::zero', typeArguments: [DB_DEEP_TYPE] });
     const dbResult = tx.moveCall({
-      target: `${DB2_PACKAGE}::pool::swap_exact_base_for_quote`,
+      target: `${DEEPBOOK_PACKAGE}::pool::swap_exact_base_for_quote`,
       typeArguments: [WAL_TYPE, USDC_TYPE],
       arguments: [
         tx.sharedObjectRef({ objectId: DB_WAL_USDC_POOL, initialSharedVersion: DB_WAL_USDC_POOL_INITIAL_SHARED_VERSION, mutable: true }),
@@ -2763,7 +2741,7 @@ export async function buildSwapTx(
     const [suiPayment] = tx.splitCoins(tx.gas, [tx.pure.u64(amount)]);
     const [zeroDEEP] = tx.moveCall({ target: '0x2::coin::zero', typeArguments: [DB_DEEP_TYPE] });
     const dbResult = tx.moveCall({
-      target: `${DB_PACKAGE}::pool::swap_exact_base_for_quote`,
+      target: `${DEEPBOOK_PACKAGE}::pool::swap_exact_base_for_quote`,
       typeArguments: [SUI_TYPE, USDC_TYPE],
       arguments: [
         tx.sharedObjectRef({ objectId: DB_SUI_USDC_POOL, initialSharedVersion: DB_SUI_USDC_POOL_INITIAL_SHARED_VERSION, mutable: true }),
@@ -2861,7 +2839,7 @@ export async function buildSwapTx(
     // Step 2: USDC → SUI via DeepBook
     const [zeroDEEP] = tx.moveCall({ target: '0x2::coin::zero', typeArguments: [DB_DEEP_TYPE] });
     const dbResult = tx.moveCall({
-      target: `${DB_PACKAGE}::pool::swap_exact_quote_for_base`,
+      target: `${DEEPBOOK_PACKAGE}::pool::swap_exact_quote_for_base`,
       typeArguments: [SUI_TYPE, USDC_TYPE],
       arguments: [
         tx.sharedObjectRef({ objectId: DB_SUI_USDC_POOL, initialSharedVersion: DB_SUI_USDC_POOL_INITIAL_SHARED_VERSION, mutable: true }),
@@ -2883,7 +2861,7 @@ export async function buildSwapTx(
     // Step 1: NS → USDC via DeepBook
     const [zeroDEEP] = tx.moveCall({ target: '0x2::coin::zero', typeArguments: [DB_DEEP_TYPE] });
     const dbResult = tx.moveCall({
-      target: `${DB_PACKAGE}::pool::swap_exact_base_for_quote`,
+      target: `${DEEPBOOK_PACKAGE}::pool::swap_exact_base_for_quote`,
       typeArguments: [inputCoinType, USDC_TYPE],
       arguments: [
         tx.sharedObjectRef({ objectId: DB_NS_USDC_POOL, initialSharedVersion: DB_NS_USDC_POOL_INITIAL_SHARED_VERSION, mutable: true }),
@@ -2941,7 +2919,7 @@ export async function buildSwapTx(
     // Step 2: USDC → NS via DeepBook
     const [zeroDEEP] = tx.moveCall({ target: '0x2::coin::zero', typeArguments: [DB_DEEP_TYPE] });
     const dbResult = tx.moveCall({
-      target: `${DB_PACKAGE}::pool::swap_exact_quote_for_base`,
+      target: `${DEEPBOOK_PACKAGE}::pool::swap_exact_quote_for_base`,
       typeArguments: [suinsCfg().coins.NS.type, USDC_TYPE],
       arguments: [
         tx.sharedObjectRef({ objectId: DB_NS_USDC_POOL, initialSharedVersion: DB_NS_USDC_POOL_INITIAL_SHARED_VERSION, mutable: true }),
@@ -2952,94 +2930,29 @@ export async function buildSwapTx(
     return { txBytes: await buildWithTx(tx, transport), fromSymbol: 'XAUM', toSymbol: 'NS', tx };
   }
 
-  // IKA ↔ SUI via Cetus CLMM (IKA/SUI pool — SUI is coinX, IKA is coinY)
-  const IKA_TYPE = '0x7262fb2f7a3a14c888c438a3cd9b912469a58cf60f367352c46584262e8299aa::ika::IKA';
-  const CETUS_ROUTER = '0xb2db7142fa83210a7d78d9c12ac49c043b3cbbd482224fea6e3da00aa5a5ae2d';
-  const CETUS_GLOBAL_CONFIG = '0xdaa46292632c3c4d8f31f23ea0f9b36a28ff3677e9684980e4438403a67a3d8f';
-  const CETUS_IKA_SUI_POOL = '0xc23e7e8a74f0b18af4dfb7c3280e2a56916ec4d41e14416f85184a8aab6b7789';
-  const CETUS_MIN_SQRT = '4295048016';
-  const CETUS_MAX_SQRT = '79226673515401279992447579055';
+  // IKA ↔ USDC ↔ SUI, all on DeepBook (IKA and SUI are each a pool's base coin, USDC is the quote)
+  const suiPool = { pool: DB_SUI_USDC_POOL, baseType: SUI_TYPE, quoteType: USDC_TYPE };
+  const ikaPool = { pool: IKA_USDC_POOL, baseType: IKA_TYPE, quoteType: USDC_TYPE };
 
-  // Pool is Pool<IKA, SUI> — IKA is coinA, SUI is coinB
-  // IKA→SUI = a_to_b (selling IKA for SUI)
-  // SUI→IKA = !a_to_b (buying IKA with SUI)
-
-  if (inputCoinType === IKA_TYPE && outputCoinType === SUI_TYPE) {
-    // IKA → SUI: a_to_b = true
+  if (inputCoinType === IKA_TYPE && (outputCoinType === USDC_TYPE || outputCoinType === SUI_TYPE)) {
+    if (amount < IKA_LOT_MIST) throw new Error('The smallest IKA swap is 10 IKA');
     const ikaCoins = await listCoinsOfType(transport, walletAddress, IKA_TYPE);
     if (!ikaCoins.length) throw new Error('No IKA found');
     const ikaCoin = tx.objectRef(ikaCoins[0]);
     if (ikaCoins.length > 1) tx.mergeCoins(ikaCoin, ikaCoins.slice(1).map(c => tx.objectRef(c)));
     const [ikaForSwap] = tx.splitCoins(ikaCoin, [tx.pure.u64(amount)]);
-    const [zeroSui] = tx.moveCall({ target: '0x2::coin::zero', typeArguments: [SUI_TYPE] });
-    const [ikaValue] = tx.moveCall({ target: '0x2::coin::value', typeArguments: [IKA_TYPE], arguments: [ikaForSwap] });
-    const [receiveA, receiveB] = tx.moveCall({
-      target: `${CETUS_ROUTER}::router::swap`,
-      typeArguments: [IKA_TYPE, SUI_TYPE],
-      arguments: [
-        tx.object(CETUS_GLOBAL_CONFIG), tx.object(CETUS_IKA_SUI_POOL),
-        ikaForSwap, zeroSui,
-        tx.pure.bool(true), tx.pure.bool(true), ikaValue,
-        tx.pure.u128(CETUS_MIN_SQRT), tx.pure.bool(false), tx.object('0x6'),
-      ],
-    });
-    // receiveA = IKA dust, receiveB = SUI out
-    tx.transferObjects([receiveA, receiveB, ikaCoin], tx.pure.address(walletAddress));
-    return { txBytes: await buildWithTx(tx, transport), fromSymbol: 'IKA', toSymbol: 'SUI', tx };
+    const [ikaLeft, usdc, deep] = addDeepbookSwap(tx, { ...ikaPool, sell: true, coin: ikaForSwap, minOut: 1n });
+    const toSui = outputCoinType === SUI_TYPE;
+    const back = toSui ? addDeepbookSwap(tx, { ...suiPool, sell: false, coin: usdc, minOut: 1n }) : [usdc];
+    tx.transferObjects([ikaCoin, ikaLeft, deep, ...back], tx.pure.address(walletAddress));
+    return { txBytes: await buildWithTx(tx, transport), fromSymbol: 'IKA', toSymbol: toSui ? 'SUI' : 'USDC', tx };
   }
 
   if (inputCoinType === SUI_TYPE && outputCoinType === IKA_TYPE) {
-    // SUI → IKA: a_to_b = false (buying IKA with SUI)
     const [suiForSwap] = tx.splitCoins(tx.gas, [tx.pure.u64(amount)]);
-    const [zeroIka] = tx.moveCall({ target: '0x2::coin::zero', typeArguments: [IKA_TYPE] });
-    const [suiValue] = tx.moveCall({ target: '0x2::coin::value', typeArguments: [SUI_TYPE], arguments: [suiForSwap] });
-    const [receiveA, receiveB] = tx.moveCall({
-      target: `${CETUS_ROUTER}::router::swap`,
-      typeArguments: [IKA_TYPE, SUI_TYPE],
-      arguments: [
-        tx.object(CETUS_GLOBAL_CONFIG), tx.object(CETUS_IKA_SUI_POOL),
-        zeroIka, suiForSwap,
-        tx.pure.bool(false), tx.pure.bool(true), suiValue,
-        tx.pure.u128(CETUS_MAX_SQRT), tx.pure.bool(false), tx.object('0x6'),
-      ],
-    });
-    // receiveA = IKA out, receiveB = SUI dust
-    tx.transferObjects([receiveA, receiveB], tx.pure.address(walletAddress));
+    const [suiLeft, usdc, deep] = addDeepbookSwap(tx, { ...suiPool, sell: true, coin: suiForSwap, minOut: 1n });
+    tx.transferObjects([suiLeft, deep, ...addDeepbookSwap(tx, { ...ikaPool, sell: false, coin: usdc, minOut: 1n })], tx.pure.address(walletAddress));
     return { txBytes: await buildWithTx(tx, transport), fromSymbol: 'SUI', toSymbol: 'IKA', tx };
-  }
-
-  if (inputCoinType === IKA_TYPE && outputCoinType === USDC_TYPE) {
-    // IKA → USDC: two hops — IKA→SUI via Cetus, then SUI→USDC via DeepBook
-    const ikaCoins = await listCoinsOfType(transport, walletAddress, IKA_TYPE);
-    if (!ikaCoins.length) throw new Error('No IKA found');
-    const ikaCoin = tx.objectRef(ikaCoins[0]);
-    if (ikaCoins.length > 1) tx.mergeCoins(ikaCoin, ikaCoins.slice(1).map(c => tx.objectRef(c)));
-    const [ikaForSwap] = tx.splitCoins(ikaCoin, [tx.pure.u64(amount)]);
-    // Step 1: IKA → SUI via Cetus (a_to_b = true)
-    const [zeroSui] = tx.moveCall({ target: '0x2::coin::zero', typeArguments: [SUI_TYPE] });
-    const [ikaValue] = tx.moveCall({ target: '0x2::coin::value', typeArguments: [IKA_TYPE], arguments: [ikaForSwap] });
-    const [ikaDust, suiFromCetus] = tx.moveCall({
-      target: `${CETUS_ROUTER}::router::swap`,
-      typeArguments: [IKA_TYPE, SUI_TYPE],
-      arguments: [
-        tx.object(CETUS_GLOBAL_CONFIG), tx.object(CETUS_IKA_SUI_POOL),
-        ikaForSwap, zeroSui,
-        tx.pure.bool(true), tx.pure.bool(true), ikaValue,
-        tx.pure.u128(CETUS_MIN_SQRT), tx.pure.bool(false), tx.object('0x6'),
-      ],
-    });
-    // Step 2: SUI → USDC via DeepBook
-    const [zeroDEEP] = tx.moveCall({ target: '0x2::coin::zero', typeArguments: [DB_DEEP_TYPE] });
-    const dbResult = tx.moveCall({
-      target: `${DB_PACKAGE}::pool::swap_exact_base_for_quote`,
-      typeArguments: [SUI_TYPE, USDC_TYPE],
-      arguments: [
-        tx.sharedObjectRef({ objectId: DB_SUI_USDC_POOL, initialSharedVersion: DB_SUI_USDC_POOL_INITIAL_SHARED_VERSION, mutable: true }),
-        suiFromCetus, zeroDEEP, tx.pure.u64(1), tx.object.clock(),
-      ],
-    });
-    tx.transferObjects([dbResult[0], dbResult[1], dbResult[2], ikaDust, ikaCoin], tx.pure.address(walletAddress));
-    return { txBytes: await buildWithTx(tx, transport), fromSymbol: 'IKA', toSymbol: 'USDC', tx };
   }
 
   // Generic fallback: discover route via Bluefin aggregator, build PTB for single-hop swaps
@@ -3141,7 +3054,7 @@ async function raceNsQuotes(usdcAmount: bigint): Promise<NsQuoteResult> {
     compose: (tx, usdcCoin, walletAddress) => {
       const [zeroDEEP] = tx.moveCall({ target: '0x2::coin::zero', typeArguments: [DB_DEEP_TYPE] });
       const [nsCoin, usdcChange, deepChange] = tx.moveCall({
-        target: `${DB_PACKAGE}::pool::swap_exact_quote_for_base`,
+        target: `${DEEPBOOK_PACKAGE}::pool::swap_exact_quote_for_base`,
         typeArguments: [NS_TYPE, USDC_TYPE],
         arguments: [
           tx.sharedObjectRef({ objectId: DB_NS_USDC_POOL, initialSharedVersion: DB_NS_USDC_POOL_INITIAL_SHARED_VERSION, mutable: true }),
