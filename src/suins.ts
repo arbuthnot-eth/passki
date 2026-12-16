@@ -9,8 +9,8 @@
  */
 
 import { coinWithBalance, Transaction } from '@mysten/sui/transactions';
-import { DEEPBOOK_PACKAGE, addDeepbookSwap } from './deepbook.js';
-import { IKA_TYPE, IKA_USDC_POOL, IKA_LOT_MIST } from './client/ika-buy.js';
+import { DEEPBOOK_PACKAGE, addDeepbookSwap, quoteDeepbook } from './deepbook.js';
+import { IKA_TYPE, IKA_USDC_POOL } from './client/ika-buy.js';
 import { SuiGrpcClient } from '@mysten/sui/grpc';
 import { SuiGraphQLClient } from '@mysten/sui/graphql';
 import { normalizeSuiAddress, normalizeStructTag } from '@mysten/sui/utils';
@@ -2390,7 +2390,9 @@ export async function buildFullSuiamiWriteTx(opts: {
 export interface ConsolidateResult {
   txBytes: Uint8Array;
   /** Tokens being swapped */
-  swaps: Array<{ symbol: string; amount: number }>;
+  swaps: Array<{ symbol: string; amount: number; /** Expected USDC, when quoted. */ usd?: number }>;
+  /** Tokens left alone, and why. */
+  skipped: string[];
   sponsorAddress?: string;
 }
 
@@ -2427,94 +2429,57 @@ export async function buildConsolidateToUsdcTx(
   const totalXaum = xaumCoins.reduce((sum, c) => sum + c.balance, 0n);
   const totalIka = ikaCoins.reduce((sum, c) => sum + c.balance, 0n);
   const want = (s: string) => !tokens?.length || tokens.includes(s);
-  // Minimum swap thresholds — skip dust amounts that would fail or cost more in fees than value
-  const shouldSwapNs = totalNs > 1_000_000n && want('NS');     // > 1 NS (~$0.02)
-  const shouldSwapWal = totalWal > 100_000_000n && want('WAL'); // > 0.1 WAL
-  const shouldSwapSui = includeSui && totalSui > 500_000_000n && want('SUI');
   const shouldSwapXaum = totalXaum > 0n && want('XAUM');
-  const shouldSwapIka = totalIka >= IKA_LOT_MIST && want('IKA'); // the pool only fills whole 10-IKA lots
 
-  if (!shouldSwapNs && !shouldSwapWal && !shouldSwapSui && !shouldSwapXaum && !shouldSwapIka) {
-    throw new Error('No eligible tokens to consolidate into USDC.');
+  // Ask for a price first. A token whose price is bad, or that is too small to sell, is left alone.
+  const skipped: string[] = [];
+  const plan = async (symbol: string, pool: string, baseType: string, decimals: number, amount: bigint) => {
+    if (amount <= 0n || !want(symbol)) return null;
+    const market = { pool, baseType, quoteType: USDC_TYPE, sell: true };
+    try { return { symbol, market, decimals, amount, ...await quoteDeepbook(transport, { ...market, amount }) }; }
+    catch (err) { skipped.push(`${symbol}: ${err instanceof Error ? err.message : String(err)}`); return null; }
+  };
+  const [ns, wal, sui, ika] = await Promise.all([
+    plan('NS', DB_NS_USDC_POOL, suinsCfg().coins.NS.type, 6, totalNs),
+    plan('WAL', DB_WAL_USDC_POOL, WAL_TYPE, 9, totalWal),
+    // Keep a quarter of the SUI for fees.
+    plan('SUI', DB_SUI_USDC_POOL, SUI_TYPE, 9, includeSui && totalSui > 500_000_000n ? (totalSui * 75n) / 100n : 0n),
+    plan('IKA', IKA_USDC_POOL, IKA_TYPE, 9, totalIka),
+  ]);
+
+  if (!ns && !wal && !sui && !ika && !shouldSwapXaum) {
+    throw new Error(skipped.length ? skipped.join('\n') : 'No eligible tokens to consolidate into USDC.');
   }
 
   const tx = new Transaction();
   tx.setSender(walletAddress);
 
-  // Gas sponsorship
-  if (sponsorInfo) {
-    tx.setGasOwner(sponsorInfo.sponsorAddress);
-    tx.setGasPayment(sponsorInfo.gasCoins.map(c => ({
+  // The sponsor never lets its own SUI be spent, and selling SUI spends the gas coin. So the wallet pays its own fee then.
+  const sponsor = sui ? null : sponsorInfo;
+  if (sponsor) {
+    tx.setGasOwner(sponsor.sponsorAddress);
+    tx.setGasPayment(sponsor.gasCoins.map(c => ({
       objectId: c.objectId, version: c.version, digest: c.digest,
     })));
   }
 
-  const swaps: Array<{ symbol: string; amount: number }> = [];
-
-  // ── NS → USDC (DeepBook: NS is base) ──
-  // swap_exact_base_for_quote returns [Coin<Quote>, Coin<Base>, Coin<DEEP>]
-  // (the normalized API incorrectly reports 0 returns)
-  if (shouldSwapNs) {
-    const nsCoin = tx.objectRef(nsCoins[0]);
-    if (nsCoins.length > 1) {
-      tx.mergeCoins(nsCoin, nsCoins.slice(1).map(c => tx.objectRef(c)));
+  const swaps: ConsolidateResult['swaps'] = [];
+  for (const [sale, coins] of [[ns, nsCoins], [wal, walCoins], [sui, null], [ika, ikaCoins]] as const) {
+    if (!sale) continue;
+    let coin;
+    if (coins) {
+      coin = tx.objectRef(coins[0]);
+      if (coins.length > 1) tx.mergeCoins(coin, coins.slice(1).map(c => tx.objectRef(c)));
+    } else {
+      [coin] = tx.splitCoins(tx.gas, [tx.pure.u64(sale.amount)]);
     }
-
-    const [zeroDEEP] = tx.moveCall({ target: '0x2::coin::zero', typeArguments: [DB_DEEP_TYPE] });
-    const nsSwapResult = tx.moveCall({
-      target: `${DEEPBOOK_PACKAGE}::pool::swap_exact_base_for_quote`,
-      typeArguments: [suinsCfg().coins.NS.type, USDC_TYPE],
-      arguments: [
-        tx.sharedObjectRef({ objectId: DB_NS_USDC_POOL, initialSharedVersion: DB_NS_USDC_POOL_INITIAL_SHARED_VERSION, mutable: true }),
-        nsCoin, zeroDEEP, tx.pure.u64(0), tx.object.clock(),
-      ],
-    });
-    // Transfer all 3 returned coins to wallet (USDC out, NS change, DEEP change)
-    tx.transferObjects([nsSwapResult[0], nsSwapResult[1], nsSwapResult[2]], tx.pure.address(walletAddress));
-    swaps.push({ symbol: 'NS', amount: Number(totalNs) / 1e6 });
-  }
-
-  // ── WAL → USDC (DeepBook v3 — same pattern) ──
-  if (shouldSwapWal) {
-    const walCoin = tx.objectRef(walCoins[0]);
-    if (walCoins.length > 1) {
-      tx.mergeCoins(walCoin, walCoins.slice(1).map(c => tx.objectRef(c)));
-    }
-
-    const [zeroDEEP] = tx.moveCall({ target: '0x2::coin::zero', typeArguments: [DB_DEEP_TYPE] });
-    const walSwapResult = tx.moveCall({
-      target: `${DEEPBOOK_PACKAGE}::pool::swap_exact_base_for_quote`,
-      typeArguments: [WAL_TYPE, USDC_TYPE],
-      arguments: [
-        tx.sharedObjectRef({ objectId: DB_WAL_USDC_POOL, initialSharedVersion: DB_WAL_USDC_POOL_INITIAL_SHARED_VERSION, mutable: true }),
-        walCoin, zeroDEEP, tx.pure.u64(0), tx.object.clock(),
-      ],
-    });
-    tx.transferObjects([walSwapResult[0], walSwapResult[1], walSwapResult[2]], tx.pure.address(walletAddress));
-    swaps.push({ symbol: 'WAL', amount: Number(totalWal) / 1e9 });
-  }
-
-  // ── SUI → USDC (DeepBook: SUI is base) — optional ──
-  if (shouldSwapSui) {
-    // Swap 75% of SUI, keep 25% for gas + reserves
-    const swapAmount = (totalSui * 75n) / 100n;
-    const [suiPayment] = tx.splitCoins(tx.gas, [tx.pure.u64(swapAmount)]);
-
-    const [zeroDEEP] = tx.moveCall({ target: '0x2::coin::zero', typeArguments: [DB_DEEP_TYPE] });
-    const suiSwapResult = tx.moveCall({
-      target: `${DEEPBOOK_PACKAGE}::pool::swap_exact_base_for_quote`,
-      typeArguments: [SUI_TYPE, USDC_TYPE],
-      arguments: [
-        tx.sharedObjectRef({ objectId: DB_SUI_USDC_POOL, initialSharedVersion: DB_SUI_USDC_POOL_INITIAL_SHARED_VERSION, mutable: true }),
-        suiPayment, zeroDEEP, tx.pure.u64(0), tx.object.clock(),
-      ],
-    });
-    tx.transferObjects([suiSwapResult[0], suiSwapResult[1], suiSwapResult[2]], tx.pure.address(walletAddress));
-    swaps.push({ symbol: 'SUI', amount: Number(swapAmount) / 1e9 });
+    tx.transferObjects([...addDeepbookSwap(tx, { ...sale.market, coin, minOut: sale.minOut })], tx.pure.address(walletAddress));
+    swaps.push({ symbol: sale.symbol, amount: Number(sale.amount) / 10 ** sale.decimals, usd: Number(sale.out) / 1e6 });
   }
 
   // ── XAUM → USDC (Bluefin CLMM: XAUM is X, USDC is Y → swapXtoY=true) ──
   if (shouldSwapXaum) {
+    const xaumPrice = await poolPrice(BF_XAUM_USDC_POOL);
     const xaumCoin = tx.objectRef(xaumCoins[0]);
     if (xaumCoins.length > 1) {
       tx.mergeCoins(xaumCoin, xaumCoins.slice(1).map(c => tx.objectRef(c)));
@@ -2535,7 +2500,7 @@ export async function buildConsolidateToUsdcTx(
         tx.pure.bool(true),  // by_amount_in
         xaumBalValue,
         tx.pure.u64(0), // min out
-        tx.pure.u128(BF_MIN_SQRT_PRICE), // sqrt price limit for X→Y
+        tx.pure.u128(xaumPrice.limit(true)), // sqrt price limit for X→Y
       ],
     });
     const [xaumDust] = tx.moveCall({ target: '0x2::coin::from_balance', typeArguments: [XAUM_TYPE], arguments: [balOutX] });
@@ -2544,20 +2509,12 @@ export async function buildConsolidateToUsdcTx(
     swaps.push({ symbol: 'XAUM', amount: Number(totalXaum) / 1e9 });
   }
 
-  // ── IKA → USDC (DeepBook: IKA is base) ──
-  if (shouldSwapIka) {
-    const ikaCoin = tx.objectRef(ikaCoins[0]);
-    if (ikaCoins.length > 1) tx.mergeCoins(ikaCoin, ikaCoins.slice(1).map(c => tx.objectRef(c)));
-    const out = addDeepbookSwap(tx, { pool: IKA_USDC_POOL, baseType: IKA_TYPE, quoteType: USDC_TYPE, sell: true, coin: ikaCoin, minOut: 0n });
-    tx.transferObjects([...out], tx.pure.address(walletAddress));
-    swaps.push({ symbol: 'IKA', amount: Number(totalIka) / 1e9 });
-  }
-
   const txBytes = await buildWithTx(tx, transport);
   return {
     txBytes,
     swaps,
-    sponsorAddress: sponsorInfo?.sponsorAddress,
+    skipped,
+    sponsorAddress: sponsor?.sponsorAddress,
   };
 }
 
@@ -2574,15 +2531,9 @@ export async function buildSelfSwapTx(
 
   if (coinType === SUI_TYPE) {
     const [suiPayment] = tx.splitCoins(tx.gas, [tx.pure.u64(amount)]);
-    const [zeroDEEP] = tx.moveCall({ target: '0x2::coin::zero', typeArguments: [DB_DEEP_TYPE] });
-    const suiSwapResult = tx.moveCall({
-      target: `${DEEPBOOK_PACKAGE}::pool::swap_exact_base_for_quote`,
-      typeArguments: [SUI_TYPE, USDC_TYPE],
-      arguments: [
-        tx.sharedObjectRef({ objectId: DB_SUI_USDC_POOL, initialSharedVersion: DB_SUI_USDC_POOL_INITIAL_SHARED_VERSION, mutable: true }),
-        suiPayment, zeroDEEP, tx.pure.u64(0), tx.object.clock(),
-      ],
-    });
+    const market = { pool: DB_SUI_USDC_POOL, baseType: SUI_TYPE, quoteType: USDC_TYPE, sell: true };
+    const quote = await quoteDeepbook(transport, { ...market, amount });
+    const suiSwapResult = addDeepbookSwap(tx, { ...market, coin: suiPayment, minOut: quote.minOut });
     tx.transferObjects([suiSwapResult[0], suiSwapResult[1], suiSwapResult[2]], tx.pure.address(walletAddress));
     return {
       txBytes: await buildWithTx(tx, transport),
@@ -2602,15 +2553,9 @@ export async function buildSelfSwapTx(
       tx.mergeCoins(usdcCoin, usdcCoins.slice(1).map(c => tx.objectRef(c)));
     }
     const [usdcForSwap] = tx.splitCoins(usdcCoin, [tx.pure.u64(amount)]);
-    const [zeroDEEP] = tx.moveCall({ target: '0x2::coin::zero', typeArguments: [DB_DEEP_TYPE] });
-    const [suiOut, usdcSwapChange, deepChange] = tx.moveCall({
-      target: `${DEEPBOOK_PACKAGE}::pool::swap_exact_quote_for_base`,
-      typeArguments: [SUI_TYPE, USDC_TYPE],
-      arguments: [
-        tx.sharedObjectRef({ objectId: DB_SUI_USDC_POOL, initialSharedVersion: DB_SUI_USDC_POOL_INITIAL_SHARED_VERSION, mutable: true }),
-        usdcForSwap, zeroDEEP, tx.pure.u64(0), tx.object.clock(),
-      ],
-    });
+    const market = { pool: DB_SUI_USDC_POOL, baseType: SUI_TYPE, quoteType: USDC_TYPE, sell: false };
+    const quote = await quoteDeepbook(transport, { ...market, amount });
+    const [suiOut, usdcSwapChange, deepChange] = addDeepbookSwap(tx, { ...market, coin: usdcForSwap, minOut: quote.minOut });
     tx.transferObjects([suiOut, usdcSwapChange, usdcCoin, deepChange], tx.pure.address(walletAddress));
     return {
       txBytes: await buildWithTx(tx, transport),
@@ -2627,7 +2572,25 @@ const BF_XAUM_USDC_POOL = '0x458fc3722cc88babd7cbe78273aa5e4ecbdff75c76a2ad14cd1
 const XAUM_TYPE = '0x9d297676e7a4b771ab023291377b2adfaa4938fb9080b8d12430e4b108b836a9::xaum::XAUM';
 // Bluefin CLMM sqrt price limits — use the absolute bounds (tick math min/max)
 const BF_MIN_SQRT_PRICE = 4295048017n;   // MIN + 1
-const BF_MAX_SQRT_PRICE = 79226673515401279992447579054n; // MAX - 1
+
+/**
+ * Live price of a Bluefin or Cetus pool. `limit` stops a swap once it has moved the price about 2%
+ * (what wasn't sold comes back). `usdcFor` is the least USDC to expect for selling `amount` of coin X.
+ */
+async function poolPrice(poolId: string): Promise<{ limit: (xToY: boolean) => bigint; usdcFor: (amount: bigint) => bigint }> {
+  const res = await fetch(GQL_URL, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ query: 'query($id: SuiAddress!) { object(address: $id) { asMoveObject { contents { json } } } }', variables: { id: poolId } }),
+  });
+  const json = await res.json() as { data?: { object?: { asMoveObject?: { contents?: { json?: { current_sqrt_price?: string } } } } } };
+  const sqrt = BigInt(json.data?.object?.asMoveObject?.contents?.json?.current_sqrt_price ?? 0);
+  if (sqrt <= 0n) throw new Error('Could not get a price for this swap. Try again in a moment.');
+  return {
+    limit: (xToY) => (sqrt * (xToY ? 99n : 101n)) / 100n,
+    usdcFor: (amount) => (((amount * sqrt * sqrt) >> 128n) * 97n) / 100n,
+  };
+}
 
 export interface SwapResult {
   txBytes: Uint8Array;
@@ -2661,6 +2624,10 @@ export async function buildSwapTx(
   const tx = new Transaction();
   tx.setSender(walletAddress);
 
+  const xaumPrice = inputCoinType === XAUM_TYPE || outputCoinType === XAUM_TYPE
+    ? await poolPrice(BF_XAUM_USDC_POOL)
+    : { limit: () => 0n, usdcFor: () => 0n };
+
   // NS → USDC (DeepBook: NS is base, USDC is quote)
   if (inputCoinType === suinsCfg().coins.NS.type && outputCoinType === USDC_TYPE) {
     const nsCoins = await listCoinsOfType(transport, walletAddress, inputCoinType);
@@ -2668,16 +2635,10 @@ export async function buildSwapTx(
     const nsCoin = tx.objectRef(nsCoins[0]);
     if (nsCoins.length > 1) tx.mergeCoins(nsCoin, nsCoins.slice(1).map(c => tx.objectRef(c)));
     const [nsForSwap] = tx.splitCoins(nsCoin, [tx.pure.u64(amount)]);
-    const [zeroDEEP] = tx.moveCall({ target: '0x2::coin::zero', typeArguments: [DB_DEEP_TYPE] });
-    const dbResult = tx.moveCall({
-      target: `${DEEPBOOK_PACKAGE}::pool::swap_exact_base_for_quote`,
-      typeArguments: [inputCoinType, USDC_TYPE],
-      arguments: [
-        tx.sharedObjectRef({ objectId: DB_NS_USDC_POOL, initialSharedVersion: DB_NS_USDC_POOL_INITIAL_SHARED_VERSION, mutable: true }),
-        nsForSwap, zeroDEEP, tx.pure.u64(1), tx.object.clock(),
-      ],
-    });
-    addSwapFee(tx, dbResult[0], amount, USDC_TYPE);
+    const market = { pool: DB_NS_USDC_POOL, baseType: inputCoinType, quoteType: USDC_TYPE, sell: true };
+    const quote = await quoteDeepbook(transport, { ...market, amount });
+    const dbResult = addDeepbookSwap(tx, { ...market, coin: nsForSwap, minOut: quote.minOut });
+    addSwapFee(tx, dbResult[1], quote.minOut, USDC_TYPE);
     tx.transferObjects([dbResult[0], dbResult[1], dbResult[2], nsCoin], tx.pure.address(walletAddress));
     return { txBytes: await buildWithTx(tx, transport), fromSymbol: 'NS', toSymbol: 'USDC', tx };
   }
@@ -2689,15 +2650,9 @@ export async function buildSwapTx(
     const walCoin = tx.objectRef(walCoins[0]);
     if (walCoins.length > 1) tx.mergeCoins(walCoin, walCoins.slice(1).map(c => tx.objectRef(c)));
     const [walForSwap] = tx.splitCoins(walCoin, [tx.pure.u64(amount)]);
-    const [zeroDEEP] = tx.moveCall({ target: '0x2::coin::zero', typeArguments: [DB_DEEP_TYPE] });
-    const dbResult = tx.moveCall({
-      target: `${DEEPBOOK_PACKAGE}::pool::swap_exact_base_for_quote`,
-      typeArguments: [WAL_TYPE, USDC_TYPE],
-      arguments: [
-        tx.sharedObjectRef({ objectId: DB_WAL_USDC_POOL, initialSharedVersion: DB_WAL_USDC_POOL_INITIAL_SHARED_VERSION, mutable: true }),
-        walForSwap, zeroDEEP, tx.pure.u64(1), tx.object.clock(),
-      ],
-    });
+    const market = { pool: DB_WAL_USDC_POOL, baseType: WAL_TYPE, quoteType: USDC_TYPE, sell: true };
+    const quote = await quoteDeepbook(transport, { ...market, amount });
+    const dbResult = addDeepbookSwap(tx, { ...market, coin: walForSwap, minOut: quote.minOut });
     tx.transferObjects([dbResult[0], dbResult[1], dbResult[2], walCoin], tx.pure.address(walletAddress));
     return { txBytes: await buildWithTx(tx, transport), fromSymbol: 'WAL', toSymbol: 'USDC', tx };
   }
@@ -2726,7 +2681,7 @@ export async function buildSwapTx(
         tx.pure.bool(true),  // by_amount_in
         tx.pure.u64(amount),
         tx.pure.u64(0), // min out
-        tx.pure.u128(BF_MAX_SQRT_PRICE), // sqrt price limit for Y→X
+        tx.pure.u128(xaumPrice.limit(false)), // sqrt price limit for Y→X
       ],
     });
     const [xaumCoin] = tx.moveCall({ target: '0x2::coin::from_balance', typeArguments: [XAUM_TYPE], arguments: [balOutX] });
@@ -2739,15 +2694,9 @@ export async function buildSwapTx(
   if (inputCoinType === SUI_TYPE && outputCoinType === XAUM_TYPE) {
     // Step 1: SUI → USDC via DeepBook
     const [suiPayment] = tx.splitCoins(tx.gas, [tx.pure.u64(amount)]);
-    const [zeroDEEP] = tx.moveCall({ target: '0x2::coin::zero', typeArguments: [DB_DEEP_TYPE] });
-    const dbResult = tx.moveCall({
-      target: `${DEEPBOOK_PACKAGE}::pool::swap_exact_base_for_quote`,
-      typeArguments: [SUI_TYPE, USDC_TYPE],
-      arguments: [
-        tx.sharedObjectRef({ objectId: DB_SUI_USDC_POOL, initialSharedVersion: DB_SUI_USDC_POOL_INITIAL_SHARED_VERSION, mutable: true }),
-        suiPayment, zeroDEEP, tx.pure.u64(0), tx.object.clock(),
-      ],
-    });
+    const market = { pool: DB_SUI_USDC_POOL, baseType: SUI_TYPE, quoteType: USDC_TYPE, sell: true };
+    const quote = await quoteDeepbook(transport, { ...market, amount });
+    const dbResult = addDeepbookSwap(tx, { ...market, coin: suiPayment, minOut: quote.minOut });
     const suiChange = dbResult[0];  // Coin<Base=SUI> change
     const usdcFromDb = dbResult[1]; // Coin<Quote=USDC> out
     const deepChange = dbResult[2]; // Coin<DEEP>
@@ -2771,7 +2720,7 @@ export async function buildSwapTx(
         tx.pure.bool(true),
         usdcBalValue,
         tx.pure.u64(0),
-        tx.pure.u128(BF_MAX_SQRT_PRICE),
+        tx.pure.u128(xaumPrice.limit(false)),
       ],
     });
     const [xaumCoin] = tx.moveCall({ target: '0x2::coin::from_balance', typeArguments: [XAUM_TYPE], arguments: [balOutX] });
@@ -2800,7 +2749,7 @@ export async function buildSwapTx(
         xaumBal, zeroUsdcBal,
         tx.pure.bool(true), tx.pure.bool(true),
         tx.pure.u64(amount), tx.pure.u64(0),
-        tx.pure.u128(BF_MIN_SQRT_PRICE),
+        tx.pure.u128(xaumPrice.limit(true)),
       ],
     });
     const [xaumDust] = tx.moveCall({ target: '0x2::coin::from_balance', typeArguments: [XAUM_TYPE], arguments: [balOutX] });
@@ -2830,22 +2779,16 @@ export async function buildSwapTx(
         xaumBal, zeroUsdcBal,
         tx.pure.bool(true), tx.pure.bool(true),
         tx.pure.u64(amount), tx.pure.u64(0),
-        tx.pure.u128(BF_MIN_SQRT_PRICE),
+        tx.pure.u128(xaumPrice.limit(true)),
       ],
     });
     const [xaumDust] = tx.moveCall({ target: '0x2::coin::from_balance', typeArguments: [XAUM_TYPE], arguments: [balOutX] });
     const [usdcCoin] = tx.moveCall({ target: '0x2::coin::from_balance', typeArguments: [USDC_TYPE], arguments: [balOutY] });
 
     // Step 2: USDC → SUI via DeepBook
-    const [zeroDEEP] = tx.moveCall({ target: '0x2::coin::zero', typeArguments: [DB_DEEP_TYPE] });
-    const dbResult = tx.moveCall({
-      target: `${DEEPBOOK_PACKAGE}::pool::swap_exact_quote_for_base`,
-      typeArguments: [SUI_TYPE, USDC_TYPE],
-      arguments: [
-        tx.sharedObjectRef({ objectId: DB_SUI_USDC_POOL, initialSharedVersion: DB_SUI_USDC_POOL_INITIAL_SHARED_VERSION, mutable: true }),
-        usdcCoin, zeroDEEP, tx.pure.u64(0), tx.object.clock(),
-      ],
-    });
+    const market = { pool: DB_SUI_USDC_POOL, baseType: SUI_TYPE, quoteType: USDC_TYPE, sell: false };
+    const quote = await quoteDeepbook(transport, { ...market, amount: xaumPrice.usdcFor(amount) });
+    const dbResult = addDeepbookSwap(tx, { ...market, coin: usdcCoin, minOut: quote.minOut });
     tx.transferObjects([dbResult[0], dbResult[1], dbResult[2], xaumDust, xaumCoin], tx.pure.address(walletAddress));
     return { txBytes: await buildWithTx(tx, transport), fromSymbol: 'XAUM', toSymbol: 'SUI', tx };
   }
@@ -2859,15 +2802,9 @@ export async function buildSwapTx(
     const [nsForSwap] = tx.splitCoins(nsCoin, [tx.pure.u64(amount)]);
 
     // Step 1: NS → USDC via DeepBook
-    const [zeroDEEP] = tx.moveCall({ target: '0x2::coin::zero', typeArguments: [DB_DEEP_TYPE] });
-    const dbResult = tx.moveCall({
-      target: `${DEEPBOOK_PACKAGE}::pool::swap_exact_base_for_quote`,
-      typeArguments: [inputCoinType, USDC_TYPE],
-      arguments: [
-        tx.sharedObjectRef({ objectId: DB_NS_USDC_POOL, initialSharedVersion: DB_NS_USDC_POOL_INITIAL_SHARED_VERSION, mutable: true }),
-        nsForSwap, zeroDEEP, tx.pure.u64(1), tx.object.clock(),
-      ],
-    });
+    const market = { pool: DB_NS_USDC_POOL, baseType: inputCoinType, quoteType: USDC_TYPE, sell: true };
+    const quote = await quoteDeepbook(transport, { ...market, amount });
+    const dbResult = addDeepbookSwap(tx, { ...market, coin: nsForSwap, minOut: quote.minOut });
     const nsChange = dbResult[0];
     const usdcFromDb = dbResult[1];
     const deepChange = dbResult[2];
@@ -2883,7 +2820,7 @@ export async function buildSwapTx(
         tx.object('0x6'), tx.object(BF_GLOBAL_CONFIG), tx.object(BF_XAUM_USDC_POOL),
         zeroBal, usdcBal,
         tx.pure.bool(false), tx.pure.bool(true), usdcBalValue,
-        tx.pure.u64(0), tx.pure.u128(BF_MAX_SQRT_PRICE),
+        tx.pure.u64(0), tx.pure.u128(xaumPrice.limit(false)),
       ],
     });
     const [xaumCoin] = tx.moveCall({ target: '0x2::coin::from_balance', typeArguments: [XAUM_TYPE], arguments: [balOutX] });
@@ -2910,22 +2847,16 @@ export async function buildSwapTx(
         tx.object('0x6'), tx.object(BF_GLOBAL_CONFIG), tx.object(BF_XAUM_USDC_POOL),
         xaumBal, zeroUsdcBal,
         tx.pure.bool(true), tx.pure.bool(true),
-        tx.pure.u64(amount), tx.pure.u64(0), tx.pure.u128(BF_MIN_SQRT_PRICE),
+        tx.pure.u64(amount), tx.pure.u64(0), tx.pure.u128(xaumPrice.limit(true)),
       ],
     });
     const [xaumDust] = tx.moveCall({ target: '0x2::coin::from_balance', typeArguments: [XAUM_TYPE], arguments: [balOutX] });
     const [usdcFromBf] = tx.moveCall({ target: '0x2::coin::from_balance', typeArguments: [USDC_TYPE], arguments: [balOutY] });
 
     // Step 2: USDC → NS via DeepBook
-    const [zeroDEEP] = tx.moveCall({ target: '0x2::coin::zero', typeArguments: [DB_DEEP_TYPE] });
-    const dbResult = tx.moveCall({
-      target: `${DEEPBOOK_PACKAGE}::pool::swap_exact_quote_for_base`,
-      typeArguments: [suinsCfg().coins.NS.type, USDC_TYPE],
-      arguments: [
-        tx.sharedObjectRef({ objectId: DB_NS_USDC_POOL, initialSharedVersion: DB_NS_USDC_POOL_INITIAL_SHARED_VERSION, mutable: true }),
-        usdcFromBf, zeroDEEP, tx.pure.u64(1), tx.object.clock(),
-      ],
-    });
+    const market = { pool: DB_NS_USDC_POOL, baseType: suinsCfg().coins.NS.type, quoteType: USDC_TYPE, sell: false };
+    const quote = await quoteDeepbook(transport, { ...market, amount: xaumPrice.usdcFor(amount) });
+    const dbResult = addDeepbookSwap(tx, { ...market, coin: usdcFromBf, minOut: quote.minOut });
     tx.transferObjects([dbResult[0], dbResult[1], dbResult[2], xaumDust, xaumCoin], tx.pure.address(walletAddress));
     return { txBytes: await buildWithTx(tx, transport), fromSymbol: 'XAUM', toSymbol: 'NS', tx };
   }
@@ -2935,23 +2866,26 @@ export async function buildSwapTx(
   const ikaPool = { pool: IKA_USDC_POOL, baseType: IKA_TYPE, quoteType: USDC_TYPE };
 
   if (inputCoinType === IKA_TYPE && (outputCoinType === USDC_TYPE || outputCoinType === SUI_TYPE)) {
-    if (amount < IKA_LOT_MIST) throw new Error('The smallest IKA swap is 10 IKA');
     const ikaCoins = await listCoinsOfType(transport, walletAddress, IKA_TYPE);
     if (!ikaCoins.length) throw new Error('No IKA found');
+    const toUsdc = await quoteDeepbook(transport, { ...ikaPool, sell: true, amount });
+    // Quoting the second step too refuses an amount SUI's market won't fill, instead of leaving USDC behind.
+    const toSui = outputCoinType === SUI_TYPE ? await quoteDeepbook(transport, { ...suiPool, sell: false, amount: toUsdc.minOut }) : null;
     const ikaCoin = tx.objectRef(ikaCoins[0]);
     if (ikaCoins.length > 1) tx.mergeCoins(ikaCoin, ikaCoins.slice(1).map(c => tx.objectRef(c)));
     const [ikaForSwap] = tx.splitCoins(ikaCoin, [tx.pure.u64(amount)]);
-    const [ikaLeft, usdc, deep] = addDeepbookSwap(tx, { ...ikaPool, sell: true, coin: ikaForSwap, minOut: 1n });
-    const toSui = outputCoinType === SUI_TYPE;
-    const back = toSui ? addDeepbookSwap(tx, { ...suiPool, sell: false, coin: usdc, minOut: 1n }) : [usdc];
+    const [ikaLeft, usdc, deep] = addDeepbookSwap(tx, { ...ikaPool, sell: true, coin: ikaForSwap, minOut: toUsdc.minOut });
+    const back = toSui ? addDeepbookSwap(tx, { ...suiPool, sell: false, coin: usdc, minOut: toSui.minOut }) : [usdc];
     tx.transferObjects([ikaCoin, ikaLeft, deep, ...back], tx.pure.address(walletAddress));
     return { txBytes: await buildWithTx(tx, transport), fromSymbol: 'IKA', toSymbol: toSui ? 'SUI' : 'USDC', tx };
   }
 
   if (inputCoinType === SUI_TYPE && outputCoinType === IKA_TYPE) {
+    const toUsdc = await quoteDeepbook(transport, { ...suiPool, sell: true, amount });
+    const toIka = await quoteDeepbook(transport, { ...ikaPool, sell: false, amount: toUsdc.minOut });
     const [suiForSwap] = tx.splitCoins(tx.gas, [tx.pure.u64(amount)]);
-    const [suiLeft, usdc, deep] = addDeepbookSwap(tx, { ...suiPool, sell: true, coin: suiForSwap, minOut: 1n });
-    tx.transferObjects([suiLeft, deep, ...addDeepbookSwap(tx, { ...ikaPool, sell: false, coin: usdc, minOut: 1n })], tx.pure.address(walletAddress));
+    const [suiLeft, usdc, deep] = addDeepbookSwap(tx, { ...suiPool, sell: true, coin: suiForSwap, minOut: toUsdc.minOut });
+    tx.transferObjects([suiLeft, deep, ...addDeepbookSwap(tx, { ...ikaPool, sell: false, coin: usdc, minOut: toIka.minOut })], tx.pure.address(walletAddress));
     return { txBytes: await buildWithTx(tx, transport), fromSymbol: 'SUI', toSymbol: 'IKA', tx };
   }
 
@@ -2981,6 +2915,7 @@ export async function buildSwapTx(
       const swapXtoY = hop.tokenIn === coinX;
 
       if (dex) {
+        const limit = (await poolPrice(hop.poolId)).limit(swapXtoY);
         const coins = await listCoinsOfType(transport, walletAddress, inputCoinType);
         if (!coins.length) throw new Error(`No ${inputCoinType.split('::').pop()} found`);
         const coinObj = tx.objectRef(coins[0]);
@@ -2998,7 +2933,7 @@ export async function buildSwapTx(
               tx.object(dex.globalConfig), tx.object(hop.poolId),
               swapXtoY ? coinForSwap : zeroCoin, swapXtoY ? zeroCoin : coinForSwap,
               tx.pure.bool(swapXtoY), tx.pure.bool(true), coinValue,
-              tx.pure.u128(swapXtoY ? BF_MIN_SQRT_PRICE : BF_MAX_SQRT_PRICE),
+              tx.pure.u128(limit),
               tx.pure.bool(false), tx.object('0x6'),
             ],
           });
@@ -3014,7 +2949,7 @@ export async function buildSwapTx(
               tx.object('0x6'), tx.object(dex.globalConfig), tx.object(hop.poolId),
               swapXtoY ? inBal : zeroBal, swapXtoY ? zeroBal : inBal,
               tx.pure.bool(swapXtoY), tx.pure.bool(true), tx.pure.u64(amount), tx.pure.u64(0),
-              tx.pure.u128(swapXtoY ? BF_MIN_SQRT_PRICE : BF_MAX_SQRT_PRICE),
+              tx.pure.u128(limit),
             ],
           });
           const [coinOutX] = tx.moveCall({ target: '0x2::coin::from_balance', typeArguments: [coinX], arguments: [balOutX] });
