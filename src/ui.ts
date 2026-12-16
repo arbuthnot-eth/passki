@@ -2347,20 +2347,20 @@ function recordSigninChoice(method: string): void {
   try { navigator.sendBeacon('/api/signin-stat', JSON.stringify({ method })); } catch { /* never block sign-in */ }
 }
 
-function activateLegendRow(idx: number, fromHover = false) {
-  // Respect lock: on passive hover, highlight the row but leave right pane alone
+/** `picked`: the user chose this row, so remember it. False when the menu chooses one itself on opening. */
+function activateLegendRow(idx: number, picked = true) {
   const rows = Array.from(document.querySelectorAll<HTMLElement>('.ski-legend-row'));
   const row = rows.find(r => r.dataset.legendIdx === String(idx));
-  // Locked: hovering never moves the selection off the row the card shows.
-  if (fromHover && detailLocked) return;
   if (!row) return;
   selectedLogin = { addr: row.dataset.legendAddr || '', wallet: row.dataset.legendWallet || '', create: !!row.dataset.legendCreateWaap };
   highlightLegendRow(row);
   const walletName = row.dataset.legendWallet;
-  // Remember last key-in for next modal open
-  if (walletName) try { localStorage.setItem('ski:last-keyin', walletName); } catch {}
-  const legendAddr = row.dataset.legendAddr;
-  if (legendAddr) try { localStorage.setItem('ski:last-keyin-addr', legendAddr); } catch {}
+  if (picked && walletName) {
+    try {
+      localStorage.setItem('ski:last-keyin', walletName);
+      if (row.dataset.legendAddr) localStorage.setItem('ski:last-keyin-addr', row.dataset.legendAddr);
+    } catch {}
+  }
   const detailEl = document.getElementById('ski-modal-detail');
 
   // The hovered legend address (if any) is passed as connectedAddr so it floats to top
@@ -2879,7 +2879,7 @@ function renderModal(): void {
         if (found) targetRow = found;
       }
       const targetIdx = parseInt(targetRow.dataset.legendIdx || '0', 10);
-      activateLegendRow(targetIdx);
+      activateLegendRow(targetIdx, false);
       // Populate right pane immediately ONLY when targetRow is NOT the New Passki
       // launchpad (otherwise showKeyDetail would clobber the 2×2 squares pad).
       const detailEl = document.getElementById('ski-modal-detail');

@@ -34,6 +34,14 @@ describe('legend row selected = the wallet the card shows', () => {
     expect(ui).not.toContain('rows[activeLegendIdx]');
     expect(ui).toContain('selectedLogin.addr, selectedLogin.wallet');
   });
+  test('a passkey picked last is selected again after a refresh', () => {
+    const read = (f: string) => readFileSync(new URL(f, import.meta.url), 'utf8');
+    const ski = read('./ski.ts');
+    const reg = ski.indexOf('registerBravePasskeyWallet();');
+    expect(reg).toBeGreaterThan(0);
+    expect(reg).toBeLessThan(ski.indexOf('\ninitUI();')); // before the menu first draws
+    expect(read('./ui.ts')).toContain('activateLegendRow(targetIdx, false)'); // the menu's own choice is not remembered
+  });
   test('only the selected row looks selected', async () => {
     const css = readFileSync(new URL('../public/styles.css', import.meta.url), 'utf8');
     expect(css).not.toMatch(/\.ski-legend-row\.active\s*\{[^}]*background/); // .active used to stick to the last row hovered
