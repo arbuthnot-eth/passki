@@ -10,19 +10,19 @@
  *     ││ ┌ 3 digits nonce  (000-999)
  *     RAANNN                                  ← 1,000,000 total buckets
  *
- *   8-digit (iUSD / SOL, 9 decimals): `RRAANNNN`
+ *   8-digit (SOL, 9 decimals): `RRAANNNN`
  *     ┌── 2 digits route   (00-99)
  *     │ ┌ 2 digits action  (00-99)
  *     │ │┌ 4 digits nonce  (0000-9999)
  *     RRAANNNN                                ← 100,000,000 total buckets
  *
  * Why asymmetric: USDC's 6-decimal constraint caps its tag width.
- * iUSD / SOL at 9 decimals can carry a wider tag without polluting
+ * SOL at 9 decimals can carry a wider tag without polluting
  * the integer portion. The parser tries 8-digit first and falls
  * back to 6-digit if the high 2 digits are all zero — safe because
  * a legitimate 8-digit tag with route=00 and action=00 aliases to
  * a 6-digit tag with route=0, action=00, which is the default
- * iusd-cache path either way.
+ * cache path either way.
  *
  * Backward compatibility: every Phase-1 (6-digit) tag deserializes
  * cleanly under Phase 2 as `{route:0, action:0, nonce}` since the
@@ -31,16 +31,15 @@
 
 // ─── Routes ──────────────────────────────────────────────────────────
 
-/** Route = top-level action category. 1-digit on USDC, 2-digit on iUSD/SOL. */
+/** Route = top-level action category. 1-digit on USDC, 2-digit on SOL. */
 export const ROUTES = {
-  /** Mint iUSD against the deposit, hold in ultron cache. Default for
-   *  every pre-Phase-2 tag. */
-  IUSD_CACHE: 0,
+  /** Default for every pre-Phase-2 tag. */
+  CACHE: 0,
   /** Run IKA DKG for the target address's squids. */
   RUMBLE: 1,
-  /** Post / fill a Quest bounty for name registration. */
+  /** Retired (Quest). Number kept so old tags still decode. */
   QUEST: 2,
-  /** Create a Shade grace-period order. */
+  /** Retired (Shade). Number kept so old tags still decode. */
   SHADE: 3,
   /** Place a DeepBook limit order (Phase 3 OpenCLOB hook). */
   DEEPBOOK: 4,
@@ -50,7 +49,7 @@ export const ROUTES = {
   SATELLITE: 6,
   /** Straight transfer to the target Sui address. */
   PAY: 7,
-  /** Deposit on one chain triggers iUSD SPL mint on another chain. */
+  /** Unused. */
   CROSS_CHAIN_MINT: 8,
   /** Reserved for future routes. Reject unknown on match. */
   RESERVED: 9,
@@ -60,7 +59,7 @@ export type RouteCode = typeof ROUTES[keyof typeof ROUTES];
 
 /** Human-readable names for logs + error messages. */
 export const ROUTE_NAMES: Record<number, string> = {
-  0: 'iusd-cache',
+  0: 'cache',
   1: 'rumble',
   2: 'quest',
   3: 'shade',
@@ -153,16 +152,16 @@ export function decodeTag(tag: number, width: TagWidth): DecodedTag {
 /**
  * Extract the tag from a raw coin balance (units at the coin's
  * decimal precision) at a given width. For 6-digit tags on 6-decimal
- * USDC: `balance % 1_000_000`. For 8-digit on 9-decimal iUSD: the
+ * USDC: `balance % 1_000_000`. For 8-digit on 9-decimal SOL: the
  * lower 8 digits are the tag and the 9th (ones place) is rounding
  * slack ignored by the match — so `Math.floor(balance / 10) % 1e8`.
  *
- * `decimals` is the coin's decimal count (6 for USDC, 9 for iUSD/SOL).
+ * `decimals` is the coin's decimal count (6 for USDC, 9 for SOL).
  */
 export function extractTagFromBalance(balance: bigint, decimals: number, width: TagWidth): number {
   // Shift away the slack digits between the tag width and the coin's
   // decimal count. For USDC (6 decimals, 6-digit tag) we shift 0.
-  // For iUSD (9 decimals, 8-digit tag) we shift 1 — the 9th decimal
+  // For SOL (9 decimals, 8-digit tag) we shift 1 — the 9th decimal
   // is a "jitter" slot that absorbs FX-style rounding.
   const slack = BigInt(decimals - width);
   const shift = slack > 0n ? 10n ** slack : 1n;
@@ -185,9 +184,9 @@ export function formatTag(tag: number, width: TagWidth): string {
  * Example: $10 payment in USDC (6 decimals, 6-digit tag 006296) →
  *   returns `10_006_296` (i.e. 10.006296 USDC).
  *
- * Example: $7.77 payment in iUSD (9 decimals, 8-digit tag 00620045) →
+ * Example: a 7.77 payment in a 9-decimal coin (8-digit tag 00620045) →
  *   returns `7_770_062_0045` with the 9th decimal `0` as slack
- *   rendering as `7.770062004` iUSD.
+ *   rendering as `7.770062004`.
  */
 export function composeAmount(
   amountUsd: number,

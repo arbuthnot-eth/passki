@@ -4,12 +4,11 @@
  * Mainnet simulation 2026-12-13: 0.029 USDC → 60 IKA, no DEEP needed.
  */
 import type { Transaction, TransactionObjectArgument } from '@mysten/sui/transactions';
+import { addDeepbookSwap } from '../deepbook.js';
 
 export const IKA_TYPE = '0x7262fb2f7a3a14c888c438a3cd9b912469a58cf60f367352c46584262e8299aa::ika::IKA';
 export const SUI_USDC_TYPE = '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC';
 export const IKA_USDC_POOL = '0xfa732993af2b60d04d7049511f801e79426b2b6a5103e22769c0cead982b0f47';
-const DEEPBOOK_PACKAGE = '0x337f4f4f6567fcd778d5454f27c16c70e2f274cc6377ea6249ddf491482ef497';
-const DEEP_TYPE = '0xdeeb7a4662eec9f2f3def03fb937a663dddaa2e215b8078a284d026b7946c270::deep::DEEP';
 
 /** One DKG costs 4 IKA on mainnet (5 recent request_dwallet_dkg txs). */
 export const IKA_FOR_DKG_MIST = 4_000_000_000n;
@@ -89,12 +88,7 @@ export function mergeUsdcCoins(tx: Transaction, ids: string[]): TransactionObjec
 
 function swapQuoteForBase(tx: Transaction, p: { pool: string; baseType: string; usdcCoin: TransactionObjectArgument; usdcInMicro: bigint; minOut: bigint; owner: string }): TransactionObjectArgument {
   const [pay] = tx.splitCoins(p.usdcCoin, [tx.pure.u64(p.usdcInMicro)]);
-  const [zeroDeep] = tx.moveCall({ target: '0x2::coin::zero', typeArguments: [DEEP_TYPE] });
-  const [base, usdcLeft, deepLeft] = tx.moveCall({
-    target: `${DEEPBOOK_PACKAGE}::pool::swap_exact_quote_for_base`,
-    typeArguments: [p.baseType, SUI_USDC_TYPE],
-    arguments: [tx.object(p.pool), pay, zeroDeep, tx.pure.u64(p.minOut), tx.object.clock()],
-  });
+  const [base, usdcLeft, deepLeft] = addDeepbookSwap(tx, { pool: p.pool, baseType: p.baseType, quoteType: SUI_USDC_TYPE, sell: false, coin: pay, minOut: p.minOut });
   tx.transferObjects([usdcLeft, deepLeft], tx.pure.address(p.owner));
   return base;
 }

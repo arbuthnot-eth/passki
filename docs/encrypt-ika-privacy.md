@@ -5,7 +5,6 @@
 | Layer | Primitive | What it hides |
 |-------|-----------|---------------|
 | Thunder | AES-256-GCM + NFT-masked key | Message content, sender identity |
-| Shade | Commitment-reveal (keccak256) | Domain, target, timing |
 | Prisms | AES-GCM + Walrus blob + commitment | Intent, amount, recipient mapping |
 | Seal | 2-of-3 threshold decryption | Decryption gating (Overclock, NodeInfra, Studio Mirai) |
 | OpenCLOB | Sub-cent steganographic tags | Cross-chain order matching (tag hidden in lamport dust) |
@@ -47,24 +46,22 @@ OpenCLOB gets dark pool capabilities without rebuilding. When Encrypt ships, our
 3. Encrypt processes the order confidentially (FHE — amount hidden from validators)
 4. Output decrypted via threshold, settled on Solana
 5. Sibyl attests result on Sui Timestream
-6. iUSD mints on Sui
+6. Settles on Sui
 
 ## Arcium (Competitor — further along)
 
 MPC-based (not FHE). Mainnet alpha live on Solana. Has Cerberus dishonest-majority protocol + Arcus Rust compiler that auto-encrypts programs. CSPL (Confidential SPL) token standard announced — makes any SPL token confidential with hidden balances.
 
-More relevant near-term than Encrypt. Watch for CSPL — if iUSD SPL adopts it, transfer amounts become hidden.
+More relevant near-term than Encrypt. Watch for CSPL — if stablecoin mints adopt it, transfer amounts become hidden.
 
 ## Solana Token-2022 Confidential Balances
 
 Built into Solana natively. ElGamal encryption + ZK range proofs. Hidden balances and transfer amounts. Available now via Token-2022 extensions.
 
-**Action item:** When iUSD SPL mint is created, consider Token-2022 with confidential balance extensions instead of standard TokenkegQ. Hidden iUSD amounts on Solana for free. P-token migration (TODO) should also evaluate Token-2022 compat.
-
 ## Gaps to Close
 
 1. **Seal is not post-quantum** — BLS threshold. Long-term, migrate to lattice-based threshold when Encrypt/IKA ships it
-2. **iUSD amounts visible on-chain** — Token-2022 confidential balances or Arcium CSPL would fix
+2. **Stablecoin amounts visible on-chain** — Token-2022 confidential balances or Arcium CSPL would fix
 3. **No private computation** — we encrypt at rest, decrypt to compute. FHE removes this step. Matters for dark pool OpenCLOB matching
 4. **Walrus blobs are public** — encrypted content is private, but blob existence is visible. Timing analysis possible.
 
@@ -72,5 +69,4 @@ Built into Solana natively. ElGamal encryption + ZK range proofs. Hidden balance
 
 We are as private as possible with today's shipped primitives. FHE is the next leap but 6-12 months out. The IKA connection means we'll get first-mover access when Encrypt ships. No action needed now except:
 - Track Encrypt devnet launch
-- Evaluate Token-2022 confidential extensions for iUSD SPL
 - Watch Arcium CSPL for near-term hidden balances

@@ -19,12 +19,10 @@ SUIAMI is the identity substrate for the entire .SKI stack. Every system reads f
 |--------|----------------------|
 | **Thunder/Storm** | Every message send writes a roster entry. `suiami_verified` field on every signal event. |
 | **Rumble** | DKG ceremony derives all cross-chain addresses — roster is the destination for those addresses. |
-| **Shade** | Commitment-reveal sniping can gate on roster membership. |
 | **Satellites** | Flash loan eligibility can check `has_address()` on the roster. |
 | **Hunters** | Offer matching resolves counterparties via `lookup_by_chain`. |
 | **Prisms** | Sender identity layer embeds SUIAMI proof as `sender_cipher`. |
 | **Chronicom Leaderboard** | Agent ranking gates on `dwallet_caps` non-empty (dWallet-verified). |
-| **iUSD** | Collateral attestations reference roster entries for cross-chain position tracking. |
 
 ---
 
@@ -125,7 +123,7 @@ SUIAMI subnames would have different semantics than SuiNS Communities:
 | **What members see** | Aggregate holdings dashboard | Each other's cross-chain addresses (encrypted) |
 | **Entry criteria** | Asset-gating, fees | Rumble (DKG ceremony) — proves you control real keys |
 | **Privacy** | All holdings visible on-chain | Addresses encrypted, only members decrypt |
-| **Revenue** | Joining fees set by community owner | Roster write fees, decrypt offerings → iUSD cache |
+| **Revenue** | Joining fees set by community owner | Roster write fees, decrypt offerings |
 
 A SUIAMI subname system built directly off the original SuinsRegistration NFT would:
 
@@ -141,7 +139,7 @@ We don't call them communities. They're **crowds** — identity-verified groups 
 
 Initial crowds and their name portfolios:
 
-**encrypt.sui** (`0x2b35...ee28`) — the privacy crowd. 50 names including encrypt, thunder, brando, shade, iusd, suiami, splash, prism, t2000, questfi, bounty, squids, ignite, zenith, nebula, beacon, lockin, attest, approve, bytes, keystore, policy, swift, settlement, invincible, and more. The default crowd for anyone who cares about Seal-gated identity. Members run Rumble, get all-chain addresses, encrypt everything.
+**encrypt.sui** (`0x2b35...ee28`) — the privacy crowd. 50 names including encrypt, thunder, brando, shade, suiami, splash, prism, t2000, questfi, bounty, squids, ignite, zenith, nebula, beacon, lockin, attest, approve, bytes, keystore, policy, swift, settlement, invincible, and more. The default crowd for anyone who cares about Seal-gated identity. Members run Rumble, get all-chain addresses, encrypt everything.
 
 **superteam.sui** (`0x3ca0...222b`) — the builder crowd. 50+ names including satellite, sibyl, agents, cache, stables, signal, passkey, kamino, nautilus, infer, govt, shelby, command, alert, cross, struct, indie, libre, mystic, nation, oauth, score, spirit, and more. Members are project contributors and operators. Already referenced in the codebase as the canonical "existing primary" example.
 
@@ -154,7 +152,7 @@ Initial crowds and their name portfolios:
 Rumble (DKG ceremony) is the real gate — it proves you control cross-chain keys, not just that you hold tokens. But DKG costs gas across multiple transactions. For crowd subname holders, Rumble should be **free or subsidized**:
 
 - **Crew owner sponsors gas** — the root name holder (e.g. owner of `encrypt.sui`) can pre-fund a gas pool. Subname members claim a sponsored Rumble.
-- **iUSD cache subsidizes** — Rumble gas costs are tiny ($0.01-0.05). The iUSD surplus from Satellite spreads, Shade deposits, and Thunder fees easily covers this. Every subsidized Rumble adds a verified identity to the roster, which increases the value of every other feature.
+- **Passki subsidizes** — Rumble gas costs are tiny ($0.01-0.05). Every subsidized Rumble adds a verified identity to the roster, which increases the value of every other feature.
 - **Batch Rumble per crowd** — instead of individual DKG ceremonies, a crowd-wide batch Rumble provisions all members in one wave. "Rumble your squids" at crowd scale.
 
 The economics work: a subsidized Rumble costs fractions of a cent in gas but produces a verified SUIAMI identity that can generate roster write fees, decrypt offerings, inference charges, and Satellite spreads over its lifetime. The ROI on subsidizing Rumbles is enormous.
@@ -169,7 +167,6 @@ Use the raw SuiNS subname contracts directly (`SubnameCap` + `SubDomainRegistrat
 
 We own ENS domains that bridge traditional Ethereum identity into the SUIAMI graph:
 
-- **iusd.eth** — canonical ENS reference for iUSD. With Sui coin type 784 set, any Ethereum wallet resolving `iusd.eth` can discover the Sui address, which then resolves to the full SUIAMI roster entry.
 - **Any `.eth` domain with a Sui address record** becomes a SUIAMI entry point. The flow: ENS resolver returns Sui address → client reads SUIAMI roster by that address → full cross-chain identity graph is available.
 
 This is a one-way bridge today: ENS → Sui → SUIAMI. The reverse (SUIAMI → ENS) works via the `eth` field in the encrypted Walrus blob — decrypt a SUIAMI entry and you get the ETH address, which can be reverse-resolved to an ENS name.
@@ -226,7 +223,7 @@ Cloudflare shipped major agent infrastructure that maps directly onto SUIAMI:
 
 SUIAMI membership becomes the access control layer for Cloudflare agent infrastructure:
 
-- **Pay for inference** — SUIAMI users pay in iUSD for AI inference routed through Cloudflare's AI Gateway. Unified Billing lets us route OpenAI/Anthropic/Google costs through one CF account. The SUIAMI roster entry is the billing identity.
+- **Pay for inference** — SUIAMI users pay in USDC for AI inference routed through Cloudflare's AI Gateway. Unified Billing lets us route OpenAI/Anthropic/Google costs through one CF account. The SUIAMI roster entry is the billing identity.
 - **Agent provisioning** — batch DKG ("Rumble your squids") provisions IKA dWallet-backed agent identities that can sign on any chain. Each agent gets a Durable Object via Project Think, a roster entry, and inference credits.
 - **Browser Run for human-in-the-loop** — agents that need user approval (large trades, cross-chain transfers) use Browser Run's Live View to present confirmation UIs. SUIAMI proof authenticates the human.
 
@@ -235,7 +232,7 @@ SUIAMI membership becomes the access control layer for Cloudflare agent infrastr
 - AI Gateway: free on all plans
 - Workers AI: pay-per-inference (neuron-based)
 - Unified Billing: all third-party model costs (OpenAI, Anthropic, Google) on one Cloudflare invoice
-- SUIAMI markup: small spread on inference costs → iUSD cache
+- SUIAMI markup: small spread on inference costs
 
 ---
 
@@ -272,7 +269,6 @@ No naming service today proves you control the address you claim. SUIAMI's dWall
 Once the roster is the identity substrate, every feature can gate on it:
 
 - **Satellite flash loans** require roster membership → cheapest registration path requires SUIAMI
-- **Shade commitment-reveal** requires roster membership → privacy sniping requires SUIAMI
 - **Chronicom leaderboard** requires `dwallet_caps` non-empty → agent competition requires verified identity
 - **Inference credits** require roster membership → AI agent capabilities require SUIAMI
 
@@ -280,11 +276,11 @@ Once the roster is the identity substrate, every feature can gate on it:
 
 | Mechanism | Flow |
 |-----------|------|
-| Roster write fee on `set_identity` | Every Rumble, every name purchase → iUSD cache |
-| Decrypt offering via Sibyl | Each cross-chain squid decrypt costs a micro-fee → iUSD cache |
-| Inference markup | AI Gateway costs + small spread → iUSD cache |
-| Agent provisioning | Batch DKG + DO spawn fee → iUSD cache |
-| Cross-chain payment routing | Send to `brando.sui`, route to correct chain, take spread → iUSD cache |
+| Roster write fee on `set_identity` | Every Rumble, every name purchase |
+| Decrypt offering via Sibyl | Each cross-chain squid decrypt costs a micro-fee |
+| Inference markup | AI Gateway costs + small spread |
+| Agent provisioning | Batch DKG + DO spawn fee |
+| Cross-chain payment routing | Send to `brando.sui`, route to correct chain, take spread |
 
 ### Cross-Chain Thunder via Roster
 
@@ -295,7 +291,7 @@ When sending a Thunder to `eth@brando`, resolve via `lookup_by_chain("eth:0x..."
 ## Architecture Reference
 
 ```
-ENS (iusd.eth)                    SuiNS (brando.sui)
+ENS (brando.eth)                  SuiNS (brando.sui)
     │                                  │
     │ addr(namehash, 784)              │ NameRecord
     │                                  │
@@ -319,11 +315,9 @@ Full Cross-Chain Identity Graph
     │
     ├── Thunder / Storm messaging
     ├── Satellite flash loans
-    ├── Shade commitment-reveal
     ├── Hunter offer routing
     ├── Prism sender identity
     ├── Chronicom agent ranking
-    ├── iUSD collateral attestation
     └── CF Agent inference billing
 ```
 

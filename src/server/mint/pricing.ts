@@ -24,6 +24,17 @@ import {
 
 const GQL_URL = 'https://graphql.mainnet.sui.io/graphql';
 
+/**
+ * Paid minting is off, and refuses before asking for money. To turn it back on, both must be fixed:
+ *   1. Registration pays in NS through Pyth's price feed, which now refuses us. A buyer would pay and get no name.
+ *   2. The register route trusts the buyer's word on the payment. It never checks on chain that the USDC
+ *      reached Passki, so working registration would let anyone mint with ultron's money.
+ */
+export class PaidMintPausedError extends Error {
+  constructor() { super('Paid minting is paused. Mint from a wallet at passki.xyz instead.'); }
+}
+const PAID_MINT_PAUSED: boolean = true;
+
 /** 25% NS-coin payment discount per SuiNS pricing config. */
 const NS_DISCOUNT_NUMERATOR = 75n;
 const NS_DISCOUNT_DENOMINATOR = 100n;
@@ -71,6 +82,7 @@ export async function quoteMint(
   paidUsdcBaseUnits: bigint | null = null,
   marginUsdcBaseUnits: bigint = DEFAULT_MARGIN_USDC,
 ): Promise<MintQuote> {
+  if (PAID_MINT_PAUSED) throw new PaidMintPausedError();
   if (!bareName || /[^a-z0-9-]/i.test(bareName)) {
     throw new Error('invalid name: must be alphanumeric/hyphen, no .sui suffix');
   }

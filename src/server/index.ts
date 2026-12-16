@@ -48,21 +48,20 @@ import type { PasskiX402Hub } from './agents/passki-x402-hub.js';
 import { verifyVectorIntent } from './vector-intent.js';
 import { createPublicClient, http, erc20Abi, type Address } from 'viem';
 import { mainnet } from 'viem/chains';
-// ika-provision.ts is available for server-side DKG if needed in future,
-// but DKG WASM must run client-side (browser) — Workers can't run it.
+import { fetchSuiPriceUsd } from './sui-price.js';
+import { isNameTaken } from './suins-lookup.js';
+import { canAffordMint, standardNamePriceUsd } from '../name-price.js';
 
 interface Env {
   ASSETS: Fetcher;
   /** Agent kit operator secret: skips daily .passki.eth claim limits only. */
   PASSKI_OPERATOR_TOKEN?: string;
-  ShadeExecutorAgent: DurableObjectNamespace;
   TreasuryAgents: DurableObjectNamespace;
   Chronicom: DurableObjectNamespace;
   TimestreamAgent: DurableObjectNamespace;
   NameIndex: DurableObjectNamespace;
   Pokedex: DurableObjectNamespace;
   UltronSigningAgent: DurableObjectNamespace;
-  Aegislash: DurableObjectNamespace;
   SneaselWatcherAgent: DurableObjectNamespace;
   WeavileScannerAgent: DurableObjectNamespace;
   WeavileAssuranceAgent: DurableObjectNamespace;
@@ -181,22 +180,13 @@ app.use('/api/*', async (c, next) => {
 // ── Admin route auth gate ──────────────────────────────────────────────
 // Ultron-only routes require x-treasury-auth header matching the keeper-derived token.
 // This prevents external callers from triggering treasury operations directly.
-// Default-deny for treasury writes: every non-GET /api/cache/* route is
-// admin-only unless listed here. These are the browser-facing flows, plus
-// routes that authenticate themselves (requireUltronSig, or a signed
-// Vector intent). Several treasury routes (migrate, ...) were previously reachable by anyone, because
-// authedTreasuryStub attaches the internal token server-side.
-const PUBLIC_CACHE_WRITES = new Set([
-  // browser flows
-  '/api/cache/deposit-intent', '/api/cache/initiate', '/api/cache/quest-bounty',
-  '/api/cache/shade-cancel', '/api/cache/shade-cancel-stable',
-  // NOT force-dispatch-sol: it trusts a caller-supplied lamports figure (admin-only).
-]);
+// Every non-GET /api/cache/* route is admin-only: authedTreasuryStub attaches the
+// internal token server-side, so anything reachable here acts as the server.
 const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 app.use('/api/*', async (c, next) => {
   const path = new URL(c.req.url).pathname;
   const isCacheWrite = path.startsWith('/api/cache/') && !READ_METHODS.has(c.req.method);
-  if (isCacheWrite && !PUBLIC_CACHE_WRITES.has(path)) {
+  if (isCacheWrite) {
     const auth = c.req.header('x-treasury-auth') || c.req.header('authorization')?.replace('Bearer ', '');
     const expected = getTreasuryAuth(c.env);
     if (!expected || !constantTimeEqual(auth, expected)) {
@@ -298,18 +288,12 @@ function getTreasuryAuth(env: Env): string {
  * Auth-wrapping proxy for the treasury DO stub.
  * Returns an object with a .fetch() that auto-injects x-treasury-auth.
  */
-/** Per-user treasury actions: pass the caller's owner proof, and whether they're an admin. */
-function userTreasuryStub(c: Context) {
-  const isAdmin = constantTimeEqual(c.req.header('x-treasury-auth'), getTreasuryAuth(c.env as Env));
-  return authedTreasuryStub(c as any, { asAdmin: isAdmin, ownerProof: c.req.header('x-ski-owner-proof') });
-}
-
 /**
  * Treasury stub that attaches the internal token. Pass `asUltron` only when
  * this Worker route itself sets `callerAddress` to ultron; otherwise the DO
  * discards any `callerAddress` in the body (it may have come from a client).
  */
-function authedTreasuryStub(c: { env: Env }, opts: { asUltron?: boolean; asAdmin?: boolean; ownerProof?: string } = {}) {
+function authedTreasuryStub(c: { env: Env }, opts: { asUltron?: boolean } = {}) {
   const stub = treasuryStub(c);
   const auth = getTreasuryAuth(c.env);
   return {
@@ -318,11 +302,7 @@ function authedTreasuryStub(c: { env: Env }, opts: { asUltron?: boolean; asAdmin
       headers.set('x-treasury-auth', auth);
       headers.delete('x-ski-as-ultron');
       headers.delete('x-ski-as-admin');
-      headers.delete('x-ski-owner-proof');
       if (opts.asUltron) headers.set('x-ski-as-ultron', auth);
-      // The DO trusts these only because only this Worker can set them.
-      if (opts.asAdmin) headers.set('x-ski-as-admin', auth);
-      if (opts.ownerProof) headers.set('x-ski-owner-proof', opts.ownerProof);
       if (!headers.has('x-partykit-room')) headers.set('x-partykit-room', 'treasury');
       return stub.fetch(new Request(req.url, {
         method: req.method,
@@ -350,7 +330,7 @@ app.use('*', async (c, next) => {
 // the Worker talks to it through its binding, never through /agents/*.
 // Without this, anyone could open a WebSocket to e.g. TreasuryAgents and
 // invoke its @callable methods directly.
-const PUBLIC_AGENTS = new Set(['session-agent', 'splash-device-agent', 'shade-executor-agent', 'sponsor-agent']);
+const PUBLIC_AGENTS = new Set(['session-agent', 'splash-device-agent', 'sponsor-agent']);
 app.use('/agents/*', async (c, next) => {
   const name = new URL(c.req.url).pathname.split('/')[2] ?? '';
   if (!PUBLIC_AGENTS.has(name)) return c.json({ error: 'Not found' }, 404);
@@ -452,15 +432,6 @@ app.get('/.well-known/x402.json', (c) => {
         description:
           'Keyless Brave Search API over x402 gateway (LLM Context & Web Search, ~$0.005 Base USDC/query via EIP-3009).',
         networks: ['eip155:8453'],
-      },
-      {
-        id: 'suins-mint-x402',
-        method: 'POST',
-        url: `${origin}/api/mint/register/:name`,
-        specUrl: `${origin}/api/mint/x402-spec`,
-        description:
-          'Dual-rail x402 v2 SuiNS name minting (Base EIP-3009 USDC with optional EIP-5564 stealth payTo + gas-sponsored Sui USDC).',
-        networks: ['eip155:8453', 'sui:mainnet'],
       },
       {
         id: 'brave-pay-stealth-sweep',
@@ -1257,66 +1228,11 @@ app.get('/api/escrow/handle/:handle', async (c) => {
   }, 200, { 'access-control-allow-origin': '*', 'cache-control': 'no-store' });
 });
 
-app.post('/api/escrow/create', async (c) => {
-  const { normalizeHandleLabel, parsePaymentAmountUsd } = await import('./handle-profile.js');
-  if (!c.env.PASSKI_X402_HUB) return c.json({ ok: false, error: 'Hub unavailable' }, 503);
-  const body = await c.req.json().catch(() => ({})) as {
-    targetHandle?: string;
-    amountUsd?: string | number;
-    senderLabel?: string | null;
-    senderAddress?: string | null;
-    note?: string | null;
-    txDigest?: string | null;
-  };
-  const label = normalizeHandleLabel(String(body.targetHandle || ''));
-  if (!label) return c.json({ ok: false, error: 'Invalid target handle' }, 400);
-  const parsed = parsePaymentAmountUsd(String(body.amountUsd ?? ''));
-  if (!parsed || parsed.numeric > 10_000) {
-    return c.json({ ok: false, error: 'Amount must be between $0.01 and $10,000 USD' }, 400);
-  }
-  const escrowId = `gift-${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`;
-  const stub = c.env.PASSKI_X402_HUB.get(c.env.PASSKI_X402_HUB.idFromName('handle-escrow'));
-  const escrow = await stub.escrowCreate({
-    escrowId,
-    targetHandle: label,
-    amountUsd: parsed.numeric,
-    senderLabel: body.senderLabel ?? null,
-    senderAddress: body.senderAddress ?? null,
-    note: body.note ?? null,
-    txDigest: body.txDigest ?? null,
-  });
-  const escrowVaultSui = c.env.ULTRON_SUI_RECEIVER || PASSKI_ESCROW_SUI_VAULT;
-  return c.json({
-    ok: true,
-    escrow,
-    escrowVaultSui,
-    rail: 'sui:mainnet',
-    asset: 'USDC',
-    gasSponsored: true,
-    shareUrl: `https://passki.xyz/u/${encodeURIComponent(label)}?gift=${encodeURIComponent(escrowId)}`,
-  }, 200, { 'access-control-allow-origin': '*' });
-});
-
-app.post('/api/escrow/claim', async (c) => {
-  const { normalizeHandleLabel, resolveHandleProfile } = await import('./handle-profile.js');
-  if (!c.env.PASSKI_X402_HUB) return c.json({ ok: false, error: 'Hub unavailable' }, 503);
-  const body = await c.req.json().catch(() => ({})) as {
-    targetHandle?: string;
-    claimantAddress?: string;
-  };
-  const label = normalizeHandleLabel(String(body.targetHandle || ''));
-  const claimant = String(body.claimantAddress || '').trim().toLowerCase();
-  if (!label || !/^0x[0-9a-f]{64}$/.test(claimant)) {
-    return c.json({ ok: false, error: 'Valid handle and 64-hex Sui claimantAddress required' }, 400);
-  }
-  const profile = await resolveHandleProfile(label, c.env);
-  if (!profile || !profile.registered || profile.suiAddress?.toLowerCase() !== claimant) {
-    return c.json({ ok: false, error: `Claim ${label}.passki.eth with ${claimant.slice(0, 10)}… first before unlocking escrowed gifts` }, 403);
-  }
-  const stub = c.env.PASSKI_X402_HUB.get(c.env.PASSKI_X402_HUB.idFromName('handle-escrow'));
-  const claimed = await stub.escrowClaimHandle({ targetHandle: label, claimantAddress: claimant });
-  return c.json({ ok: true, targetHandle: label, claimantAddress: claimant, ...claimed });
-});
+// Gift links took USDC into Passki's wallet, never checked that it arrived, and had no way to pay it out.
+// Off until gifts are held by a contract. Records stay readable above so any funded gift can be traced.
+const giftsPaused = (c: Context) => c.json({ ok: false, error: 'Gift links are paused. Nothing was charged.' }, 503, { 'access-control-allow-origin': '*' });
+app.post('/api/escrow/create', giftsPaused);
+app.post('/api/escrow/claim', giftsPaused);
 
 // ── Passki Manifesto (`/manifesto`) & Web4 AI Agent Spec (`/llms.txt`) ──
 app.get('/manifesto', async () => {
@@ -1933,163 +1849,6 @@ app.post('/api/rpc', async (c) => {
   return c.json(await handleSuiJsonRpcBody(body));
 });
 
-// ── Shade monitoring & manual poke ──────────────────────────────────
-
-app.get('/api/shade/poke/:address', async (c) => {
-  const address = c.req.param('address');
-  try {
-    const shadeStub = c.env.ShadeExecutorAgent.get(c.env.ShadeExecutorAgent.idFromName(address));
-    // The agent decides what to reveal; forward the caller's owner proof.
-    const proof = c.req.header('x-ski-owner-proof');
-    const res = await shadeStub.fetch(new Request('https://shade-do/?poke=1', {
-      headers: { 'x-partykit-room': address, ...(proof ? { 'x-ski-owner-proof': proof } : {}) },
-    }));
-    const text = await res.text();
-    try { return c.json(JSON.parse(text), res.status as 200); }
-    catch { return c.json({ raw: text, status: res.status }); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
-
-app.get('/api/shade/status/:address', async (c) => {
-  const address = c.req.param('address');
-  try {
-    const shadeStub = c.env.ShadeExecutorAgent.get(c.env.ShadeExecutorAgent.idFromName(address));
-    // The agent decides what to reveal; forward the caller's owner proof.
-    const proof = c.req.header('x-ski-owner-proof');
-    const res = await shadeStub.fetch(new Request('https://shade-do/?status=1', {
-      headers: { 'x-partykit-room': address, ...(proof ? { 'x-ski-owner-proof': proof } : {}) },
-    }));
-    const text = await res.text();
-    try { return c.json(JSON.parse(text), res.status as 200); }
-    catch { return c.json({ raw: text, status: res.status }); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
-
-// ── Shade Lock-On III — user's pending Shade orders ──
-// Scan on-chain for both legacy ShadeOrder and StableShadeOrder<T>
-// objects where owner == the requested address. Returns a flat list
-// with { objectId, coinType, stable, depositMist, sealedPayload,
-// commitment, graceEndMs, status } so a UI can render pending orders
-// with countdown + refund buttons without opening DevTools.
-//
-// Entirely GraphQL — does not call the ShadeExecutorAgent DO. Safe to
-// poll from any client. No auth gate since the data is already public
-// on-chain; we just filter by owner address (which is visible in the
-// `owner` field of every order object).
-app.get('/api/shade/orders/:address', async (c) => {
-  const address = c.req.param('address');
-  const lower = address.toLowerCase();
-  const SHADE_V4_PACKAGE = '0xb9227899ff439591c6d51a37bca2a9bde03cea3e28f12866c0d207034d1c9203';
-  const SHADE_V5_PACKAGE = '0x9978db0aa0283b4f9fee41a0b98bff91cfed548693766e2036317f9ee77e3837';
-  const IUSD_TYPE = '0x2c5653668edefe2a782bf755e02bda56149e7b65b56f6245fb75b718941d2ec9::iusd::IUSD';
-  const USDC_TYPE = '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC';
-  const GQL = 'https://graphql.mainnet.sui.io/graphql';
-  type OrderNode = {
-    address: string;
-    asMoveObject?: {
-      contents?: {
-        json?: {
-          owner?: string;
-          deposit?: string;
-          sealed_payload?: string;
-          commitment?: string;
-          grace_end_ms?: string;
-          execute_after_ms?: string;
-        };
-        type?: { repr?: string };
-      };
-    };
-  };
-  const queryType = async (type: string): Promise<OrderNode[]> => {
-    try {
-      const res = await fetch(GQL, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          query: `query($type: String!) {
-            objects(filter: { type: $type }) {
-              nodes { address asMoveObject { contents { json type { repr } } } }
-            }
-          }`,
-          variables: { type },
-        }),
-      });
-      if (!res.ok) return [];
-      const json = await res.json() as { data?: { objects?: { nodes?: OrderNode[] } } };
-      return json?.data?.objects?.nodes ?? [];
-    } catch { return []; }
-  };
-  // Scan legacy + stable-over-iUSD + stable-over-USDC in parallel. Stable
-  // type scans are generic per coin type; adding more stables is a matter
-  // of appending to this list. The contract is `StableShadeOrder<T>` so
-  // each instantiation is its own Move type and must be queried separately.
-  const [legacy, stableIusd, stableUsdc] = await Promise.all([
-    queryType(`${SHADE_V4_PACKAGE}::shade::ShadeOrder`),
-    queryType(`${SHADE_V5_PACKAGE}::shade::StableShadeOrder<${IUSD_TYPE}>`),
-    queryType(`${SHADE_V5_PACKAGE}::shade::StableShadeOrder<${USDC_TYPE}>`),
-  ]);
-  const now = Date.now();
-  const toOrder = (n: OrderNode, stable: boolean, coinType: string) => {
-    const json = n.asMoveObject?.contents?.json ?? {};
-    const graceEndMs = Number(json.grace_end_ms ?? json.execute_after_ms ?? 0);
-    const status = graceEndMs === 0
-      ? 'pending'
-      : now < graceEndMs
-      ? 'waiting'
-      : 'expired';
-    return {
-      objectId: n.address,
-      stable,
-      coinType,
-      owner: json.owner ?? '',
-      depositMist: json.deposit ?? '0',
-      sealedPayload: json.sealed_payload,
-      commitment: json.commitment,
-      graceEndMs,
-      msUntilGrace: graceEndMs === 0 ? null : graceEndMs - now,
-      status,
-    };
-  };
-  const orders = [
-    ...legacy
-      .filter(n => (n.asMoveObject?.contents?.json?.owner ?? '').toLowerCase() === lower)
-      .map(n => toOrder(n, false, 'SUI')),
-    ...stableIusd
-      .filter(n => (n.asMoveObject?.contents?.json?.owner ?? '').toLowerCase() === lower)
-      .map(n => toOrder(n, true, IUSD_TYPE)),
-    ...stableUsdc
-      .filter(n => (n.asMoveObject?.contents?.json?.owner ?? '').toLowerCase() === lower)
-      .map(n => toOrder(n, true, USDC_TYPE)),
-  ];
-  return c.json({ address, count: orders.length, orders });
-});
-
-// Schedule a shade order for auto-execution via HTTP POST
-app.post('/api/shade/schedule/:address', async (c) => {
-  const address = c.req.param('address');
-  try {
-    const params = await c.req.json();
-    const shadeStub = c.env.ShadeExecutorAgent.get(c.env.ShadeExecutorAgent.idFromName(address));
-    const res = await shadeStub.fetch(new Request('https://shade-do/?schedule=1', {
-      method: 'POST',
-      headers: {
-        'x-partykit-room': address,
-        'content-type': 'application/json',
-      },
-      body: JSON.stringify(params),
-    }));
-    const text = await res.text();
-    try { return c.json(JSON.parse(text)); }
-    catch { return c.json({ raw: text, status: res.status }); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
-
 // ── SuiNS ownership gate ────────────────────────────────────────────
 
 const SUINS_REGISTRATION_TYPE = '0xd22b24490e0bae52676651b4f56660a5ff8022a2576e0089f79b3c88d44e08f0::suins_registration::SuinsRegistration';
@@ -2271,7 +2030,7 @@ import { SuiGraphQLClient } from '@mysten/sui/graphql';
 // SUI to the user so they can pay gas themselves via signAndExecute.
 // Gate: only drip if the user has < DRIP_MIN_MIST SUI, and only once
 // per MIN_INTERVAL_MS per address. Fixed amount per drip.
-const GAS_DRIP_MIST     = 100_000_000n; // 0.1 SUI — covers ~20 standard txs incl. 0.04 iUSD-transfer PTB
+const GAS_DRIP_MIST     = 100_000_000n; // 0.1 SUI — covers ~20 standard txs
 const GAS_DRIP_MIN_MIST = 60_000_000n;  // drip only if below 0.06 SUI
 // 60 s is enough to prevent drip spam but short enough that
 // legitimate retries (sweep attempts, failed gas estimates) don't
@@ -2573,10 +2332,12 @@ app.post('/api/infer', async (c) => {
   try {
     const { label, address } = await c.req.json() as { label: string; address: string };
     if (!label || !address) return c.json({ error: 'Missing label or address' }, 400);
+    const bareLabel = String(label).trim().toLowerCase().replace(/\.sui$/, '');
+    if (!/^(?!-)[a-z0-9-]{3,63}(?<!-)$/.test(bareLabel)) return c.json({ error: 'Names are 3 to 63 letters, numbers or hyphens' }, 400);
+    if (!/^0x[0-9a-fA-F]{1,64}$/.test(String(address))) return c.json({ error: 'Invalid Sui address' }, 400);
 
     const GQL = 'https://graphql.mainnet.sui.io/graphql';
     const USDC_TYPE = '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC';
-    const IUSD_TYPE = '0x2c5653668edefe2a782bf755e02bda56149e7b65b56f6245fb75b718941d2ec9::iusd::IUSD';
     const SUI_TYPE = '0x0000000000000000000000000000000000000000000000000000000000000002::sui::SUI';
 
     // ── Step 1: Read ALL on-chain balances ──────────────────────────
@@ -2591,39 +2352,27 @@ app.post('/api/infer', async (c) => {
     const balNodes = balJson?.data?.address?.balances?.nodes ?? [];
 
     const balances: Record<string, { raw: bigint; usd: number }> = {};
-    let suiBal = 0n, usdcBal = 0n, iusdBal = 0n, nsBal = 0n;
+    let suiBal = 0n, usdcBal = 0n, nsBal = 0n;
     // Fetch SUI price
-    let suiPrice = 0;
-    try {
-      const pr = await fetch('https://hermes.pyth.network/v2/updates/price/latest?ids[]=0x23d7315113f5b1d3ba7a83604c44b94d79f4fd69af77f804fc7f920a6dc65744&parsed=true');
-      const pj = await pr.json() as any;
-      suiPrice = Number(pj?.parsed?.[0]?.price?.price ?? 0) * Math.pow(10, Number(pj?.parsed?.[0]?.price?.expo ?? 0));
-    } catch { suiPrice = 0.87; }
+    const suiPrice = await fetchSuiPriceUsd();
+    if (suiPrice === null) return c.json({ error: 'SUI price unavailable. Try again in a moment.' }, 503);
 
     for (const b of balNodes) {
       const ct = b.coinType?.repr ?? '';
       const raw = BigInt(b.totalBalance ?? '0');
       if (ct.includes('::sui::SUI')) { suiBal = raw; balances['SUI'] = { raw, usd: Number(raw) / 1e9 * suiPrice }; }
       else if (ct.includes('::usdc::USDC')) { usdcBal = raw; balances['USDC'] = { raw, usd: Number(raw) / 1e6 }; }
-      else if (ct.includes('::iusd::IUSD')) { iusdBal = raw; balances['iUSD'] = { raw, usd: Number(raw) / 1e9 }; }
       else if (ct.includes('::ns::NS')) { nsBal = raw; balances['NS'] = { raw, usd: Number(raw) / 1e6 * 0.03 }; }
     }
 
     const suiUsd = Number(suiBal) / 1e9 * suiPrice;
     const usdcUsd = Number(usdcBal) / 1e6;
-    const iusdUsd = Number(iusdBal) / 1e9;
-    const totalUsd = suiUsd + usdcUsd + iusdUsd;
+    const totalUsd = suiUsd + usdcUsd;
 
     // ── Step 2: Check name status + listing ─────────────────────────
-    const name = `${label.replace(/\.sui$/, '')}.sui`;
+    const name = `${bareLabel}.sui`;
     const [statusRes, tpRes] = await Promise.allSettled([
-      fetch(GQL, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          query: `{ address: resolveSuiNsAddress(domain: "${name}") }`,
-        }),
-      }).then(r => r.json()).catch(() => ({ data: { address: null } })),
+      isNameTaken(bareLabel),
       fetch(TRADEPORT_GQL, {
         method: 'POST',
         headers: {
@@ -2637,10 +2386,8 @@ app.post('/api/infer', async (c) => {
       }).then(r => r.json()),
     ]);
 
-    const resolved = statusRes.status === 'fulfilled'
-      ? (statusRes.value as any)?.data?.resolveSuinsAddress?.address ?? null
-      : null;
-    const isRegistered = !!resolved;
+    if (statusRes.status === 'rejected') return c.json({ error: `Could not check ${name}. Try again in a moment.` }, 503);
+    const isRegistered = statusRes.value;
 
     const tpData = tpRes.status === 'fulfilled' ? tpRes.value as any : null;
     const tpNft = tpData?.data?.sui?.nfts?.[0];
@@ -2661,34 +2408,25 @@ app.post('/api/infer', async (c) => {
       const totalCostSui = listingPriceSui + fee;
       const totalCostUsd = totalCostSui * suiPrice;
 
-      // Preference order favors stables: if the buyer holds
-      // meaningful iUSD (>$5), route through iusd-redeem so the
-      // cache recaptures USDC/iUSD in exchange for the SUI it
-      // advances. Only fall back to SUI-direct when the buyer
-      // has no stables worth mentioning.
-      const hasMeaningfulIusd = iusdUsd >= 5;
-      const canAffordWithStables = iusdUsd + usdcUsd + suiUsd >= totalCostUsd;
-
-      if (hasMeaningfulIusd && canAffordWithStables) {
-        actions.push({ action: 'TRADE', confidence: 0.95, reason: `iUSD + USDC → cache + SUI listing`, route: 'iusd-redeem' });
-      } else if (suiUsd >= totalCostUsd * 1.05) {
+      if (suiUsd >= totalCostUsd * 1.05) {
         actions.push({ action: 'TRADE', confidence: 0.90, reason: `SUI direct — ${totalCostSui.toFixed(2)} SUI`, route: 'sui-direct' });
       } else if (suiUsd + usdcUsd >= totalCostUsd * 1.02) {
         actions.push({ action: 'TRADE', confidence: 0.85, reason: `USDC→SUI swap + purchase`, route: 'usdc-swap' });
-      } else if (canAffordWithStables) {
-        actions.push({ action: 'TRADE', confidence: 0.80, reason: `iUSD redeem→USDC→SUI + purchase`, route: 'iusd-redeem' });
       } else {
         actions.push({ action: 'TRADE', confidence: 0.10, reason: `Insufficient balance ($${totalUsd.toFixed(2)} < $${totalCostUsd.toFixed(2)})`, route: 'blocked' });
       }
     }
 
     if (!isRegistered) {
-      const mintCostUsd = 7.50; // 5+ char with NS discount
-      if (totalUsd >= mintCostUsd) {
+      const mintCostUsd = standardNamePriceUsd(name);
+      if (canAffordMint({ sui: Number(suiBal) / 1e9, suiPrice, usdc: usdcUsd, priceUsd: mintCostUsd })) {
         actions.push({ action: 'MINT', confidence: listing ? 0.05 : 0.90, reason: `Register ${name} ($${mintCostUsd})`, route: 'ns-register' });
+      } else {
+        actions.push({ action: 'MINT', confidence: listing ? 0.02 : 0.10, reason: `Insufficient balance ($${totalUsd.toFixed(2)} < $${mintCostUsd.toFixed(2)})`, route: 'blocked' });
       }
-      actions.push({ action: 'Quest', confidence: listing ? 0.02 : 0.40, reason: `Post bounty for agents to fill`, route: 'quest-bounty' });
     }
+
+    if (!actions.length) actions.push({ action: 'NONE', confidence: 1, reason: `${name} is taken and not for sale`, route: 'blocked' });
 
     // Sort by confidence
     actions.sort((a, b) => b.confidence - a.confidence);
@@ -2699,8 +2437,7 @@ app.post('/api/infer', async (c) => {
     let txDescription: string | null = null;
 
     if (best?.action === 'TRADE' && listing && best.route !== 'blocked') {
-      // Delegate to TreasuryAgents DO for server-side TX building
-      // (it has the keypair and can handle iUSD redemption atomically)
+      // TreasuryAgents builds the transaction
       const doRes = await authedTreasuryStub(c).fetch(new Request('https://treasury-do/?build-trade', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -2711,12 +2448,6 @@ app.post('/api/infer', async (c) => {
           route: best.route,
           suiBal: String(suiBal),
           usdcBal: String(usdcBal),
-          iusdBal: String(iusdBal),
-          // Pass the Pyth SUI price so the DO bills the user
-          // against the same number /api/infer saw. CoinGecko
-          // fallback inside the DO would otherwise drift and
-          // leave ultron out-of-pocket on the pre-fund spread.
-          suiPriceUsd: suiPrice,
         }),
       }));
       const doJson = await doRes.json() as any;
@@ -2734,7 +2465,6 @@ app.post('/api/infer', async (c) => {
       balances: {
         sui: { mist: String(suiBal), usd: suiUsd },
         usdc: { raw: String(usdcBal), usd: usdcUsd },
-        iusd: { raw: String(iusdBal), usd: iusdUsd },
         total_usd: totalUsd,
       },
       suiPrice,
@@ -3348,22 +3078,6 @@ app.post('/api/recall-vaults', async (c) => {
 });
 
 
-// Shade proxy — ultron fronts the SUI deposit so user never needs SUI
-app.post('/api/cache/shade-proxy', async (c) => {
-  try {
-    const body = await c.req.json() as { label: string; targetAddress: string; graceEndMs?: number };
-    const res = await authedTreasuryStub(c).fetch(new Request('https://treasury-do/?shade-proxy', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-partykit-room': 'treasury' },
-      body: JSON.stringify(body),
-    }));
-    const text = await res.text();
-    try { return c.json(JSON.parse(text), res.status as any); } catch { return c.json({ error: text }, 500); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
-
 // ── Sableye Lv.10 — Leer ──────────────────────────────────────────────
 // Seal-encrypted counterparty set per wallet. The worker proxies the
 // ciphertext blob to the owner's Chronicom DO as-is; only the browser
@@ -3489,172 +3203,10 @@ app.get('/api/timestream/:groupId/ws', async (c) => {
 });
 
 
-// Quest bounty — post a Quest for Chronicoms to fill (register name for user)
-app.post('/api/cache/quest-bounty', async (c) => {
-  try {
-    const body = await c.req.json() as {
-      commitment: string;
-      amount: number;
-      accepted: string[];
-      recipient: string;
-    };
-    if (!body.commitment || !body.amount || !body.recipient) {
-      return c.json({ error: 'Missing params' }, 400);
-    }
-    const res = await authedTreasuryStub(c).fetch(new Request('https://treasury-do/?quest-bounty', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-partykit-room': 'treasury' },
-      body: JSON.stringify(body),
-    }));
-    const text = await res.text();
-    try { return c.json(JSON.parse(text), res.status as any); }
-    catch { return c.json({ error: text || 'Unknown error' }, 500); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
-
-// ── Shade: cancel a StableShadeOrder whose salt is lost ──
-// Owner-only (ultron). Refunds the full deposit back to ultron.
-// Used when the preimage is unrecoverable and the order can't
-// execute through the happy path.
-app.post('/api/cache/shade-cancel-stable', async (c) => {
-  try {
-    const body = await c.req.json() as { objectId: string; noForward?: boolean; forwardToAddress?: string };
-    const res = await userTreasuryStub(c).fetch(new Request('https://treasury-do/?shade-cancel-stable', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-partykit-room': 'treasury' },
-      body: JSON.stringify(body),
-    }));
-    const text = await res.text();
-    try { return c.json(JSON.parse(text), res.status as any); }
-    catch { return c.json({ error: text }, res.status as any); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
-
-
-
-// Quest bounties — list bounties (optionally filter by recipient)
-app.get('/api/cache/quest-bounties', async (c) => {
-  try {
-    const recipient = c.req.query('recipient') || '';
-    const res = await authedTreasuryStub(c).fetch(new Request(`https://treasury-do/?quest-bounties&recipient=${encodeURIComponent(recipient)}`, {
-      headers: { 'x-partykit-room': 'treasury' },
-    }));
-    const text = await res.text();
-    try { return c.json(JSON.parse(text), res.status as any); }
-    catch { return c.json({ error: text }, 500); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
-
-
-
-
-// Cancel a shade in Treasury DO state (user-initiated unshade)
-app.post('/api/cache/shade-cancel', async (c) => {
-  try {
-    const body = await c.req.json() as { domain: string; holder: string };
-    const res = await userTreasuryStub(c).fetch(new Request('https://treasury-do/?shade-cancel', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-partykit-room': 'treasury' },
-      body: JSON.stringify(body),
-    }));
-    const text = await res.text();
-    try { return c.json(JSON.parse(text), res.status as any); }
-    catch { return c.json({ error: text }, 500); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
-
-
-
-// Shade list — get active Shade orders
-app.get('/api/cache/shade-list', async (c) => {
-  try {
-    const holder = c.req.query('holder') || '';
-    const res = await authedTreasuryStub(c).fetch(new Request(`https://treasury-do/?shade-list&holder=${encodeURIComponent(holder)}`, {
-      headers: { 'x-partykit-room': 'treasury' },
-    }));
-    const text = await res.text();
-    try { return c.json(JSON.parse(text), res.status as any); }
-    catch { return c.json({ error: text }, 500); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
-
-// Poke — instant hook after sending funds. Fires SOL watcher + fills all open quests.
-app.all('/api/cache/initiate', async (c) => {
-  try {
-    const res = await authedTreasuryStub(c).fetch(new Request('https://treasury-do/?initiate', {
-      headers: { 'x-partykit-room': 'treasury' },
-    }));
-    const text = await res.text();
-    try { return c.json(JSON.parse(text), res.status as any); }
-    catch { return c.json({ error: text }, 500); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
-
-// Deposit intent — get steganographic SOL amount with tag for routing
-app.post('/api/cache/deposit-intent', async (c) => {
-  try {
-    const body = await c.req.json() as { suiAddress: string; amountUsd: number };
-    if (!body.suiAddress || !body.amountUsd) return c.json({ error: 'Missing params' }, 400);
-    const res = await authedTreasuryStub(c).fetch(new Request('https://treasury-do/?deposit-intent', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-partykit-room': 'treasury' },
-      body: JSON.stringify(body),
-    }));
-    const text = await res.text();
-    try { return c.json(JSON.parse(text), res.status as any); }
-    catch { return c.json({ error: text }, 500); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
-
-// Deposit status — check if SOL deposit was matched
-app.get('/api/cache/deposit-status', async (c) => {
-  try {
-    const suiAddress = c.req.query('suiAddress') || '';
-    if (!suiAddress) return c.json({ error: 'suiAddress required' }, 400);
-    const res = await authedTreasuryStub(c).fetch(new Request(`https://treasury-do/?deposit-status&suiAddress=${encodeURIComponent(suiAddress)}`, {
-      headers: { 'x-partykit-room': 'treasury' },
-    }));
-    const text = await res.text();
-    try { return c.json(JSON.parse(text), res.status as any); }
-    catch { return c.json({ error: text }, 500); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
-
-// Deposit addresses — where to send SUI/SOL/USDC to fund the cache
-app.get('/api/cache/rumble', async (c) => {
-  try {
-    const res = await authedTreasuryStub(c).fetch(new Request('https://treasury-do/?deposit-addresses', {
-      headers: { 'x-partykit-room': 'treasury' },
-    }));
-    const text = await res.text();
-    try { return c.json(JSON.parse(text), res.status as any); }
-    catch { return c.json({ error: text }, 500); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
-
 // ── Helius webhook: general-purpose event receiver ──
 // Auth-gated via HELIUS_WEBHOOK_SECRET. Logs payload and dispatches the
 // set of touched accounts so downstream DOs can trigger balance refresh
-// or event-aware behavior. Separate from /api/sol-webhook, which remains
-// the treasury-specific deposit-detection entry point.
+// or event-aware behavior.
 app.post('/api/helius/webhook', async (c) => {
   // Fail closed: without a configured secret, nobody can post deposits.
   const secret = c.env.HELIUS_WEBHOOK_SECRET;
@@ -3692,28 +3244,14 @@ app.post('/api/helius/webhook', async (c) => {
           if (t.fromUserAccount) touched.add(t.fromUserAccount);
           if (t.toUserAccount) touched.add(t.toUserAccount);
         }
-        // ── Porygon-Z Agility v1 — inbound iUSD SPL credit detection ──
-        // When a user sends iUSD SPL to sol@ultron we log a credit intent
-        // that downstream TreasuryAgents will pick up and process into a
-        // Sui-side BAM v2 mint for the sender's Sui identity. This closes
-        // the Shade cross-chain funding gap: the user can bridge in from
-        // their Solana iUSD balance and the credit lands as Sui iUSD
-        // ready to fund a Shade order. Minting itself happens in the
-        // treasury fan-out below — we only detect + log here.
-        //
-        // ULTRON_SOL_ADDRESS is ultron's IKA-native Solana address from
-        // the Registeel Hyper Beam sweep; the iUSD SPL mint address is
-        // whatever OpenCLOB's createIusdSolMint minted first (stored in
-        // TreasuryAgents DO state). We don't hardcode the mint here —
-        // let the downstream handler compare against DO state so a fresh
-        // mint deployment doesn't require a redeploy of this file.
+        // Log tokens arriving at sol@ultron.
         const ULTRON_SOL = 'GfVzGHiSPyTnX6bawnahJnUPXeASF6qKPd224VQws1DW';
         for (const t of tokenTransfers) {
           if (t.toUserAccount !== ULTRON_SOL) continue;
           if (!t.fromUserAccount || t.fromUserAccount === ULTRON_SOL) continue;
           const amount = Number(t.tokenAmount ?? 0);
           if (amount <= 0) continue;
-          console.log(`[agility] inbound SPL credit to sol@ultron: ${amount} of mint ${t.mint} from ${t.fromUserAccount} (sig ${sig})`);
+          console.log(`[helius-webhook] inbound SPL credit to sol@ultron: ${amount} of mint ${t.mint} from ${t.fromUserAccount} (sig ${sig})`);
 
           // ── Sableye Lv.40 — Astonish (SOL leg) ──
           // Append cross-chain touch to ultron's Chronicom xchainLog so the
@@ -3740,27 +3278,6 @@ app.post('/api/helius/webhook', async (c) => {
           } catch (e) {
             console.warn('[sableye] append failed:', e instanceof Error ? e.message : e);
           }
-
-          // Porygon-Z Agility v2 — fan out to TreasuryAgents.processAgilityInbound
-          // which verifies the mint, resolves the Solana sender to a Sui
-          // identity via SUIAMI roster, records the credit in DO state,
-          // and would call mintIusd on the Sui side. v2 stops short of
-          // the real mint and only logs `[agility-v2] WOULD mint …`.
-          // Fire-and-forget so the webhook response isn't blocked.
-          const fromSolAddress = t.fromUserAccount;
-          const mintAddress = t.mint ?? '';
-          // Convert human-readable tokenAmount → raw units (9 decimals for iUSD SPL).
-          // Helius' tokenAmount is already divided by decimals; we ceil to avoid
-          // rounding-down to 0 on tiny transfers.
-          const amountRaw = String(Math.ceil(amount * 1e9));
-          const inboundSig = sig ?? '';
-          c.executionCtx.waitUntil(
-            authedTreasuryStub(c).fetch(new Request('https://treasury-do/?agility-inbound', {
-              method: 'POST',
-              headers: { 'content-type': 'application/json', 'x-partykit-room': 'treasury' },
-              body: JSON.stringify({ fromSolAddress, amountRaw, mintAddress, sig: inboundSig }),
-            })).catch((e) => console.warn('[agility-v2] fan-out failed:', e?.message ?? e)),
-          );
         }
       }
       console.log(`[helius-webhook] ${type ?? 'UNKNOWN'} ${sig ?? ''} touched ${touched.size} accounts`);
@@ -3784,31 +3301,11 @@ app.post('/api/helius/webhook', async (c) => {
   }
 });
 
-// ── Porygon-Z Agility v2 — inbound credit status for a Sui address ──
-// Returns recent iUSD SPL credits detected into sol@ultron that the
-// worker has resolved to the caller's Sui identity via SUIAMI roster.
-// v2 status is always 'detected' — v3 will surface 'minted' + digest.
-app.get('/api/agility/status/:address', async (c) => {
-  const address = c.req.param('address');
-  const limit = c.req.query('limit') ?? '20';
-  try {
-    const res = await authedTreasuryStub(c).fetch(new Request(
-      `https://treasury-do/?agility-status&address=${encodeURIComponent(address)}&limit=${encodeURIComponent(limit)}`,
-      { headers: { 'x-partykit-room': 'treasury' } },
-    ));
-    const text = await res.text();
-    try { return c.json(JSON.parse(text), res.status as any); }
-    catch { return c.json({ error: text }, 500); }
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
-
 // ── Alchemy webhook — ETH leg of Porygon-Z Conversion Beam ──
 // Address Activity notifications for eth@ultron. Verifies the HMAC-SHA256
 // signature Alchemy attaches to the raw body, parses inbound credits,
 // and delegates to eth-inbound.ts for the 95/5 split + Uniswap swap +
-// cross-chain iUSD mint. Returns 200 fast so Alchemy doesn't retry while
+// downstream handling. Returns 200 fast so Alchemy doesn't retry while
 // we process — the actual swap/mint work happens in waitUntil.
 app.post('/api/alchemy/webhook', async (c) => {
   const { verifyAlchemySignature, parseInboundCredits, computeSplit, formatEth, ETH_ULTRON_ADDRESS } =
@@ -3860,10 +3357,6 @@ app.post('/api/alchemy/webhook', async (c) => {
     } catch (e) {
       console.warn('[sableye] append failed:', e instanceof Error ? e.message : e);
     }
-    // TODO (Porygon-Z Tri Attack): kick off the Uniswap v3 swap + iUSD mint
-    // via a dedicated ConversionBeamAgent DO. For v1 scaffold we just log;
-    // the actual swap requires the eth@ultron dWallet signing path
-    // (UltronSigningAgent Increment C/D) before we can move real funds.
   }
   return c.json({ ok: true, received: payload.event?.activity?.length ?? 0, qualifying: credits.length });
 });
@@ -4000,27 +3493,6 @@ app.post('/api/webhook/weavile/sol', async (c) => {
 
 
 
-// ── Helius webhook: instant SOL deposit detection ──
-app.post('/api/sol-webhook', async (c) => {
-  // Fail closed: without a configured secret, nobody can post deposits.
-  const secret = c.env.HELIUS_WEBHOOK_SECRET;
-  if (!secret || !constantTimeEqual(c.req.header('Authorization'), `Bearer ${secret}`)) {
-    return c.json({ error: 'Unauthorized' }, 401);
-  }
-  try {
-    const body = await c.req.text();
-    const res = await authedTreasuryStub(c).fetch(new Request('https://treasury-do/sol-webhook', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-partykit-room': 'treasury' },
-      body,
-    }));
-    return c.json({ ok: true }, res.status as any);
-  } catch (err) {
-    return c.json({ error: String(err) }, 500);
-  }
-});
-
-
 // Manual sweep endpoint — useful for testing the sweeper without
 // waiting for the cron tick. No auth because the sweep itself is
 // permissionless (anyone can call iou::recall after TTL), so this
@@ -4097,7 +3569,6 @@ export default {
 export { SessionAgent } from './agents/session.js';
 export { SponsorAgent } from './agents/sponsor.js';
 export { SplashDeviceAgent } from './agents/splash.js';
-export { ShadeExecutorAgent } from './agents/shade-executor.js';
 export { TreasuryAgents } from './agents/treasury-agents.js';
 export { Chronicom } from './agents/chronicom.js';
 export { TimestreamAgent } from './agents/timestream.js';
@@ -4105,7 +3576,6 @@ export { NameIndex } from './agents/name-index.js';
 export { Pokedex } from './agents/pokedex.js';
 export { UltronSigningAgent } from './agents/ultron-signing-agent.js';
 export { SponsorQuota } from './agents/sponsor-quota.js';
-export { Aegislash } from './agents/aegislash.js';
 export { SneaselWatcherAgent } from './agents/sneasel-watcher.js';
 export { WeavileScannerAgent } from './agents/weavile-scanner.js';
 export { WeavileAssuranceAgent } from './agents/weavile-assurance.js';

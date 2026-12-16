@@ -25,7 +25,7 @@
  *       https://github.com/circlefin/solana-cctp-contracts/blob/master/programs/v2/token-messenger-minter-v2/src/token_messenger_v2/instructions/deposit_for_burn.rs
  */
 
-import { encodeFunctionData, type Hex } from 'viem';
+import { encodeFunctionData, keccak256, stringToBytes, type Hex } from 'viem';
 import { base58 } from '@scure/base';
 import { associatedTokenAddress, isOnCurve } from './solana-cctp.js';
 
@@ -228,11 +228,13 @@ export interface CctpQuote {
   estReceivedMicro: string;
   feeSource: 'circle' | 'fallback';
   etaSeconds: number;
+  /** Circle's Forwarding Service submits the mint; its fee is included in maxFeeMicro. */
+  forwarded?: true;
   note?: string;
 }
 
 /** Circle fee table for one route, already fetched (GET /v2/burn/USDC/fees/{src}/{dst}). */
-export interface IrisFeeRow { finalityThreshold: number; minimumFee: number }
+export interface IrisFeeRow { finalityThreshold: number; minimumFee: number; /** Micro-USDC, only when asked with forward=true. */ forwardFeeMicro?: number }
 
 /** Average attestation time (Circle finality table). */
 const ETA: Record<CctpChain, { fast: number; standard: number }> = {
@@ -297,6 +299,21 @@ export function grossUpForFee(targetMicro: bigint, bps: number): bigint {
   return amt;
 }
 
+/**
+ * hookData that asks Circle's Forwarding Service to submit the mint: 'cctp-forward' padded to 24 bytes,
+ * hook version 0, no extra data. https://developers.circle.com/cctp/concepts/forwarding-service
+ */
+export const CCTP_FORWARD_HOOK = '0x' + '636374702d666f7277617264'.padEnd(64, '0');
+
+/** Add Circle's forwarding fee to a quote. Circle deducts it from the minted USDC, so it is the burn's maxFee. */
+export function withForwardFee(q: CctpQuote, forwardFeeMicro: bigint): CctpQuote {
+  const amount = BigInt(q.amountMicro);
+  const max = BigInt(q.maxFeeMicro) + forwardFeeMicro;
+  const est = BigInt(q.estFeeMicro) + forwardFeeMicro;
+  if (max >= amount) throw new Error('amount too small to cover the CCTP fee');
+  return { ...q, forwarded: true, estFeeMicro: est.toString(), maxFeeMicro: max.toString(), minReceivedMicro: (amount - max).toString(), estReceivedMicro: (amount - est).toString() };
+}
+
 // ── Burn payloads ─────────────────────────────────────────────────────
 
 export interface BurnArgs {
@@ -308,6 +325,8 @@ export interface BurnArgs {
   minFinalityThreshold: number;
   /** Restrict who may call receive on the destination (default: anyone). */
   destinationCaller?: string;
+  /** Sui burns only: 0x-hex hook, e.g. CCTP_FORWARD_HOOK. */
+  hookData?: string;
 }
 
 const ERC20_APPROVE = [{ type: 'function', name: 'approve', stateMutability: 'nonpayable', inputs: [{ name: 'spender', type: 'address' }, { name: 'amount', type: 'uint256' }], outputs: [{ type: 'bool' }] }] as const;
@@ -437,7 +456,7 @@ export function buildSuiBurnPlan(a: BurnArgs): SuiBurnPlan {
     kind: 'sui', params,
     calls: [
       { target: s.packages.tokenMessengerMinter + '::deposit_for_burn::deposit_for_burn', typeArguments: [s.usdc],
-        arguments: ['Coin<USDC>(amount)', 'u32 destinationDomain', 'address mintRecipient', 'address destinationCaller', 'u256 maxFee', 'u32 minFinalityThreshold', 'vector<u8> hookData=[]', s.objects.tokenMessengerMinterState] },
+        arguments: ['Coin<USDC>(amount)', 'u32 destinationDomain', 'address mintRecipient', 'address destinationCaller', 'u256 maxFee', 'u32 minFinalityThreshold', 'vector<u8> hookData=' + (a.hookData ?? '[]'), s.objects.tokenMessengerMinterState] },
       { target: s.packages.stablecoinHandler + '::handler::burn', typeArguments: [],
         arguments: [s.objects.stablecoinHandlerState, 'BurnReceipt', 'Coin<USDC>(returned)', s.objects.denyList, s.objects.usdcTreasury] },
       { target: s.packages.tokenMessengerMinter + '::deposit_for_burn::complete_burn', typeArguments: [s.usdc, auth],
@@ -459,7 +478,7 @@ export async function buildSuiBurnTransaction(a: BurnArgs & { sender: string }) 
     arguments: [
       coin, tx.pure.u32(plan.params.destinationDomain), tx.pure.address(plan.params.mintRecipient),
       tx.pure.address(plan.params.destinationCaller), tx.pure.u256(a.maxFeeMicro), tx.pure.u32(a.minFinalityThreshold),
-      tx.pure.vector('u8', []), tx.object(s.objects.tokenMessengerMinterState),
+      tx.pure.vector('u8', a.hookData ? Array.from(hexToBytes(a.hookData)) : []), tx.object(s.objects.tokenMessengerMinterState),
     ],
   });
   const [ticket] = tx.moveCall({
@@ -476,6 +495,7 @@ export async function buildSuiBurnTransaction(a: BurnArgs & { sender: string }) 
 export type BurnPayload = EvmBurnPayload | SolanaBurnPayload | SuiBurnPlan;
 
 export function buildBurnPayload(a: BurnArgs & { owner?: string }): BurnPayload {
+  if (a.hookData && a.fromChain !== 'sui') throw new Error('hookData is only supported for burns on Sui');
   if (a.fromChain === 'ethereum' || a.fromChain === 'base') return buildEvmBurn(a);
   if (a.fromChain === 'solana') return buildSolanaBurn(a);
   return buildSuiBurnPlan(a);
@@ -529,7 +549,8 @@ export function decodeCctpMessage(hex: string): DecodedCctpMessage {
 
 /** bytes32 of the native USDC token on a chain (as it appears in burnToken). */
 export function usdcBytes32(chain: CctpChain): string {
-  if (chain === 'sui') return addressToBytes32('sui', CCTP_V2.sui.usdcPackage);
+  // On Sui, Circle's token id is keccak256 of the coin type without its 0x, not the package address.
+  if (chain === 'sui') return keccak256(stringToBytes(CCTP_V2.sui.usdc.slice(2)));
   return addressToBytes32(chain, CCTP_V2[chain].usdc);
 }
 

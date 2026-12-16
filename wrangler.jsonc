@@ -68,10 +68,6 @@
         "class_name": "SplashDeviceAgent"
       },
       {
-        "name": "ShadeExecutorAgent",
-        "class_name": "ShadeExecutorAgent"
-      },
-      {
         "name": "TreasuryAgents",
         "class_name": "TreasuryAgents"
       },
@@ -94,10 +90,6 @@
       {
         "name": "UltronSigningAgent",
         "class_name": "UltronSigningAgent"
-      },
-      {
-        "name": "Aegislash",
-        "class_name": "Aegislash"
       },
       {
         "name": "SneaselWatcherAgent",
@@ -239,6 +231,16 @@
       // The 4 GiB Ultron signer container is gone: Ultron no longer signs sol@ultron withdrawals server-side.
       "tag": "v24",
       "deleted_classes": ["UltronSignerContainer"]
+    },
+    {
+      // Aegislash was an unfinished compliance skeleton. It never held any user data.
+      "tag": "v25",
+      "deleted_classes": ["Aegislash"]
+    },
+    {
+      // Shade is dropped. Zero open orders on chain when this was written (2026-12-16).
+      "tag": "v26",
+      "deleted_classes": ["ShadeExecutorAgent"]
     }
   ],
 

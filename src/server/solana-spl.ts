@@ -2,7 +2,6 @@
  * Solana SPL Token operations — raw instruction construction for CF Workers.
  * No @solana/web3.js, no @solana/spl-token. Pure fetch() + Ed25519 signing.
  *
- * Used by OpenCLOB to mint iUSD natively on Solana via BAM attestation.
  * TODO: migrate to P-tokens for 95% CU savings once stable.
  */
 import { ed25519 } from '@noble/curves/ed25519.js';
@@ -300,40 +299,6 @@ function closeAccountIx(
   };
 }
 
-/** SPL mints that are dead and get burned, not moved, when a legacy wallet is swept: the old Solana iUSD. */
-export const DEAD_SPL_MINTS = new Set(['Jk4P1ADUyiEY9e6X4VRPt9vN8Za87tjZ7sq2QWRgpps']);
-export function splSweepMode(mint: string): 'burn' | 'transfer' { return DEAD_SPL_MINTS.has(mint) ? 'burn' : 'transfer'; }
-
-/** Token Program BurnChecked (opcode 15) of the whole balance, then CloseAccount with rent back to the owner. */
-export function burnAndCloseIxs(account: Uint8Array, mint: Uint8Array, owner: Uint8Array, amount: bigint, decimals: number): SolInstruction[] {
-  return [
-    {
-      programId: b58decode(TOKEN_PROGRAM),
-      accounts: [
-        { pubkey: account, isSigner: false, isWritable: true },
-        { pubkey: mint, isSigner: false, isWritable: true },
-        { pubkey: owner, isSigner: true, isWritable: false },
-      ],
-      data: concat(new Uint8Array([15]), u64LE(amount), new Uint8Array([decimals])),
-    },
-    closeAccountIx(account, owner, owner),
-  ];
-}
-
-/** Burn a dead token's whole balance and close its account (rent returns to the owner). */
-export async function burnAndCloseSplAccount(
-  signFn: (msg: Uint8Array) => Promise<Uint8Array>,
-  ownerPubkey: Uint8Array, account: Uint8Array, mintPubkey: Uint8Array, amount: bigint, decimals: number, config: SolanaRpcConfig,
-): Promise<{ signature: string }> {
-  const blockhash = await getRecentBlockhash(config);
-  const { message } = buildMessage(ownerPubkey, withPriorityFee(burnAndCloseIxs(account, mintPubkey, ownerPubkey, amount, decimals)), blockhash);
-  const sig = await signFn(message);
-  const rawTx = concat(compactU16(1), sig, message);
-  const signature = await sendViaHelius(config, btoa(String.fromCharCode(...rawTx)), config.heliusApiKey);
-  console.log(`[solana-spl] Burned ${amount} of dead mint ${b58encode(mintPubkey).slice(0, 8)}… and closed its account, tx: ${signature}`);
-  return { signature };
-}
-
 /** System Program: Transfer — native SOL transfer. Opcode 2. */
 function systemTransferIx(
   source: Uint8Array,
@@ -544,104 +509,6 @@ async function getRecentBlockhash(config: SolanaRpcConfig): Promise<Uint8Array> 
 async function getRentExempt(config: SolanaRpcConfig, size: number): Promise<bigint> {
   const result = await rpcCall(config, 'getMinimumBalanceForRentExemption', [size]);
   return BigInt(result);
-}
-
-/**
- * Create a new SPL token mint on Solana.
- * Returns the mint address (base58).
- *
- * @param signFn - Ed25519 sign function (from IKA dWallet)
- * @param payerPubkey - 32-byte payer public key
- * @param decimals - token decimals (9 for iUSD)
- * @param config - RPC endpoints
- */
-export async function createSplMint(
-  signFn: (msg: Uint8Array) => Promise<Uint8Array>,
-  payerPubkey: Uint8Array,
-  decimals: number,
-  config: SolanaRpcConfig,
-): Promise<{ mintAddress: string; signature: string }> {
-  // Generate ephemeral keypair for the mint account. WebCrypto's
-  // Ed25519 raw-importKey only accepts public keys with 'verify' usage,
-  // so we use generateKey and pull the raw public bytes out of that.
-  const kp = await crypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify']) as CryptoKeyPair;
-  const mintPubRaw = new Uint8Array(await crypto.subtle.exportKey('raw', kp.publicKey));
-  const mintSignFn = async (msg: Uint8Array) => {
-    const sig = await crypto.subtle.sign('Ed25519', kp.privateKey, msg);
-    return new Uint8Array(sig);
-  };
-
-  const rentLamports = await getRentExempt(config, 82); // Mint account = 82 bytes
-  const blockhash = await getRecentBlockhash(config);
-
-  const tokenProgram = b58decode(TOKEN_PROGRAM);
-
-  // ComputeBudget instructions must be first in the PTB. withPriorityFee
-  // prepends setComputeUnitLimit + setComputeUnitPrice so Helius Sender's
-  // 0.0002 SOL minimum tip is met.
-  const instructions: SolInstruction[] = withPriorityFee([
-    createAccountIx(payerPubkey, mintPubRaw, rentLamports, 82n, tokenProgram),
-    initializeMint2Ix(mintPubRaw, decimals, payerPubkey), // payer = mint authority
-  ]);
-
-  const { message, signerCount } = buildMessage(payerPubkey, instructions, blockhash);
-
-  // Sign with both payer and mint keypair
-  const payerSig = await signFn(message);
-  const mintSig = await mintSignFn(message);
-
-  // Build signed transaction: [compact sigCount, ...sigs(64 each), message]
-  const sigBytes = signerCount === 2
-    ? concat(compactU16(2), payerSig, mintSig)
-    : concat(compactU16(signerCount), payerSig, mintSig);
-
-  const rawTx = concat(sigBytes, message);
-  const txB64 = btoa(String.fromCharCode(...rawTx));
-
-  const result = await sendViaHelius(config, txB64, config.heliusApiKey);
-  const mintAddr = b58encode(mintPubRaw);
-  console.log(`[solana-spl] Created mint: ${mintAddr}, tx: ${result}`);
-
-  return { mintAddress: mintAddr, signature: result };
-}
-
-/**
- * Mint iUSD SPL tokens to a recipient on Solana.
- * Creates ATA if needed (idempotent), then mints.
- *
- * @param signFn - Ed25519 sign function (mint authority)
- * @param payerPubkey - 32-byte payer public key (= mint authority)
- * @param mintPubkey - 32-byte mint public key
- * @param recipientPubkey - 32-byte recipient wallet public key
- * @param amount - amount in smallest units (1 iUSD = 1_000_000_000 with 9 decimals)
- * @param config - RPC endpoints
- */
-export async function mintSplTokens(
-  signFn: (msg: Uint8Array) => Promise<Uint8Array>,
-  payerPubkey: Uint8Array,
-  mintPubkey: Uint8Array,
-  recipientPubkey: Uint8Array,
-  amount: bigint,
-  config: SolanaRpcConfig,
-): Promise<{ ata: string; signature: string }> {
-  const ata = await deriveATA(recipientPubkey, mintPubkey);
-  const blockhash = await getRecentBlockhash(config);
-
-  const instructions: SolInstruction[] = withPriorityFee([
-    createATAIdempotentIx(payerPubkey, ata, recipientPubkey, mintPubkey),
-    mintToIx(mintPubkey, ata, payerPubkey, amount),
-  ]);
-
-  const { message } = buildMessage(payerPubkey, instructions, blockhash);
-  const sig = await signFn(message);
-  const rawTx = concat(compactU16(1), sig, message);
-  const txB64 = btoa(String.fromCharCode(...rawTx));
-
-  const result = await sendViaHelius(config, txB64, config.heliusApiKey);
-  const ataAddr = b58encode(ata);
-  console.log(`[solana-spl] Minted ${amount} to ATA ${ataAddr}, tx: ${result}`);
-
-  return { ata: ataAddr, signature: result };
 }
 
 /**

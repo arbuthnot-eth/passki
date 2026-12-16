@@ -9,6 +9,7 @@
  */
 
 import { Transaction } from '@mysten/sui/transactions';
+import { addDeepbookSwap, quoteDeepbook } from './deepbook.js';
 import { getState, signPersonalMessage, signAndExecuteTransaction, signTransaction, getSuiWallets, connect, disconnect, subscribe as subscribeWallet } from './wallet.js';
 import { initUI, showToast, showToastWithRetry, showBackpackLockedToast, updateAppState, grpcClient, enrollAllKnownAddresses, SUI_DROP_URI, getAppState } from './ui.js';
 
@@ -2598,18 +2599,16 @@ console.log('[ski] authorizeRouter / revokeRouter hooks installed — await auth
 // swaps in the same shape (separate hook per chain; parse once, route).
 //
 //   await sendWhelm('ultron', 5)                    // 5 WAL → ultron
-//   await sendWhelm('iusd.whelm.eth', 10)            // trailing .whelm.eth accepted
+//   await sendWhelm('brando.whelm.eth', 10)           // trailing .whelm.eth accepted
 //   await sendWhelm('ultron', 1, { coinType: SUI })  // 1 SUI → ultron
 const WAL_COIN_TYPE = '0x356a26eb9e012a68958082340d4c4116e7f55615cf27affcff209cf0ae544f59::wal::WAL';
 const SUI_COIN_TYPE = '0x2::sui::SUI';
-const WAL_DECIMALS = 9;
-const SUI_DECIMALS = 9;
 
 const _sendWhelm = async (
   whelmName: string,
-  amountWhole: number,
+  amountWhole: number | string,
   opts?: { coinType?: string; decimals?: number },
-): Promise<{ ok: boolean; digest?: string; targetAddress?: string; error?: string }> => {
+): Promise<{ ok: boolean; digest?: string; targetAddress?: string; error?: string; unconfirmed?: boolean }> => {
   const ws = getState();
   if (ws.status !== 'connected' || !ws.address) {
     showToast('Connect a Sui wallet first');
@@ -2617,56 +2616,32 @@ const _sendWhelm = async (
   }
   const bareLabel = whelmName.replace(/\.whelm\.eth$/i, '').toLowerCase();
   const coinType = opts?.coinType ?? WAL_COIN_TYPE;
-  const decimals = opts?.decimals
-    ?? (coinType === WAL_COIN_TYPE ? WAL_DECIMALS
-      : coinType === SUI_COIN_TYPE ? SUI_DECIMALS
-      : 9);
   const coinLabel = coinType === WAL_COIN_TYPE ? 'WAL'
     : coinType === SUI_COIN_TYPE ? 'SUI'
     : coinType.split('::').pop() ?? coinType.slice(0, 12);
 
   try {
+    const { sendBaseUnits } = await import('./client/send-units.js');
+    const amountMist = sendBaseUnits(coinType, amountWhole, opts?.decimals);
     // 1. Resolve <bareLabel>.whelm.eth → sui address via SUIAMI roster.
     //    chainAt reads the roster directly; the .whelm.eth suffix is
     //    the canonical external handle but the storage lives in SUIAMI.
+    // A pasted Sui address is already the target.
     const { chainAt } = await import('./client/chain-at.js');
-    const targetAddress = await chainAt(`sui@${bareLabel}`);
+    const targetAddress = /^0x[0-9a-f]{64}$/.test(bareLabel) ? bareLabel : await chainAt(`sui@${bareLabel}`);
     if (!targetAddress || !targetAddress.startsWith('0x')) {
       const msg = `no sui address in SUIAMI for ${bareLabel} (via ${whelmName})`;
       showToast(msg);
       return { ok: false, error: msg };
     }
 
-    // 2. Build a Sui PTB splitting `amount` from a coin of type and
-    //    transferring to target. For SUI specifically split from gas.
-    const amountMist = BigInt(Math.floor(amountWhole * 10 ** decimals));
-    const { Transaction } = await import('@mysten/sui/transactions');
-    const tx = new Transaction();
-    let coinArg;
-    if (coinType === SUI_COIN_TYPE) {
-      coinArg = tx.splitCoins(tx.gas, [tx.pure.u64(amountMist)]);
-    } else {
-      // Fetch caller's coins of this type and merge them into one to split from.
-      const { SuiGraphQLClient } = await import('@mysten/sui/graphql');
-      const gql = new SuiGraphQLClient({ url: 'https://graphql.mainnet.sui.io/graphql', network: 'mainnet' });
-      const owned = await gql.listCoins({ owner: ws.address, coinType });
-      const coins = owned.objects ?? [];
-      if (coins.length === 0) {
-        const msg = `no ${coinLabel} coins owned by ${ws.address.slice(0, 10)}…`;
-        showToast(msg);
-        return { ok: false, error: msg };
-      }
-      const primary = coins[0].objectId;
-      if (coins.length > 1) {
-        tx.mergeCoins(tx.object(primary), coins.slice(1).map(c => tx.object(c.objectId)));
-      }
-      coinArg = tx.splitCoins(tx.object(primary), [tx.pure.u64(amountMist)]);
-    }
-    tx.transferObjects([coinArg], tx.pure.address(targetAddress));
-    tx.setSender(ws.address);
+    // 2. Build the transfer.
+    const { buildSendTx } = await import('./suins.js');
+    const bytes = await buildSendTx(ws.address, targetAddress, coinType, amountMist);
 
     showToast(`Sending ${amountWhole} ${coinLabel} → ${whelmName} (${targetAddress.slice(0, 10)}\u2026)`);
-    const { digest } = await signAndExecuteTransaction(tx as unknown as Uint8Array);
+    const { signAndConfirm } = await import('./client/sign-once.js');
+    const { digest } = await signAndConfirm(bytes, (b) => signAndExecuteTransaction(b));
     showToast(`\u2713 Sent ${amountWhole} ${coinLabel} → ${whelmName}`);
     console.log(`[sendWhelm] digest: ${digest} → ${targetAddress}`);
     return { ok: true, digest, targetAddress };
@@ -2677,7 +2652,7 @@ const _sendWhelm = async (
       try { navigator.clipboard?.writeText(msg); } catch { /* clipboard blocked */ }
       showToast(`sendWhelm failed: ${prettyToastPreview(msg)}`);
     }
-    return { ok: false, error: msg };
+    return { ok: false, error: msg, unconfirmed: err instanceof Error && err.name === 'NotConfirmedError' };
   }
 };
 (window as unknown as { sendWhelm: typeof _sendWhelm }).sendWhelm = _sendWhelm;
@@ -3337,18 +3312,8 @@ import('./waap.js').then(async ({ registerWaaP, purgeWaaPState, reinitWaaP }) =>
         const { getCachedKeyVersion } = await import('./client/thunder.js');
         return getCachedKeyVersion(uuid).toString();
       },
-      /** Cache $X NS → cash the user's entire NS balance into iUSD
-       *  delivered back to their own wallet via a single atomic PTB:
-       *
-       *    merge NS coins
-       *    → DeepBook swap_exact_base_for_quote (NS → USDC)
-       *    → DeepBook swap_exact_base_for_quote (USDC → iUSD)
-       *    → transferObjects [iUSD, change coins] to sender
-       *
-       *  The user ends up with iUSD in their own wallet — NOT in
-       *  ultron's cache. iUSD is the system's cross-chain stable,
-       *  so from there it's redeemable via the existing Ignite
-       *  path to any chain's gas token or USDC equivalent.
+      /** Swap the user's entire NS balance to USDC in their own wallet, in one PTB:
+       *    merge NS coins → DeepBook NS/USDC → transfer USDC and change to sender
        *
        *  Gas: sponsored path for non-WaaP (ultron is gas payer via
        *  signTransaction + /api/sponsor-gas); drip-then-execute for
@@ -3390,17 +3355,15 @@ import('./waap.js').then(async ({ registerWaaP, purgeWaaPState, reinitWaaP }) =>
         if (coins.length === 0) { console.log('[.SKI] sweepNsToCache: no NS to sweep'); return { swept: 0, digest: null }; }
         const totalNs = coins.reduce((s, c) => s + BigInt(c.contents?.json?.balance ?? '0'), 0n);
 
-        // DeepBook constants (mirror src/suins.ts).
-        const DB_PACKAGE = '0x337f4f4f6567fcd778d5454f27c16c70e2f274cc6377ea6249ddf491482ef497';
-        const DB_NS_USDC_POOL = '0x0c0fdd4008740d81a8a7d4281322aee71a1b62c449eb5b142656753d89ebc060';
-        const DB_NS_USDC_POOL_INITIAL_SHARED_VERSION = 414947421;
-        const DB_IUSD_USDC_POOL = '0x38df72f5d07607321d684ed98c9a6c411c0b8968e100a1cd90a996f912cd6ce1';
-        const DB_IUSD_USDC_POOL_INITIAL_SHARED_VERSION = 832866334;
-        const DB_DEEP_TYPE = '0xdeeb7a4662eec9f2f3def03fb937a663dddaa2e215b8078a284d026b7946c270::deep::DEEP';
-        const USDC_TYPE = '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC';
-        const IUSD_TYPE = '0x2c5653668edefe2a782bf755e02bda56149e7b65b56f6245fb75b718941d2ec9::iusd::IUSD';
+        const market = {
+          pool: '0x0c0fdd4008740d81a8a7d4281322aee71a1b62c449eb5b142656753d89ebc060', // NS/USDC
+          baseType: NS_TYPE,
+          quoteType: '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC',
+          sell: true,
+        };
+        const quote = await quoteDeepbook(gql, { ...market, amount: totalNs });
 
-        /** Build the cache PTB: NS → USDC → iUSD → sender. */
+        /** Build the PTB: NS → USDC → sender. */
         const buildSweepTx = (opts: { gasOwner?: string; gasCoins?: Array<{ objectId: string; version: string; digest: string }> }) => {
           const tx = new Transaction();
           tx.setSender(normalizeSuiAddress(addr));
@@ -3416,53 +3379,10 @@ import('./waap.js').then(async ({ registerWaaP, purgeWaaPState, reinitWaaP }) =>
             tx.mergeCoins(nsPrimary, coins.slice(1).map(c => tx.objectRef({ objectId: c.address, version: c.version, digest: c.digest })));
           }
           // 2. DeepBook swap NS → USDC.
-          const [zeroDeep1] = tx.moveCall({
-            target: '0x2::coin::zero',
-            typeArguments: [DB_DEEP_TYPE],
-          });
-          const [usdcOut, nsChange, deepChange1] = tx.moveCall({
-            target: `${DB_PACKAGE}::pool::swap_exact_base_for_quote`,
-            typeArguments: [NS_TYPE, USDC_TYPE],
-            arguments: [
-              tx.sharedObjectRef({
-                objectId: DB_NS_USDC_POOL,
-                initialSharedVersion: DB_NS_USDC_POOL_INITIAL_SHARED_VERSION,
-                mutable: true,
-              }),
-              nsPrimary,
-              zeroDeep1,
-              tx.pure.u64(0),          // min_quote_out — 0 = accept any
-              tx.object('0x6'),         // clock
-            ],
-          });
-          // 3. DeepBook swap USDC → iUSD (iUSD is base, USDC is quote).
-          //    Use swap_exact_quote_for_base: spend all USDC for as
-          //    much iUSD as we can get.
-          const [zeroDeep2] = tx.moveCall({
-            target: '0x2::coin::zero',
-            typeArguments: [DB_DEEP_TYPE],
-          });
-          const [iusdOut, usdcChange, deepChange2] = tx.moveCall({
-            target: `${DB_PACKAGE}::pool::swap_exact_quote_for_base`,
-            typeArguments: [IUSD_TYPE, USDC_TYPE],
-            arguments: [
-              tx.sharedObjectRef({
-                objectId: DB_IUSD_USDC_POOL,
-                initialSharedVersion: DB_IUSD_USDC_POOL_INITIAL_SHARED_VERSION,
-                mutable: true,
-              }),
-              usdcOut,
-              zeroDeep2,
-              tx.pure.u64(0),
-              tx.object('0x6'),
-            ],
-          });
-          // 4. Transfer everything back to the sender. iUSD is the
-          //    win; the *change coins (NS/USDC/DEEP slivers) all
-          //    return to the user too so no dust stays stuck in
-          //    the PTB.
+          const swapped = addDeepbookSwap(tx, { ...market, coin: nsPrimary, minOut: quote.minOut });
+          // 3. Send the USDC and any change back to the sender.
           tx.transferObjects(
-            [iusdOut, nsChange, usdcChange, deepChange1, deepChange2],
+            [...swapped],
             tx.pure.address(normalizeSuiAddress(addr)),
           );
           return tx;
@@ -3492,7 +3412,7 @@ import('./waap.js').then(async ({ registerWaaP, purgeWaaPState, reinitWaaP }) =>
                 signatures: [userSig.signature, sponsorSig],
               });
               const digest = (exec as any)?.digest ?? (exec as any)?.Transaction?.digest ?? '';
-              console.log(`[.SKI] swept ${Number(totalNs) / 1e6} NS → ultron gaslessly (${digest || 'no digest'})`);
+              console.log(`[.SKI] swept ${Number(totalNs) / 1e6} NS → USDC gaslessly (${digest || 'no digest'})`);
               return { swept: Number(totalNs) / 1e6, digest };
             }
             console.warn('[.SKI] sponsored sweep rejected — falling back to drip path');
@@ -3592,19 +3512,6 @@ import('./waap.js').then(async ({ registerWaaP, purgeWaaPState, reinitWaaP }) =>
   } catch {}
 })();
 
-// Handle ?prism= URL param — Prism intent QR code
-// Format: prism=usdc:10.006296 → send 10.006296 USDC to ultron, triggers quest fill
-(async () => {
-  const prismParam = new URLSearchParams(location.search).get('prism');
-  if (!prismParam) return;
-  // Store prism intent — the UI will pick it up when wallet connects
-  try { sessionStorage.setItem('ski:prism-intent', prismParam); } catch {}
-  // Clean URL
-  const url = new URL(location.href);
-  url.searchParams.delete('prism');
-  history.replaceState(null, '', url.pathname + url.search);
-})();
-
 // Handle ?send=<name|0x…>&amount=<n>&coin=SUI|USDC — a send link. Stored until the
 // wallet connects, then ui.ts shows a confirm dialog with the resolved address.
 (async () => {
@@ -3613,10 +3520,10 @@ import('./waap.js').then(async ({ registerWaaP, purgeWaaPState, reinitWaaP }) =>
   const { parseSendIntent } = await import('./client/send-intent.js');
   const intent = parseSendIntent(params);
   const url = new URL(location.href);
-  for (const k of ['send', 'amount', 'coin']) url.searchParams.delete(k);
+  for (const k of ['send', 'amount', 'coin', 'chain']) url.searchParams.delete(k);
   history.replaceState(null, '', url.pathname + url.search + url.hash);
   if (!intent) { showToast('That send link is invalid or over the link limit'); return; }
-  try { sessionStorage.setItem('ski:send-intent', new URLSearchParams({ send: intent.to, amount: intent.amount, coin: intent.coin }).toString()); } catch {}
+  try { sessionStorage.setItem('ski:send-intent', new URLSearchParams({ send: intent.to, amount: intent.amount, coin: intent.coin, ...(intent.chain ? { chain: intent.chain } : {}) }).toString()); } catch {}
   const { runPendingSendIntent } = await import('./ui.js');
   if (getState().status === 'connected') { await runPendingSendIntent(); return; }
   // Not connected yet (signed out, or a session still restoring): run as soon as a

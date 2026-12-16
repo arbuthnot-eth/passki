@@ -706,17 +706,6 @@ export async function sendThunder(opts: {
   senderName?: string;
   recipientName?: string;
   transfer?: { recipientAddress: string; amountMist: bigint };
-  /** iUSD-native transfer path. Used when the sender has no SUI
-   *  (or not enough SUI to cover a SUI-denominated split). Splits
-   *  `amountMist` (iUSD, 9 decimals, 1:1 USD) from the provided
-   *  primary coin and transfers it directly to `recipientAddress`.
-   *  Gas MUST be sponsored by ultron — the sender has no SUI. */
-  iusdTransfer?: {
-    recipientAddress: string;
-    amountMist: bigint;
-    primaryCoinId: string;
-    mergeCoinIds?: string[];
-  };
   /** User's intended USD amount — used verbatim in the encrypted
    *  transfer note so it reflects what the user typed, not the
    *  slippage-inflated SUI equivalent. */
@@ -752,7 +741,6 @@ export async function sendThunder(opts: {
 
   const client = getThunderClient();
   const hasTransfer = opts.transfer && opts.transfer.amountMist > 0n && opts.signAndExecute;
-  const hasIusdTransfer = opts.iusdTransfer && opts.iusdTransfer.amountMist > 0n && opts.signAndExecute;
   const hasFiles = Array.isArray(opts.files) && opts.files.length > 0;
 
   // Check if Storm exists
@@ -767,7 +755,7 @@ export async function sendThunder(opts: {
 
   // ─── Build single PTB: transfer + Storm + SUIAMI roster ──────
   // One signature covers everything
-  if ((hasTransfer || hasIusdTransfer || needsStorm) && opts.signAndExecute) {
+  if ((hasTransfer || needsStorm) && opts.signAndExecute) {
 
     const tx = new Transaction();
     tx.setSender(normalizeSuiAddress(_address));
@@ -782,9 +770,8 @@ export async function sendThunder(opts: {
     // sponsor, making ultron foot the transfer amount. Sponsored
     // transfers need a separate owned-coin path that we don't build here.
     // Sponsor branch: the caller opts in via `sponsored: true`.
-    // iUSD transfers can't use tx.gas for the transfer amount, so
-    // sponsorship is compatible — but it breaks on WaaP (iframe
-    // re-serializes bytes, invalidating the sponsor signature).
+    // Sponsorship breaks on WaaP (iframe re-serializes bytes,
+    // invalidating the sponsor signature).
     // The UI decides per-wallet whether to sponsor or to pin a
     // pre-dripped SUI coin via gasPayment.
     const doSponsor = !!opts.sponsored && !hasTransfer;
@@ -885,24 +872,6 @@ export async function sendThunder(opts: {
       }
     }
 
-    // 1b. iUSD-native transfer (no SUI needed). Splits from a user-
-    // owned iUSD coin and transferObjects to the recipient. Gas is
-    // covered by the sponsor branch above (doSponsor === true).
-    // Privacy is sacrificed vs. the shielded SUI path — amount +
-    // recipient land in the on-chain event stream — but it's the
-    // ONLY viable route for a wallet with zero SUI. The storm note
-    // still carries the encrypted $ label so the recipient sees the
-    // transfer context in the Storm even without scanning chain.
-    if (hasIusdTransfer) {
-      const t = opts.iusdTransfer!;
-      const primary = tx.object(t.primaryCoinId);
-      if (t.mergeCoinIds && t.mergeCoinIds.length > 0) {
-        tx.mergeCoins(primary, t.mergeCoinIds.map(id => tx.object(id)));
-      }
-      const [iusdOut] = tx.splitCoins(primary, [tx.pure.u64(t.amountMist)]);
-      tx.transferObjects([iusdOut], tx.pure.address(t.recipientAddress));
-    }
-
     // 2. Storm creation (if no on-chain Storm exists)
     if (needsStorm) {
       const members = opts.recipientAddress ? [opts.recipientAddress] : [];
@@ -973,12 +942,11 @@ export async function sendThunder(opts: {
     // verify the on-chain record via that suffix without leaking any
     // info the on-chain tx doesn't already publish. The 💸 prefix is
     // the render-side marker that styles the bubble green.
-    if (hasTransfer || hasIusdTransfer) {
+    if (hasTransfer) {
       // Prefer the user's stated intent (what they typed in the input)
       // over anything derived from the mist amount. If intent is
       // missing, fall back to the text regex, then finally to the
-      // mist → USD conversion as a last resort. iUSD is 1:1 USD at
-      // 9 decimals, so its mist / 1e9 already gives a USD figure.
+      // mist → USD conversion as a last resort.
       let amtLabel = '';
       if (typeof opts.intentUsd === 'number' && opts.intentUsd > 0) {
         amtLabel = String(opts.intentUsd).replace(/\.00?$/, '');
@@ -986,8 +954,6 @@ export async function sendThunder(opts: {
         const _m = opts.text.match(/\$(\d+(?:\.\d+)?|\.\d+)/);
         if (_m) {
           amtLabel = _m[1].startsWith('.') ? `0${_m[1]}` : _m[1];
-        } else if (hasIusdTransfer) {
-          amtLabel = (Number(opts.iusdTransfer!.amountMist) / 1e9).toFixed(2);
         } else {
           amtLabel = (Number(opts.transfer!.amountMist) / 1e9).toFixed(2);
         }
@@ -1022,7 +988,7 @@ export async function sendThunder(opts: {
     // no attachments, the send is complete — otherwise fall through
     // to the attachment path (SDK sendMessage) or the plain Seal+DO
     // path below with the $token-stripped text body.
-    if ((hasTransfer || hasIusdTransfer) && !hasFiles) {
+    if (hasTransfer && !hasFiles) {
       const textWithoutAmount = opts.text.replace(/@\S+\$(?:\d+(?:\.\d+)?|\.\d+)/g, '').trim();
       if (!textWithoutAmount) {
         return { messageId: 'transfer' };
@@ -1034,7 +1000,7 @@ export async function sendThunder(opts: {
   // before sending the follow-up message — otherwise the recipient
   // sees "@ralph$1 hey" as plaintext on top of the transfer bubble.
   // When there's no transfer, this regex is a no-op.
-  const _bodyText = (hasTransfer || hasIusdTransfer)
+  const _bodyText = (hasTransfer)
     ? opts.text.replace(/@\S+\$(?:\d+(?:\.\d+)?|\.\d+)/g, '').trim()
     : opts.text;
 
@@ -1982,7 +1948,6 @@ export type ThunderErrorKind =
   | 'insufficient-gas'
   | 'insufficient-balance'
   | 'pool-liquidity'
-  | 'iusd-undercollateralized'
   | 'object-not-found'
   | 'sequence-too-old'
   | 'session-expired'
@@ -2031,11 +1996,6 @@ export function humanizeThunderError(err: unknown): HumanizedError {
   // ── DeepBook pool liquidity (abort code 12) ─────────────────────
   if (/moveabort.*abort code:\s*12/i.test(raw) || lower.includes('insufficient liquidity')) {
     return { kind: 'pool-liquidity', message: 'Pool liquidity too low. Try a smaller amount.', silent: false };
-  }
-
-  // ── iUSD undercollateralized (abort code 1 in iusd::mint) ───────
-  if (/moveabort.*abort code:\s*1.*iusd::mint/i.test(raw)) {
-    return { kind: 'iusd-undercollateralized', message: 'iUSD mint blocked — collateral state is unhealthy.', silent: false };
   }
 
   // ── Storm / object not found (fresh-Storm propagation race) ─────

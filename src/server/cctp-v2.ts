@@ -30,6 +30,9 @@ import {
   CCTP_DOMAIN,
   CCTP_V2,
   IRIS_API,
+  CCTP_FORWARD_HOOK,
+  FINALITY_STANDARD,
+  withForwardFee,
   addressToBytes32,
   buildBurnPayload,
   buildQuote,
@@ -66,14 +69,14 @@ async function withTimeout(f: typeof fetch, url: string, ms = IRIS_TIMEOUT_MS): 
 }
 
 /** GET /v2/burn/USDC/fees/{src}/{dst}; null when Circle is unreachable or answers garbage (caller falls back). */
-export async function fetchIrisFees(sourceDomain: number, destDomain: number, f: typeof fetch = fetch): Promise<IrisFeeRow[] | null> {
+export async function fetchIrisFees(sourceDomain: number, destDomain: number, f: typeof fetch = fetch, forward = false): Promise<IrisFeeRow[] | null> {
   try {
-    const res = await withTimeout(f, IRIS_API + '/v2/burn/USDC/fees/' + sourceDomain + '/' + destDomain);
+    const res = await withTimeout(f, IRIS_API + '/v2/burn/USDC/fees/' + sourceDomain + '/' + destDomain + (forward ? '?forward=true' : ''));
     if (!res.ok) return null;
     const j = (await res.json()) as unknown;
     if (!Array.isArray(j)) return null;
     const rows = j
-      .map((r) => ({ finalityThreshold: Number((r as IrisFeeRow).finalityThreshold), minimumFee: Number((r as IrisFeeRow).minimumFee) }))
+      .map((r) => ({ finalityThreshold: Number((r as IrisFeeRow).finalityThreshold), minimumFee: Number((r as IrisFeeRow).minimumFee), ...(forward ? { forwardFeeMicro: Number((r as { forwardFee?: { med?: number } }).forwardFee?.med) } : {}) }))
       .filter((r) => Number.isFinite(r.finalityThreshold) && Number.isFinite(r.minimumFee));
     return rows.length ? rows : null;
   } catch { return null; }
@@ -85,6 +88,9 @@ export interface IrisMessage {
   attestation: string | null;
   eventNonce: string | null;
   decoded: DecodedCctpMessage | null;
+  /** Forwarding Service progress, when the burn asked for it. */
+  forwardState?: string | null;
+  destinationTxHash?: string | null;
 }
 export type IrisLookup = { found: false } | { found: true; messages: IrisMessage[] };
 
@@ -104,7 +110,8 @@ export async function fetchIrisMessages(sourceDomain: number, txHash: string, f:
       let decoded: DecodedCctpMessage | null = null;
       if (message) { try { decoded = decodeCctpMessage(message); } catch { decoded = null; } }
       const complete = m.status === 'complete' && !!att && !!message;
-      return { status: complete ? 'complete' as const : 'pending' as const, message, attestation: complete ? att : null, eventNonce: m.eventNonce == null ? null : String(m.eventNonce), decoded };
+      return { status: complete ? 'complete' as const : 'pending' as const, message, attestation: complete ? att : null, eventNonce: m.eventNonce == null ? null : String(m.eventNonce), decoded,
+        forwardState: typeof m.forwardState === 'string' ? m.forwardState : null, destinationTxHash: typeof m.destinationMintTxHash === 'string' ? m.destinationMintTxHash : null };
     }),
   };
 }
@@ -160,6 +167,7 @@ export interface BridgeEnv {
   SPONSOR_RATE_LIMITER?: { limit(o: { key: string }): Promise<{ success: boolean }> };
   PASSKI_OPERATOR_TOKEN?: string;
   HELIUS_API_KEY?: string;
+  BASE_RPC_URL?: string;
   [k: string]: unknown;
 }
 
@@ -188,7 +196,9 @@ export async function defaultNonceUsedOnSui(nonceHex: string, f: typeof fetch = 
 export interface UsdcBridgeDeps {
   now?: () => number;
   fetch?: typeof fetch;
-  fetchFees?: (sourceDomain: number, destDomain: number) => Promise<IrisFeeRow[] | null>;
+  fetchFees?: (sourceDomain: number, destDomain: number, forward?: boolean) => Promise<IrisFeeRow[] | null>;
+  /** Does Circle's USDC contract refuse to pay this address? */
+  isBlockedByCircle?: (chain: 'base' | 'ethereum', address: string, env?: BridgeEnv) => Promise<boolean>;
   fetchMessages?: (sourceDomain: number, txHash: string) => Promise<IrisLookup>;
   /** Defaults to a GraphQL read of Sui's used-nonce table. */
   nonceUsedOnSui?: (nonceHex: string) => Promise<boolean>;
@@ -228,12 +238,21 @@ function micro(v: unknown): bigint | null {
 
 const SOLANA_SYSTEM_PROGRAM = '1'.repeat(32);
 const NOT_A_SOLANA_WALLET = 'recipient must be a Solana wallet address, not a token account or program address';
+async function defaultIsBlockedByCircle(chain: 'base' | 'ethereum', address: string, env: BridgeEnv | undefined, f: typeof fetch): Promise<boolean> {
+  const rpc = chain === 'base' ? env?.BASE_RPC_URL || 'https://mainnet.base.org' : 'https://ethereum-rpc.publicnode.com';
+  const data = '0xfe575a87' + address.slice(2).toLowerCase().padStart(64, '0'); // isBlacklisted(address)
+  const res = await f(rpc, { method: 'POST', signal: AbortSignal.timeout(IRIS_TIMEOUT_MS), headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_call', params: [{ to: CCTP_V2[chain].usdc, data }, 'latest'] }) });
+  const { result } = await res.json() as { result?: string };
+  if (!result || !/^0x0{63}[01]$/.test(result)) throw new Error('unexpected answer from ' + chain);
+  return result.endsWith('1');
+}
 
 export function createUsdcBridgeApp(deps: UsdcBridgeDeps = {}) {
   const f = deps.fetch ?? ((...a: Parameters<typeof fetch>) => fetch(...a));
-  const fetchFees = deps.fetchFees ?? ((s: number, d: number) => fetchIrisFees(s, d, f));
+  const fetchFees = deps.fetchFees ?? ((s: number, d: number, forward?: boolean) => fetchIrisFees(s, d, f, forward));
   const fetchMessages = deps.fetchMessages ?? ((s: number, h: string) => fetchIrisMessages(s, h, f));
   const nonceUsedOnSui = deps.nonceUsedOnSui ?? ((n: string) => defaultNonceUsedOnSui(n, deps.fetch ?? fetch));
+  const isBlockedByCircle = deps.isBlockedByCircle ?? ((chain: 'base' | 'ethereum', a: string, env?: BridgeEnv) => defaultIsBlockedByCircle(chain, a, env, f));
   const app = new Hono<{ Bindings: BridgeEnv }>();
 
   const solanaRpc = deps.solanaRpc ?? ((env: BridgeEnv, m: string, p: unknown[]) => defaultSolanaRpc(env, m, p, f));
@@ -275,19 +294,34 @@ export function createUsdcBridgeApp(deps: UsdcBridgeDeps = {}) {
       if (found[0] && found[0].owner !== SOLANA_SYSTEM_PROGRAM) return c.json({ ok: false, error: NOT_A_SOLANA_WALLET }, 400);
       recipientTokenAccount = { address: ata, exists: !!found[1] };
     }
-    const fees = await fetchFees(CCTP_DOMAIN[fromChain], CCTP_DOMAIN[toChain]).catch(() => null);
+    if (toChain === 'base' || toChain === 'ethereum') {
+      // Circle's contract never mints to an address it has blocked, including its own. USDC burned for one is gone.
+      let blocked: boolean;
+      try { blocked = await isBlockedByCircle(toChain, body.recipient as string, c.env); }
+      catch { return c.json({ ok: false, error: 'Could not check the recipient on ' + CCTP_V2[toChain].name + '. Try again in a moment.' }, 502); }
+      if (blocked) return c.json({ ok: false, error: 'This address cannot receive USDC. Circle has blocked it, or it is the USDC contract itself.' }, 400);
+    }
+    const forward = body.forward === true;
+    if (forward && !(fromChain === 'sui' && toChain === 'base')) return c.json({ ok: false, error: 'forward is only supported from sui to base' }, 400);
+    const fees = await fetchFees(CCTP_DOMAIN[fromChain], CCTP_DOMAIN[toChain], forward).catch(() => null);
+    const forwardFee = forward ? fees?.find((r) => r.finalityThreshold === FINALITY_STANDARD)?.forwardFeeMicro : undefined;
+    // No fallback: a guessed fee that is too low leaves the mint undelivered.
+    if (forward && !(Number.isSafeInteger(forwardFee) && forwardFee! > 0)) return c.json({ ok: false, error: 'Circle did not return a forwarding fee. Try again in a minute.' }, 502);
     let quote;
-    try { quote = buildQuote({ fromChain, toChain, amountMicro: amount, fast: body.fast === undefined ? true : !!body.fast, fees }); }
+    try { quote = buildQuote({ fromChain, toChain, amountMicro: amount, fast: body.fast === undefined ? true : !!body.fast, fees }); if (forward) quote = withForwardFee(quote, BigInt(forwardFee!)); }
     catch (e) { return c.json({ ok: false, error: e instanceof Error ? e.message : String(e) }, 400); }
     const owner = typeof body.sender === 'string' ? body.sender : undefined;
     const burn = buildBurnPayload({
       fromChain, toChain, amountMicro: amount, recipient: body.recipient as string,
       maxFeeMicro: BigInt(quote.maxFeeMicro), minFinalityThreshold: quote.minFinalityThreshold, owner,
+      ...(forward ? { hookData: CCTP_FORWARD_HOOK } : {}),
     });
     return c.json({
       ok: true, quote, burn, ...(recipientTokenAccount ? { recipientTokenAccount } : {}),
       amountUsdc: formatUsdcMicro(amount), minReceivedUsdc: formatUsdcMicro(BigInt(quote.minReceivedMicro)),
-      next: toChain === 'sui'
+      next: forward
+        ? 'Sign the burn, then poll GET /api/bridge/usdc/status/sui/<digest> until destinationTxHash is set. Circle submits the mint on Base.'
+        : toChain === 'sui'
         ? 'Sign the burn, then POST /api/bridge/usdc/complete { sourceChain, txHash }: when it answers ready_to_mint, claim on Sui with your own wallet (≈0.005 SUI gas).'
         : 'Sign the burn, poll GET /api/bridge/usdc/status/' + fromChain + '/<txHash>, then call receiveMessage on ' + CCTP_V2[toChain].name + ' with the attestation.'
           + (recipientTokenAccount && !recipientTokenAccount.exists ? ' The recipient has no USDC token account on Solana yet. The claim fails until someone creates it.' : ''),
@@ -313,6 +347,7 @@ export function createUsdcBridgeApp(deps: UsdcBridgeDeps = {}) {
         receivedMicro: chk?.ok ? chk.receivedMicro.toString() : null,
         valid: !!chk?.ok, ...(chk && !chk.ok ? { invalidReason: chk.error } : {}),
         message: m.message, attestation: m.attestation,
+        forwardState: m.forwardState ?? null, destinationTxHash: m.destinationTxHash ?? null,
       };
     });
     const status = messages.some((m) => m.status === 'complete') ? 'complete' : 'pending';

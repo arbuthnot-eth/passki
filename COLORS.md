@@ -62,7 +62,7 @@
 | Color | Hex | Usage |
 |-------|-----|-------|
 | ![#f87171](https://via.placeholder.com/16/f87171/f87171.png) Error Red | `#f87171` | Over-balance amount, clear button hover, can't afford |
-| ![#ef4444](https://via.placeholder.com/16/ef4444/ef4444.png) Shade Red | `#ef4444` | Red hexagon (grace period), shade orders |
+| ![#ef4444](https://via.placeholder.com/16/ef4444/ef4444.png) Grace Red | `#ef4444` | Red hexagon (grace period) |
 | ![#60a5fa](https://via.placeholder.com/16/60a5fa/60a5fa.png) Link Blue | `#60a5fa` | Default QR modules, links, hover borders |
 | ![#e6ebf5](https://via.placeholder.com/16/e6ebf5/e6ebf5.png) Text Primary | `#e6ebf5` | Primary text color |
 | ![#c8cde0](https://via.placeholder.com/16/c8cde0/c8cde0.png) Text Secondary | `#c8cde0` | Secondary text, widget connected state |

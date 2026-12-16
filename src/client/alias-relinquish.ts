@@ -15,6 +15,7 @@
 import { Transaction } from '@mysten/sui/transactions';
 import { normalizeSuiAddress } from '@mysten/sui/utils';
 import { GQL_URL, grpcClient } from '../rpc.js';
+import { isRetiredCoin } from './retired-coins.js';
 
 export interface RelinquishObjectItem {
   objectId: string;
@@ -159,7 +160,7 @@ export async function scanRelinquishInventory(rawAddress: string): Promise<Relin
       } else if (typeRepr.startsWith('0x2::coin::Coin<') || typeRepr.includes('::coin::Coin<')) {
         const inner = typeRepr.match(/Coin<([^>]+)>/)?.[1] || typeRepr;
         const sym = inner.split('::').pop() || 'COIN';
-        if (sym.toUpperCase() === 'IUSD') continue; // skip legacy iUSD dust
+        if (isRetiredCoin(inner)) continue;
         otherCoins.push({
           objectId: id,
           type: typeRepr,

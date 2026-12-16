@@ -10,8 +10,8 @@
 /// After 7 days idle, anyone can sweep for the storage rebate.
 ///
 /// Protocol fee: collected in SUI per signal, routed to treasury.
-/// Denominated at $0.009 iUSD equivalent — the SUI amount floats
-/// with price. Treasury converts to iUSD backing.
+/// Denominated at $0.009 equivalent — the SUI amount floats
+/// with price.
 module thunder::thunder;
 
 use sui::dynamic_field;
@@ -87,7 +87,7 @@ public struct Storm has key {
     id: UID,
     /// Fee amount per signal in MIST
     signal_fee_mist: u64,
-    /// iUSD treasury address — fees go here directly on every signal
+    /// fee treasury address — fees go here directly on every signal
     fee_treasury: address,
     /// Admin who can update fee and treasury address
     admin: address,
@@ -123,7 +123,7 @@ fun init(ctx: &mut TxContext) {
 
 /// Send a signal to someone's thunderstorm. Permissionless — anyone can send.
 /// Requires a fee payment in SUI. The fee accumulates in Storm and is
-/// periodically withdrawn to the iUSD treasury by the TreasuryAgents.
+/// periodically withdrawn to the fee treasury by the TreasuryAgents.
 entry fun signal(
     storm: &mut Storm,
     name_hash: vector<u8>,
@@ -134,7 +134,7 @@ entry fun signal(
     clock: &Clock,
     _ctx: &mut TxContext,
 ) {
-    // Send fee directly to iUSD treasury
+    // Send fee directly to fee treasury
     assert!(fee.value() >= storm.signal_fee_mist, EInsufficientFee);
     let fee_amount = fee.value();
     transfer::public_transfer(fee, storm.fee_treasury);
