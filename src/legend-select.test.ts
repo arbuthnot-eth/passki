@@ -25,6 +25,15 @@ describe('legend row selected = the wallet the card shows', () => {
     expect(ui).toContain('sameAddr.find(r => r.dataset.legendWallet === lastKeyin);');
     expect(ui).toContain('targetRow = byAddr || byName || sameAddr[0] || targetRow;');
   });
+  test('a login that loads late and lands above the selected one does not take its highlight', () => {
+    const late = [{ idx: 0, wallet: 'Passki PQ', addr: P }, { idx: 1, wallet: 'WaaP', addr: A }];
+    expect(legendIdxForDisplayed(late.slice(1).map((r) => ({ ...r, idx: 0 })), A, 'WaaP')).toBe(0);
+    expect(legendIdxForDisplayed(late, A, 'WaaP')).toBe(1);
+    const ui = readFileSync(new URL('./ui.ts', import.meta.url), 'utf8');
+    expect(ui).not.toContain('[data-legend-idx="${activeLegendIdx}"]'); // restoring by row number was the bug
+    expect(ui).not.toContain('rows[activeLegendIdx]');
+    expect(ui).toContain('selectedLogin.addr, selectedLogin.wallet');
+  });
   test('only the selected row looks selected', async () => {
     const css = readFileSync(new URL('../public/styles.css', import.meta.url), 'utf8');
     expect(css).not.toMatch(/\.ski-legend-row\.active\s*\{[^}]*background/); // .active used to stick to the last row hovered
