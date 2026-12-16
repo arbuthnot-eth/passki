@@ -10,6 +10,8 @@
 
 import { coinWithBalance, Transaction } from '@mysten/sui/transactions';
 import { DEEPBOOK_PACKAGE, addDeepbookSwap, quoteDeepbook } from './deepbook.js';
+import { CETUS_ROUTER } from './cetus.js';
+import { canAffordMint, suiToSwapForMint } from './name-price.js';
 import { IKA_TYPE, IKA_USDC_POOL } from './client/ika-buy.js';
 import { SuiGrpcClient } from '@mysten/sui/grpc';
 import { SuiGraphQLClient } from '@mysten/sui/graphql';
@@ -1099,17 +1101,11 @@ export async function buildSubnameTxBytes(
   return buildWithTx(tx, transport);
 }
 
-/** Returns the NS-discounted registration price in USD for a `.sui` label (1 year). */
+/** Price in USD to register a `.sui` label for 1 year. The 25% NS discount is left out: it needs a Pyth feed that refuses us. */
 export async function fetchDomainPriceUsd(label: string): Promise<number> {
   const transport = gqlClient;
   const suinsClient = new SuinsClient({ client: transport as never, network: getSuinsNetwork() });
-  const [rawPrice, discountMap] = await Promise.all([
-    suinsClient.calculatePrice({ name: `${label}.sui`, years: 1 }),
-    suinsClient.getCoinTypeDiscount(),
-  ]);
-  const nsKey = suinsCfg().coins.NS.type.replace(/^0x/, '');
-  const discountPct = discountMap.get(nsKey) ?? 0;
-  return (rawPrice * (1 - discountPct / 100)) / 1e6;
+  return await suinsClient.calculatePrice({ name: `${label}.sui`, years: 1 }) / 1e6;
 }
 
 // ─── Hardcoded shared object refs (initialSharedVersion verified on-chain) ──────
@@ -1524,14 +1520,11 @@ export async function buildRegisterSplashNsTx(rawAddress: string, domain = 'spla
       if (!suiPrice || suiPrice <= 0) return null;
       const suiCoins = await listCoinsOfType(transport, walletAddress, '0x2::sui::SUI').catch(() => []);
       const suiBalanceMist = suiCoins.reduce((sum, c) => sum + c.balance, 0n);
-      const suiValueUsd = (Number(suiBalanceMist) / 1e9) * suiPrice;
-      const usdcValueUsd = Number(totalUsdc) / 1e6;
-      const usdcGapUsd = Math.max(0, basePriceUsd - usdcValueUsd);
-      if (suiValueUsd < usdcGapUsd * 1.05 + 0.08) return null;
+      const usdc = Number(totalUsdc) / 1e6;
+      if (!canAffordMint({ sui: Number(suiBalanceMist) / 1e9, suiPrice, usdc, priceUsd: basePriceUsd })) return null;
 
       // Swap SUI → USDC on DeepBook (8% slippage buffer; leftover USDC & SUI return to sender)
-      const suiNeededMist = BigInt(Math.ceil(((usdcGapUsd * 1.08) / suiPrice) * 1e9));
-      if (suiNeededMist + 30_000_000n > suiBalanceMist) return null;
+      const suiNeededMist = BigInt(Math.ceil(suiToSwapForMint(basePriceUsd - usdc, suiPrice) * 1e9));
 
       const [suiPayment] = tx.splitCoins(tx.gas, [tx.pure.u64(suiNeededMist)]);
       const [zeroDEEP] = tx.moveCall({ target: '0x2::coin::zero', typeArguments: [DB_DEEP_TYPE] });
@@ -1629,7 +1622,7 @@ export async function buildRegisterSplashNsTx(rawAddress: string, domain = 'spla
   const nsBalUsd = Number(totalNs) / 1e6 * 0.03; // rough NS→USD
   const rumbleUsd = suiBalUsd + usdcBalUsd + nsBalUsd;
   throw new Error(
-    `Rumble Balance (~$${rumbleUsd.toFixed(2)}) for ${domain} (~$${discountedUsd.toFixed(2)} with NS discount).\n\n` +
+    `Rumble Balance (~$${rumbleUsd.toFixed(2)}) for ${domain} ($${basePriceUsd.toFixed(2)}).\n\n` +
     `Path error: ${firstErr}`,
   );
 }
@@ -2895,7 +2888,7 @@ export async function buildSwapTx(
 
   // DEX configs for building PTBs from aggregator routes
   const DEX_CONFIGS: Record<string, { package: string; globalConfig: string; fn: string; coinArgs: 'coin' | 'balance' }> = {
-    cetus:   { package: '0xb2db7142fa83210a7d78d9c12ac49c043b3cbbd482224fea6e3da00aa5a5ae2d', globalConfig: '0xdaa46292632c3c4d8f31f23ea0f9b36a28ff3677e9684980e4438403a67a3d8f', fn: 'router::swap', coinArgs: 'coin' },
+    cetus:   { package: CETUS_ROUTER, globalConfig: '0xdaa46292632c3c4d8f31f23ea0f9b36a28ff3677e9684980e4438403a67a3d8f', fn: 'router::swap', coinArgs: 'coin' },
     bluefin: { package: BF_PACKAGE, globalConfig: BF_GLOBAL_CONFIG, fn: 'pool::swap', coinArgs: 'balance' },
   };
 

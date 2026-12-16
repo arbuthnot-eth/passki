@@ -18,7 +18,7 @@
  */
 
 import { Hono } from 'hono';
-import { quoteMint } from './pricing.js';
+import { quoteMint, PaidMintPausedError } from './pricing.js';
 import { ULTRON_EVM_RECEIVER } from './x402-paywall.js';
 import {
   BASE_USDC_ADDRESS,
@@ -76,6 +76,7 @@ app.get('/health', (c) =>
 
 app.get('/x402-spec', (c) =>
   c.json({
+    paused: true, // see PaidMintPausedError
     x402Version: X402_V2_VERSION,
     v1FallbackSupported: true,
     stealthSchemeId: EIP5564_SCHEME_ID_SECP256K1,
@@ -129,7 +130,7 @@ app.get('/quote/:name', async (c) => {
         name: bareName,
         years,
       },
-      400,
+      e instanceof PaidMintPausedError ? 503 : 400,
     );
   }
 });
@@ -165,9 +166,14 @@ app.post('/register/:name', async (c) => {
   try {
     quote = await quoteMint(bareName, years);
   } catch (e) {
+    // Someone who already paid and retries: keep what they sent so the payment can be traced.
+    const proof = c.req.header('PAYMENT-SIGNATURE') || c.req.header('X-PAYMENT');
+    if (e instanceof PaidMintPausedError && proof) {
+      console.warn('[mint] paid retry while paused', JSON.stringify({ name: bareName, baseTx: c.req.header('X-PAYMENT-TX-HASH') ?? null, proof: proof.slice(0, 2000) }));
+    }
     return c.json(
       { error: e instanceof Error ? e.message : String(e), name: bareName, years },
-      400,
+      e instanceof PaidMintPausedError ? 503 : 400,
     );
   }
 

@@ -85,7 +85,7 @@ export const PASSKI_MCP_TOOLS = [
   {
     name: 'passki_mint_quote',
     description:
-      'Get live SuiNS registration pricing and dual-rail x402 v2 payment requirements (Base USDC EIP-3009 + gas-sponsored Sui USDC).',
+      'PAUSED: paid SuiNS minting is off and this returns an error, never a payment request. Mint from a wallet at passki.xyz instead.',
     inputSchema: {
       type: 'object',
       properties: {

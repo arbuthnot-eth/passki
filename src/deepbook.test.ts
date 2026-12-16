@@ -41,7 +41,7 @@ describe('DeepBook address', () => {
   });
   test('IKA swaps in the wallet use DeepBook, not the Cetus version that was switched off', () => {
     const suins = readFileSync(`${root}src/suins.ts`, 'utf8');
-    expect(suins).not.toContain('CETUS_ROUTER');
+    expect(suins.match(/CETUS_ROUTER/g)?.length).toBe(2); // the import and the fallback for less common coins
     expect(suins).toContain("plan('IKA', IKA_USDC_POOL");
     expect(suins).toContain('pool: IKA_USDC_POOL');
   });

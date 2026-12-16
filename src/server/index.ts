@@ -48,8 +48,9 @@ import type { PasskiX402Hub } from './agents/passki-x402-hub.js';
 import { verifyVectorIntent } from './vector-intent.js';
 import { createPublicClient, http, erc20Abi, type Address } from 'viem';
 import { mainnet } from 'viem/chains';
-// ika-provision.ts is available for server-side DKG if needed in future,
-// but DKG WASM must run client-side (browser) — Workers can't run it.
+import { fetchSuiPriceUsd } from './sui-price.js';
+import { isNameTaken } from './suins-lookup.js';
+import { canAffordMint, standardNamePriceUsd } from '../name-price.js';
 
 interface Env {
   ASSETS: Fetcher;
@@ -431,15 +432,6 @@ app.get('/.well-known/x402.json', (c) => {
         description:
           'Keyless Brave Search API over x402 gateway (LLM Context & Web Search, ~$0.005 Base USDC/query via EIP-3009).',
         networks: ['eip155:8453'],
-      },
-      {
-        id: 'suins-mint-x402',
-        method: 'POST',
-        url: `${origin}/api/mint/register/:name`,
-        specUrl: `${origin}/api/mint/x402-spec`,
-        description:
-          'Dual-rail x402 v2 SuiNS name minting (Base EIP-3009 USDC with optional EIP-5564 stealth payTo + gas-sponsored Sui USDC).',
-        networks: ['eip155:8453', 'sui:mainnet'],
       },
       {
         id: 'brave-pay-stealth-sweep',
@@ -2395,6 +2387,9 @@ app.post('/api/infer', async (c) => {
   try {
     const { label, address } = await c.req.json() as { label: string; address: string };
     if (!label || !address) return c.json({ error: 'Missing label or address' }, 400);
+    const bareLabel = String(label).trim().toLowerCase().replace(/\.sui$/, '');
+    if (!/^(?!-)[a-z0-9-]{3,63}(?<!-)$/.test(bareLabel)) return c.json({ error: 'Names are 3 to 63 letters, numbers or hyphens' }, 400);
+    if (!/^0x[0-9a-fA-F]{1,64}$/.test(String(address))) return c.json({ error: 'Invalid Sui address' }, 400);
 
     const GQL = 'https://graphql.mainnet.sui.io/graphql';
     const USDC_TYPE = '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC';
@@ -2414,12 +2409,8 @@ app.post('/api/infer', async (c) => {
     const balances: Record<string, { raw: bigint; usd: number }> = {};
     let suiBal = 0n, usdcBal = 0n, nsBal = 0n;
     // Fetch SUI price
-    let suiPrice = 0;
-    try {
-      const pr = await fetch('https://hermes.pyth.network/v2/updates/price/latest?ids[]=0x23d7315113f5b1d3ba7a83604c44b94d79f4fd69af77f804fc7f920a6dc65744&parsed=true');
-      const pj = await pr.json() as any;
-      suiPrice = Number(pj?.parsed?.[0]?.price?.price ?? 0) * Math.pow(10, Number(pj?.parsed?.[0]?.price?.expo ?? 0));
-    } catch { suiPrice = 0.87; }
+    const suiPrice = await fetchSuiPriceUsd();
+    if (suiPrice === null) return c.json({ error: 'SUI price unavailable. Try again in a moment.' }, 503);
 
     for (const b of balNodes) {
       const ct = b.coinType?.repr ?? '';
@@ -2434,15 +2425,9 @@ app.post('/api/infer', async (c) => {
     const totalUsd = suiUsd + usdcUsd;
 
     // ── Step 2: Check name status + listing ─────────────────────────
-    const name = `${label.replace(/\.sui$/, '')}.sui`;
+    const name = `${bareLabel}.sui`;
     const [statusRes, tpRes] = await Promise.allSettled([
-      fetch(GQL, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          query: `{ address: resolveSuiNsAddress(domain: "${name}") }`,
-        }),
-      }).then(r => r.json()).catch(() => ({ data: { address: null } })),
+      isNameTaken(bareLabel),
       fetch(TRADEPORT_GQL, {
         method: 'POST',
         headers: {
@@ -2456,10 +2441,8 @@ app.post('/api/infer', async (c) => {
       }).then(r => r.json()),
     ]);
 
-    const resolved = statusRes.status === 'fulfilled'
-      ? (statusRes.value as any)?.data?.resolveSuinsAddress?.address ?? null
-      : null;
-    const isRegistered = !!resolved;
+    if (statusRes.status === 'rejected') return c.json({ error: `Could not check ${name}. Try again in a moment.` }, 503);
+    const isRegistered = statusRes.value;
 
     const tpData = tpRes.status === 'fulfilled' ? tpRes.value as any : null;
     const tpNft = tpData?.data?.sui?.nfts?.[0];
@@ -2490,13 +2473,15 @@ app.post('/api/infer', async (c) => {
     }
 
     if (!isRegistered) {
-      const mintCostUsd = 7.50; // 5+ char with NS discount
-      if (totalUsd >= mintCostUsd) {
+      const mintCostUsd = standardNamePriceUsd(name);
+      if (canAffordMint({ sui: Number(suiBal) / 1e9, suiPrice, usdc: usdcUsd, priceUsd: mintCostUsd })) {
         actions.push({ action: 'MINT', confidence: listing ? 0.05 : 0.90, reason: `Register ${name} ($${mintCostUsd})`, route: 'ns-register' });
       } else {
         actions.push({ action: 'MINT', confidence: listing ? 0.02 : 0.10, reason: `Insufficient balance ($${totalUsd.toFixed(2)} < $${mintCostUsd.toFixed(2)})`, route: 'blocked' });
       }
     }
+
+    if (!actions.length) actions.push({ action: 'NONE', confidence: 1, reason: `${name} is taken and not for sale`, route: 'blocked' });
 
     // Sort by confidence
     actions.sort((a, b) => b.confidence - a.confidence);
