@@ -14,6 +14,11 @@ describe('Send sheet amounts', () => {
     expect(sendBaseUnits(SEND_COIN_TYPES.USDC, 1.005)).toBe(1_005_000n); // 1.005 * 1e6 floors to 1004999
     expect(sendBaseUnits(SEND_COIN_TYPES.SUI, 0.000000001)).toBe(1n);
   });
+  test('amounts people really type, like .5 and 5., are accepted', () => {
+    expect(sendBaseUnits(SEND_COIN_TYPES.USDC, '.5')).toBe(500_000n);
+    expect(sendBaseUnits(SEND_COIN_TYPES.USDC, '5.')).toBe(5_000_000n);
+    for (const a of ['.', '', '1.2.3', '1e3']) expect(() => sendBaseUnits(SEND_COIN_TYPES.USDC, a)).toThrow();
+  });
   test('an unknown coin is refused unless its decimals are given', () => {
     expect(() => sendBaseUnits('0xabc::x::X', 5)).toThrow(/decimals/);
     expect(sendBaseUnits('0xabc::x::X', 5, 2)).toBe(500n);
