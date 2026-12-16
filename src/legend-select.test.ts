@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
 import { legendIdxForDisplayed } from './legend-select.js';
 
 const A = '0x' + '2b'.repeat(32);
@@ -13,6 +14,23 @@ const rows = [
 describe('legend row selected = the wallet the card shows', () => {
   test('matches by displayed address, not the first row', () => {
     expect(legendIdxForDisplayed(rows, A, 'WaaP')).toBe(1);
+  });
+  test('a passkey alias and the old login share an address: the one picked is selected', () => {
+    const shared = [{ idx: 0, wallet: 'WaaP', addr: A }, { idx: 1, wallet: 'Passki PQ', addr: A }];
+    expect(legendIdxForDisplayed(shared, A, 'Passki PQ')).toBe(1);
+    expect(legendIdxForDisplayed(shared, A, 'WaaP')).toBe(0);
+  });
+  test('reopening the menu picks the last login used: address and wallet, then wallet, then address', () => {
+    const ui = readFileSync(new URL('./ui.ts', import.meta.url), 'utf8');
+    expect(ui).toContain('sameAddr.find(r => r.dataset.legendWallet === lastKeyin);');
+    expect(ui).toContain('targetRow = byAddr || byName || sameAddr[0] || targetRow;');
+  });
+  test('only the selected row looks selected', async () => {
+    const css = readFileSync(new URL('../public/styles.css', import.meta.url), 'utf8');
+    expect(css).not.toMatch(/\.ski-legend-row\.active\s*\{[^}]*background/); // .active used to stick to the last row hovered
+    expect(css).toMatch(/\.ski-legend-row\[aria-selected="true"\]:focus-visible\s*\{[^}]*background:/);
+    const { PASSKEY_WALLET_ICON_SVG } = await import('./brave-passkey.js');
+    expect(PASSKEY_WALLET_ICON_SVG).not.toMatch(/<rect[^>]*stroke=/); // a blue frame reads as "selected"
   });
   test('address match ignores case and zero-padding', () => {
     expect(legendIdxForDisplayed(rows, '0x' + '2B'.repeat(32), 'WaaP')).toBe(1);

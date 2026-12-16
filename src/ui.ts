@@ -2860,10 +2860,11 @@ function renderModal(): void {
       const lastKeyin = (() => { try { return localStorage.getItem('ski:last-keyin'); } catch { return null; } })();
       const lastKeyinAddr = (() => { try { return localStorage.getItem('ski:last-keyin-addr'); } catch { return null; } })();
       if (lastKeyin) {
-        // Prefer matching by address (more specific), fall back to wallet name
-        const byAddr = lastKeyinAddr ? rows.find(r => r.dataset.legendAddr === lastKeyinAddr) : null;
+        // Same address and wallet, else that wallet, else that address
+        const sameAddr = lastKeyinAddr ? rows.filter(r => r.dataset.legendAddr === lastKeyinAddr) : [];
+        const byAddr = sameAddr.find(r => r.dataset.legendWallet === lastKeyin);
         const byName = rows.find(r => r.dataset.legendWallet === lastKeyin);
-        targetRow = byAddr || byName || targetRow;
+        targetRow = byAddr || byName || sameAddr[0] || targetRow;
       } else if (connectedName) {
         const found = rows.find(r => r.dataset.legendWallet === connectedName);
         if (found) targetRow = found;
@@ -18409,16 +18410,6 @@ export function initUI() {
       const wallet = getSuiWallets().find((w) => w.name === ws.walletName);
       if (wallet) showKeyDetail(wallet, detailEl, ws.address);
     }
-  });
-
-  // Delegated: legend row mouseover → highlight only (no detail update)
-  els.modal?.addEventListener('mouseover', (e) => {
-    if (!modalOpen) return;
-    const row = (e.target as HTMLElement).closest<HTMLElement>('.ski-legend-row');
-    if (!row) return;
-    const rows = Array.from(document.querySelectorAll<HTMLElement>('.ski-legend-row'));
-    rows.forEach((r) => r.classList.remove('active'));
-    row.classList.add('active');
   });
 
   // Delegated: wallet-list row hover → highlight only (no detail update)
