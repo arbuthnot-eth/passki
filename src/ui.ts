@@ -2860,11 +2860,11 @@ function renderModal(): void {
       const lastKeyin = (() => { try { return localStorage.getItem('ski:last-keyin'); } catch { return null; } })();
       const lastKeyinAddr = (() => { try { return localStorage.getItem('ski:last-keyin-addr'); } catch { return null; } })();
       if (lastKeyin) {
-        // Prefer matching by address (more specific), fall back to wallet name
+        // Same address and wallet, else that wallet, else that address
         const sameAddr = lastKeyinAddr ? rows.filter(r => r.dataset.legendAddr === lastKeyinAddr) : [];
-        const byAddr = sameAddr.find(r => r.dataset.legendWallet === lastKeyin) ?? sameAddr[0];
+        const byAddr = sameAddr.find(r => r.dataset.legendWallet === lastKeyin);
         const byName = rows.find(r => r.dataset.legendWallet === lastKeyin);
-        targetRow = byAddr || byName || targetRow;
+        targetRow = byAddr || byName || sameAddr[0] || targetRow;
       } else if (connectedName) {
         const found = rows.find(r => r.dataset.legendWallet === connectedName);
         if (found) targetRow = found;
