@@ -22,7 +22,7 @@ export interface UltronAdminRequestBase {
 }
 
 export const ADMIN_ADDRESSES: ReadonlySet<string> = new Set([
-    // plankton.sui — active local keystore (publishes iUSD, holds UpgradeCap)
+    // plankton.sui — active local keystore (holds UpgradeCap)
     '0x3db42086e9271787046859d60af7933fa7ea70148df37c9fd693195533eabb57',
     // brando.sui — admin session (WaaP)
     '0x2b3524ebf158c4b01f482c6d687d8ba0d922deaec04c3b495926d73cb0a7ee28',

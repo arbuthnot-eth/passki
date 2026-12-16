@@ -219,7 +219,7 @@ export class EncryptClient {
 }
 
 // ---------------------------------------------------------------------------
-// PC-Token helpers — confidential token operations for iUSD on Solana
+// PC-Token helpers — confidential token operations on Solana
 // ---------------------------------------------------------------------------
 
 /**

@@ -6,7 +6,7 @@
  *   - Computes SHA-256 of the canonical bytes
  *   - Signs the digest via the connected wallet (`signPersonalMessage`)
  *   - Returns `{ intent, signature, publicKey }` ready to POST to a v2
- *     cache endpoint (bam-mint-v2, send-iusd-v2, etc.)
+ *     cache endpoint
  *
  * The server and client MUST produce byte-identical canonical bytes;
  * the helpers on both sides share the same sort-then-stringify logic.

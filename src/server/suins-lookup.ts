@@ -55,6 +55,27 @@ async function lookupUncached(label: string): Promise<SuinsName | null> {
   return { target, owner };
 }
 
+const GRACE_MS = 30 * 24 * 60 * 60 * 1000;
+
+type NameRecord = { expirationTimestampMs?: number | string | null } | null;
+async function fetchNameRecord(label: string): Promise<NameRecord> {
+  const transport = new SuiGraphQLClient({ url: GQL_URL, network: 'mainnet' });
+  return await new SuinsClient({ client: transport as never, network: 'mainnet' }).getNameRecord(`${label}.sui`) as NameRecord;
+}
+
+/** True unless `{label}.sui` can be registered now. Throws when SuiNS can't be read: never guess "available". */
+export async function isNameTaken(label: string, getRecord = fetchNameRecord): Promise<boolean> {
+  let rec: NameRecord;
+  try {
+    rec = await getRecord(label);
+  } catch (err) {
+    if ((err as { code?: string })?.code === 'notFound') return false; // nobody has registered it
+    throw err;
+  }
+  if (!rec) return false;
+  return !rec.expirationTimestampMs || Number(rec.expirationTimestampMs) + GRACE_MS > Date.now();
+}
+
 /** `{label}.sui` target + owner, or null if unregistered or expired. Edge-cached 60 s. */
 export async function lookupSuinsName(label: string): Promise<SuinsName | null> {
   const bare = label.toLowerCase();

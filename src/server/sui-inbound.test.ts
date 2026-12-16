@@ -2,7 +2,6 @@ import { describe, test, expect } from 'bun:test';
 
 import {
   CHAIN_TAG,
-  IUSD_COIN_TYPE,
   SUI_COIN_TYPE,
   SUI_ULTRON_ADDRESS,
   USDC_COIN_TYPE,
@@ -58,10 +57,10 @@ describe('decodeSubcentIntent', () => {
     expect(d.hasIntent).toBe(true);
   });
 
-  test('iUSD (9 decimals) max recipient 9999 with chain=3 btc', () => {
+  test('SUI (9 decimals) max recipient 9999 with chain=3 btc', () => {
     // tail = 39999 (chain=3, recipient=9999)
     const raw = 1_000_039_999n;
-    const d = decodeSubcentIntent(raw, IUSD_COIN_TYPE);
+    const d = decodeSubcentIntent(raw, SUI_COIN_TYPE);
     expect(d.intentCode).toBe(39_999);
     expect(d.chainTag).toBe(CHAIN_TAG.BTC);
     expect(d.recipientIndex).toBe(9999);

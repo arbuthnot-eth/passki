@@ -1,4 +1,4 @@
-// Scan live Thunder IOU / ShieldedVault / ShadeOrder objects for two
+// Scan live Thunder IOU / ShieldedVault objects for two
 // SuiNS identities and report recoverable amounts + the path to reclaim
 // each. Run: node scripts/barnacle-probe.mjs
 import { SuinsClient } from '@mysten/suins';
@@ -9,8 +9,6 @@ const IOU_PKG = '0x5a80b9753d6ccce11dc1f9a5039d9430d3e43a216f82f957ef11df9cb5c4d
 const IOU_TYPE = `${IOU_PKG}::iou::Iou`;
 const SHIELDED_PKG = '0x3b1dcced3f585157f48afd14a84f42e65ee57dd38be9dd73d7d94a0a1b690782';
 const SHIELDED_TYPE = `${SHIELDED_PKG}::shielded::ShieldedVault`;
-const SHADE_PKG = '0xb9227899ff439591c6d51a37bca2a9bde03cea3e28f12866c0d207034d1c9203';
-const SHADE_TYPE = `${SHADE_PKG}::shade::ShadeOrder`;
 
 const gql = new SuiGraphQLClient({ url: GQL_URL, network: 'mainnet' });
 const suins = new SuinsClient({ client: gql, network: 'mainnet' });
@@ -66,7 +64,6 @@ async function scanType(type, limit = 300) {
 const sections = [
   { title: 'Thunder IOU (legacy escrow)', type: IOU_TYPE, sumLabel: 'SUI', dec: 9, amtField: ['balance', 'amount', 'locked_amount'] },
   { title: 'Shielded Thunder vault',      type: SHIELDED_TYPE, sumLabel: 'SUI', dec: 9, amtField: ['balance', 'amount'] },
-  { title: 'Shade order deposit',         type: SHADE_TYPE, sumLabel: 'SUI', dec: 9, amtField: ['deposit_mist', 'deposit'] },
 ];
 
 const totals = {};

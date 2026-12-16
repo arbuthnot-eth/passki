@@ -10,8 +10,7 @@
  *
  * ─── Intent-tag scheme (v1) ───────────────────────────────────────────
  *
- * For USDC (6 decimals), iUSD (9 decimals), SUI (9 decimals), WAL (9
- * decimals): the **last 5 decimal digits** of the raw coin amount
+ * For USDC (6 decimals), SUI (9 decimals), WAL (9 decimals): the **last 5 decimal digits** of the raw coin amount
  * encode intent.
  *
  *   Digit index (from the right, 0-based):
@@ -45,9 +44,7 @@ export const SUI_ULTRON_ADDRESS =
 /**
  * Legacy keypair-derived ultron address (rotated out 2026-04-18, Beldum/Metang
  * arc). Still holds: BalanceManager (DeepBook, possibly black-holed funds —
- * needs `withdraw_all` per CLAUDE.md), orphaned `iusd::RedeemRequest`
- * (~34.7 iUSD, can't settle against current iUSD module per
- * project_iusd_module_state.md), and dust SUI.
+ * needs `withdraw_all` per CLAUDE.md) and dust SUI.
  *
  * Aliased here so any inbound-tracking, balance-aggregation, or
  * "is this ultron?" check recognizes both addresses as the same identity.
@@ -79,8 +76,6 @@ export const WAL_COIN_TYPE =
   '0x356a26eb9e012a68958082340d4c4116e7f55615cf27affcff209cf0ae544f59::wal::WAL';
 export const USDC_COIN_TYPE =
   '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC';
-export const IUSD_COIN_TYPE =
-  '0xf62ecf7f1a53b3e57a8f8e93b8cce7f68bcad3e5e0c7a9e00000000000000000::iusd::IUSD';
 
 /** Chain tag top-digit values for the 5-digit intent scheme. */
 export const CHAIN_TAG = {
@@ -102,7 +97,7 @@ export const INTENT_CHAIN_DIV = 10_000n;
  * Minimal, normalized shape of an inbound transfer to sui@ultron.
  *
  * `amountMist` is the raw on-chain coin amount at its native decimal
- * precision (so SUI/WAL/iUSD carry 9 decimals, USDC carries 6). The
+ * precision (so SUI/WAL carry 9 decimals, USDC carries 6). The
  * name "mist" follows Sui conventions even for non-SUI coins — the
  * field is the coin's base-unit integer.
  */

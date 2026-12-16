@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Prints the x-treasury-auth token for admin routes (/api/cache/* writes,
-// /api/iusd/mint, ...). Mirrors internalAuthToken() in src/server/ultron-key.ts.
+// ...). Mirrors internalAuthToken() in src/server/ultron-key.ts.
 //
 //   INTERNAL_AUTH_SECRET=... node scripts/admin-token.mjs
 //   ULTRON_PRIVATE_KEY=suiprivkey1... node scripts/admin-token.mjs

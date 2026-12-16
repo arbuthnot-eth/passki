@@ -32,6 +32,7 @@ import {
   isSolanaPubkey, computeUnitLimitIx, computeUnitPriceIx, type Instruction,
 } from '../../src/solana-cctp.js';
 import { ULTRON_ED25519_DWALLET, deriveUltronSeed } from '../../src/server/ultron-dwallet.js';
+import { CETUS_ROUTER } from '../../src/cetus.js';
 
 export { ULTRON_ED25519_DWALLET, deriveUltronSeed };
 
@@ -241,7 +242,7 @@ export function attachVerifiedSignature(message: Uint8Array, sig: Uint8Array, si
 
 export const SUI_COIN_TYPE = '0x2::sui::SUI';
 export const IKA_COIN_TYPE = '0x7262fb2f7a3a14c888c438a3cd9b912469a58cf60f367352c46584262e8299aa::ika::IKA';
-export const CETUS_ROUTER = '0x664e941873ab88f2564ee7a4b1367d4bea554d0a6a6a7328142c02b5fc82fc78'; // @cetuspackages/integrate (MVR); the old router aborts in config::checked_package_version
+export { CETUS_ROUTER };
 export const CETUS_GLOBAL_CONFIG = '0xdaa46292632c3c4d8f31f23ea0f9b36a28ff3677e9684980e4438403a67a3d8f';
 export const CETUS_IKA_SUI_POOL = '0xc23e7e8a74f0b18af4dfb7c3280e2a56916ec4d41e14416f85184a8aab6b7789';
 export const CETUS_MAX_SQRT_PRICE = '79226673515401279992447579055';

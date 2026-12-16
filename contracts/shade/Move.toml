@@ -1,9 +1,0 @@
-[package]
-name = "shade"
-edition = "2024.beta"
-published-at = "0xb9227899ff439591c6d51a37bca2a9bde03cea3e28f12866c0d207034d1c9203"
-
-[dependencies]
-
-[addresses]
-shade = "0x0"
