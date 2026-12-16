@@ -2608,7 +2608,7 @@ const _sendWhelm = async (
   whelmName: string,
   amountWhole: number | string,
   opts?: { coinType?: string; decimals?: number },
-): Promise<{ ok: boolean; digest?: string; targetAddress?: string; error?: string }> => {
+): Promise<{ ok: boolean; digest?: string; targetAddress?: string; error?: string; unconfirmed?: boolean }> => {
   const ws = getState();
   if (ws.status !== 'connected' || !ws.address) {
     showToast('Connect a Sui wallet first');
@@ -2635,35 +2635,13 @@ const _sendWhelm = async (
       return { ok: false, error: msg };
     }
 
-    // 2. Build a Sui PTB splitting `amount` from a coin of type and
-    //    transferring to target. For SUI specifically split from gas.
-    const { Transaction } = await import('@mysten/sui/transactions');
-    const tx = new Transaction();
-    let coinArg;
-    if (coinType === SUI_COIN_TYPE) {
-      coinArg = tx.splitCoins(tx.gas, [tx.pure.u64(amountMist)]);
-    } else {
-      // Fetch caller's coins of this type and merge them into one to split from.
-      const { SuiGraphQLClient } = await import('@mysten/sui/graphql');
-      const gql = new SuiGraphQLClient({ url: 'https://graphql.mainnet.sui.io/graphql', network: 'mainnet' });
-      const owned = await gql.listCoins({ owner: ws.address, coinType });
-      const coins = owned.objects ?? [];
-      if (coins.length === 0) {
-        const msg = `no ${coinLabel} coins owned by ${ws.address.slice(0, 10)}…`;
-        showToast(msg);
-        return { ok: false, error: msg };
-      }
-      const primary = coins[0].objectId;
-      if (coins.length > 1) {
-        tx.mergeCoins(tx.object(primary), coins.slice(1).map(c => tx.object(c.objectId)));
-      }
-      coinArg = tx.splitCoins(tx.object(primary), [tx.pure.u64(amountMist)]);
-    }
-    tx.transferObjects([coinArg], tx.pure.address(targetAddress));
-    tx.setSender(ws.address);
+    // 2. Build the transfer.
+    const { buildSendTx } = await import('./suins.js');
+    const bytes = await buildSendTx(ws.address, targetAddress, coinType, amountMist);
 
     showToast(`Sending ${amountWhole} ${coinLabel} → ${whelmName} (${targetAddress.slice(0, 10)}\u2026)`);
-    const { digest } = await signAndExecuteTransaction(tx as unknown as Uint8Array);
+    const { signAndConfirm } = await import('./client/sign-once.js');
+    const { digest } = await signAndConfirm(bytes, (b) => signAndExecuteTransaction(b));
     showToast(`\u2713 Sent ${amountWhole} ${coinLabel} → ${whelmName}`);
     console.log(`[sendWhelm] digest: ${digest} → ${targetAddress}`);
     return { ok: true, digest, targetAddress };
@@ -2674,7 +2652,7 @@ const _sendWhelm = async (
       try { navigator.clipboard?.writeText(msg); } catch { /* clipboard blocked */ }
       showToast(`sendWhelm failed: ${prettyToastPreview(msg)}`);
     }
-    return { ok: false, error: msg };
+    return { ok: false, error: msg, unconfirmed: err instanceof Error && err.name === 'NotConfirmedError' };
   }
 };
 (window as unknown as { sendWhelm: typeof _sendWhelm }).sendWhelm = _sendWhelm;

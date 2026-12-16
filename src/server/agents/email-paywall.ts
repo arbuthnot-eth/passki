@@ -17,6 +17,7 @@
  * above-cap spends escalate to human-in-the-loop Passkey approval over email.
  */
 
+import { bondMessage } from '../email-bond-payment.js';
 import type { AgentEmail } from 'agents/email';
 
 // ─── Constants ────────────────────────────────────────────────────────
@@ -1047,6 +1048,7 @@ export class EmailPaywallEngine {
             gasSponsored: true,
             rail: 'sui-sponsored-usdc',
             bondId,
+            signMessage: bondMessage(bondId), // the paying wallet signs this and sends it as proof.signature
             handle: identity.handle,
             suiName: identity.suiName,
           },

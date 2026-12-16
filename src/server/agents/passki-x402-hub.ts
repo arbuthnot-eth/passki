@@ -163,7 +163,10 @@ export class PasskiX402Hub extends DurableObject<PasskiHubEnv> {
           const hubs = this.env.PASSKI_X402_HUB;
           if (!hubs) return { ok: false, reason: 'Payment record unavailable' };
           const used = hubs.get(hubs.idFromName('bond-payments')); // one list for every inbox
-          return checkBondPayment(matching, proof, { useOnce: (key) => used.replayConsume(key) });
+          const bondId = String(matching.extra?.bondId ?? '');
+          const email = this.emailEngine().getMessage(bondId);
+          if (!email) return { ok: false, reason: 'Unknown bond' };
+          return checkBondPayment(matching, proof, { bondId, heldSince: email.createdAt, useOnce: (key) => used.replayConsume(key) });
         },
       });
     }

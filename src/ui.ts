@@ -5292,7 +5292,7 @@ async function fetchAndShowNsPrice(label: string, opts?: { force?: boolean }) {
   // Lombre Mega Drain — `opts.force` skips the cache short-circuit so
   // click-to-refresh / visibilitychange / online whips can always get
   // fresh status, even when price is already cached.
-  if (!opts?.force && label === nsPriceFetchFor && nsPriceUsd != null) return;
+  if (!opts?.force && label === nsPriceFetchFor && nsPriceUsd != null && nsAvail != null) return;
   nsPriceFetchFor = label;
   if (nsAvail !== 'owned') { nsAvail = null; _patchNsStatus(); }
   // Clear sessionStorage cache after first fetch — it was only for instant first render
@@ -13750,7 +13750,8 @@ function bindEvents() {
       window.addEventListener('ski:balance-updated', () => {
         if (_isStaleIdleMount()) return;
         _updateQaTitles();
-        _updateIdleStatus(); // MINT depends on what the wallet holds
+        // MINT depends on what the wallet holds. Leave the button alone while it is doing anything else.
+        if (_idleActionBtn?.textContent === 'MINT' && _idleActionBtn.dataset.signing !== '1') _updateIdleStatus();
       });
 
       // Hang the helper off the overlay so the identity card's
@@ -14576,7 +14577,7 @@ function bindEvents() {
         goBtn.textContent = 'Signing\u2026';
         try {
           const sendWhelm = (window as unknown as {
-            sendWhelm?: (name: string, amount: number | string, opts?: { coinType?: string }) => Promise<{ ok: boolean; digest?: string; error?: string }>;
+            sendWhelm?: (name: string, amount: number | string, opts?: { coinType?: string }) => Promise<{ ok: boolean; digest?: string; error?: string; unconfirmed?: boolean }>;
           }).sendWhelm;
           if (!sendWhelm) throw new Error('sendWhelm not loaded');
           const result = await sendWhelm(parsed.bare, amountInput.value.trim(), { coinType });
@@ -14584,6 +14585,9 @@ function bindEvents() {
             showToast(`\u2713 Sent ${amount} ${selectedCoin} \u2192 ${parsed.bare}`);
             pushRecent(parsed.bare);
             closeSendSheet();
+          } else if (result.unconfirmed) {
+            closeSendSheet(); // it may have gone through, so don't leave Send one tap away
+            showToast(result.error ?? 'Check your wallet activity before sending again');
           } else if (!(result.error || '').toLowerCase().match(/reject|cancel/)) {
             showToast(`Send failed: ${result.error ?? 'unknown'}`);
           }

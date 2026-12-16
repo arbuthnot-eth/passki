@@ -8,9 +8,10 @@ export function standardNamePriceUsd(label: string): number {
 const GAS_SUI = 0.012;
 const GAS_SUI_WITH_SWAP = 0.03;
 
-/** SUI to sell for the USDC a mint is missing. Includes 8% spare, and DeepBook fills nothing under 1 SUI. What isn't needed comes back. */
+/** SUI to sell for the USDC a mint is missing. Includes 8% spare. DeepBook fills whole steps of 0.1 SUI, at least 1, after its fee. What isn't needed comes back. */
 export function suiToSwapForMint(gapUsd: number, suiPrice: number): number {
-  return Math.max((gapUsd * 1.08) / suiPrice, 1.05);
+  const steps = Math.ceil((gapUsd * 10.8) / suiPrice - 1e-9);
+  return Math.max(steps, 10) / 10 + 0.05;
 }
 
 /** True when a wallet can mint: USDC pays, and SUI is swapped for whatever USDC is missing. */

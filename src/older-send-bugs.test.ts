@@ -36,4 +36,12 @@ describe('sends that used to fail or mislead', () => {
     expect(index).toContain("app.post('/api/escrow/create', giftsPaused)");
     expect(index).toContain("app.post('/api/escrow/claim', giftsPaused)");
   });
+  test('the Send sheet looks a payment up before it can be sent again', () => {
+    const send = read('./ski.ts').split('const _sendWhelm = async')[1].split('sendWhelm = _sendWhelm')[0];
+    expect(send).toContain('buildSendTx(');
+    expect(send).toContain('signAndConfirm(');
+  });
+  test('a balance refresh only touches an idle MINT button', () => {
+    expect(read('./ui.ts')).toContain("_idleActionBtn?.textContent === 'MINT' && _idleActionBtn.dataset.signing !== '1') _updateIdleStatus()");
+  });
 });

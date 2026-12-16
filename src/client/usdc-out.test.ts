@@ -105,10 +105,14 @@ describe('one signature, one payment', () => {
   test('a payment that failed on Sui is not reported as sent', async () => {
     await expect(run(async () => ({ digest: 'D' }), ['failed']).done).rejects.toThrow('failed on Sui');
   });
-  test('saying no in the wallet is final and asks Sui nothing', async () => {
-    const r = run(async () => { throw new Error('User rejected the request'); }, []);
-    await expect(r.done).rejects.toThrow('rejected');
-    expect(r.asked).toEqual([]);
+  test('saying no in the wallet can be tried again', async () => {
+    await expect(run(async () => { throw new Error('User rejected the request'); }, []).done).rejects.toThrow('rejected');
+  });
+  test('a cancel that was already sent counts as sent', async () => {
+    expect(await run(async () => { throw new Error('Request cancelled'); }, ['success']).done).toEqual({ digest: 'FROM_BYTES' });
+  });
+  test('"All promises were rejected" is a lost connection, not a cancel', async () => {
+    await expect(run(async () => { throw new Error('All promises were rejected'); }, []).done).rejects.toBeInstanceOf(NotConfirmedError);
   });
   test('a wallet that gives no digest still gets one to track', async () => {
     expect(await run(async () => ({ digest: '' }), ['success']).done).toEqual({ digest: 'FROM_BYTES' });
