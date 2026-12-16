@@ -3541,10 +3541,10 @@ import('./waap.js').then(async ({ registerWaaP, purgeWaaPState, reinitWaaP }) =>
   const { parseSendIntent } = await import('./client/send-intent.js');
   const intent = parseSendIntent(params);
   const url = new URL(location.href);
-  for (const k of ['send', 'amount', 'coin']) url.searchParams.delete(k);
+  for (const k of ['send', 'amount', 'coin', 'chain']) url.searchParams.delete(k);
   history.replaceState(null, '', url.pathname + url.search + url.hash);
   if (!intent) { showToast('That send link is invalid or over the link limit'); return; }
-  try { sessionStorage.setItem('ski:send-intent', new URLSearchParams({ send: intent.to, amount: intent.amount, coin: intent.coin }).toString()); } catch {}
+  try { sessionStorage.setItem('ski:send-intent', new URLSearchParams({ send: intent.to, amount: intent.amount, coin: intent.coin, ...(intent.chain ? { chain: intent.chain } : {}) }).toString()); } catch {}
   const { runPendingSendIntent } = await import('./ui.js');
   if (getState().status === 'connected') { await runPendingSendIntent(); return; }
   // Not connected yet (signed out, or a session still restoring): run as soon as a

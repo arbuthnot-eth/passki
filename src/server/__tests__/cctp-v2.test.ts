@@ -65,6 +65,21 @@ describe('bridge routes: chains + quote', () => {
     expect(j.burn.kind).toBe('evm');
     expect(j.burn.steps).toHaveLength(2);
   });
+  test('POST /quote sui -> base with forward: Circle\'s medium fee is the maxFee and the burn carries the hook', async () => {
+    const fwd = (row: unknown) => createUsdcBridgeApp({ isBlockedByCircle: async () => false, fetch: (async (u: string) => { urls.push(u); return new Response(JSON.stringify(row)); }) as unknown as typeof fetch });
+    const urls: string[] = [];
+    const ask = (b: ReturnType<typeof fwd>, over = {}) => b.request('/quote', { method: 'POST', body: JSON.stringify({ fromChain: 'sui', toChain: 'base', amountUsdcMicro: 5_000_000, recipient: '0x1111111111111111111111111111111111111111', forward: true, ...over }) });
+    const rows = [{ finalityThreshold: 1000, minimumFee: 0, forwardFee: { low: 1, med: 2, high: 3 } }, { finalityThreshold: 2000, minimumFee: 0, forwardFee: { low: 52572, med: 52645, high: 53268 } }];
+    const j = (await (await ask(fwd(rows))).json()) as any;
+    expect(urls[0]).toEndWith('/v2/burn/USDC/fees/8/6?forward=true');
+    expect(j.quote).toMatchObject({ forwarded: true, maxFeeMicro: '52645', minReceivedMicro: '4947355', minFinalityThreshold: 2000 });
+    expect(j.burn.params.maxFee).toBe('52645');
+    expect(j.burn.calls[0].arguments[6]).toContain('0x636374702d666f7277617264');
+    // No fee from Circle, or a fee the amount can't cover: refuse. There is no safe guess.
+    expect((await ask(fwd([{ finalityThreshold: 2000, minimumFee: 0 }]))).status).toBe(502);
+    expect((await ask(fwd(rows), { amountUsdcMicro: 52_645 })).status).toBe(400);
+    expect((await ask(fwd(rows), { fromChain: 'base', toChain: 'sui', recipient: OTHER })).status).toBe(400);
+  });
   test('POST /quote validates chains, amount and recipient', async () => {
     const h = setup();
     const q = (b: unknown) => h.bridge.request('/quote', { method: 'POST', body: JSON.stringify(b) });
@@ -73,6 +88,37 @@ describe('bridge routes: chains + quote', () => {
     expect((await q({ fromChain: 'base', toChain: 'sui', amountUsdcMicro: -1, recipient: OTHER })).status).toBe(400);
     expect((await q({ fromChain: 'base', toChain: 'solana', amountUsdcMicro: 1_000_000, recipient: '0x1234' })).status).toBe(400);
   });
+});
+
+describe('a real Sui burn (mainnet CsFYDs4rLdvG1MyRurnGpfyUUqPFMagT7EZM5XpsDDs8: 6,000 USDC, Sui to Base)', () => {
+  test('is recognised as native USDC going to Base', () => {
+    const real = '0x000000010000000800000006ac1c72ad65b195f3872f2ff04dc4efb2f22ffe93e6a7e0f580dd860e26e898b0f47842a2b5ac4483731927a7500175a9354d2eccd94312aa591ec50b9e8657e600000000000000000000000028b5a0e9c621a5badaa536219b3a228c8168cf5d0000000000000000000000000000000000000000000000000000000000000000000007d0000007d0000000013f2e28d163e25042ac7c9543c15675af5aa5d3c27dbc656a67f37f4293a3fdef0000000000000000000000008cff1622c743f28666fe0d2bbd60c57781d60ac20000000000000000000000000000000000000000000000000000000165a0bc008dca2eb378ad09341fb607f4ff72441c6a35116d6af25002c09e92735b03b9f7000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000';
+    expect(checkBurnMessage(decodeCctpMessage(real), 'sui')).toEqual({ ok: true, sourceChain: 'sui', toChain: 'base', receivedMicro: 6_000_000_000n, mintRecipient: '0x8cff1622c743f28666fe0d2bbd60c57781d60ac2' });
+  });
+});
+
+describe('POST /quote toward an EVM chain asks the USDC contract about the recipient', () => {
+  const USDC_BASE = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
+  const ask = async (answer: boolean | Error) => {
+    const bridge = createUsdcBridgeApp({
+      fetchFees: async () => [{ finalityThreshold: 2000, minimumFee: 0, forwardFeeMicro: 52_000 }],
+      isBlockedByCircle: async (chain, address) => { expect([chain, address]).toEqual(['base', USDC_BASE]); if (answer instanceof Error) throw answer; return answer; },
+    });
+    const res = await bridge.request('/quote', { method: 'POST', body: JSON.stringify({ fromChain: 'sui', toChain: 'base', forward: true, amountUsdcMicro: 5_000_000, recipient: USDC_BASE }) });
+    return { status: res.status, j: await res.json() as any };
+  };
+  test('a blocked address is refused: USDC burned for it could never be minted', async () => {
+    const r = await ask(true);
+    expect(r.status).toBe(400);
+    expect(r.j.burn).toBeUndefined();
+    expect(r.j.error).toContain('cannot receive USDC');
+  });
+  test('no burn is offered when the contract cannot be asked', async () => {
+    const r = await ask(new Error('rpc down'));
+    expect(r.status).toBe(502);
+    expect(r.j.burn).toBeUndefined();
+  });
+  test('an ordinary address gets its quote', async () => { expect((await ask(false)).status).toBe(200); });
 });
 
 describe('Iris V2 attestation status', () => {
