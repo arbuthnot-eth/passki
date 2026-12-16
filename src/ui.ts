@@ -2581,7 +2581,7 @@ function renderModal(): void {
   const anchorEl = els.skiBtn || els.skiDot || els.widget;
   const anchorRect = anchorEl?.getBoundingClientRect();
   const modalRight = anchorRect
-    ? Math.max(0, window.innerWidth - anchorRect.right)
+    ? Math.max(0, document.documentElement.clientWidth - anchorRect.right) // not innerWidth: that counts the scrollbar
     : 16;
   const modalTop = anchorRect
     ? Math.round(anchorRect.bottom + 8)
@@ -10922,7 +10922,7 @@ function bindEvents() {
     const rect = badge.getBoundingClientRect();
     const picker = document.createElement('div');
     picker.className = 'ski-provider-picker';
-    picker.style.cssText = `position:fixed;top:${rect.bottom + 4}px;right:${window.innerWidth - rect.right}px;z-index:99999;display:grid;grid-template-columns:repeat(3,1fr);gap:4px;padding:6px;background:rgba(10,14,28,0.95);border:1px solid rgba(255,255,255,0.15);border-radius:8px;backdrop-filter:blur(8px)`;
+    picker.style.cssText = `position:fixed;top:${rect.bottom + 4}px;right:${document.documentElement.clientWidth - rect.right}px;z-index:99999;display:grid;grid-template-columns:repeat(3,1fr);gap:4px;padding:6px;background:rgba(10,14,28,0.95);border:1px solid rgba(255,255,255,0.15);border-radius:8px;backdrop-filter:blur(8px)`;
     const providers = [
       { id: 'google', label: 'Google', icon: SOCIAL_ICON_GOOGLE },
       { id: 'x', label: 'X', icon: SOCIAL_ICON_X },

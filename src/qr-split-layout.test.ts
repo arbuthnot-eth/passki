@@ -9,8 +9,9 @@ describe('primary card with the private receiving panel', () => {
     expect(ui).not.toContain('${lockInBtnHtml}${privateSlotHtml}');
     expect(css).toMatch(/\.ski-qr-split\s*>\s*\.ski-private-receive\s*\{[^}]*grid-column:\s*1\s*\/\s*-1/);
   });
-  test('card grows instead of clipping at its fixed 184px height', () => {
-    expect(css).toMatch(/\.ski-qr-split:has\(>\s*\.ski-private-receive:not\(:empty\)\)\s*\{[^}]*height:\s*auto/);
+  test('card grows with its content (private receiving, a .whelm.eth line) instead of clipping at a fixed height', () => {
+    expect(css).toMatch(/\.ski-qr-split:has\(>\s*\.ski-private-receive:not\(:empty\)\)\s*\{[^}]*grid-template-rows:\s*minmax\(142px, auto\) auto/);
+    expect(css).not.toMatch(/#ski-modal-detail \.ski-detail-header--split\s*\{[^}]*[^-]height:\s*\d+px/);
   });
 });
 
@@ -35,12 +36,14 @@ describe('primary card layout (2026-12-13 feedback)', () => {
 });
 
 describe('primary card layout, round 2', () => {
-  test('QR sits at the top, hex address at the bottom', () => {
-    expect(css).toMatch(/\.ski-qr-split\s*>\s*\.ski-detail-qr-col\s*\{[^}]*justify-content:\s*space-between/);
+  test('the hex address sits right under the QR', () => {
+    expect(css).toMatch(/\.ski-qr-split\s*>\s*\.ski-detail-qr-col\s*\{[^}]*justify-content:\s*flex-start/);
   });
-  test('logo, name and LOCKIN stack tight at the bottom', () => {
-    expect(css).toMatch(/\.ski-qr-split\s*>\s*\.ski-qr-split-left\s*\{[^}]*justify-content:\s*flex-end/);
-    expect(css).not.toMatch(/\.ski-qr-split-left\s*>\s*\.ski-qr-split-badges\s*\{[^}]*margin-bottom:\s*auto/);
+  test('logo, name and LOCKIN line up with the QR instead of sinking to the bottom', () => {
+    expect(css).toMatch(/\.ski-qr-split\s*>\s*\.ski-qr-split-left\s*\{[^}]*align-self:\s*start;[^}]*min-height:\s*126px;[^}]*justify-content:\s*space-between/);
+  });
+  test('the card has no dead space under the address', () => {
+    expect(css).toMatch(/#ski-modal-detail \.ski-detail-header--split\s*\{[^}]*min-height:\s*164px/);
   });
   test('balance value is larger and cents are green', () => {
     expect(css).toMatch(/\.ski-detail-multi-bal-cents\s*\{[^}]*color:\s*#4ade80/);
@@ -49,4 +52,9 @@ describe('primary card layout, round 2', () => {
   test('the card marks its own legend row selected', () => {
     expect(ui).toContain('syncLegendSelection(addr0, w.name)');
   });
+});
+
+test('menus anchored from the right ignore the scrollbar, or they jump left when the page has one', () => {
+  expect(ui).toContain('document.documentElement.clientWidth - anchorRect.right');
+  expect(ui).not.toMatch(/window\.innerWidth - (anchorRect|rect)\.right/);
 });
