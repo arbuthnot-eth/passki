@@ -2602,12 +2602,10 @@ console.log('[ski] authorizeRouter / revokeRouter hooks installed — await auth
 //   await sendWhelm('ultron', 1, { coinType: SUI })  // 1 SUI → ultron
 const WAL_COIN_TYPE = '0x356a26eb9e012a68958082340d4c4116e7f55615cf27affcff209cf0ae544f59::wal::WAL';
 const SUI_COIN_TYPE = '0x2::sui::SUI';
-const WAL_DECIMALS = 9;
-const SUI_DECIMALS = 9;
 
 const _sendWhelm = async (
   whelmName: string,
-  amountWhole: number,
+  amountWhole: number | string,
   opts?: { coinType?: string; decimals?: number },
 ): Promise<{ ok: boolean; digest?: string; targetAddress?: string; error?: string }> => {
   const ws = getState();
@@ -2617,15 +2615,13 @@ const _sendWhelm = async (
   }
   const bareLabel = whelmName.replace(/\.whelm\.eth$/i, '').toLowerCase();
   const coinType = opts?.coinType ?? WAL_COIN_TYPE;
-  const decimals = opts?.decimals
-    ?? (coinType === WAL_COIN_TYPE ? WAL_DECIMALS
-      : coinType === SUI_COIN_TYPE ? SUI_DECIMALS
-      : 9);
   const coinLabel = coinType === WAL_COIN_TYPE ? 'WAL'
     : coinType === SUI_COIN_TYPE ? 'SUI'
     : coinType.split('::').pop() ?? coinType.slice(0, 12);
 
   try {
+    const { sendBaseUnits } = await import('./client/send-units.js');
+    const amountMist = sendBaseUnits(coinType, amountWhole, opts?.decimals);
     // 1. Resolve <bareLabel>.whelm.eth → sui address via SUIAMI roster.
     //    chainAt reads the roster directly; the .whelm.eth suffix is
     //    the canonical external handle but the storage lives in SUIAMI.
@@ -2639,7 +2635,6 @@ const _sendWhelm = async (
 
     // 2. Build a Sui PTB splitting `amount` from a coin of type and
     //    transferring to target. For SUI specifically split from gas.
-    const amountMist = BigInt(Math.floor(amountWhole * 10 ** decimals));
     const { Transaction } = await import('@mysten/sui/transactions');
     const tx = new Transaction();
     let coinArg;
