@@ -89,9 +89,9 @@ describe('send links to Base', () => {
 });
 
 describe('one signature, one payment', () => {
-  const run = (sign: () => Promise<{ digest: string }>, outcomes: SuiOutcome[]) => {
+  const run = (sign: () => Promise<{ digest: string }>, outcomes: SuiOutcome[], online = true) => {
     const asked: string[] = [];
-    return { asked, done: signAndConfirm(new Uint8Array([1]), sign, { tries: 2, intervalMs: 0, digestOf: () => 'FROM_BYTES', lookup: async (d) => { asked.push(d); return outcomes.shift() ?? 'unknown'; } }) };
+    return { asked, done: signAndConfirm(new Uint8Array([1]), sign, { tries: 2, intervalMs: 0, digestOf: () => 'FROM_BYTES', lookup: async (d) => { asked.push(d); if (!online) throw new Error('Failed to fetch'); return outcomes.shift() ?? 'unknown'; } }) };
   };
   const dropped = async () => { throw new Error('connection lost'); };
   test('the wallet lost its connection but the payment went through: it counts as sent', async () => {
@@ -107,6 +107,10 @@ describe('one signature, one payment', () => {
   });
   test('saying no in the wallet can be tried again', async () => {
     await expect(run(async () => { throw new Error('User rejected the request'); }, []).done).rejects.toThrow('rejected');
+  });
+  test('a cancel while offline is not trusted, unless the wallet says the person refused', async () => {
+    await expect(run(async () => { throw new Error('Request cancelled'); }, [], false).done).rejects.toBeInstanceOf(NotConfirmedError);
+    await expect(run(async () => { throw Object.assign(new Error('User rejected'), { code: 4001 }); }, [], false).done).rejects.toThrow('User rejected');
   });
   test('a cancel that was already sent counts as sent', async () => {
     expect(await run(async () => { throw new Error('Request cancelled'); }, ['success']).done).toEqual({ digest: 'FROM_BYTES' });

@@ -22,7 +22,11 @@ export function isCancelled(err: unknown): boolean {
 
 async function lookupOnSui(digest: string): Promise<SuiOutcome> {
   const { grpcClient } = await import('../rpc.js');
-  const r = await grpcClient.core.getTransaction({ digest });
+  const r = await grpcClient.core.getTransaction({ digest }).catch((err: unknown) => {
+    if (/not(\s|%20|_)?found/i.test(String(err))) return null; // Sui answered: no such transaction (yet)
+    throw err;
+  });
+  if (!r) return 'unknown';
   return r.$kind === 'Transaction' ? 'success' : 'failed';
 }
 
@@ -35,10 +39,14 @@ export interface ConfirmOptions {
 
 export async function signAndConfirm<B extends Uint8Array>(bytes: B, signAndExecute: (bytes: B) => Promise<{ digest: string }>, o: ConfirmOptions = {}): Promise<{ digest: string }> {
   const ownDigest = (o.digestOf ?? ((b) => TransactionDataBuilder.getDigestFromBytes(b)))(bytes);
+  let reachedSui = false;
   const outcome = async (digest: string, tries = o.tries ?? 8): Promise<SuiOutcome> => {
     for (let i = 0; i < tries; i++) {
       if (i) await new Promise((r) => setTimeout(r, o.intervalMs ?? 1_500));
-      const got = await (o.lookup ?? lookupOnSui)(digest).catch(() => 'unknown' as const); // not indexed yet, or offline
+      const got = await (o.lookup ?? lookupOnSui)(digest).then(
+        (r) => { reachedSui = true; return r; },
+        () => 'unknown' as const, // offline
+      );
       if (got !== 'unknown') return got;
     }
     return 'unknown';
@@ -52,7 +60,7 @@ export async function signAndConfirm<B extends Uint8Array>(bytes: B, signAndExec
     // "All promises were rejected" is a lost connection, not a person saying no.
     const saidNo = isCancelled(err);
     // Even then, a quick look: some wallets report a cancel after they have sent it.
-    if (saidNo && (known = await outcome(ownDigest, 2)) === 'unknown') throw err;
+    if (saidNo && (known = await outcome(ownDigest, 2)) === 'unknown' && (reachedSui || (err as { code?: number }).code === 4001)) throw err;
     walletError = err;
   }
   const result = known ?? await outcome(digest || ownDigest);

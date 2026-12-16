@@ -2955,7 +2955,7 @@ export async function buildSwapTx(
     }
   } catch (e) {
     // Route discovery failed — fall through to error
-    if (e instanceof Error && /router.*swap.*abort|abort.*router.*swap/is.test(e.message)) throw new Error('This would move the price too much. Try a smaller amount.');
+    if (e instanceof Error && /abort code: 1\b.*::router::swap/is.test(e.message)) throw new Error('This would move the price too much. Try a smaller amount.');
     if (e instanceof Error && e.message !== 'No route found') throw e;
   }
 
