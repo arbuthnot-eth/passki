@@ -23,6 +23,23 @@ describe('dead iUSD / treasury code stays removed', () => {
   });
 });
 
+describe('the app cannot put anyone into iUSD (its cash-out reserve is empty)', () => {
+  test('no code mints it, swaps into it, or sends it to someone else', () => {
+    const all = ['src/ui.ts', 'src/ski.ts', 'src/suins.ts', 'src/client/psm.ts', 'src/client/thunder-stack.ts'].map(read).join('\n');
+    for (const s of ['mint_from_usdc', 'buildPsmMintTx', 'buildSuiToIusdTx', 'buildCreateStableShadeOrderFromSuiTx', '_qaMint', 'iusdTransfer:', 'USDC \u2192 iUSD', 'NS to iUSD']) expect(all).not.toContain(s);
+    expect(read('src/ski.ts')).not.toContain('IUSD_TYPE');
+  });
+  test('the swap builder refuses iUSD as the output', async () => {
+    const { buildSwapTx } = await import('../suins.js');
+    const { IUSD_TYPE, USDC_TYPE } = await import('../client/psm.js');
+    await expect(buildSwapTx('0x' + '2b'.repeat(32), USDC_TYPE, IUSD_TYPE, 1_000_000n)).rejects.toThrow(/retired/);
+  });
+  test('the ways out stay: cash out for USDC, and cancel an iUSD shade order', () => {
+    expect(read('src/client/psm.ts')).toContain('burn_for_usdc');
+    expect(read('src/suins.ts')).toContain('export async function buildCancelRefundStableShadeOrderTx');
+  });
+});
+
 describe('no client code calls a removed route', () => {
   test('browser, agent and page code never fetch a removed endpoint', () => {
     const files = ['src/ui.ts', 'src/ski.ts', 'src/suins.ts'];

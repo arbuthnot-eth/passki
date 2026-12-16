@@ -14,8 +14,8 @@
 //   - TreasuryCap<IUSD> is wrapped permanently in the shared Reserve — no
 //     escape hatch for a compromised admin to rug-mint.
 //
-// Pricing: 1:1 minus `fee_bps` (currently 50 bps). Mint grows the reserve
-// by the fee portion; burn drains the reserve at 1:1 net of fee.
+// Pricing: 1:1 minus `fee_bps` (currently 50 bps). Burn drains the reserve at 1:1 net of fee.
+// Passki only builds the way out (burn) and top-ups. It never mints iUSD.
 
 import { Transaction } from '@mysten/sui/transactions';
 import { normalizeSuiAddress } from '@mysten/sui/utils';
@@ -98,13 +98,6 @@ export function quoteBurnOutUsdcMist(iusdMist: bigint, feeBps: number): bigint {
   return (base * BigInt(10000 - feeBps)) / 10000n;
 }
 
-/** Convert USDC mist → iUSD mist at 1:1 peg, then subtract the fee.
- *  Mirrors `convert_s_to_t` in psm.move. */
-export function quoteMintOutIusdMist(usdcMist: bigint, feeBps: number): bigint {
-  const base = usdcMist * DECIMAL_SCALE;
-  return (base * BigInt(10000 - feeBps)) / 10000n;
-}
-
 /** Returns the maximum iUSD (in mist) that the Reserve can currently serve
  *  for a burn. Caller divides by 10^9 for a user-facing display. */
 export function maxBurnableIusdMist(state: ReserveState): bigint {
@@ -156,45 +149,6 @@ export async function buildPsmBurnTx(opts: {
       tx.sharedObjectRef({ objectId: PSM_RESERVE, initialSharedVersion: PSM_RESERVE_INITIAL_SHARED_VERSION, mutable: true }),
       burnCoin,
       tx.pure.u64(opts.minUsdcOutMist),
-    ],
-  });
-
-  const bytes = await tx.build({ client: grpcClient as never }) as PsmTxResult['bytes'];
-  bytes.tx = tx;
-  bytes.serialize = () => bytes;
-  bytes.toJSON = () => JSON.stringify(Array.from(bytes));
-  return { bytes, tx };
-}
-
-/** Build a mint_from_usdc PTB. USDC flows in and self-seeds the reserve;
- *  fresh iUSD is minted from the wrapped TreasuryCap and transferred to
- *  the sender. Works from a zero-state reserve. */
-export async function buildPsmMintTx(opts: {
-  sender: string;
-  usdcCoinIds: string[];
-  usdcAmountMist: bigint;
-  minIusdOutMist: bigint;
-}): Promise<PsmTxResult> {
-  if (opts.usdcAmountMist <= 0n) throw new Error('buildPsmMintTx: amount must be > 0');
-  if (opts.usdcCoinIds.length === 0) throw new Error('buildPsmMintTx: no USDC coins supplied');
-  const addr = normalizeSuiAddress(opts.sender);
-
-  const tx = new Transaction();
-  tx.setSender(addr);
-
-  const [primary, ...rest] = opts.usdcCoinIds;
-  const primaryArg = tx.object(primary);
-  if (rest.length > 0) {
-    tx.mergeCoins(primaryArg, rest.map(id => tx.object(id)));
-  }
-  const [mintCoin] = tx.splitCoins(primaryArg, [tx.pure.u64(opts.usdcAmountMist)]);
-  tx.moveCall({
-    target: `${PSM_PACKAGE}::${PSM_MODULE}::mint_from_usdc`,
-    typeArguments: PSM_TYPE_ARGS,
-    arguments: [
-      tx.sharedObjectRef({ objectId: PSM_RESERVE, initialSharedVersion: PSM_RESERVE_INITIAL_SHARED_VERSION, mutable: true }),
-      mintCoin,
-      tx.pure.u64(opts.minIusdOutMist),
     ],
   });
 
