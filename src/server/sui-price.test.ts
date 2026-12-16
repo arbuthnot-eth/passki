@@ -7,8 +7,8 @@ const fake = (f: (url: string) => Response) => (async (u: RequestInfo | URL) => 
 
 describe('SUI price on the server', () => {
   test('uses any source that answers', async () => {
-    expect(await fetchSuiPriceUsd(fake(u => u.includes('coinbase') ? reply({ data: { amount: '0.53' } }) : reply({}, false)))).toBe(0.53);
-    expect(await fetchSuiPriceUsd(fake(u => u.includes('coingecko.com') ? reply({ sui: { usd: 0.52 } }) : reply({}, false)))).toBe(0.52);
+    expect(await fetchSuiPriceUsd(fake(u => new URL(u).hostname === 'api.coinbase.com' ? reply({ data: { amount: '0.53' } }) : reply({}, false)))).toBe(0.53);
+    expect(await fetchSuiPriceUsd(fake(u => new URL(u).hostname === 'api.coingecko.com' ? reply({ sui: { usd: 0.52 } }) : reply({}, false)))).toBe(0.52);
   });
   test('says it does not know instead of guessing', async () => {
     expect(await fetchSuiPriceUsd(fake(() => reply({}, false)))).toBeNull();
