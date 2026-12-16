@@ -96,10 +96,6 @@
         "class_name": "UltronSigningAgent"
       },
       {
-        "name": "Aegislash",
-        "class_name": "Aegislash"
-      },
-      {
         "name": "SneaselWatcherAgent",
         "class_name": "SneaselWatcherAgent"
       },
@@ -239,6 +235,11 @@
       // The 4 GiB Ultron signer container is gone: Ultron no longer signs sol@ultron withdrawals server-side.
       "tag": "v24",
       "deleted_classes": ["UltronSignerContainer"]
+    },
+    {
+      // Aegislash was an unfinished compliance skeleton. It never held any user data.
+      "tag": "v25",
+      "deleted_classes": ["Aegislash"]
     }
   ],
 

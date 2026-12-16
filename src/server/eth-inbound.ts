@@ -10,7 +10,7 @@
  *   3. Builds the Uniswap v3 swap (ETH → USDC) via viem
  *   4. Hands the signed tx off to the ultron signing path (dWallet
  *      once Increment C lands; keeper raw signer today, policy-gated)
- *   5. Emits an iUSD credit for the user's Sui identity
+ *   5. Records the credit for the user's Sui identity
  *
  * First Commandment note: the ETH signing path MUST end up at the
  * eth@ultron IKA dWallet. Today we can read the dWallet via the

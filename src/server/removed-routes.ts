@@ -18,4 +18,7 @@ export const REMOVED_ROUTES: readonly string[] = [
   '/api/cache/state', '/api/cache/ultron-roster', '/api/cache/ultron-split-sui', '/api/cache/unwind-ssui',
   '/api/cache/whelm-ultron-fungibles', '/api/cache/whelm-ultron-objects', '/api/ultron/read-dwallet', '/api/ultron/wasm-spike',
   '/api/cache/refill-sui', '/api/cache/start', '/api/ultron/accept-share', '/api/ultron/sign',
+  // iUSD is gone from Passki, and with it the SOL deposits and iUSD-funded Shade orders that only it could pay for.
+  '/api/cache/shade-proxy', '/api/cache/shade-cancel', '/api/cache/shade-cancel-stable', '/api/cache/shade-list',
+  '/api/cache/deposit-intent', '/api/cache/deposit-status', '/api/sol-webhook', '/api/agility/status/:address',
 ];

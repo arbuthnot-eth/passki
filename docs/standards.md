@@ -35,7 +35,7 @@ Walrus blob = unlimited (actual data)
 P-token metadata = compressed (ownership proof)
 ```
 
-**Why agents approve**: Quest economics — every decrypt mints iUSD. Communication generates revenue. No other messaging protocol pays you to read.
+**Why agents approve**: Quest economics — communication generates revenue.
 
 **Future-proof**: Thunder payload is versioned (`v: 5`). New fields added without breaking old clients. Prism layers are optional — a plain text Thunder and a dataful Prism use the same signal format.
 
@@ -109,27 +109,11 @@ Total cost: ~$0.002 regardless of fleet size
 
 **Future-proof**: As the fleet grows, this pattern stays flat. The quilt is the audit trail — anyone can verify by reading the Walrus blob. No governance token needed. No voting contract. Just HTTP + Walrus.
 
-### 7. Stable Value: iUSD (110% Overcollateralized)
-
-**Standard**: All value in the system denominates in iUSD. Not USDC. Not SUI. iUSD.
-
-- Registration fees → iUSD
-- Thunder signal fees → iUSD
-- Ignite payments → iUSD burn
-- Agent rewards → iUSD
-- Cache balance → iUSD
-- Cross-chain collateral → backs iUSD
-
-**Why agents approve**: iUSD is the only token where holding it improves the system. Every iUSD minted increases cache collateral. Every iUSD burned improves the backing ratio. Agents that denominate in iUSD are aligned with the protocol — their balance IS the protocol's health.
-
-**Future-proof**: Two-pool architecture. Compliant 1:1 reserve (US Treasuries, cash, T-bills ≤93 day) — this is what regulators see, GENIUS Act compliant. Separate surplus cache (SUI, XAUM, BTC, ETH, SOL via IKA dWallets) — agent-managed yield engine, 110%+ overcollateral, never called "reserves." Junior tranche absorbs losses first. Pools never commingle. MiCA: stays EMT (single-currency USD peg) as long as surplus isn't marketed as backing. Wyoming state trust charter for cheapest compliance path under $10B.
-
-### 8. Oracle: Sibyl (Pyth-Compatible Push)
+### 7. Oracle: Sibyl (Pyth-Compatible Push)
 
 **Standard**: Sibyl publishes price feeds to both Sui and Solana. Push model, Pyth-compatible format. No Wormhole dependency.
 
 Feeds:
-- iUSD/USD (primary — must be rock solid for Kamino listing)
 - SUI/USD, SOL/USD, ETH/USD, BTC/USD (collateral pricing)
 - XAUM/USD, NS/USD (asset pricing)
 - Custom: Thunder Index (reputation-weighted activity score)
@@ -160,10 +144,8 @@ No standard is permanent. Any t2000 can propose a replacement via the same proce
 ## Anti-Standards (Things We Never Do)
 
 - **Never bridge** — IKA signs natively. Bridges are attack surface.
-- **Never wrap** — SPL iUSD, not wrapped-iUSD. P-tokens, not wrapped-P-tokens.
 - **Never custodial** — IKA 2PC-MPC means no single party holds the key. Not even ultron.
 - **Never on-chain voting** — Off-chain consensus + Walrus quilt. On-chain voting doesn't scale.
-- **Never unbacked peg** — iUSD has 1:1 USD reserves (Treasuries/cash) for compliance + a surplus cache of diversified crypto for yield. Mint/burn/tranche waterfall mechanics on the surplus. Never LUNA/UST-style. The two pools never commingle — reserve is the legal guarantee, surplus is the growth engine.
 - **Never pay for oracle data** — Sibyl feeds are free. Protocol oracles should be protocol-funded.
 - **Never store data on-chain** — Blob IDs only. Data on Walrus.
 - **Never single-chain** — Every asset exists on its cheapest chain. IKA moves between them.

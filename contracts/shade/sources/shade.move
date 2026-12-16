@@ -215,8 +215,8 @@ entry fun top_up(order: &mut ShadeOrder, coin: Coin<SUI>, ctx: &TxContext) {
 }
 
 // ─── Generic stable shade (accepts any coin type) ───────────────────
-// Enables SOL → iUSD → shade without needing SUI. The deposit is held
-// in whatever coin the user provides (iUSD, USDC, etc.). Execute
+// Lets a shade be funded without SUI. The deposit is held
+// in whatever coin the user provides (USDC, etc.). Execute
 // returns the same coin type for composing with registration swaps.
 
 public struct StableShadeOrder<phantom T> has key {

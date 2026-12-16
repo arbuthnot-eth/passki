@@ -770,9 +770,8 @@ export async function sendThunder(opts: {
     // sponsor, making ultron foot the transfer amount. Sponsored
     // transfers need a separate owned-coin path that we don't build here.
     // Sponsor branch: the caller opts in via `sponsored: true`.
-    // iUSD transfers can't use tx.gas for the transfer amount, so
-    // sponsorship is compatible — but it breaks on WaaP (iframe
-    // re-serializes bytes, invalidating the sponsor signature).
+    // Sponsorship breaks on WaaP (iframe re-serializes bytes,
+    // invalidating the sponsor signature).
     // The UI decides per-wallet whether to sponsor or to pin a
     // pre-dripped SUI coin via gasPayment.
     const doSponsor = !!opts.sponsored && !hasTransfer;
@@ -947,8 +946,7 @@ export async function sendThunder(opts: {
       // Prefer the user's stated intent (what they typed in the input)
       // over anything derived from the mist amount. If intent is
       // missing, fall back to the text regex, then finally to the
-      // mist → USD conversion as a last resort. iUSD is 1:1 USD at
-      // 9 decimals, so its mist / 1e9 already gives a USD figure.
+      // mist → USD conversion as a last resort.
       let amtLabel = '';
       if (typeof opts.intentUsd === 'number' && opts.intentUsd > 0) {
         amtLabel = String(opts.intentUsd).replace(/\.00?$/, '');
@@ -1950,7 +1948,6 @@ export type ThunderErrorKind =
   | 'insufficient-gas'
   | 'insufficient-balance'
   | 'pool-liquidity'
-  | 'iusd-undercollateralized'
   | 'object-not-found'
   | 'sequence-too-old'
   | 'session-expired'
@@ -1999,11 +1996,6 @@ export function humanizeThunderError(err: unknown): HumanizedError {
   // ── DeepBook pool liquidity (abort code 12) ─────────────────────
   if (/moveabort.*abort code:\s*12/i.test(raw) || lower.includes('insufficient liquidity')) {
     return { kind: 'pool-liquidity', message: 'Pool liquidity too low. Try a smaller amount.', silent: false };
-  }
-
-  // ── iUSD undercollateralized (abort code 1 in iusd::mint) ───────
-  if (/moveabort.*abort code:\s*1.*iusd::mint/i.test(raw)) {
-    return { kind: 'iusd-undercollateralized', message: 'iUSD mint blocked — collateral state is unhealthy.', silent: false };
   }
 
   // ── Storm / object not found (fresh-Storm propagation race) ─────

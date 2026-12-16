@@ -10,7 +10,7 @@ import { checkScheduleClaim, shadeCommitment, type ChainOrder } from '../shade-v
 
 const PKG = '0xb9227899ff439591c6d51a37bca2a9bde03cea3e28f12866c0d207034d1c9203';
 const STABLE_PKG = '0x9978db0aa0283b4f9fee41a0b98bff91cfed548693766e2036317f9ee77e3837';
-const IUSD = '0x2c5653668edefe2a782bf755e02bda56149e7b65b56f6245fb75b718941d2ec9::iusd::IUSD';
+const USDC = '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC';
 const LEGACY = `${PKG}::shade::ShadeOrder`;
 const OWNER = normalizeSuiAddress('0xabc');
 const ID = normalizeSuiAddress('0x1234');
@@ -49,7 +49,7 @@ describe('checkScheduleClaim', () => {
   test.each([
     ['missing object', null],
     ['wrong type', chainOrder({ type: '0x2::coin::Coin<0x2::sui::SUI>' })],
-    ['stable order claimed as legacy', chainOrder({ type: `${STABLE_PKG}::shade::StableShadeOrder<${IUSD}>` })],
+    ['stable order claimed as legacy', chainOrder({ type: `${STABLE_PKG}::shade::StableShadeOrder<${USDC}>` })],
     ['not shared', chainOrder({ isv: null })],
     ['refunded (zero deposit)', chainOrder({ deposit: 0n })],
     ['different object id in bcs', chainOrder({ id: normalizeSuiAddress('0x9') })],
@@ -71,7 +71,7 @@ describe('checkScheduleClaim', () => {
   });
 
   test('stable orders must also match the claimed shared version', () => {
-    const stable = { ...claim, expectedType: `${STABLE_PKG}::shade::StableShadeOrder<${IUSD}>` };
+    const stable = { ...claim, expectedType: `${STABLE_PKG}::shade::StableShadeOrder<${USDC}>` };
     const chain = chainOrder({ type: stable.expectedType });
     expect(checkScheduleClaim({ ...stable, initialSharedVersion: 42 }, chain).ok).toBe(true);
     expect(checkScheduleClaim({ ...stable, initialSharedVersion: 41 }, chain).ok).toBe(false);
