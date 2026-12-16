@@ -9378,7 +9378,7 @@ a.mvr-addr:hover { color: #60a5fa; }
   gap: 12px;
   padding: 10px 12px;
   margin: 0 0 8px;
-  height: 184px;
+  height: 164px;
   box-sizing: border-box;
   border-radius: 8px;
 }
@@ -10560,13 +10560,13 @@ body:not(.ski-has-wallet) .passki-shipped a { pointer-events: auto; }
   .passki-shipped-grid { grid-template-columns: 1fr; }
 }
 /* Private receiving sits under the QR/name split as its own full-width row; the card grows to fit it. */
-.ski-qr-split:has(> .ski-private-receive:not(:empty)) { height: auto; min-height: 184px; grid-template-rows: 162px auto; }
+.ski-qr-split:has(> .ski-private-receive:not(:empty)) { height: auto; min-height: 164px; grid-template-rows: 142px auto; }
 .ski-qr-split > .ski-private-receive { grid-column: 1 / -1; }
 .ski-qr-split > .ski-private-receive .ski-pr { margin-top: 0; }
-/* Primary card: logo + balance on top; the .sui name sits right above LOCKIN, and LOCKIN ends level with the hex address under the QR. */
+/* Primary card: the right side spans the QR exactly (logo + balance level with its top, LOCKIN with its bottom); the hex address sits right under the QR. */
 .ski-qr-split-left > .ski-qr-split-badges { min-height: 0; }
-.ski-qr-split > .ski-qr-split-left { justify-content: flex-end; gap: 6px; }
-.ski-qr-split > .ski-detail-qr-col { justify-content: space-between; }
+.ski-qr-split > .ski-qr-split-left { align-self: start; height: auto; min-height: 126px; justify-content: space-between; gap: 6px; }
+.ski-qr-split > .ski-detail-qr-col { justify-content: flex-start; gap: 6px; }
 .ski-qr-split .ski-detail-multi-bal-val { font-size: 18px; }
 .ski-detail-multi-bal-cents { color: #4ade80; }
 /* Signed out, the pitch is lifted over the menu's backdrop; keep the menu itself on top of the pitch. */
