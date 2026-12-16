@@ -11,6 +11,7 @@
 import { Transaction } from '@mysten/sui/transactions';
 import { addDeepbookSwap, quoteDeepbook } from './deepbook.js';
 import { getState, signPersonalMessage, signAndExecuteTransaction, signTransaction, getSuiWallets, connect, disconnect, subscribe as subscribeWallet } from './wallet.js';
+import { registerBravePasskeyWallet } from './brave-passkey.js';
 import { initUI, showToast, showToastWithRetry, showBackpackLockedToast, updateAppState, grpcClient, enrollAllKnownAddresses, SUI_DROP_URI, getAppState } from './ui.js';
 
 // Trim an error for toast display: truncate on a whitespace boundary
@@ -3146,6 +3147,9 @@ window.addEventListener('ski:sign-and-execute-transaction', async (e) => {
 
 // ─── Boot ────────────────────────────────────────────────────────────
 
+// Register the passkey login before the menu first draws, so its row is there from
+// the start and the menu can open on it if it was the last login used.
+try { registerBravePasskeyWallet(); } catch (err) { console.warn('[.SKI] passkey login unavailable:', err); }
 initUI();
 
 // Signed-out pitch: hidden while a wallet is connected (index.html pre-sets the
@@ -3197,10 +3201,6 @@ import('./zklogin.js').then(({ registerZkLogin, configureZkLogin }) => {
 }).catch((err) => {
   console.warn('[.SKI] zkLogin lazy-load failed:', err);
 });
-// Register Brave Passkey (native Sui SIP-9 WebAuthn P-256 Wallet Standard adapter)
-import('./brave-passkey.js').then(({ registerBravePasskeyWallet }) => {
-  registerBravePasskeyWallet();
-}).catch(() => {});
 import('./waap.js').then(async ({ registerWaaP, purgeWaaPState, reinitWaaP }) => {
   // One-time cache migration — stale WaaP/silk/walletconnect storage from
   // before the provider-picker rollout can wedge the iframe on returning
