@@ -2387,6 +2387,9 @@ app.post('/api/infer', async (c) => {
   try {
     const { label, address } = await c.req.json() as { label: string; address: string };
     if (!label || !address) return c.json({ error: 'Missing label or address' }, 400);
+    const bareLabel = String(label).trim().toLowerCase().replace(/\.sui$/, '');
+    if (!/^(?!-)[a-z0-9-]{3,63}(?<!-)$/.test(bareLabel)) return c.json({ error: 'Names are 3 to 63 letters, numbers or hyphens' }, 400);
+    if (!/^0x[0-9a-fA-F]{1,64}$/.test(String(address))) return c.json({ error: 'Invalid Sui address' }, 400);
 
     const GQL = 'https://graphql.mainnet.sui.io/graphql';
     const USDC_TYPE = '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC';
@@ -2422,9 +2425,9 @@ app.post('/api/infer', async (c) => {
     const totalUsd = suiUsd + usdcUsd;
 
     // ── Step 2: Check name status + listing ─────────────────────────
-    const name = `${label.replace(/\.sui$/, '')}.sui`;
+    const name = `${bareLabel}.sui`;
     const [statusRes, tpRes] = await Promise.allSettled([
-      isNameTaken(name.slice(0, -4)),
+      isNameTaken(bareLabel),
       fetch(TRADEPORT_GQL, {
         method: 'POST',
         headers: {

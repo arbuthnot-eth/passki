@@ -3891,7 +3891,7 @@ export async function refreshPortfolio(force = false) {
     const nsInputActive = document.activeElement?.id === 'wk-ns-label-input';
     render();
     // Only notify card when balance includes SUI (complete, not partial)
-    if (app.usd != null && app.sui > 0) window.dispatchEvent(new Event('ski:balance-updated'));
+    if (app.usd != null) window.dispatchEvent(new Event('ski:balance-updated'));
     if (nsInputActive) {
       skipNextFocusClear = true;
       requestAnimationFrame(() => {
@@ -7746,6 +7746,7 @@ function renderSkiMenu() {
       const USDC_CT = '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC';
       const swappedSymbols: string[] = [];
       let swappedTotalUsd = 0;
+      const notes: string[] = []; // why a token was left alone
 
       // 1. Try main consolidation (NS, WAL, XAUM, SUI)
       try {
@@ -7757,12 +7758,16 @@ function renderSkiMenu() {
             await signAndExecuteTransaction(result.txBytes);
           }
           for (const s of result.swaps) {
-            const tp = s.symbol === 'SUI' ? (suiPriceCache?.price ?? 0) : (getTokenPrice(s.symbol) ?? 0);
-            swappedTotalUsd += tp > 0 ? s.amount * tp : 0;
+            swappedTotalUsd += s.usd ?? s.amount * (getTokenPrice(s.symbol) ?? 0);
             swappedSymbols.push(s.symbol);
           }
         }
-      } catch { /* main consolidation had nothing or failed — continue */ }
+        notes.push(...result.skipped);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (msg.toLowerCase().includes('reject')) return; // the user said no: don't ask again for the other tokens
+        notes.push(msg);
+      }
 
       // 2. Swap remaining tokens individually via buildSwapTx
       const SUI_CT = '0x0000000000000000000000000000000000000000000000000000000000000002::sui::SUI';
@@ -7807,9 +7812,9 @@ function renderSkiMenu() {
 
       if (swappedSymbols.length > 0) {
         const symbols = [...new Set(swappedSymbols)].join(' + ');
-        showToast(`Consolidated ${symbols} \u2192 $${_fmtUsd(swappedTotalUsd)} USDC \u2713`);
+        showToast([`Consolidated ${symbols} \u2192 $${_fmtUsd(swappedTotalUsd)} USDC \u2713`, ...notes].join('\n'));
       } else {
-        showToast('No eligible tokens to consolidate');
+        showToast(notes.join('\n') || 'No eligible tokens to consolidate');
       }
       // Clear stale cache + re-render immediately, then delayed refresh for indexer
       _setMutationMs();
@@ -13763,6 +13768,7 @@ function bindEvents() {
       window.addEventListener('ski:balance-updated', () => {
         if (_isStaleIdleMount()) return;
         _updateQaTitles();
+        _updateIdleStatus(); // MINT depends on what the wallet holds
       });
 
       // Hang the helper off the overlay so the identity card's

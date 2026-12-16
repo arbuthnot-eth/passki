@@ -4,16 +4,19 @@ export function standardNamePriceUsd(label: string): number {
   return n <= 3 ? 500 : n === 4 ? 100 : 10;
 }
 
-/** SUI kept back for the transaction fee. */
-const GAS_SUI = 0.03;
+/** SUI kept back for the transaction fee. Paying straight from USDC costs about 0.008; a swap needs more. */
+const GAS_SUI = 0.012;
+const GAS_SUI_WITH_SWAP = 0.03;
 
-/** Extra SUI sold when swapping for a name's price. What isn't needed comes back. */
-export const MINT_SWAP_BUFFER = 1.08;
+/** SUI to sell for the USDC a mint is missing. Includes 8% spare, and DeepBook fills nothing under 1 SUI. What isn't needed comes back. */
+export function suiToSwapForMint(gapUsd: number, suiPrice: number): number {
+  return Math.max((gapUsd * 1.08) / suiPrice, 1.05);
+}
 
 /** True when a wallet can mint: USDC pays, and SUI is swapped for whatever USDC is missing. */
 export function canAffordMint(w: { sui: number; suiPrice: number | null | undefined; usdc: number; priceUsd: number }): boolean {
   const gapUsd = Math.max(0, w.priceUsd - w.usdc);
   if (gapUsd === 0) return w.sui >= GAS_SUI;
   if (!w.suiPrice || w.suiPrice <= 0) return false;
-  return w.sui >= (gapUsd * MINT_SWAP_BUFFER) / w.suiPrice + GAS_SUI;
+  return w.sui >= suiToSwapForMint(gapUsd, w.suiPrice) + GAS_SUI_WITH_SWAP;
 }
