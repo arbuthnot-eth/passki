@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
-import { canAffordMint, standardNamePriceUsd } from './name-price.js';
+import { canAffordMint, standardNamePriceUsd, suiToSwapForMint } from './name-price.js';
 
 const read = (p: string) => readFileSync(new URL(p, import.meta.url), 'utf8');
 
@@ -26,6 +26,7 @@ describe('who can afford to mint', () => {
   const at = (sui: number, usdc: number) => canAffordMint({ sui, usdc, suiPrice: 0.5, priceUsd: 10 });
   test('USDC covers it, with a little SUI for gas', () => {
     expect(at(0.1, 10)).toBe(true);
+    expect(at(0.02, 10)).toBe(true); // no swap, so a small fee is enough
     expect(at(0, 10)).toBe(false);
     expect(at(0.04, 9.9)).toBe(false);
   });
@@ -36,6 +37,16 @@ describe('who can afford to mint', () => {
   test('USDC and SUI together cover it', () => {
     expect(at(11, 5)).toBe(true);
     expect(at(10, 5)).toBe(false);
+  });
+  test('a few cents short still needs a 1 SUI swap, because DeepBook fills nothing smaller', () => {
+    expect(suiToSwapForMint(0.01, 0.5)).toBe(1.05);
+    expect(at(1, 9.99)).toBe(false);
+    expect(at(1.1, 9.99)).toBe(true);
+  });
+  test('the MINT button is worked out again when balances arrive', () => {
+    const ui = read('./ui.ts');
+    expect(ui).toContain("if (app.usd != null) window.dispatchEvent(new Event('ski:balance-updated'));");
+    expect(ui.split("window.addEventListener('ski:balance-updated'")[1].slice(0, 160)).toContain('_updateIdleStatus()');
   });
   test('an unknown SUI price counts SUI as nothing', () => {
     expect(canAffordMint({ sui: 1000, usdc: 0, suiPrice: null, priceUsd: 10 })).toBe(false);
