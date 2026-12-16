@@ -109,7 +109,7 @@ export function nextStormPasskeyName(existingLabels?: string[]): string {
 }
 
 /** Official Brave Software Lion emblem (orange-red mane gradient + white lion face + crown accent) on a dark tile (38×38). */
-export const PASSKEY_WALLET_ICON_SVG = `<svg width="38" height="38" viewBox="0 0 38 38" xmlns="http://www.w3.org/2000/svg" aria-label="Passki PQ" style="forced-color-adjust:none;-webkit-forced-color-adjust:none"><defs><linearGradient id="pkp-g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3b82f6"/><stop offset="1" stop-color="#22d3ee"/></linearGradient></defs><rect width="38" height="38" rx="9" fill="#0b1222"/><rect x="1" y="1" width="36" height="36" rx="8" fill="none" stroke="url(#pkp-g)" stroke-width="2"/><circle cx="15" cy="16" r="5.5" fill="none" stroke="url(#pkp-g)" stroke-width="2.6"/><path d="M19 19.5l8.5 8.5M24 24.5l2.5-2.5M26.5 27l2-2" stroke="url(#pkp-g)" stroke-width="2.6" stroke-linecap="round"/></svg>`;
+export const PASSKEY_WALLET_ICON_SVG = `<svg width="38" height="38" viewBox="0 0 38 38" xmlns="http://www.w3.org/2000/svg" aria-label="Passki PQ" style="forced-color-adjust:none;-webkit-forced-color-adjust:none"><defs><linearGradient id="pkp-g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3b82f6"/><stop offset="1" stop-color="#22d3ee"/></linearGradient></defs><rect width="38" height="38" rx="9" fill="#0b1222"/><circle cx="15" cy="16" r="5.5" fill="none" stroke="url(#pkp-g)" stroke-width="2.6"/><path d="M19 19.5l8.5 8.5M24 24.5l2.5-2.5M26.5 27l2-2" stroke="url(#pkp-g)" stroke-width="2.6" stroke-linecap="round"/></svg>`;
 
 export const PASSKEY_WALLET_ICON_DATA_URI =
   `data:image/svg+xml;charset=utf-8,${encodeURIComponent(PASSKEY_WALLET_ICON_SVG)}` as `data:image/svg+xml;charset=utf-8,${string}`;
