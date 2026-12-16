@@ -18112,8 +18112,8 @@ function bindEvents() {
  * Confirm dialog for a send link, or for USDC to a Base address from the Send sheet.
  */
 async function confirmSend(intent: import('./client/send-intent.js').SendIntent, from: string): Promise<void> {
-  const [{ showSendIntentDialog }, { quoteSuiToBase, sendUsdcSuiToBase, waitForBase }] = await Promise.all([
-    import('./client/send-intent.js'), import('./client/usdc-out.js'),
+  const [{ showSendIntentDialog }, { quoteSuiToBase, sendUsdcSuiToBase, waitForBase }, { signAndConfirm }] = await Promise.all([
+    import('./client/send-intent.js'), import('./client/usdc-out.js'), import('./client/sign-once.js'),
   ]);
   await showSendIntentDialog({
     intent,
@@ -18121,8 +18121,7 @@ async function confirmSend(intent: import('./client/send-intent.js').SendIntent,
     toast: showToast,
     send: async (to, coinType, amount) => {
       const bytes = await buildSendTx(from, to, coinType, amount);
-      const { digest } = await signAndExecuteTransaction(bytes);
-      return digest;
+      return (await signAndConfirm(bytes, (b) => signAndExecuteTransaction(b))).digest;
     },
     base: {
       quote: (amount, to) => quoteSuiToBase(amount, to),

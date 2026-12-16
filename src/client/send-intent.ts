@@ -8,6 +8,7 @@
  * Works with any connected wallet through the app's normal signer.
  */
 
+import { NotConfirmedError } from './sign-once.js';
 import { isEvmAddress, type BaseQuote } from './usdc-out.js';
 
 export type SendCoin = 'SUI' | 'USDC';
@@ -161,8 +162,7 @@ export function showSendIntentDialog(opts: {
           sendBtn.textContent = 'Sent';
           ($('ski-si-cancel') as HTMLButtonElement).textContent = 'Close';
           // The USDC has left Sui: from here never offer Send again, whatever the wait says.
-          if (!burn) { status.textContent = 'Sent. Check your wallet activity for the transaction.'; return; }
-          status.textContent = 'Sent from Sui. Waiting for Circle to deliver it on Base\u2026';
+          status.innerHTML = `Sent from Sui. Waiting for Circle to deliver it on Base\u2026 <a href="https://suiscan.xyz/mainnet/tx/${esc(burn)}" target="_blank" rel="noopener" style="color:#9cc7ff">Track it on Sui</a>`;
           try {
             const hash = await opts.base!.wait(burn);
             status.style.color = '#7dd3a8';
@@ -184,6 +184,8 @@ export function showSendIntentDialog(opts: {
         const msg = err instanceof Error ? err.message : String(err);
         status.style.color = '#f87171';
         status.textContent = /reject|cancel/i.test(msg) ? 'Cancelled in wallet' : msg;
+        // It may still go through, so sending again could pay twice.
+        if (err instanceof NotConfirmedError) { sendBtn.textContent = 'Not confirmed'; ($('ski-si-cancel') as HTMLButtonElement).textContent = 'Close'; return; }
         sendBtn.disabled = false;
         sendBtn.textContent = 'Send';
       }

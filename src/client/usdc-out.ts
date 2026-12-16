@@ -4,6 +4,7 @@
  * The Sui burn still needs a little SUI for the network fee: Sui waives fees only for plain stablecoin sends.
  */
 import { isAddress } from 'viem';
+import { NotConfirmedError, signAndConfirm, type ConfirmOptions } from './sign-once.js';
 import { CCTP_FORWARD_HOOK, FINALITY_STANDARD, buildSuiBurnTransaction } from '../cctp-v2.js';
 
 /** Forwarding to Base costs about $0.05. Anything over this is a fee spike or a bad answer. */
@@ -43,19 +44,20 @@ async function buildBurnBytes(sender: string, recipient: string, q: BaseQuote): 
   return Object.assign(await tx.build({ client: grpcClient as never }), { tx });
 }
 
-/** Re-checks the fee, then the wallet signs the burn once. WaaP can return an empty digest on success. */
+/** Re-checks the fee, then the wallet signs the burn once. Returns only when Sui or the wallet says it went through. */
 export async function sendUsdcSuiToBase(p: {
   sender: string; recipient: string; amountMicro: bigint; shownFeeMicro: bigint;
   signAndExecute: (bytes: Uint8Array & { tx?: unknown }) => Promise<{ digest: string }>;
-  fetch?: typeof fetch; build?: typeof buildBurnBytes;
+  fetch?: typeof fetch; build?: typeof buildBurnBytes; lookup?: ConfirmOptions['lookup'];
 }): Promise<{ digest: string; quote: BaseQuote }> {
   const quote = await quoteSuiToBase(p.amountMicro, p.recipient, p.fetch);
   // Small moves are normal between showing the fee and signing. More than a cent needs a fresh look.
   if (quote.feeMicro > p.shownFeeMicro + 10_000n) throw new Error('Circle’s fee went up since you opened this. Close it and try again.');
   try {
-    const { digest } = await p.signAndExecute(await (p.build ?? buildBurnBytes)(p.sender, p.recipient, quote));
+    const bytes = await (p.build ?? buildBurnBytes)(p.sender, p.recipient, quote);
+    const { digest } = await signAndConfirm(bytes, p.signAndExecute, { lookup: p.lookup });
     return { digest, quote };
-  } catch (e) { throw new Error(explainSuiBurnError(e)); }
+  } catch (e) { throw e instanceof NotConfirmedError ? e : new Error(explainSuiBurnError(e)); }
 }
 
 /** Waits for Circle to mint on Base. Returns the Base transaction hash. */

@@ -166,6 +166,7 @@ export interface BridgeEnv {
   SPONSOR_RATE_LIMITER?: { limit(o: { key: string }): Promise<{ success: boolean }> };
   PASSKI_OPERATOR_TOKEN?: string;
   HELIUS_API_KEY?: string;
+  BASE_RPC_URL?: string;
   [k: string]: unknown;
 }
 
@@ -195,6 +196,8 @@ export interface UsdcBridgeDeps {
   now?: () => number;
   fetch?: typeof fetch;
   fetchFees?: (sourceDomain: number, destDomain: number, forward?: boolean) => Promise<IrisFeeRow[] | null>;
+  /** Does Circle's USDC contract refuse to pay this address? */
+  isBlockedByCircle?: (chain: 'base' | 'ethereum', address: string, env?: BridgeEnv) => Promise<boolean>;
   fetchMessages?: (sourceDomain: number, txHash: string) => Promise<IrisLookup>;
   /** Defaults to a GraphQL read of Sui's used-nonce table. */
   nonceUsedOnSui?: (nonceHex: string) => Promise<boolean>;
@@ -232,11 +235,21 @@ function micro(v: unknown): bigint | null {
   return null;
 }
 
+async function defaultIsBlockedByCircle(chain: 'base' | 'ethereum', address: string, env: BridgeEnv | undefined, f: typeof fetch): Promise<boolean> {
+  const rpc = chain === 'base' ? env?.BASE_RPC_URL || 'https://mainnet.base.org' : 'https://ethereum-rpc.publicnode.com';
+  const data = '0xfe575a87' + address.slice(2).toLowerCase().padStart(64, '0'); // isBlacklisted(address)
+  const res = await f(rpc, { method: 'POST', signal: AbortSignal.timeout(IRIS_TIMEOUT_MS), headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_call', params: [{ to: CCTP_V2[chain].usdc, data }, 'latest'] }) });
+  const { result } = await res.json() as { result?: string };
+  if (!result || !/^0x0{63}[01]$/.test(result)) throw new Error('unexpected answer from ' + chain);
+  return result.endsWith('1');
+}
+
 export function createUsdcBridgeApp(deps: UsdcBridgeDeps = {}) {
   const f = deps.fetch ?? ((...a: Parameters<typeof fetch>) => fetch(...a));
   const fetchFees = deps.fetchFees ?? ((s: number, d: number, forward?: boolean) => fetchIrisFees(s, d, f, forward));
   const fetchMessages = deps.fetchMessages ?? ((s: number, h: string) => fetchIrisMessages(s, h, f));
   const nonceUsedOnSui = deps.nonceUsedOnSui ?? ((n: string) => defaultNonceUsedOnSui(n, deps.fetch ?? fetch));
+  const isBlockedByCircle = deps.isBlockedByCircle ?? ((chain: 'base' | 'ethereum', a: string, env?: BridgeEnv) => defaultIsBlockedByCircle(chain, a, env, f));
   const app = new Hono<{ Bindings: BridgeEnv }>();
 
   const solanaRpc = deps.solanaRpc ?? ((env: BridgeEnv, m: string, p: unknown[]) => defaultSolanaRpc(env, m, p, f));
@@ -266,6 +279,13 @@ export function createUsdcBridgeApp(deps: UsdcBridgeDeps = {}) {
     const amount = micro(body.amountUsdcMicro);
     if (amount === null) return c.json({ ok: false, error: 'amountUsdcMicro must be a positive integer (6 decimals)' }, 400);
     if (!isValidRecipient(toChain, body.recipient)) return c.json({ ok: false, error: 'recipient is not a valid ' + toChain + ' address' }, 400);
+    if (toChain === 'base' || toChain === 'ethereum') {
+      // Circle's contract never mints to an address it has blocked, including its own. USDC burned for one is gone.
+      let blocked: boolean;
+      try { blocked = await isBlockedByCircle(toChain, body.recipient as string, c.env); }
+      catch { return c.json({ ok: false, error: 'Could not check the recipient on ' + CCTP_V2[toChain].name + '. Try again in a moment.' }, 502); }
+      if (blocked) return c.json({ ok: false, error: 'This address cannot receive USDC. Circle has blocked it, or it is the USDC contract itself.' }, 400);
+    }
     const forward = body.forward === true;
     if (forward && !(fromChain === 'sui' && toChain === 'base')) return c.json({ ok: false, error: 'forward is only supported from sui to base' }, 400);
     const fees = await fetchFees(CCTP_DOMAIN[fromChain], CCTP_DOMAIN[toChain], forward).catch(() => null);
