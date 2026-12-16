@@ -14,16 +14,11 @@ import { ReceivePoolStore, issueForName } from '../receive-pool-store.js';
 import { DurableObject } from 'cloudflare:workers';
 import {
   SqlStorageReplayStore,
-  verifyBaseEip3009Payment,
-  decodePaymentHeader,
-  CAIP2_BASE_MAINNET,
-  CAIP2_SUI_MAINNET,
   type PaymentReplayStore,
   type ReplayRecord,
   type ReplayRecordMetadata,
   type SqlStorageLike as ReplaySqlStorageLike,
 } from '../mint/x402-v2-stealth.js';
-import { ULTRON_EVM_RECEIVER } from '../mint/x402-paywall.js';
 import {
   EmailPaywallEngine,
   createCloudflareEmailSender,
@@ -43,6 +38,7 @@ import {
   type X402PaymentRequired,
   type SqlStorageLike as EmailSqlStorageLike,
 } from './email-paywall.js';
+import { checkBondPayment } from '../email-bond-payment.js';
 import { handleSuiJsonRpc } from '../sui-jsonrpc-shim.js';
 import {
   PasskiEnsSubnameStore,
@@ -64,6 +60,7 @@ import type { EncryptionKeyBundle } from '../../ika-share-bundle.js';
 export interface PasskiHubEnv {
   EMAIL?: { send(message: unknown): Promise<{ messageId?: string } | void> };
   ULTRON_SUI_RECEIVER?: string;
+  PASSKI_X402_HUB?: DurableObjectNamespace<PasskiX402Hub>;
   PASSKI_DOMAIN?: string;
   PASSKI_BASE_URL?: string;
 }
@@ -133,7 +130,6 @@ export class PasskiX402Hub extends DurableObject<PasskiHubEnv> {
         : makeNoopEmailSender();
 
       const fallbackSui = this.env.ULTRON_SUI_RECEIVER || DEFAULT_ULTRON_SUI_ADDRESS;
-      const replay = this.replayStore();
 
       this._emailEngine = new EmailPaywallEngine({
         sql: this.ctx.storage.sql as unknown as EmailSqlStorageLike,
@@ -152,10 +148,7 @@ export class PasskiX402Hub extends DurableObject<PasskiHubEnv> {
           } catch {
             // Fall back to configured default receiver when SuiNS is unresolved.
           }
-          return {
-            suiAddress,
-            baseAddress: ULTRON_EVM_RECEIVER,
-          };
+          return { suiAddress };
         },
         verifyPayment: async (
           challenge: X402PaymentRequired,
@@ -167,44 +160,10 @@ export class PasskiX402Hub extends DurableObject<PasskiHubEnv> {
           if (!matching) {
             return { ok: false, reason: `Unsupported network ${proof.network}` };
           }
-          if (matching.network === CAIP2_BASE_MAINNET) {
-            if (!proof.signature) {
-              return { ok: false, reason: 'Base bond release requires PAYMENT-SIGNATURE proof' };
-            }
-            const decoded = decodePaymentHeader({ 'PAYMENT-SIGNATURE': proof.signature });
-            if (!decoded || decoded.network !== CAIP2_BASE_MAINNET) {
-              return { ok: false, reason: 'Invalid Base PAYMENT-SIGNATURE header' };
-            }
-            await verifyBaseEip3009Payment(decoded, {
-              payTo: matching.payTo as `0x${string}`,
-              minAmount: BigInt(matching.amount),
-              replayStore: replay,
-            });
-            return { ok: true };
-          }
-          if (matching.network === CAIP2_SUI_MAINNET) {
-            const digest = (proof.txDigest || proof.paymentId || '').trim();
-            if (digest.length < 16) {
-              return { ok: false, reason: 'Sui bond release requires valid transaction digest' };
-            }
-            // Verify on-chain Sui transaction succeeded via gRPC/GraphQL shim.
-            try {
-              const tx = (await handleSuiJsonRpc('sui_getTransactionBlock', [
-                digest,
-                { showEffects: true },
-              ])) as { effects?: { status?: { status?: string } } } | null;
-              if (tx?.effects?.status?.status !== 'success') {
-                return { ok: false, reason: 'Sui transaction not confirmed as success' };
-              }
-              return { ok: true };
-            } catch (err) {
-              return {
-                ok: false,
-                reason: err instanceof Error ? err.message : 'Sui tx lookup failed',
-              };
-            }
-          }
-          return { ok: false, reason: `Unsupported network ${matching.network}` };
+          const hubs = this.env.PASSKI_X402_HUB;
+          if (!hubs) return { ok: false, reason: 'Payment record unavailable' };
+          const used = hubs.get(hubs.idFromName('bond-payments')); // one list for every inbox
+          return checkBondPayment(matching, proof, { useOnce: (key) => used.replayConsume(key) });
         },
       });
     }
@@ -644,70 +603,6 @@ export class PasskiX402Hub extends DurableObject<PasskiHubEnv> {
     this._escrowSchemaReady = true;
   }
 
-  async escrowCreate(params: {
-    escrowId: string;
-    targetHandle: string;
-    amountUsd: number;
-    senderLabel?: string | null;
-    senderAddress?: string | null;
-    note?: string | null;
-    txDigest?: string | null;
-    ttlDays?: number;
-  }): Promise<{
-    escrowId: string;
-    targetHandle: string;
-    amountUsd: number;
-    chain: string;
-    asset: string;
-    senderLabel: string | null;
-    senderAddress: string | null;
-    note: string | null;
-    txDigest: string | null;
-    status: string;
-    expiresAt: number;
-    createdAt: number;
-  }> {
-    this.ensureEscrowSchema();
-    const now = Date.now();
-    const ttlMs = Math.max(1, Math.min(90, params.ttlDays ?? 14)) * 24 * 60 * 60 * 1000;
-    const expiresAt = now + ttlMs;
-    const handle = params.targetHandle.toLowerCase();
-    const senderLabel = params.senderLabel ? String(params.senderLabel).slice(0, 64) : null;
-    const senderAddress = params.senderAddress ? String(params.senderAddress).slice(0, 128) : null;
-    const note = params.note ? String(params.note).slice(0, 160) : null;
-    const txDigest = params.txDigest ? String(params.txDigest).slice(0, 128) : null;
-    this.ctx.storage.sql.exec(
-      `INSERT INTO handle_escrows (
-        escrow_id, target_handle, amount_usd, chain, asset,
-        sender_label, sender_address, note, tx_digest,
-        status, claimed_by_address, claimed_at, expires_at, created_at
-      ) VALUES (?, ?, ?, 'sui', 'USDC', ?, ?, ?, ?, 'pending', NULL, NULL, ?, ?)`,
-      params.escrowId,
-      handle,
-      params.amountUsd,
-      senderLabel,
-      senderAddress,
-      note,
-      txDigest,
-      expiresAt,
-      now,
-    );
-    return {
-      escrowId: params.escrowId,
-      targetHandle: handle,
-      amountUsd: params.amountUsd,
-      chain: 'sui',
-      asset: 'USDC',
-      senderLabel,
-      senderAddress,
-      note,
-      txDigest,
-      status: 'pending',
-      expiresAt,
-      createdAt: now,
-    };
-  }
-
   async escrowListForHandle(targetHandle: string): Promise<{
     targetHandle: string;
     totalPendingUsd: number;
@@ -774,38 +669,6 @@ export class PasskiX402Hub extends DurableObject<PasskiHubEnv> {
       pendingCount,
       escrows,
     };
-  }
-
-  async escrowClaimHandle(params: {
-    targetHandle: string;
-    claimantAddress: string;
-  }): Promise<{ claimedCount: number; totalClaimedUsd: number; escrowIds: string[] }> {
-    this.ensureEscrowSchema();
-    const handle = params.targetHandle.toLowerCase();
-    const now = Date.now();
-    const pending = this.ctx.storage.sql
-      .exec(
-        `SELECT escrow_id, amount_usd FROM handle_escrows
-         WHERE target_handle = ? AND status = 'pending' AND expires_at >= ?`,
-        handle,
-        now,
-      )
-      .toArray() as Array<Record<string, unknown>>;
-    if (pending.length === 0) {
-      return { claimedCount: 0, totalClaimedUsd: 0, escrowIds: [] };
-    }
-    this.ctx.storage.sql.exec(
-      `UPDATE handle_escrows
-       SET status = 'claimed', claimed_by_address = ?, claimed_at = ?
-       WHERE target_handle = ? AND status = 'pending' AND expires_at >= ?`,
-      params.claimantAddress.toLowerCase(),
-      now,
-      handle,
-      now,
-    );
-    const escrowIds = pending.map((r) => String(r.escrow_id));
-    const totalClaimedUsd = Math.round(pending.reduce((s, r) => s + Number(r.amount_usd), 0) * 100) / 100;
-    return { claimedCount: escrowIds.length, totalClaimedUsd, escrowIds };
   }
 
   // ── Multi-Tenant Partner ENSv2 Root Domains (`*.yourapp.eth`) ───────

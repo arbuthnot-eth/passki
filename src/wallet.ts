@@ -11,6 +11,7 @@ import type { Wallet, WalletAccount } from '@wallet-standard/base';
 import { createDAppKit } from '@mysten/dapp-kit-core';
 import { SuiGrpcClient } from '@mysten/sui/grpc';
 import { grpcUrl, raceExecuteTransaction } from './rpc.js';
+import { forDappKit, normalizeTxResult } from './dapp-kit-io.js';
 
 // ─── DApp Kit (chain-aware signing for Backpack + hardware wallets) ───
 
@@ -550,18 +551,6 @@ async function _executeSignedTx(bytesB64: string, signature: string): Promise<{ 
 
 // ─── Sign & Execute Transaction ──────────────────────────────────────
 
-// dapp-kit-core returns a discriminated union { $kind, Transaction } — normalise to a flat result.
-function normalizeTxResult(r: unknown): { digest: string; effects?: unknown } {
-  const obj = r as Record<string, unknown>;
-  // Nested gRPC-style response
-  if (obj.$kind === 'Transaction' && obj.Transaction) {
-    const tx = obj.Transaction as Record<string, unknown>;
-    return { digest: tx.digest as string, effects: tx.effects };
-  }
-  // Flat Wallet Standard response
-  return { digest: obj.digest as string, effects: obj.effects };
-}
-
 export async function signAndExecuteTransaction(transaction: unknown): Promise<{
   digest: string;
   effects?: unknown;
@@ -571,7 +560,7 @@ export async function signAndExecuteTransaction(transaction: unknown): Promise<{
 
   return withBackpackRetry(async () => {
     if (/backpack/i.test(wallet.name)) {
-      const r = await dappKit.signAndExecuteTransaction({ transaction } as Parameters<typeof dappKit.signAndExecuteTransaction>[0]);
+      const r = await dappKit.signAndExecuteTransaction({ transaction: forDappKit(transaction) } as Parameters<typeof dappKit.signAndExecuteTransaction>[0]);
       return normalizeTxResult(r);
     }
 
@@ -665,7 +654,7 @@ export async function signTransaction(transaction: unknown): Promise<{ bytes: st
 
   return withBackpackRetry(async () => {
     if (/backpack/i.test(wallet.name)) {
-      return dappKit.signTransaction({ transaction } as Parameters<typeof dappKit.signTransaction>[0]);
+      return dappKit.signTransaction({ transaction: forDappKit(transaction) } as Parameters<typeof dappKit.signTransaction>[0]);
     }
     if (!('sui:signTransaction' in wallet.features)) {
       throw new Error(`${wallet.name} does not support signTransaction`);

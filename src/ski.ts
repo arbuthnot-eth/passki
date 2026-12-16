@@ -2626,8 +2626,9 @@ const _sendWhelm = async (
     // 1. Resolve <bareLabel>.whelm.eth → sui address via SUIAMI roster.
     //    chainAt reads the roster directly; the .whelm.eth suffix is
     //    the canonical external handle but the storage lives in SUIAMI.
+    // A pasted Sui address is already the target.
     const { chainAt } = await import('./client/chain-at.js');
-    const targetAddress = await chainAt(`sui@${bareLabel}`);
+    const targetAddress = /^0x[0-9a-f]{64}$/.test(bareLabel) ? bareLabel : await chainAt(`sui@${bareLabel}`);
     if (!targetAddress || !targetAddress.startsWith('0x')) {
       const msg = `no sui address in SUIAMI for ${bareLabel} (via ${whelmName})`;
       showToast(msg);

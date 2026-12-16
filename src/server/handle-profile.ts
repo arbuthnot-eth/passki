@@ -49,8 +49,6 @@ export interface HandleProfileData {
   url: string;
   roster: string[];
   chains: HandleChainItem[];
-  pendingEscrowUsd?: number;
-  pendingEscrowCount?: number;
 }
 
 export interface HandleProfileEnv {
@@ -327,19 +325,6 @@ export async function resolveHandleProfile(
     });
   }
 
-  let pendingEscrowUsd = 0;
-  let pendingEscrowCount = 0;
-  if (!registered && env.PASSKI_X402_HUB) {
-    try {
-      const stub = env.PASSKI_X402_HUB.get(env.PASSKI_X402_HUB.idFromName('handle-escrow'));
-      if (typeof stub.escrowListForHandle === 'function') {
-        const res = await stub.escrowListForHandle(label);
-        pendingEscrowUsd = res?.totalPendingUsd ?? 0;
-        pendingEscrowCount = res?.pendingCount ?? 0;
-      }
-    } catch {}
-  }
-
   return {
     label,
     ensName: `${label}.passki.eth`,
@@ -355,8 +340,6 @@ export async function resolveHandleProfile(
     url: `https://passki.xyz/u/${label}`,
     roster,
     chains,
-    pendingEscrowUsd,
-    pendingEscrowCount,
   };
 }
 
@@ -415,17 +398,11 @@ export function renderHandleFlexCardSvg(
     return svg;
   }).join('');
 
-  const hasEscrow = !data.registered && (data.pendingEscrowUsd ?? 0) > 0;
-  const escrowDisplay = hasEscrow
-    ? `$${Number.isInteger(data.pendingEscrowUsd!) ? data.pendingEscrowUsd! : data.pendingEscrowUsd!.toFixed(2)}`
-    : '';
   const statusText = payment
     ? `INSTANT MULTICHAIN PAYMENT REQUEST · ${payment.display} USD`
-    : hasEscrow
-      ? `${escrowDisplay} USDC WAITING · CLAIM WITH FACE ID`
-      : data.registered
-        ? `ENSv2 MULTICHAIN VERIFIED${data.roster.length > 1 ? ` · ${data.roster.length} HANDLES` : ''}`
-        : 'AVAILABLE · CLAIM FREE ($0 ETH)';
+    : data.registered
+      ? `ENSv2 MULTICHAIN VERIFIED${data.roster.length > 1 ? ` · ${data.roster.length} HANDLES` : ''}`
+      : 'AVAILABLE · CLAIM FREE ($0 ETH)';
   const statusFill = payment ? '#4ade80' : data.registered ? '#34d399' : '#4ade80';
   const accentFill = payment ? '#22c55e' : data.registered ? '#4da2ff' : '#22c55e';
   const headlineSvg = payment
@@ -560,19 +537,6 @@ export function renderHandleProfileHtml(
       </section>`
     : '';
 
-  const pendingUsd = data.pendingEscrowUsd ?? 0;
-  const pendingCount = data.pendingEscrowCount ?? 0;
-  const pendingUsdStr = Number.isInteger(pendingUsd) ? `$${pendingUsd}` : `$${pendingUsd.toFixed(2)}`;
-  const escrowWaitingHtml = !data.registered && pendingUsd > 0
-    ? `<div class="pay-req-banner" style="margin-bottom:16px">
-        <div>
-          <div class="pay-req-amt">${escapeHtml(pendingUsdStr)} USDC Waiting for @${safeLabel}</div>
-          <div class="pay-req-sub">${pendingCount} unclaimed Sui USDC gift${pendingCount === 1 ? '' : 's'} held in 14-day escrow &mdash; claim <strong>${safeEns}</strong> with Face ID or X to unlock ($0 gas).</div>
-        </div>
-        <a class="btn primary" href="/?claim=${encodeURIComponent(data.label)}">Claim ${escapeHtml(pendingUsdStr)} Free &rarr;</a>
-      </div>`
-    : '';
-
   const mainBody = data.registered
     ? `<section class="pay-card">
         <div class="chain-tabs" role="tablist">${chainTabsHtml}</div>
@@ -580,21 +544,11 @@ export function renderHandleProfileHtml(
       </section>
       ${rosterPillsHtml}`
     : `<section class="available-card">
-        ${escrowWaitingHtml}
         <div class="avail-pill"><span class="avail-dot"></span>Available Now &middot; $0 ETH Gas</div>
         <p class="avail-copy"><strong>${safeEns}</strong> isn&rsquo;t claimed yet. Lock it in with 1 Passkey or X login to resolve on <strong>ETH, Base, Arbitrum, Solana, Bitcoin &amp; Sui</strong> anywhere ENSv2 works &mdash; with <strong>$0 gas Sui USDC transfers</strong>.</p>
         <div class="hero-actions" style="margin-bottom:18px">
           <a class="btn primary big" href="/?claim=${encodeURIComponent(data.label)}">Claim ${safeEns} Free &rarr;</a>
           <a class="btn" href="/u/brando">See live example: brando.passki.eth</a>
-        </div>
-        <div style="border-top:1px solid var(--border);padding-top:16px">
-          <div style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:0.74rem;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:#86efac;margin-bottom:8px">Send Sui USDC Before They Join (14-Day Escrow)</div>
-          <form id="escrow-gift-form" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
-            <div class="claim-input-wrap" style="padding:0 10px"><span style="color:#4ade80">$</span><input id="escrow-amt" type="text" inputmode="decimal" value="${payment ? escapeHtml(payment.slug) : '5'}" style="width:56px;padding:8px 0 8px 4px" aria-label="Gift USD amount" /></div>
-            <div class="claim-input-wrap" style="flex:1;min-width:160px"><input id="escrow-note" type="text" placeholder="Note (e.g. thanks for the PR!)" style="width:100%;padding:8px 0" maxlength="120" /></div>
-            <button type="submit" class="btn primary">Create Gift Link &rarr;</button>
-          </form>
-          <div id="escrow-gift-status" style="margin-top:8px;font-size:0.8rem;color:#93c5fd"></div>
         </div>
       </section>`;
 
@@ -1160,7 +1114,7 @@ export function renderHandleProfileHtml(
           <span class="tv-dot"></span>
           <span><strong>Connected to TV Screen</strong> &mdash; pay with Apple Pay, Google Pay, or any chain below</span>
         </div>
-        <button type="button" class="btn tv-confirm" id="tv-mark-paid-btn">&#10003; Confirm Paid on TV</button>
+        <button type="button" class="btn tv-confirm" id="tv-mark-paid-btn">Tell the screen I paid</button>
       </div>` : ''}
       ${payment ? `<div class="pay-req-banner">
         <div>
@@ -1242,9 +1196,9 @@ export function renderHandleProfileHtml(
         if (tvBtn) {
           tvBtn.addEventListener('click', function () {
             tvBtn.disabled = true;
-            tvBtn.textContent = 'Flashing TV\u2026';
-            pingTv('paid', 'Multichain Confirmed').then(function () {
-              tvBtn.textContent = 'TV Confirmed! \u2713';
+            tvBtn.textContent = 'Telling the screen\u2026';
+            pingTv('paid').then(function () {
+              tvBtn.textContent = 'The screen knows \u2713';
             });
           });
         }
@@ -1328,46 +1282,6 @@ export function renderHandleProfileHtml(
           if (/^\\d{1,7}(?:\\.\\d{1,2})?$/.test(raw) && Number(raw) > 0) {
             window.location.href = '/u/${encodeURIComponent(data.label)}/' + encodeURIComponent(raw);
           }
-        });
-      }
-
-      var escrowForm = document.getElementById('escrow-gift-form');
-      var escrowAmt = document.getElementById('escrow-amt');
-      var escrowNote = document.getElementById('escrow-note');
-      var escrowStatus = document.getElementById('escrow-gift-status');
-      if (escrowForm && escrowAmt) {
-        escrowForm.addEventListener('submit', function (ev) {
-          ev.preventDefault();
-          var amt = (escrowAmt.value || '').trim().replace(/^\\$/, '');
-          if (!/^\\d{1,5}(?:\\.\\d{1,2})?$/.test(amt) || Number(amt) <= 0) {
-            if (escrowStatus) escrowStatus.textContent = 'Enter a valid USD amount (e.g. 5 or 25).';
-            return;
-          }
-          if (escrowStatus) escrowStatus.textContent = 'Creating 14-day Sui USDC escrow for @' + handleLabel + '\u2026';
-          fetch('/api/escrow/create', {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({
-              targetHandle: handleLabel,
-              amountUsd: Number(amt),
-              note: escrowNote ? escrowNote.value.trim() : ''
-            })
-          })
-            .then(function (r) { return r.json(); })
-            .then(function (j) {
-              if (!j || !j.ok) {
-                if (escrowStatus) escrowStatus.textContent = (j && j.error) || 'Could not create gift escrow.';
-                return;
-              }
-              var xText = 'Sent you $' + j.escrow.amountUsd + ' USDC on @passki — claim ' + handleLabel + '.passki.eth with Face ID in 3s ($0 gas): ' + j.shareUrl;
-              var xHref = 'https://x.com/intent/tweet?text=' + encodeURIComponent(xText);
-              if (escrowStatus) {
-                escrowStatus.innerHTML = 'Escrow ready (<code>' + j.escrow.escrowId + '</code>) &middot; Fund Sui USDC to <code>' + j.escrowVaultSui.slice(0, 10) + '&hellip;' + j.escrowVaultSui.slice(-6) + '</code> &middot; <a href="' + xHref + '" target="_blank" rel="noopener" style="color:#4ade80;font-weight:700">Post on &#120143; &#8599;</a>';
-              }
-            })
-            .catch(function () {
-              if (escrowStatus) escrowStatus.textContent = 'Network error creating gift escrow.';
-            });
         });
       }
 
@@ -1592,7 +1506,7 @@ export function renderManifestoHtml(): string {
       <li><strong>Private by Default (Stealth Receive + Seal 2-of-3 Encryption):</strong> Publish one human-readable handle while receiving unlinkable one-time stealth addresses (EIP-5564 + Sui stealth) and Seal threshold-encrypted messages on Walrus — zero net-worth spying and zero server-held keys.</li>
       <li><strong>Passkeys + Social Logins Working Together (<code>PasskiAlias</code> + IKA):</strong> Link Face ID, Brave, Samsung Pass, X, Google, GitHub, and external wallets to <em>one</em> recoverable wallet. Lose a device or rotate keys <strong>without ever changing your public ETH, Base, SOL, BTC, or SUI addresses</strong>.</li>
       <li><strong>Post-Quantum Ready Today (ML-DSA-65):</strong> Built on NIST FIPS 204 ML-DSA-65 (Sui <code>0x07</code>) seeded from WebAuthn hardware PRF — defending long-lived identities against harvest-now, decrypt-later quantum threats.</li>
-      <li><strong>$0-Gas Sui USDC &amp; Global Pay Links:</strong> Share <code>passki.xyz/u/&lt;handle&gt;/25</code> anywhere — receive Apple Pay / Google Pay &rarr; Sui USDC or send to unclaimed <code>@handles</code> via 14-day escrow.</li>
+      <li><strong>$0-Gas Sui USDC &amp; Global Pay Links:</strong> Share <code>passki.xyz/u/&lt;handle&gt;/25</code> anywhere — receive Apple Pay / Google Pay &rarr; Sui USDC.</li>
       <li><strong>Bonded Inbox (planned) &amp; AI Agents (x402 + MCP):</strong> A <code>handle@passki.xyz</code> inbox where strangers attach a small refundable bond is planned, not live yet. Spend-capped AI agents via <code>@passki/mcp</code>.</li>
     </ol>
 
@@ -1827,8 +1741,8 @@ export async function renderTvPayScreenHtml(
             if (st === 'checkout') statusEl.textContent = (j.session.method || 'Express Pay') + ' open\u2026';
             if (st === 'paid') {
               done = true;
-              statusEl.textContent = 'PAID \u2713';
-              toastEl.textContent = '\u2713 PAID ' + (j.session.amountUsd ? '$' + j.session.amountUsd : '') + ' \u2192 ${safeEns}' + (j.session.method ? ' (' + j.session.method + ')' : '');
+              statusEl.textContent = 'Payer says they paid';
+              toastEl.textContent = 'Payer says they sent ' + (j.session.amountUsd ? '$' + j.session.amountUsd : 'it') + ' to ${safeEns}. Check your wallet.';
               toastEl.classList.add('show');
               setTimeout(function () { window.location.reload(); }, 7000);
             }
@@ -2049,7 +1963,7 @@ export async function renderTvPayScreenHtml(
   <div class="paid-overlay" id="paid-overlay">
     <div class="paid-check">&#10003;</div>
     <h1 class="paid-title" id="paid-title">PAID ${escapeHtml(amountText)}</h1>
-    <p class="paid-sub" id="paid-sub">Settled to ${safeEns}</p>
+    <p class="paid-sub" id="paid-sub"></p>
     <div class="paid-reset">Generating fresh TV QR in 8 seconds&hellip;</div>
   </div>
 
@@ -2149,8 +2063,9 @@ export async function renderTvPayScreenHtml(
               statusText.textContent = (j.session.method || 'Express Pay') + ' open on phone\u2026';
             } else if (st === 'paid') {
               completed = true;
-              paidTitle.textContent = 'PAID ' + (j.session.amountUsd ? '$' + j.session.amountUsd : ${JSON.stringify(amountText)});
-              paidSub.textContent = 'Settled to ${safeEns}' + (j.session.method ? ' via ' + j.session.method : '');
+              // Anyone with the link can press the button, so this is never proof of payment.
+              paidTitle.textContent = 'Payer says they sent ' + (j.session.amountUsd ? '$' + j.session.amountUsd : ${JSON.stringify(amountText)});
+              paidSub.textContent = 'Check the wallet for ${safeEns} before handing anything over.';
               overlay.classList.add('show');
               playChime();
               setTimeout(function () { window.location.reload(); }, 8000);
@@ -2189,7 +2104,6 @@ export function renderLlmsTxt(): string {
 - Dynamic 1200x630 OpenGraph SVG card: \`https://passki.xyz/u/{handle}/card.svg\` or \`/u/{handle}/{amountUsd}/card.svg\`
 - GitHub README SVG badge: \`https://passki.xyz/u/{handle}/badge.svg\` or \`/u/{handle}/{amountUsd}/badge.svg\`
 - Express Apple Pay / Google Pay -> Sui USDC guest onramp ($0 gas-sponsored Sui transfers; Base optional): \`POST https://passki.xyz/api/onramp/guest-order\`
-- Unclaimed handle USDC escrow (PayPal loop): \`POST https://passki.xyz/api/escrow/create\` and \`GET https://passki.xyz/api/escrow/handle/{handle}\`
 - Multi-tenant partner domains (\`*.yourapp.eth\`): \`https://passki.xyz/partners\`, \`POST https://passki.xyz/api/partners/register\`, \`GET https://passki.xyz/api/partners/verify/{domain}\`
 - Privacy & Passkey Co-Recovery Architecture: \`https://passki.xyz/privacy\`
 - Passki MCP Server endpoint: \`POST https://passki.xyz/mcp\` (or standalone stdio \`packages/passki-mcp\`)

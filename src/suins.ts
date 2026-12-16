@@ -973,8 +973,9 @@ export async function checkDomainStatus(
       }
     }
     return { avail: 'taken', targetAddress, expirationMs };
-  } catch {
-    return { avail: 'available', targetAddress: null };
+  } catch (err) {
+    if ((err as { code?: string })?.code === 'notFound') return { avail: 'available', targetAddress: null };
+    throw err; // a failed lookup says nothing about the name, so never offer to MINT it
   }
 }
 

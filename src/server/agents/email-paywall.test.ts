@@ -349,7 +349,6 @@ describe('EmailPaywallEngine — x402 v2 bond challenge, release, replay guard &
       emailSender: sender,
       resolvePayTo: () => ({
         suiAddress: '0x' + 'a'.repeat(64),
-        baseAddress: '0x' + 'b'.repeat(40),
       }),
     });
 
@@ -385,17 +384,13 @@ describe('EmailPaywallEngine — x402 v2 bond challenge, release, replay guard &
     assert.ok(decoded);
     assert.equal(decoded.x402Version, 2);
     assert.equal(decoded.resource.url, res.payUrl);
-    assert.equal(decoded.accepts.length, 2);
+    assert.equal(decoded.accepts.length, 1); // Sui only: nothing settles a Base authorization
 
     const suiOption = decoded.accepts.find((o) => o.network === SUI_MAINNET_NETWORK);
-    const baseOption = decoded.accepts.find((o) => o.network === BASE_MAINNET_NETWORK);
     assert.ok(suiOption);
-    assert.ok(baseOption);
     assert.equal(suiOption.amount, DEFAULT_BOND_AMOUNT_USDC.toString());
     assert.equal(suiOption.asset, SUI_MAINNET_USDC_TYPE);
     assert.equal(suiOption.extra?.gasSponsored, true);
-    assert.equal(baseOption.amount, DEFAULT_BOND_AMOUNT_USDC.toString());
-    assert.equal(baseOption.asset, BASE_MAINNET_USDC_ADDRESS);
   });
 
   test('releases held email on valid proof, scrubs plaintext via Seal-to-Walrus, rejects replay, and supports 1-click refund', async () => {
