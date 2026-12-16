@@ -9,8 +9,9 @@ describe('primary card with the private receiving panel', () => {
     expect(ui).not.toContain('${lockInBtnHtml}${privateSlotHtml}');
     expect(css).toMatch(/\.ski-qr-split\s*>\s*\.ski-private-receive\s*\{[^}]*grid-column:\s*1\s*\/\s*-1/);
   });
-  test('card grows instead of clipping at its fixed height', () => {
-    expect(css).toMatch(/\.ski-qr-split:has\(>\s*\.ski-private-receive:not\(:empty\)\)\s*\{[^}]*height:\s*auto/);
+  test('card grows with its content (private receiving, a .whelm.eth line) instead of clipping at a fixed height', () => {
+    expect(css).toMatch(/\.ski-qr-split:has\(>\s*\.ski-private-receive:not\(:empty\)\)\s*\{[^}]*grid-template-rows:\s*minmax\(142px, auto\) auto/);
+    expect(css).not.toMatch(/#ski-modal-detail \.ski-detail-header--split\s*\{[^}]*[^-]height:\s*\d+px/);
   });
 });
 
@@ -42,7 +43,7 @@ describe('primary card layout, round 2', () => {
     expect(css).toMatch(/\.ski-qr-split\s*>\s*\.ski-qr-split-left\s*\{[^}]*align-self:\s*start;[^}]*min-height:\s*126px;[^}]*justify-content:\s*space-between/);
   });
   test('the card has no dead space under the address', () => {
-    expect(css).toMatch(/#ski-modal-detail \.ski-detail-header--split\s*\{[^}]*height:\s*164px/);
+    expect(css).toMatch(/#ski-modal-detail \.ski-detail-header--split\s*\{[^}]*min-height:\s*164px/);
   });
   test('balance value is larger and cents are green', () => {
     expect(css).toMatch(/\.ski-detail-multi-bal-cents\s*\{[^}]*color:\s*#4ade80/);

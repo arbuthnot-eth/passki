@@ -9378,7 +9378,7 @@ a.mvr-addr:hover { color: #60a5fa; }
   gap: 12px;
   padding: 10px 12px;
   margin: 0 0 8px;
-  height: 164px;
+  min-height: 164px;
   box-sizing: border-box;
   border-radius: 8px;
 }
@@ -10560,7 +10560,7 @@ body:not(.ski-has-wallet) .passki-shipped a { pointer-events: auto; }
   .passki-shipped-grid { grid-template-columns: 1fr; }
 }
 /* Private receiving sits under the QR/name split as its own full-width row; the card grows to fit it. */
-.ski-qr-split:has(> .ski-private-receive:not(:empty)) { height: auto; min-height: 164px; grid-template-rows: 142px auto; }
+.ski-qr-split:has(> .ski-private-receive:not(:empty)) { grid-template-rows: minmax(142px, auto) auto; }
 .ski-qr-split > .ski-private-receive { grid-column: 1 / -1; }
 .ski-qr-split > .ski-private-receive .ski-pr { margin-top: 0; }
 /* Primary card: the right side spans the QR exactly (logo + balance level with its top, LOCKIN with its bottom); the hex address sits right under the QR. */
