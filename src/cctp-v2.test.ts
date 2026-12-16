@@ -29,6 +29,9 @@ import {
 const SUI_ADDR = '0x9872c1f5edf4daffbdcf5f577567ce997a00db9d63a8a8fac4feb8b135b285f7';
 const EVM_ADDR = '0x1111111111111111111111111111111111111111';
 const SOL_ADDR = 'GfVzGHiSPyTnX6bawnahJnUPXeASF6qKPd224VQws1DW';
+// A real mainnet wallet and the USDC token account it owns on chain.
+const SOL_WALLET = 'GcSoPa7phzocVtZYy7NrWJVxnnbo6p8KTrztghKusNQr';
+const SOL_WALLET_USDC = '374mT5sDkF53j3uhxhAFWi14RJzfLkUE9FKSMUmyGNZA';
 
 describe('CCTP V2 registry (verified against developers.circle.com + Sui mainnet)', () => {
   test('domains: Ethereum 0, Solana 5, Base 6, Sui 8', () => {
@@ -158,6 +161,23 @@ describe('burn payloads', () => {
     expect(p.params.destinationDomain).toBe(6);
     expect(p.params.mintRecipient).toBe(addressToBytes32('base', EVM_ADDR));
     expect(p.calls[2].typeArguments[1]).toBe(CCTP_V2.sui.packages.stablecoinHandler + '::handler::Auth');
+  });
+  test('toward Solana: mintRecipient is the wallet\'s USDC token account, never the wallet itself', () => {
+    const toSol = { toChain: 'solana' as const, amountMicro: 5_000_000n, recipient: SOL_WALLET, maxFeeMicro: 0n, minFinalityThreshold: FINALITY_STANDARD };
+    const want = addressToBytes32('solana', SOL_WALLET_USDC);
+    expect(buildSuiBurnPlan({ ...toSol, fromChain: 'sui' }).params.mintRecipient).toBe(want);
+    for (const fromChain of ['base', 'ethereum'] as const) {
+      const p = buildEvmBurn({ ...toSol, fromChain });
+      const d = decodeFunctionData({ abi: DEPOSIT_FOR_BURN_ABI, data: p.steps[1].data as `0x${string}` });
+      expect(d.args![2]).toBe(want as `0x${string}`);
+      expect(p.mintRecipientBytes32).toBe(want);
+      expect(p.eip681[1]).toContain('&bytes32=' + want);
+    }
+  });
+  test('toward Solana: a token account is refused as the recipient (it would derive an account nobody controls)', () => {
+    expect(isValidRecipient('solana', SOL_WALLET)).toBe(true);
+    expect(isValidRecipient('solana', SOL_WALLET_USDC)).toBe(false);
+    expect(() => buildSuiBurnPlan({ fromChain: 'sui', toChain: 'solana', amountMicro: 1n, recipient: SOL_WALLET_USDC, maxFeeMicro: 0n, minFinalityThreshold: FINALITY_STANDARD })).toThrow();
   });
   test('buildBurnPayload dispatches by source chain', () => {
     expect(buildBurnPayload({ ...common, fromChain: 'base' }).kind).toBe('evm');

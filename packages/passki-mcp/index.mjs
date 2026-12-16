@@ -119,7 +119,7 @@ export const TOOLS = [
         fromChain: { type: 'string', enum: ['sui', 'base', 'ethereum', 'solana'] },
         toChain: { type: 'string', enum: ['sui', 'base', 'ethereum', 'solana'] },
         amountUsdc: { type: 'string', description: 'USDC amount, e.g. "2.5" (6 decimals max)' },
-        recipient: { type: 'string', description: 'Recipient on the destination chain (0x… EVM/Sui address or Solana base58)' },
+        recipient: { type: 'string', description: 'Recipient on the destination chain (0x… EVM/Sui address, or a Solana wallet address, not a token account)' },
         fast: { type: 'boolean', description: 'Fast Transfer when the source supports it (default true)' },
       },
       required: ['fromChain', 'toChain', 'amountUsdc', 'recipient'],

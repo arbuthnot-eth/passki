@@ -50,6 +50,7 @@ import {
 import { hexToBytes } from '../cctp-v2.js';
 import {
   SUI_CCTP_DOMAIN,
+  associatedTokenAddress,
   buildSolanaCctpBurnTx,
   evaluateSolanaCctpBurnTx,
   isSolanaPubkey,
@@ -235,6 +236,8 @@ function micro(v: unknown): bigint | null {
   return null;
 }
 
+const SOLANA_SYSTEM_PROGRAM = '1'.repeat(32);
+const NOT_A_SOLANA_WALLET = 'recipient must be a Solana wallet address, not a token account or program address';
 async function defaultIsBlockedByCircle(chain: 'base' | 'ethereum', address: string, env: BridgeEnv | undefined, f: typeof fetch): Promise<boolean> {
   const rpc = chain === 'base' ? env?.BASE_RPC_URL || 'https://mainnet.base.org' : 'https://ethereum-rpc.publicnode.com';
   const data = '0xfe575a87' + address.slice(2).toLowerCase().padStart(64, '0'); // isBlacklisted(address)
@@ -278,7 +281,19 @@ export function createUsdcBridgeApp(deps: UsdcBridgeDeps = {}) {
     if (fromChain === toChain) return c.json({ ok: false, error: 'fromChain and toChain must differ' }, 400);
     const amount = micro(body.amountUsdcMicro);
     if (amount === null) return c.json({ ok: false, error: 'amountUsdcMicro must be a positive integer (6 decimals)' }, 400);
-    if (!isValidRecipient(toChain, body.recipient)) return c.json({ ok: false, error: 'recipient is not a valid ' + toChain + ' address' }, 400);
+    if (!isValidRecipient(toChain, body.recipient)) return c.json({ ok: false, error: toChain === 'solana' ? NOT_A_SOLANA_WALLET : 'recipient is not a valid ' + toChain + ' address' }, 400);
+    let recipientTokenAccount: { address: string; exists: boolean } | undefined;
+    if (toChain === 'solana') {
+      const ata = associatedTokenAddress(body.recipient);
+      let found: Array<{ owner?: string } | null>;
+      try {
+        found = ((await solanaRpc(c.env, 'getMultipleAccounts', [[body.recipient, ata], { encoding: 'base64', commitment: 'confirmed' }])) as { value: typeof found }).value;
+        if (found.length !== 2) throw new Error('incomplete answer');
+      } catch { return c.json({ ok: false, error: 'Could not check the recipient on Solana. Try again in a moment.' }, 502); }
+      // USDC minted for an address a program owns (a token account, a mint) may never be spendable.
+      if (found[0] && found[0].owner !== SOLANA_SYSTEM_PROGRAM) return c.json({ ok: false, error: NOT_A_SOLANA_WALLET }, 400);
+      recipientTokenAccount = { address: ata, exists: !!found[1] };
+    }
     if (toChain === 'base' || toChain === 'ethereum') {
       // Circle's contract never mints to an address it has blocked, including its own. USDC burned for one is gone.
       let blocked: boolean;
@@ -302,13 +317,14 @@ export function createUsdcBridgeApp(deps: UsdcBridgeDeps = {}) {
       ...(forward ? { hookData: CCTP_FORWARD_HOOK } : {}),
     });
     return c.json({
-      ok: true, quote, burn,
+      ok: true, quote, burn, ...(recipientTokenAccount ? { recipientTokenAccount } : {}),
       amountUsdc: formatUsdcMicro(amount), minReceivedUsdc: formatUsdcMicro(BigInt(quote.minReceivedMicro)),
       next: forward
         ? 'Sign the burn, then poll GET /api/bridge/usdc/status/sui/<digest> until destinationTxHash is set. Circle submits the mint on Base.'
         : toChain === 'sui'
         ? 'Sign the burn, then POST /api/bridge/usdc/complete { sourceChain, txHash }: when it answers ready_to_mint, claim on Sui with your own wallet (≈0.005 SUI gas).'
-        : 'Sign the burn, poll GET /api/bridge/usdc/status/' + fromChain + '/<txHash>, then call receiveMessage on ' + CCTP_V2[toChain].name + ' with the attestation.',
+        : 'Sign the burn, poll GET /api/bridge/usdc/status/' + fromChain + '/<txHash>, then call receiveMessage on ' + CCTP_V2[toChain].name + ' with the attestation.'
+          + (recipientTokenAccount && !recipientTokenAccount.exists ? ' The recipient has no USDC token account on Solana yet. The claim fails until someone creates it.' : ''),
     });
   });
 

@@ -10,6 +10,7 @@ import {
   type IrisLookup,
 } from '../cctp-v2.js';
 import { SUI_MINT_GAS_BUDGET_MIST, buildSuiMintTransaction } from '../../cctp-v2.js';
+import { associatedTokenAddress } from '../../solana-cctp.js';
 import { evaluateCctpMintTx } from '../sponsor-policy.js';
 const SPONSOR = '0x' + '5a'.repeat(32);
 const OTHER = '0x' + '0b'.repeat(32);
@@ -87,6 +88,52 @@ describe('bridge routes: chains + quote', () => {
     expect((await q({ fromChain: 'sui', toChain: 'sui', amountUsdcMicro: 1, recipient: OTHER })).status).toBe(400);
     expect((await q({ fromChain: 'base', toChain: 'sui', amountUsdcMicro: -1, recipient: OTHER })).status).toBe(400);
     expect((await q({ fromChain: 'base', toChain: 'solana', amountUsdcMicro: 1_000_000, recipient: '0x1234' })).status).toBe(400);
+  });
+});
+
+describe('POST /quote toward Solana checks the recipient first', () => {
+  // A real mainnet wallet and its USDC token account.
+  const WALLET = '9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM';
+  const ATA = associatedTokenAddress(WALLET, CCTP_V2.solana.usdc);
+  const SYSTEM = '11111111111111111111111111111111';
+  const TOKEN = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA';
+  const quote = async (accounts: unknown[] | Error, recipient = WALLET) => {
+    const bridge = createUsdcBridgeApp({
+      fetchFees: async () => [{ finalityThreshold: 2000, minimumFee: 0 }],
+      solanaRpc: async (_e, method, params) => {
+        expect(method).toBe('getMultipleAccounts');
+        expect((params as [string[]])[0]).toEqual([WALLET, ATA]);
+        if (accounts instanceof Error) throw accounts;
+        return { value: accounts };
+      },
+    });
+    const res = await bridge.request('/quote', { method: 'POST', body: JSON.stringify({ fromChain: 'base', toChain: 'solana', amountUsdcMicro: 1_000_000, recipient }) });
+    return { status: res.status, j: await res.json() as any };
+  };
+  test('a wallet gets a burn to its token account, and says whether that account exists', async () => {
+    const ready = await quote([{ owner: SYSTEM }, { owner: TOKEN }]);
+    expect(ready.status).toBe(200);
+    expect(JSON.stringify(ready.j.burn)).toContain(addressToBytes32('solana', ATA).slice(2));
+    expect(ready.j.recipientTokenAccount).toEqual({ address: ATA, exists: true });
+    const fresh = await quote([null, null]);
+    expect(fresh.status).toBe(200);
+    expect(fresh.j.recipientTokenAccount).toEqual({ address: ATA, exists: false });
+  });
+  test('an address owned by a program, such as a token account, is refused', async () => {
+    const r = await quote([{ owner: TOKEN }, null]);
+    expect(r.status).toBe(400);
+    expect(r.j.burn).toBeUndefined();
+    expect(r.j.error).toContain('wallet address');
+  });
+  test('no burn is offered when the recipient cannot be checked', async () => {
+    const r = await quote(new Error('rpc down'));
+    expect(r.status).toBe(502);
+    expect(r.j.burn).toBeUndefined();
+  });
+  test('a derived token account gets the same clear message', async () => {
+    const r = await quote([], ATA);
+    expect(r.status).toBe(400);
+    expect(r.j.error).toContain('wallet address');
   });
 });
 
