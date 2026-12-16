@@ -12166,7 +12166,6 @@ function bindEvents() {
                 <button class="ski-send-coin-pill ski-send-coin-pill--active" type="button" data-coin="SUI">SUI</button>
                 <button class="ski-send-coin-pill" type="button" data-coin="USDC">USDC</button>
                 <button class="ski-send-coin-pill" type="button" data-coin="WAL">WAL</button>
-                <button class="ski-send-coin-pill" type="button" data-coin="IUSD">iUSD</button>
               </div>
             </div>
             <div class="ski-send-recent" id="ski-send-recent"></div>
@@ -15824,16 +15823,10 @@ function bindEvents() {
       const coinPillsEl = _idleOverlay.querySelector('.ski-send-coin-pills') as HTMLElement | null;
       const recentEl = _idleOverlay.querySelector('#ski-send-recent') as HTMLElement | null;
 
-      let selectedCoin: 'SUI' | 'USDC' | 'WAL' | 'IUSD' = 'SUI';
+      let selectedCoin: 'SUI' | 'USDC' | 'WAL' = 'SUI';
       let resolvedAddr: string | null = null;
       let resolveInFlight = 0; // monotonic guard against stale async updates
 
-      const COIN_TYPES: Record<typeof selectedCoin, string> = {
-        SUI: '0x2::sui::SUI',
-        WAL: '0x356a26eb9e012a68958082340d4c4116e7f55615cf27affcff209cf0ae544f59::wal::WAL',
-        USDC: '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC',
-        IUSD: '0xf62ecf124076dac335549f28ad74620da2538a89f0ab27e4b9dc113638565515::iusd::IUSD',
-      };
 
       const RECENT_KEY = 'ski:send:recent';
       function loadRecent(): string[] {
@@ -15965,16 +15958,17 @@ function bindEvents() {
         if (!parsed) { showToast('Recipient required'); return; }
         const amount = parseFloat(amountInput.value);
         if (!isFinite(amount) || amount <= 0) { showToast('Amount required'); return; }
-        const coinType = COIN_TYPES[selectedCoin];
+        const { SEND_COIN_TYPES } = await import('./client/send-units.js');
+        const coinType = SEND_COIN_TYPES[selectedCoin];
         const original = goBtn.textContent;
         goBtn.disabled = true;
         goBtn.textContent = 'Signing\u2026';
         try {
           const sendWhelm = (window as unknown as {
-            sendWhelm?: (name: string, amount: number, opts?: { coinType?: string }) => Promise<{ ok: boolean; digest?: string; error?: string }>;
+            sendWhelm?: (name: string, amount: number | string, opts?: { coinType?: string }) => Promise<{ ok: boolean; digest?: string; error?: string }>;
           }).sendWhelm;
           if (!sendWhelm) throw new Error('sendWhelm not loaded');
-          const result = await sendWhelm(parsed.bare, amount, { coinType });
+          const result = await sendWhelm(parsed.bare, amountInput.value.trim(), { coinType });
           if (result.ok) {
             showToast(`\u2713 Sent ${amount} ${selectedCoin} \u2192 ${parsed.bare}`);
             pushRecent(parsed.bare);
