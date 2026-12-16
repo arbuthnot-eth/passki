@@ -29,11 +29,11 @@ const ADDR_RE = /^0x[0-9a-f]{64}$/;
 
 /** Exact decimal → base units. Rejects more decimals than the coin has. */
 export function toBaseUnits(amount: string, decimals: number): bigint | null {
-  const m = /^(\d{1,12})(?:\.(\d+))?$/.exec(amount.trim());
-  if (!m) return null;
+  const m = /^(\d{0,12})(?:\.(\d*))?$/.exec(amount.trim());
+  if (!m || !(m[1] || m[2])) return null; // ".5" and "5." are fine, "." is not
   const frac = m[2] ?? '';
   if (frac.length > decimals) return null;
-  return BigInt(m[1]) * 10n ** BigInt(decimals) + BigInt(frac.padEnd(decimals, '0') || '0');
+  return BigInt(m[1] || '0') * 10n ** BigInt(decimals) + BigInt(frac.padEnd(decimals, '0') || '0');
 }
 
 /** Normalize a recipient: `0x…` (64 hex) or a .passki.eth label. */
