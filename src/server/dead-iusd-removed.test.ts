@@ -62,7 +62,7 @@ describe('Shade and Quest are gone from Passki', () => {
   });
   test('a name you cannot afford shows a disabled MINT, not a dead end', () => {
     const ui = read('src/ui.ts');
-    const i = ui.indexOf('if (_spendable >= _mintCost)');
+    const i = ui.indexOf('if (_canAffordMint(_mintCost))');
     const cant = ui.slice(ui.indexOf('} else {', i), ui.indexOf("nsAvail === 'grace'", i));
     expect(cant).toContain("textContent = 'MINT'");
     expect(cant).toContain('disabled = true');

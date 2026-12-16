@@ -18,7 +18,7 @@
  */
 
 import { Hono } from 'hono';
-import { quoteMint } from './pricing.js';
+import { quoteMint, PaidMintPausedError } from './pricing.js';
 import { ULTRON_EVM_RECEIVER } from './x402-paywall.js';
 import {
   BASE_USDC_ADDRESS,
@@ -129,7 +129,7 @@ app.get('/quote/:name', async (c) => {
         name: bareName,
         years,
       },
-      400,
+      e instanceof PaidMintPausedError ? 503 : 400,
     );
   }
 });
@@ -167,7 +167,7 @@ app.post('/register/:name', async (c) => {
   } catch (e) {
     return c.json(
       { error: e instanceof Error ? e.message : String(e), name: bareName, years },
-      400,
+      e instanceof PaidMintPausedError ? 503 : 400,
     );
   }
 

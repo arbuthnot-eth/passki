@@ -64,6 +64,7 @@ import {
   resolveNameToAddress,
 } from './sponsor.js';
 import { fetchOwnedDomains, buildBurnExpiredDomainTx, buildSubnameTx, buildRegisterSplashNsTx, buildConsolidateToUsdcTx, buildSendTx, buildSelfSwapTx, buildSwapTx, buildTransferNftTx, fetchDomainPriceUsd, checkDomainStatus, buildSetDefaultNsTx, buildSetTargetAddressTx, buildSubnameTxBytes, lookupNftOwner, buildKioskPurchaseTx, buildTradeportPurchaseTx, buildSwapAndPurchaseTx, resolveSuiNSName, fetchTradeportListing, type OwnedDomain, type DomainStatusResult, type TradeportListing } from './suins.js';
+import { canAffordMint, standardNamePriceUsd } from './name-price.js';
 import { pokeIouSweeper } from './client/iou-sweep.js';
 import { isRetiredCoin } from './client/retired-coins.js';
 import { buildSuiamiMessage, createSuiamiProof, type SuiamiProof } from './suiami.js';
@@ -3579,6 +3580,11 @@ function getNsTokenPrice(): number | null { return getTokenPrice('NS'); }
 /** SUI/USD with a sane fallback chain: live cache → static default → 0.
  *  Used anywhere a card or aggregator would otherwise zero out SUI
  *  value on a fresh render before suiPriceCache finishes seeding. */
+/** True when this wallet's USDC and SUI can mint a name at `priceUsd`. */
+function _canAffordMint(priceUsd: number): boolean {
+  const usdc = walletCoins.find(c => c.symbol === 'USDC')?.balance ?? 0;
+  return canAffordMint({ sui: app.sui, suiPrice: suiPriceCache?.price, usdc, priceUsd });
+}
 function getSuiPriceWithFallback(): number { return suiPriceCache?.price || _DEFAULT_TOKEN_PRICES.SUI || 0; }
 
 /** Fetch prices for all non-SUI, non-stable tokens via CoinGecko + DexScreener fallback. */
@@ -5225,9 +5231,7 @@ function _loadCachedOwnedDomains(addr: string): OwnedDomain[] | null {
     return data.domains;
   } catch { return null; }
 }
-let ns5CharPriceUsd: number | null = (() => {
-  try { const v = localStorage.getItem('ski:ns5-price'); return v ? parseFloat(v) : null; } catch { return null; }
-})(); // loaded once, reused for all 5+ char names; persisted to localStorage
+let ns5CharPriceUsd: number | null = null; // loaded once per visit, reused for all 5+ char names
 
 /**
  * If a checkDomainStatus result reveals an NFT owner for a self-target domain,
@@ -5417,7 +5421,6 @@ async function fetchAndShowNsPrice(label: string, opts?: { force?: boolean }) {
     if (nsPriceFetchFor !== label) return;
     if (priceResult.status === 'fulfilled') {
       ns5CharPriceUsd = priceResult.value;
-      try { localStorage.setItem('ski:ns5-price', String(ns5CharPriceUsd)); } catch {}
     }
     nsPriceUsd = priceResult.status === 'fulfilled' ? priceResult.value : null;
     _applyStatusAndListing(
@@ -6393,8 +6396,7 @@ function _nsPriceHtml(): string {
   const _walletAddr = getState().address?.toLowerCase() ?? '';
   if (nsTargetAddress && nsTargetAddress.toLowerCase() === _walletAddr) return '';
   // Show price as cost — red -$ prefix
-  const len = nsLabel.replace(/\.sui$/, '').length;
-  const displayPrice = nsPriceUsd ?? (len === 3 ? 375 : len === 4 ? 75 : 7.50);
+  const displayPrice = nsPriceUsd ?? standardNamePriceUsd(nsLabel);
   const priceNum = displayPrice < 10 ? displayPrice.toFixed(2) : displayPrice.toFixed(0);
   if (balView === 'sui' && suiPriceCache && suiPriceCache.price > 0) {
     const sui = displayPrice / suiPriceCache.price;
@@ -8547,13 +8549,11 @@ function renderSkiMenu() {
 
     // Auto-configure swap for minting: set amount to mint price (with NS discount)
     if (mintMode && coinChipsOpen) {
-      const len = nsLabel.replace(/\.sui$/, '').length;
-      const discountedPrice = nsPriceUsd ?? (len === 3 ? 375 : len === 4 ? 75 : 7.50);
+      const mintPrice = nsPriceUsd ?? standardNamePriceUsd(nsLabel);
       // Check affordability
-      const totalUsd = app.usd ?? 0;
-      const canAfford = totalUsd >= discountedPrice * 0.80;
+      const canAfford = _canAffordMint(mintPrice);
       // Always auto-fill amount with mint price (even if can't afford — user sees the cost)
-      const mintCost = _fmtUsd(discountedPrice);
+      const mintCost = _fmtUsd(mintPrice);
       const amountInput = document.getElementById('wk-send-amount') as HTMLInputElement | null;
       // Only auto-fill if amount is empty (don't overwrite user edits or re-fill after clear)
       if (amountInput && !amountInput.value && !pendingSendAmount) {
@@ -8567,10 +8567,8 @@ function renderSkiMenu() {
     }
     // Check if MINT should be red (can't afford)
     if (mintMode) {
-      const len = nsLabel.replace(/\.sui$/, '').length;
-      const discountedPrice = nsPriceUsd ?? (len === 3 ? 375 : len === 4 ? 75 : 7.50);
-      const totalUsd = app.usd ?? 0;
-      const canAfford = totalUsd >= discountedPrice * 0.80;
+      const mintPrice = nsPriceUsd ?? standardNamePriceUsd(nsLabel);
+      const canAfford = _canAffordMint(mintPrice);
       btn.classList.toggle('wk-send-btn--cant-afford', !canAfford);
     } else {
       btn.classList.remove('wk-send-btn--cant-afford');
@@ -10092,18 +10090,18 @@ function renderSkiMenu() {
     // Compute the REAL required amount from the current state. If
     // there's an active marketplace listing, the user is buying, not
     // registering, and the required amount is the listing price +
-    // Tradeport's 3% fee. Otherwise fall back to the ~$7.50 SuiNS
-    // registration fee for a 5+ char name.
+    // Tradeport's 3% fee. Otherwise it is the SuiNS
+    // registration price.
     const listing = nsTradeportListing || nsKioskListing;
     const op = listing ? 'purchase' : 'registration';
-    let requiredUsd = 7.50;
+    let requiredUsd = nsPriceUsd ?? standardNamePriceUsd(nsLabel);
     if (listing) {
       try {
         const suiAmt = Number(BigInt(listing.priceMist)) / 1e9;
         const fee = listing.source === 'tradeport' ? suiAmt * 0.03 : 0;
         const totalSui = suiAmt + fee;
         if (suiPriceCache?.price) requiredUsd = totalSui * suiPriceCache.price;
-      } catch { /* fall through to $7.50 default */ }
+      } catch { /* keep the registration price */ }
     }
     const requiredStr = `~$${requiredUsd.toFixed(2)}`;
 
@@ -10116,9 +10114,8 @@ function renderSkiMenu() {
       return {
         display:
           `Insufficient balance — not enough funds to complete the ${op}.\n\n` +
-          `You need SUI for gas fees plus ${requiredStr} worth of one of:\n` +
-          '  \u2022 NS (direct payment)\n' +
-          '  \u2022 USDC (swapped via DeepBook)\n' +
+          `You need SUI for gas fees plus ${requiredStr} worth of:\n` +
+          '  \u2022 USDC\n' +
           '  \u2022 SUI (swapped via DeepBook)\n\n' +
           'Add funds to your wallet and try again.',
         full: raw,
@@ -11552,13 +11549,8 @@ function bindEvents() {
             _idleActionBtn.disabled = !canAfford;
           }
         } else if (nsAvail === 'available') {
-          // Check if user can actually afford it with spendable tokens (SUI + USDC + NS)
-          const _suiVal = app.sui * (suiPriceCache?.price ?? 0);
-          const _usdcVal = walletCoins.find(c => c.symbol === 'USDC')?.balance ?? 0;
-          const _nsVal = (app.nsBalance ?? 0) * (nsPriceUsd ?? 0);
-          const _spendable = _suiVal + _usdcVal + _nsVal;
-          const _mintCost = nsPriceUsd ?? 7.50;
-          if (_spendable >= _mintCost) {
+          const _mintCost = nsPriceUsd ?? standardNamePriceUsd(label);
+          if (_canAffordMint(_mintCost)) {
             _idleActionBtn.textContent = 'MINT';
             _idleActionBtn.className = 'ski-idle-ns-action ski-idle-ns-action--mint';
             _idleActionBtn.title = `Mint ${label}.sui`;
@@ -11567,7 +11559,7 @@ function bindEvents() {
           } else {
             _idleActionBtn.textContent = 'MINT';
             _idleActionBtn.className = 'ski-idle-ns-action ski-idle-ns-action--trade-unaffordable';
-            _idleActionBtn.title = `Insufficient balance — $${_mintCost.toFixed(2)}`;
+            _idleActionBtn.title = `You need $${_mintCost.toFixed(2)} in USDC or SUI, plus a little SUI for the network fee`;
             _idleActionBtn.disabled = true;
           }
         } else if (nsAvail === 'grace') {
@@ -13258,7 +13250,7 @@ function bindEvents() {
               _idleActionBtn!.textContent = '\u270f';
               showToast(`\u26a1 Registering ${label}.sui`);
               const freshPrice = await fetchSuiPrice() ?? suiPriceCache?.price;
-              const preferred = (infer.balances?.usdc?.usd ?? 0) >= 7.75 ? 'USDC' : 'SUI';
+              const preferred = (infer.balances?.usdc?.usd ?? 0) >= (nsPriceUsd ?? standardNamePriceUsd(label)) ? 'USDC' : 'SUI';
               const regResult = await buildRegisterSplashNsTx(ws.address, `${label}.sui`, freshPrice, true, preferred);
               if (regResult?.txBytes) {
                 const _isWaaP = /waap/i.test(getState().walletName || '');
@@ -19029,7 +19021,6 @@ export function initUI() {
   if (ns5CharPriceUsd == null) {
     fetchDomainPriceUsd('splash').then((p) => {
       ns5CharPriceUsd = p;
-      try { localStorage.setItem('ski:ns5-price', String(p)); } catch {}
       // If the menu is already open with a 5+ char label, patch immediately
       if (app.skiMenuOpen && nsLabel.length >= 5 && nsPriceUsd == null) {
         nsPriceUsd = p;

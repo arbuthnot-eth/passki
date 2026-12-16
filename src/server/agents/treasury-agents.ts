@@ -5,6 +5,7 @@
 
 import { Agent, callable } from 'agents';
 import { DEEPBOOK_PACKAGE } from '../../deepbook.js';
+import { fetchSuiPriceUsd } from '../sui-price.js';
 // Namespace import: resolved at call time (keeps test stubs of 'agents' linkable).
 import * as agentsSdk from 'agents';
 import { SuiGraphQLClient } from '@mysten/sui/graphql';
@@ -765,7 +766,6 @@ export class TreasuryAgents extends Agent<Env, TreasuryAgentsState> {
       // Workaround options:
       //   1. Trigger DKG from the browser using the existing client-side `rumble()` function
       //   2. Run DKG on a non-CF server (e.g., a VPS with Node.js + gRPC support)
-      //   3. Use `ika-provision.ts` from a local script with the ultron key
       //
       // Once dWallets are provisioned, this method will detect them and derive all addresses.
       const missing = [
@@ -1047,13 +1047,8 @@ export class TreasuryAgents extends Agent<Env, TreasuryAgentsState> {
       // pre-fund), shortfall goes non-positive — floor it at
       // zero so downstream math doesn't produce negative u64s.
       const shortfall = totalNeeded > availSui ? totalNeeded - availSui : 0n;
-      // Fetch live SUI price from CoinGecko
-      let suiPrice = 0.87;
-      try {
-        const priceRes = await fetch('https://api.coingecko.com/api/v3/simple/price?ids=sui&vs_currencies=usd');
-        const priceData = await priceRes.json() as any;
-        suiPrice = priceData?.sui?.usd ?? 0.87;
-      } catch {}
+      const suiPrice = await fetchSuiPriceUsd();
+      if (suiPrice === null) return { error: 'SUI price unavailable. Try again in a moment.' };
       const usdcNeeded = BigInt(Math.ceil((Number(shortfall) / 1e9) * suiPrice * 1.05 * 1e6)); // 5% buffer
 
       // Fetch real USDC coins
