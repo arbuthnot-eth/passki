@@ -11,9 +11,9 @@ describe('provisionDWallet is keyless: the user pays, no server key funds or spo
     expect(body).not.toContain('/api/sponsor-gas');
     expect(body).not.toContain('setGasOwner');
   });
-  test('buys the IKA fee with the user\'s USDC in the same transaction when needed', () => {
-    expect(body).toContain('planIkaBuy(');
-    expect(body).toContain('addUsdcToIkaSwap(');
+  test('the IKA fee comes from the user\'s own SUI or USDC in the same transaction', () => {
+    expect(body).toContain('addIkaFee(dkgTx, { owner: userAddress');
+    expect(body).toContain('ikaFee.finish()');
   });
   test('low on SUI: buys the DKG\'s SUI fee with USDC in the same transaction too', () => {
     expect(body).toContain('planSuiBuy(');
@@ -32,7 +32,7 @@ describe('nothing in the dWallet client leans on a server key (helpers included,
 
 describe('provisionDWallet details', () => {
   test('uses all the IKA the wallet holds (merged), not just one coin of 4+', () => {
-    expect(body).toContain('pickIkaCoins(');
+    expect(body).toContain('addIkaFee('); // merging is tested in ika-fee.test.ts
     expect(body).not.toMatch(/ikaCoins\.find\(/);
   });
   test('waits for the dWallet at the address that receives the cap', () => {

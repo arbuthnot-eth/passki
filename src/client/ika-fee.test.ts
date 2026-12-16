@@ -43,6 +43,8 @@ describe('nobody needs IKA: the fee comes from SUI or USDC', () => {
   test('IKA left from last time is used first', async () => {
     const r = await add(wallet({ ika: [coin('22', '100000000'), coin('33', '450000000')], suiMist: 1_000_000_000n }));
     expect(r.fee.paidWith).toBe('own');
+    expect(r.text).toContain('22'.repeat(32));
+    expect(r.text).toContain('33'.repeat(32)); // both small coins, merged
     expect(r.text).not.toContain(CETUS_IKA_SUI_POOL.slice(2));
   });
   test('no Ika transaction in the app looks for IKA on its own', () => {
