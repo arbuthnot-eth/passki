@@ -171,7 +171,7 @@ export function bytes32ToAddress(chain: CctpChain, b32: string): string {
 export function isValidRecipient(chain: CctpChain, address: unknown): address is string {
   if (typeof address !== 'string') return false;
   try { addressToBytes32(chain, address); } catch { return false; }
-  // A Solana recipient must be a wallet. Token accounts are off the curve, so this refuses them.
+  // Derived accounts, including ordinary token accounts, are off the curve. Others can be on it, so /quote also checks on chain.
   if (chain === 'solana') return isOnCurve(base58.decode(address));
   return chain !== 'sui' || /^0x[0-9a-fA-F]{64}$/.test(address);
 }
