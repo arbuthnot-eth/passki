@@ -174,6 +174,10 @@ describe('POST /quote toward an EVM chain asks the USDC contract about the recip
     expect(await ask('mainnet.base.org')).toBe(200);
     expect(await ask('nobody.example')).toBe(502);
   });
+  test('one "blocked" answer wins over servers that say otherwise', async () => {
+    const bridge = createUsdcBridgeApp({ fetchFees: async () => [{ finalityThreshold: 2000, minimumFee: 0, forwardFeeMicro: 52_000 }], fetch: (async (u: string) => Response.json({ result: '0x' + '0'.repeat(63) + (new URL(u).hostname === 'mainnet.base.org' ? '1' : '0') })) as unknown as typeof fetch });
+    expect((await bridge.request('/quote', { method: 'POST', body: JSON.stringify({ fromChain: 'sui', toChain: 'base', forward: true, amountUsdcMicro: 5_000_000, recipient: '0x1111111111111111111111111111111111111111' }) }, {})).status).toBe(400);
+  });
   test('an ordinary address gets its quote', async () => { expect((await ask(false)).status).toBe(200); });
 });
 

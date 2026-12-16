@@ -39,6 +39,7 @@ describe('nobody needs IKA: the fee comes from SUI or USDC', () => {
     const r = await add(wallet({ usdc: [coin('11', '1000000')] }), 24_000_000_000n);
     expect(r.text).toContain(IKA_USDC_POOL.slice(2));
     expect(r.u64s).toContain(30_000_000_000n); // whole 10-IKA lots
+    expect(r.fee.usdcSpentMicro).toBe(31_250n); // so a new dWallet can't count this USDC twice
   });
   test('IKA left from last time is used first', async () => {
     const r = await add(wallet({ ika: [coin('22', '100000000'), coin('33', '450000000')], suiMist: 1_000_000_000n }));
@@ -49,6 +50,7 @@ describe('nobody needs IKA: the fee comes from SUI or USDC', () => {
   });
   test('no Ika transaction in the app looks for IKA on its own', () => {
     const ika = readFileSync(new URL('./ika.ts', import.meta.url), 'utf8');
+    expect(ika).toContain('usdcSpareMicro: usdcHeld - ikaFee.usdcSpentMicro');
     expect(ika).not.toContain('holds no IKA');
     expect(ika.match(/ikaCoin: (?!ikaFee\.coin|fee\.coin)/g)).toBeNull();
   });

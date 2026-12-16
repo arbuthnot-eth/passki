@@ -247,13 +247,15 @@ const EVM_RPCS = {
 async function defaultIsBlockedByCircle(chain: 'base' | 'ethereum', address: string, env: BridgeEnv | undefined, f: typeof fetch): Promise<boolean> {
   const data = '0xfe575a87' + address.slice(2).toLowerCase().padStart(64, '0'); // isBlacklisted(address)
   const ask = async (rpc: string) => {
-    const res = await f(rpc, { method: 'POST', signal: AbortSignal.timeout(IRIS_TIMEOUT_MS), headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_call', params: [{ to: CCTP_V2[chain].usdc, data }, 'latest'] }) });
+    const res = await f(rpc, { method: 'POST', signal: AbortSignal.timeout(4_000), headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_call', params: [{ to: CCTP_V2[chain].usdc, data }, 'latest'] }) });
     const { result } = await res.json() as { result?: string };
     if (!result || !/^0x0{63}[01]$/.test(result)) throw new Error('unexpected answer from ' + rpc);
     return result.endsWith('1');
   };
   const own = chain === 'base' && env?.BASE_RPC_URL ? [env.BASE_RPC_URL] : [];
-  return Promise.any([...own, ...EVM_RPCS[chain]].map(ask));
+  const answers = (await Promise.allSettled([...own, ...EVM_RPCS[chain]].map(ask))).flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
+  if (!answers.length) throw new Error('no answer from ' + chain);
+  return answers.includes(true); // one "blocked" outweighs a stale or wrong "not blocked"
 }
 
 export function createUsdcBridgeApp(deps: UsdcBridgeDeps = {}) {

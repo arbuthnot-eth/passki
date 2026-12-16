@@ -434,7 +434,7 @@ export async function provisionDWallet(
   dkgTx.setSender(userAddress);
   const ikaFee = await addIkaFee(dkgTx, { owner: userAddress, needMist: IKA_NEED.dkg, wallet });
   // Low on SUI: the DKG's 0.1 SUI fee comes from USDC too (gas itself must already be in the wallet).
-  const suiBuy = planSuiBuy({ suiHeldMist: wallet.suiMist, usdcSpareMicro: usdcHeld, asks: wallet.suiMist >= DKG_SUI_NEEDED_MIST ? [] : await fetchAsks('SUI_USDC') });
+  const suiBuy = planSuiBuy({ suiHeldMist: wallet.suiMist, usdcSpareMicro: usdcHeld - ikaFee.usdcSpentMicro, asks: wallet.suiMist >= DKG_SUI_NEEDED_MIST ? [] : await fetchAsks('SUI_USDC') });
   // The DKG's SUI fee coin: bought with USDC, or split from the gas coin (so the builder can still use it for gas).
   const suiCoin2 = suiBuy
     ? addUsdcToSuiSwap(dkgTx, { usdcCoin: ikaFee.usdcCoin ?? mergeUsdcCoins(dkgTx, wallet.usdc.map((c) => c.coinObjectId)), usdcInMicro: suiBuy.usdcInMicro, minSuiOutMist: suiBuy.minSuiOutMist, owner: userAddress })

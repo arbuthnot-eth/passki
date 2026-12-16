@@ -11,8 +11,7 @@ import { IKA_BUY_TARGET_MIST, IKA_TYPE, SUI_USDC_TYPE, addUsdcToIkaSwap, fetchAs
 export const IKA_NEED = { dkg: 4_000_000_000n, presign: 15_000_000_000n, sign: 500_000_000n, reEncrypt: 2_000_000_000n } as const;
 
 const SUI_TYPE = '0x2::sui::SUI';
-/** With this much SUI the purchase still leaves plenty for gas and Ika's own SUI fee. */
-const SUI_COMFORTABLE_MIST = 300_000_000n;
+/** With this much SUI the purchase still leaves enough for gas and Ika's own SUI fee. */
 const SUI_MINIMUM_MIST = 200_000_000n;
 /** 50 IKA cost about 0.05 SUI. Ten times that means something is wrong. */
 const MAX_SUI_MIST = 500_000_000n;
@@ -24,9 +23,8 @@ const total = (coins: Coin[]) => coins.reduce((n, c) => n + BigInt(c.balance), 0
 
 export function pickIkaFee(needMist: bigint, w: FeeWallet): 'own' | 'sui' | 'usdc' {
   if (total(w.ika) >= needMist) return 'own';
-  if (w.suiMist >= SUI_COMFORTABLE_MIST) return 'sui';
-  if (total(w.usdc) >= USDC_WORTH_TRYING_MICRO) return 'usdc';
   if (w.suiMist >= SUI_MINIMUM_MIST) return 'sui';
+  if (total(w.usdc) >= USDC_WORTH_TRYING_MICRO) return 'usdc';
   throw new Error('This needs about $0.10 of SUI in your wallet for network fees');
 }
 
@@ -61,6 +59,8 @@ export interface IkaFee {
   finish: () => void;
   /** The USDC coin the purchase split from, so the caller can split from it too. */
   usdcCoin: TransactionObjectArgument | null;
+  /** USDC already taken from it. */
+  usdcSpentMicro: bigint;
   paidWith: 'own' | 'sui' | 'usdc';
 }
 
@@ -72,19 +72,21 @@ export async function addIkaFee(tx: Transaction, p: { owner: string; needMist: b
     for (let held = 0n, i = 0; held < p.needMist; i++) { held += BigInt(sorted[i].balance); ids.push(sorted[i].coinObjectId); }
     const [coin, ...rest] = ids.map((id) => tx.object(id));
     if (rest.length) tx.mergeCoins(coin, rest);
-    return { coin, finish: () => {}, usdcCoin: null, paidWith };
+    return { coin, finish: () => {}, usdcCoin: null, usdcSpentMicro: 0n, paidWith };
   }
   const buyMist = p.needMist > IKA_BUY_TARGET_MIST ? p.needMist : IKA_BUY_TARGET_MIST;
   let coin: TransactionObjectArgument;
   let usdcCoin: TransactionObjectArgument | null = null;
+  let usdcSpentMicro = 0n;
   if (paidWith === 'sui') coin = buyWithSui(tx, p.owner, buyMist, await (p.price ?? ikaPriceSqrt)());
   else {
     const buy = planIkaBuy({ usdcHeldMicro: total(p.wallet.usdc), asks: await (p.asks ?? fetchAsks)('IKA_USDC'), needMist: p.needMist, ikaHeldMist: 0n })!;
+    usdcSpentMicro = buy.usdcInMicro;
     usdcCoin = mergeUsdcCoins(tx, p.wallet.usdc.map((c) => c.coinObjectId));
     coin = addUsdcToIkaSwap(tx, { usdcCoin, usdcInMicro: buy.usdcInMicro, minIkaOutMist: buy.minIkaOutMist, owner: p.owner });
   }
   if (p.wallet.ika.length) tx.mergeCoins(coin, p.wallet.ika.slice(0, 50).map((c) => tx.object(c.coinObjectId)));
-  return { coin, finish: () => { tx.transferObjects([coin], tx.pure.address(p.owner)); }, usdcCoin, paidWith };
+  return { coin, finish: () => { tx.transferObjects([coin], tx.pure.address(p.owner)); }, usdcCoin, usdcSpentMicro, paidWith };
 }
 
 /** What the owner holds that can pay a fee. */
