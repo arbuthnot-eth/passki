@@ -70,7 +70,7 @@ const flag = (name: string) => {
   return i >= 0 ? args[i + 1] : undefined;
 };
 /** Flags that take no value (so the next argument stays positional). */
-const BOOL_FLAGS = new Set(['--no-tools', '--json', '--stealth', '--dev', '--no-claim', '--check-funds', '--local', '--allow-pseudonymous', '--fresh', '--standard', '--cascade']);
+const BOOL_FLAGS = new Set(['--suipay-direct', '--no-tools', '--json', '--stealth', '--dev', '--no-claim', '--check-funds', '--local', '--allow-pseudonymous', '--fresh', '--standard', '--cascade']);
 const positional = args.filter((a, i) => !a.startsWith('--') && !(i > 0 && args[i - 1].startsWith('--') && !BOOL_FLAGS.has(args[i - 1])));
 /** All values of a repeatable flag (e.g. --header). */
 const flagAll = (name: string) => args.flatMap((a, i) => (a === `--${name}` && args[i + 1] != null ? [args[i + 1]] : []));
@@ -83,7 +83,7 @@ function nameArg(input: string): { label: string; parent: string; fullName: stri
   try { return parseAgentName(input, flag('parent')); } catch (e) { die(e instanceof Error ? e.message : String(e)); }
 }
 
-function out(obj: unknown) { process.stdout.write(JSON.stringify(obj, null, 2) + '\n'); }
+function out(obj: unknown) { obj = JSON.parse(JSON.stringify(obj ?? null, (_k, v) => (typeof v === "bigint" ? v.toString() : v))); process.stdout.write(JSON.stringify(obj, null, 2) + '\n'); }
 function die(msg: string): never { process.stderr.write(`passki-agent: ${msg}\n`); process.exit(1); }
 
 function save(path: string, agent: PasskiAgent) {
@@ -362,12 +362,32 @@ async function main() {
       const maxRaw = flag('max-price');
       if (maxRaw && !/^\d+$/.test(maxRaw)) die('--max-price is in base units (USDC: 1000000 = 1 USDC; SUI: MIST)');
       const max = maxRaw ? BigInt(maxRaw) : undefined;
-      const r = await agent.fetch(url, { method: (flag('method') ?? (flag('data') != null ? 'POST' : 'GET')).toUpperCase(), headers, body: flag('data') }, {
+      const reqInit = { method: (flag('method') ?? (flag('data') != null ? 'POST' : 'GET')).toUpperCase(), headers, body: flag('data') };
+      const grantId = flag('suipay-grant') ?? process.env.PASSKI_SUIPAY_GRANT;
+      const allowDirect = args.includes('--suipay-direct') || process.env.PASSKI_SUIPAY_DIRECT === '1';
+      if (grantId || allowDirect) {
+        const maxAmount = flag('max-price');
+        const r = await agent.fetchWithSuiPay(url, reqInit, {
+          suipay: { grantId: grantId || undefined, accountId: flag('suipay-account') ?? process.env.PASSKI_SUIPAY_ACCOUNT, allowDirect: !!allowDirect, maxAmount: maxAmount && /^\d+$/.test(maxAmount) ? maxAmount : undefined },
+        });
+        out({ status: r.status, paid: r.suipayPaid ?? r.paid, receipt: r.receipt, data: r.data });
+        return;
+      }
+      const r = await agent.fetch(url, reqInit, {
         prefer: prefer as X402AssetKind | undefined,
         maxPrice: max != null ? { USDC: max, SUI: max } : undefined,
         onPaying: (c) => process.stderr.write(`paying ${c.amount} ${c.kind} base units to ${c.payTo} on ${c.network}…\n`),
       });
       out({ status: r.status, paid: r.paid, receipt: r.receipt, data: r.data });
+      return;
+    }
+    case 'suipay-grant': {
+      const agent = load(positional[1]);
+      const grantId = positional[2] ?? process.env.PASSKI_SUIPAY_GRANT;
+      if (!grantId) die('usage: passki-agent suipay-grant <name> <grantId>');
+      const s = await agent.suiPayGrantStatus(grantId!);
+      const json = JSON.stringify(s ? { found: true, ...s } : { found: false, grantId }, (_k, v) => (typeof v === 'bigint' ? v.toString() : v));
+      process.stdout.write(json + '\n');
       return;
     }
     case 'challenge': {
@@ -458,6 +478,7 @@ async function main() {
 
   init <name> [--dev | --parent P] [--check-funds] [--no-claim]
                                                 one command: key + name (+ dWallet funding hint) + MCP config to paste
+  suipay-grant <name> <grantId>                 inspect a SuiPay (Sui Agent Payments) grant: budget, caps, policies
   mcp --as <name>                               MCP stdio server acting as the agent (sign-in, x402, stealth tools)
   fetch <name> <url> [--method M] [--data B] [--header "k: v"] [--prefer USDC|SUI] [--max-price N]
                                                 fetch with x402 auto-pay in Sui USDC (or SUI) from the agent's own wallet

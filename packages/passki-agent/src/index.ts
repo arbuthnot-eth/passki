@@ -48,10 +48,13 @@ export interface DWalletIkaOps {
 import { seedFromLocalSecret } from '../../../src/client/ika-user-seed.js';
 import { Transaction, TransactionDataBuilder, coinWithBalance } from '@mysten/sui/transactions';
 import { x402Fetch, type X402Accept, type X402AssetKind, type X402Choice, type X402FetchResult } from './x402.js';
+import { suiPayFetch, inspectSuiPayGrant, type SuiPayAgentConfig, type SuiPayPaid } from './suipay.js';
+import type { SuiPayNetwork } from '../../../src/suipay.js';
 import { deriveAppSeed, deriveAgentStealthKeys, deriveAppEvmStealthAddress, normalizeAppScope, type AppEvmStealth } from './stealth.js';
 import { PSEUDONYMOUS_LOGIN_NAME } from './sign-in.js';
 
 export * from './x402.js';
+export * from './suipay.js';
 export * from './stealth.js';
 export * from './sign-in.js';
 export * from './init.js';
@@ -571,6 +574,50 @@ export class PasskiAgent {
    * plus, for a named agent, X-Passki-* headers signing it. The wallet's balance is the limit; `maxPrice` is only a
    * per-request ceiling (default 1 USDC / 0.1 SUI).
    */
+  /**
+   * fetch() with opt-in SuiPay (Sui Agent Payments) MPP support. When the 402 carries a live SuiPay MPP challenge
+   * and opts.suipay has a grantId (delegate rail) or allowDirect (direct rail), the agent settles it on chain and
+   * retries with Authorization: Payment. Every other response goes through the unchanged plain x402 flow (fetch()).
+   */
+  async fetchWithSuiPay(url: string, init: RequestInit = {}, opts: {
+    suipay?: SuiPayAgentConfig;
+    prefer?: X402AssetKind;
+    maxPrice?: Partial<Record<X402AssetKind, bigint>>;
+    fullnodeUrl?: string;
+    fetch?: typeof fetch;
+    pay?: (choice: X402Choice) => Promise<string>;
+    retryDelayMs?: number;
+    onPaying?: (choice: X402Choice) => void;
+  } = {}): Promise<X402FetchResult & { suipayPaid?: SuiPayPaid | null }> {
+    const cfg = opts.suipay;
+    if (cfg && (cfg.grantId || cfg.allowDirect)) {
+      const f = opts.fetch ?? fetch;
+      const first = await f(url, init);
+      if (first.status === 402) {
+        const r = await suiPayFetch(url, init, cfg, {
+          address: this.address,
+          fetch: opts.fetch,
+          execute: (tx, network: SuiPayNetwork) => this.executeTransaction(tx, { fullnodeUrl: opts.fullnodeUrl ?? SUI_FULLNODE[network] }),
+        }, first.clone());
+        if (r) return { status: r.status, ok: r.ok, data: r.data, headers: r.headers, paid: null, receipt: (r.receipt as Record<string, unknown> | null) ?? null, suipayPaid: r.paid };
+      }
+      let used = false;
+      const replay = (async (input: any, i?: RequestInit) => {
+        if (!used) { used = true; return first; }
+        return f(input, i);
+      }) as typeof fetch;
+      return this.fetch(url, init, { ...opts, fetch: replay });
+    }
+    return this.fetch(url, init, opts);
+  }
+
+  /** SuiPay grant status (grant, account, policies, remaining budget) and whether this agent is its delegate. */
+  async suiPayGrantStatus(grantId: string, opts: { network?: SuiPayNetwork; fetch?: typeof fetch } = {}) {
+    const s = await inspectSuiPayGrant(grantId, opts);
+    if (!s) return null;
+    return { ...s, isDelegate: s.grant.delegate === this.address.toLowerCase() };
+  }
+
   async fetch(url: string, init: RequestInit = {}, opts: {
     prefer?: X402AssetKind;
     maxPrice?: Partial<Record<X402AssetKind, bigint>>;
