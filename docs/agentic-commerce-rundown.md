@@ -154,7 +154,7 @@ micropayment receipts and publishes high-value receipts immediately.
 | [#254](https://github.com/arbuthnot-eth/passki/pull/254) | fix(passki-agent): resolve CodeQL #166 and add Walrus upload-relay support | CodeQL #166 fixed, `walrus-relay` client | Merged (`baef691`) |
 | [#255](https://github.com/arbuthnot-eth/passki/pull/255) | feat(passki-agent): batched ML-DSA-65 Walrus receipts (passki-receipt-batch/v1) + 64 MiB RedStuff floor estimator | Two-tier batched receipts, accurate floor estimator, CodeQL #171 fixed | Merged (`e66f457`) |
 | [#256](https://github.com/arbuthnot-eth/passki/pull/256) | docs: add Passki agentic commerce rundown | This living rundown, linked from `README.md` | Merged (`290f9b0`) |
-| (this PR) | fix(passki-agent): resolve CodeQL #149 and #151 in `cli.ts` | `whoami` lookup URLs and `ai-usage` signed headers rebuilt from constant allowlists; http(s) API base check | Open, not merged yet |
+| [#257](https://github.com/arbuthnot-eth/passki/pull/257) (this PR) | fix(passki-agent): resolve CodeQL #149 and #151 in `cli.ts` | `whoami` lookup URLs and `ai-usage` signed headers rebuilt from constant allowlists; http(s) API base check | Open, not merged yet |
 
 ## 5. CLI and MCP surface
 
