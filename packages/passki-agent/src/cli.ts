@@ -71,6 +71,9 @@ import {
   verifyAgentReceipt,
   type WalrusReceiptOption,
   inspectAgentVault,
+  fetchSuiUsdPrice,
+  formatPaymentAmountUsd,
+  usdAssetKind,
 } from './index.js';
 
 /** --sponsor-gas[=url] or PASSKI_SUIPAY_SPONSOR_GAS=1|<api url>: Passki pays the SUI gas of SuiPay delegate settlements. */
@@ -435,7 +438,7 @@ async function main() {
     case 'pay-x402': {
       const agent = withEvmKey(load(positional[1]), positional[1]);
       const url = positional[2];
-      if (!url) die('usage: passki-agent fetch <name> <url> [--method POST] [--data <body>] [--header "k: v"]… [--prefer USDC|SUI] [--max-price <base units>] [--suipay-grant <id>] [--sponsor-gas] [--walrus-receipt]');
+      if (!url) die('usage: passki-agent fetch <name> <url> [--method POST] [--data <body>] [--header "k: v"]… [--prefer USDC|SUI] [--max-price <base units>] [--max-price-usd <dollars>] [--suipay-grant <id>] [--sponsor-gas] [--walrus-receipt]');
       const headers: Record<string, string> = {};
       for (const h of flagAll('header')) { const i = h.indexOf(':'); if (i <= 0) die(`bad --header "${h}" (use "name: value")`); headers[h.slice(0, i).trim()] = h.slice(i + 1).trim(); }
       const prefer = flag('prefer')?.toUpperCase();
@@ -443,6 +446,17 @@ async function main() {
       const maxRaw = flag('max-price');
       if (maxRaw && !/^\d+$/.test(maxRaw)) die('--max-price is in base units (USDC: 1000000 = 1 USDC; SUI: MIST)');
       const max = maxRaw ? BigInt(maxRaw) : undefined;
+      const maxUsdRaw = flag('max-price-usd');
+      let maxPriceUsd: number | undefined;
+      if (maxUsdRaw != null) {
+        const n = Number(maxUsdRaw.replace(/^\$/, ''));
+        if (!/^\$?\d*\.?\d+$/.test(maxUsdRaw) || !Number.isFinite(n) || n < 0) die('--max-price-usd must be a dollar amount, e.g. 0.01 or $0.01');
+        maxPriceUsd = n;
+      }
+      const payingLine = async (asset: string, amount: bigint | string, payTo: string, network: string) => {
+        const price = usdAssetKind(asset) === 'SUI' ? await fetchSuiUsdPrice() : null;
+        process.stderr.write('paying ' + formatPaymentAmountUsd({ asset, amount, suiUsdPrice: price }) + ' to ' + payTo + ' on ' + network + '…\n');
+      };
       const reqInit = { method: (flag('method') ?? (flag('data') != null ? 'POST' : 'GET')).toUpperCase(), headers, body: flag('data') };
       const grantId = flag('suipay-grant') ?? process.env.PASSKI_SUIPAY_GRANT;
       const allowDirect = args.includes('--suipay-direct') || process.env.PASSKI_SUIPAY_DIRECT === '1';
@@ -456,6 +470,8 @@ async function main() {
         const r = await agent.fetchWithSuiPay(url, reqInit, {
           preferNetwork: preferNetworkOpt(),
           suipay: { grantId: grantId || undefined, accountId: flag('suipay-account') ?? process.env.PASSKI_SUIPAY_ACCOUNT, allowDirect: !!allowDirect, maxAmount: maxAmount && /^\d+$/.test(maxAmount) ? maxAmount : undefined, sponsorGas: sponsorGasOpt() },
+          maxPriceUsd,
+          onPaying: (c) => payingLine(c.kind, c.amount, c.payTo, c.network),
           walrusReceipt,
         });
         out({ status: r.status, paid: r.suipayPaid ?? r.paid, receipt: r.receipt, data: r.data, ...(r.walrusReceipt ? { walrusReceipt: r.walrusReceipt } : {}) });
@@ -465,7 +481,8 @@ async function main() {
         prefer: prefer as X402AssetKind | undefined,
         preferNetwork: preferNetworkOpt(),
         maxPrice: max != null ? { USDC: max, SUI: max } : undefined,
-        onPaying: (c) => process.stderr.write(`paying ${c.amount} ${c.kind} base units to ${c.payTo} on ${c.network}…\n`),
+        maxPriceUsd,
+        onPaying: (c) => payingLine(c.kind, c.amount, c.payTo, c.network),
         walrusReceipt,
       });
       out({ status: r.status, paid: r.paid, receipt: r.receipt, data: r.data, ...(r.walrusReceipt ? { walrusReceipt: r.walrusReceipt } : {}) });
@@ -609,7 +626,7 @@ async function main() {
                                                 inspect an AgentVault (passki_alias): status, limits, lease, balances
   evm-key <name> [--generate]                   Base x402 EVM address (creates <name>.evm.key, 0600; key never printed)
   mcp --as <name>                               MCP stdio server acting as the agent (sign-in, x402, stealth tools)
-  fetch <name> <url> [--method M] [--data B] [--header "k: v"] [--prefer USDC|SUI] [--max-price N] [--suipay-grant <id>] [--sponsor-gas] [--walrus-receipt]
+  fetch <name> <url> [--method M] [--data B] [--header "k: v"] [--prefer USDC|SUI] [--max-price N] [--max-price-usd <$>] [--suipay-grant <id>] [--sponsor-gas] [--walrus-receipt]
                                                 (SuiPay: --sponsor-gas lets Passki pay the SUI gas of delegate settlements;
                                                  --walrus-receipt stores an ML-DSA-65 signed payment receipt on Walrus)
                                                 fetch with x402 auto-pay in Sui USDC (or SUI) from the agent's own wallet; with an EVM key also Base USDC

@@ -12,6 +12,7 @@ import type { X402NetworkPreference } from './x402-evm.js';
 import type { SuiPayAgentConfig } from './suipay.js';
 import { fetchAgentReceipt, isWalrusBlobId, verifyAgentReceipt, type WalrusReceiptOption } from './walrus-receipts.js';
 import { inspectAgentVault } from './agent-vault.js';
+import { normalizeMaxPriceUsd } from './usd.js';
 
 /** walrusReceipt tool argument: true/false, or { publisherUrl?, aggregatorUrl?, epochs? }. Absent = env PASSKI_WALRUS_RECEIPTS. */
 function walrusArg(v: unknown): WalrusReceiptOption | undefined {
@@ -83,6 +84,7 @@ export const AGENT_MCP_TOOLS = [
         headers: { type: 'object', additionalProperties: { type: 'string' } },
         prefer: { type: 'string', enum: ['USDC', 'SUI'] },
         preferNetwork: { type: 'string', enum: ['sui', 'base'], description: 'Rail to try first when the 402 offers both Sui and Base (default sui)' },
+        maxPriceUsd: { type: 'number', description: 'Per-request ceiling in US dollars ($). USDC is compared exactly; SUI uses the live SUI/USD price and is refused if that price is unavailable' },
         maxPrice: { type: 'string', description: 'Per-request ceiling in base units of the chosen asset (default 1 USDC / 0.1 SUI)' },
         walrusReceipt: { description: 'Opt-in: after paying, sign an ML-DSA-65 Walrus receipt for this payment and store it on Walrus (true, or { publisherUrl, aggregatorUrl, epochs }). Returns walrusReceipt.blobId.' },
       },
@@ -103,6 +105,7 @@ export const AGENT_MCP_TOOLS = [
         accountId: { type: 'string', description: 'SuiPay Account<USDC> object id (optional; read from the grant)' },
         allowDirect: { type: 'boolean', description: 'Allow direct-rail payment::settle from the agent\'s own coins' },
         maxAmount: { type: 'string', description: 'Per-payment ceiling in base units (default 1 USDC)' },
+        maxPriceUsd: { type: 'number', description: 'Per-request ceiling in US dollars ($). USDC is compared exactly; SUI uses the live SUI/USD price and is refused if that price is unavailable' },
         walrusReceipt: { description: 'Opt-in: after paying, sign an ML-DSA-65 Walrus receipt for this payment and store it on Walrus (true, or { publisherUrl, aggregatorUrl, epochs }). Returns walrusReceipt.blobId.' },
         sponsorGas: { type: 'boolean', description: 'Have Passki (/api/sponsor-gas) pay the SUI gas of the delegate settlement, so an agent with 0 SUI can spend its USDC grant (or PASSKI_SUIPAY_SPONSOR_GAS=1)' },
       },
@@ -206,7 +209,7 @@ export function createAgentMcpServer(agent: PasskiAgent, opts: AgentMcpOptions =
         if (args.headers && typeof args.headers === 'object') init.headers = args.headers as Record<string, string>;
         const pn = args.preferNetwork ?? (typeof process !== 'undefined' ? process.env?.PASSKI_X402_PREFER_NETWORK : undefined);
         if (pn != null && pn !== 'sui' && pn !== 'base') throw new Error('preferNetwork must be "sui" or "base"');
-        const r = await agent.fetch(str(args.url, 'url'), init, { prefer, preferNetwork: pn as X402NetworkPreference | undefined, maxPrice, fetch: opts.fetch, pay: opts.pay, retryDelayMs: opts.retryDelayMs, walrusReceipt: walrusArg(args.walrusReceipt) });
+        const r = await agent.fetch(str(args.url, 'url'), init, { prefer, preferNetwork: pn as X402NetworkPreference | undefined, maxPrice, maxPriceUsd: usdArg(args.maxPriceUsd), fetch: opts.fetch, pay: opts.pay, retryDelayMs: opts.retryDelayMs, walrusReceipt: walrusArg(args.walrusReceipt) });
         return { status: r.status, ok: r.ok, paid: r.paid, receipt: r.receipt, data: r.data, ...(r.walrusReceipt ? { walrusReceipt: r.walrusReceipt } : {}) };
       }
       case 'passki_suipay_fetch': {
@@ -227,7 +230,7 @@ export function createAgentMcpServer(agent: PasskiAgent, opts: AgentMcpOptions =
         const init: RequestInit = { method: typeof args.method === 'string' ? args.method.toUpperCase() : 'GET' };
         if (typeof args.body === 'string') init.body = args.body;
         if (args.headers && typeof args.headers === 'object') init.headers = args.headers as Record<string, string>;
-        const r = await agent.fetchWithSuiPay(str(args.url, 'url'), init, { suipay, fetch: opts.fetch, pay: opts.pay, retryDelayMs: opts.retryDelayMs, walrusReceipt: walrusArg(args.walrusReceipt) });
+        const r = await agent.fetchWithSuiPay(str(args.url, 'url'), init, { suipay, maxPriceUsd: usdArg(args.maxPriceUsd), fetch: opts.fetch, pay: opts.pay, retryDelayMs: opts.retryDelayMs, walrusReceipt: walrusArg(args.walrusReceipt) });
         return { status: r.status, ok: r.ok, suipayPaid: r.suipayPaid ?? null, paid: r.paid, receipt: r.receipt, data: r.data, ...(r.walrusReceipt ? { walrusReceipt: r.walrusReceipt } : {}) };
       }
       case 'passki_suipay_grant_status': {
@@ -289,4 +292,11 @@ export function createAgentMcpServer(agent: PasskiAgent, opts: AgentMcpOptions =
   }
 
   return { tools: AGENT_MCP_TOOLS, callTool, handleJsonRpc };
+}
+
+/** maxPriceUsd tool argument: number or decimal string in dollars; undefined when absent. */
+function usdArg(v: unknown): number | undefined {
+  if (v == null || v === '') return undefined;
+  if (typeof v !== 'number' && typeof v !== 'string') throw new Error('maxPriceUsd must be a dollar amount');
+  return normalizeMaxPriceUsd(v);
 }

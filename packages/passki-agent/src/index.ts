@@ -6,6 +6,8 @@
  *
  * The key never leaves the machine. The server only ever sees signatures.
  */
+import { usdAmountInfo, normalizeMaxPriceUsd } from './usd.js';
+export * from './usd.js';
 import {
   decodeSuiPrivateKeyPQ,
   deriveMlDsa65Keypair,
@@ -23,6 +25,20 @@ import {
 } from '../../../src/persona-grant-message.js';
 import { normalizeCurve, type IkaCurveName } from '../../../src/ika-curve.js';
 import { buildSelfPaidDkgTransaction, type DkgPayload, type HeldCoins } from '../../../src/ika-dkg-tx.js';
+
+/** A SuiPay payment record plus optional $ measurement. */
+export type SuiPayPaidUsd = SuiPayPaid & { amountUsd?: number; amountUsdFormatted?: string };
+
+/** Attach amountUsd / amountUsdFormatted to paid / suipayPaid (best effort; never fails the paid request). */
+async function withUsdAmounts<T extends { paid: ({ asset: string; amount: string } & Record<string, unknown>) | null; suipayPaid?: ({ asset: string; amount: string } & Record<string, unknown>) | null }>(
+  r: T,
+  getSuiUsdPrice?: () => Promise<number | null>,
+): Promise<T> {
+  const out = { ...r } as T & { suipayPaid?: unknown };
+  if (r.paid) (out as { paid: unknown }).paid = { ...r.paid, ...(await usdAmountInfo(r.paid.asset, r.paid.amount, { getSuiUsdPrice })) };
+  if (r.suipayPaid) out.suipayPaid = { ...r.suipayPaid, ...(await usdAmountInfo(r.suipayPaid.asset, r.suipayPaid.amount, { getSuiUsdPrice })) };
+  return out;
+}
 
 export interface DWalletFunds { suiMist: bigint; ikaMist: bigint; usdcMicro: bigint }
 
@@ -674,11 +690,19 @@ export class PasskiAgent {
     /** Base x402 EVM key for the plain-x402 fallback (see fetch). */
     evmKey?: string | EvmAccount | null;
     preferNetwork?: X402NetworkPreference;
-  } = {}): Promise<MultiChainX402Result & { suipayPaid?: SuiPayPaid | null; walrusReceipt?: WalrusReceiptRecord }> {
+    /**
+     * Per-request ceiling in US dollars. USDC (Sui x402, Base EIP-3009, SuiPay) is compared exactly; a SUI x402
+     * payment is converted with the live SUI/USD price and refused if that price cannot be fetched.
+     */
+    maxPriceUsd?: number;
+    /** SUI/USD price lookup override (tests). */
+    getSuiUsdPrice?: () => Promise<number | null>;
+  } = {}): Promise<MultiChainX402Result & { suipayPaid?: SuiPayPaidUsd | null; walrusReceipt?: WalrusReceiptRecord }> {
+    normalizeMaxPriceUsd(opts.maxPriceUsd);
     const rc = resolveWalrusReceiptOption(opts.walrusReceipt);
     const cap = rc ? captureChallengeFetch(opts.fetch ?? fetch) : null;
     const inner = cap ? { ...opts, fetch: cap.fetch, walrusReceipt: false as WalrusReceiptOption } : opts;
-    const r = await this.#fetchWithSuiPayInner(url, init, inner);
+    const r = await withUsdAmounts(await this.#fetchWithSuiPayInner(url, init, inner), opts.getSuiUsdPrice);
     if (!rc || !cap) return r;
     const suipay = !!r.suipayPaid;
     if (!suipay && !r.paid) return r;
@@ -695,7 +719,8 @@ export class PasskiAgent {
       const f = opts.fetch ?? fetch;
       const first = await f(url, init);
       if (first.status === 402) {
-        const r = await suiPayFetch(url, init, cfg, {
+        const r = await suiPayFetch(url, init, opts.maxPriceUsd != null && cfg.maxPriceUsd == null ? { ...cfg, maxPriceUsd: opts.maxPriceUsd } : cfg, {
+          getSuiUsdPrice: opts.getSuiUsdPrice,
           address: this.address,
           fetch: opts.fetch,
           execute: (tx, network: SuiPayNetwork) => this.executeTransaction(tx, { fullnodeUrl: opts.fullnodeUrl ?? SUI_FULLNODE[network] }),
@@ -738,24 +763,29 @@ export class PasskiAgent {
     evmKey?: string | EvmAccount | null;
     /** Rail to try first when a 402 offers both Sui and Base (default "sui"). */
     preferNetwork?: X402NetworkPreference;
+    /** Per-request ceiling in US dollars (see fetchWithSuiPay). */
+    maxPriceUsd?: number;
+    /** SUI/USD price lookup override (tests). */
+    getSuiUsdPrice?: () => Promise<number | null>;
   } = {}): Promise<MultiChainX402Result & { walrusReceipt?: WalrusReceiptRecord }> {
+    normalizeMaxPriceUsd(opts.maxPriceUsd);
     const rc = resolveWalrusReceiptOption(opts.walrusReceipt);
     const evmAccount = this.#evmAccount(opts.evmKey);
     const run = (f?: typeof fetch) => evmAccount
       ? x402FetchMultiChain(url, init, {
-        fetch: f ?? opts.fetch, prefer: opts.prefer, maxPrice: opts.maxPrice, retryDelayMs: opts.retryDelayMs,
+        fetch: f ?? opts.fetch, prefer: opts.prefer, maxPrice: opts.maxPrice, maxPriceUsd: opts.maxPriceUsd, getSuiUsdPrice: opts.getSuiUsdPrice, retryDelayMs: opts.retryDelayMs,
         onPaying: opts.onPaying, pay: opts.pay ?? ((c) => this.sendX402Payment(c, { fullnodeUrl: opts.fullnodeUrl })),
         signHeaders: this.name ? (payment) => this.aiHeaders(payment) : undefined,
         evmAccount, preferNetwork: opts.preferNetwork,
       })
       : x402Fetch(url, init, {
-        fetch: f ?? opts.fetch, prefer: opts.prefer, maxPrice: opts.maxPrice, retryDelayMs: opts.retryDelayMs,
+        fetch: f ?? opts.fetch, prefer: opts.prefer, maxPrice: opts.maxPrice, maxPriceUsd: opts.maxPriceUsd, getSuiUsdPrice: opts.getSuiUsdPrice, retryDelayMs: opts.retryDelayMs,
         onPaying: opts.onPaying, pay: opts.pay ?? ((c) => this.sendX402Payment(c, { fullnodeUrl: opts.fullnodeUrl })),
         signHeaders: this.name ? (payment) => this.aiHeaders(payment) : undefined,
       });
     if (rc) {
       const cap = captureChallengeFetch(opts.fetch ?? fetch);
-      const r = await run(cap.fetch);
+      const r = await withUsdAmounts(await run(cap.fetch), opts.getSuiUsdPrice);
       if (!r.paid) return r;
       const receipt = receiptFromPaidFetch({
         protocol: 'x402', palias: this.fullName, agentAddress: this.address, url, method: init.method ?? 'GET',
@@ -763,7 +793,7 @@ export class PasskiAgent {
       });
       return { ...r, walrusReceipt: await publishPaidFetchReceipt(receipt, this, rc, { fetch: opts.walrusFetch }) };
     }
-    return run();
+    return withUsdAmounts(await run(), opts.getSuiUsdPrice);
   }
 
   /**
