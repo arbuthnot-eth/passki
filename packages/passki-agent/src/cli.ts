@@ -369,7 +369,7 @@ async function main() {
     case 'pay-x402': {
       const agent = load(positional[1]);
       const url = positional[2];
-      if (!url) die('usage: passki-agent fetch <name> <url> [--method POST] [--data <body>] [--header "k: v"]… [--prefer USDC|SUI] [--max-price <base units>] [--suipay-grant <id>] [--sponsor-gas]');
+      if (!url) die('usage: passki-agent fetch <name> <url> [--method POST] [--data <body>] [--header "k: v"]… [--prefer USDC|SUI] [--max-price <base units>] [--suipay-grant <id>] [--sponsor-gas] [--walrus-receipt]');
       const headers: Record<string, string> = {};
       for (const h of flagAll('header')) { const i = h.indexOf(':'); if (i <= 0) die(`bad --header "${h}" (use "name: value")`); headers[h.slice(0, i).trim()] = h.slice(i + 1).trim(); }
       const prefer = flag('prefer')?.toUpperCase();
@@ -528,8 +528,9 @@ async function main() {
                                                 --online also checks the palias binding on passki.xyz)
   suipay-grant <name> <grantId>                 inspect a SuiPay (Sui Agent Payments) grant: budget, caps, policies
   mcp --as <name>                               MCP stdio server acting as the agent (sign-in, x402, stealth tools)
-  fetch <name> <url> [--method M] [--data B] [--header "k: v"] [--prefer USDC|SUI] [--max-price N] [--suipay-grant <id>] [--sponsor-gas]
-                                                (SuiPay: --sponsor-gas lets Passki pay the SUI gas of delegate settlements)
+  fetch <name> <url> [--method M] [--data B] [--header "k: v"] [--prefer USDC|SUI] [--max-price N] [--suipay-grant <id>] [--sponsor-gas] [--walrus-receipt]
+                                                (SuiPay: --sponsor-gas lets Passki pay the SUI gas of delegate settlements;
+                                                 --walrus-receipt stores an ML-DSA-65 signed payment receipt on Walrus)
                                                 fetch with x402 auto-pay in Sui USDC (or SUI) from the agent's own wallet
   challenge <domain> [--ttl S]                  issue a Sign in with Passki challenge (nonce + window)
   verify-sign-in --domain D --nonce N --message-file F|- [--local] [--allow-pseudonymous]

@@ -134,4 +134,17 @@ passki-agent fetch juno-agent <url> --suipay-grant <grantId> --sponsor-gas
 
 The MCP tool `passki_suipay_fetch` accepts `sponsorGas: true`.
 
-**Mainnet caveats.** Not yet exercised on mainnet: whether an ML-DSA-65 sender can be a SuiPay grant delegate, and whether validators accept a transaction co-signed by an ML-DSA-65 sender and the sponsor's key scheme. Both need a live sponsored settlement. This branch is not merged or deployed, so production `/api/sponsor-gas` does not yet accept SuiPay settlements.
+**Mainnet caveats.** Not yet exercised on mainnet: whether an ML-DSA-65 sender can be a SuiPay grant delegate, and whether validators accept a transaction co-signed by an ML-DSA-65 sender and the sponsor's key scheme. Both need a live sponsored settlement.
+
+## Server-side SuiPay verification
+
+Passki verifies incoming SuiPay MPP `Authorization: Payment <base64url JSON>` proofs fail-closed on the server in `src/server/suipay-verify.ts`, alongside its existing plain x402 verification:
+
+- **Challenge advertisement:** Paywalled mainnet endpoints (such as `GET /api/license/:creator/:item`) emit `WWW-Authenticate: Payment id="...", realm="suipay", method="sui", intent="charge", request="...", expires="..."` alongside `PAYMENT-REQUIRED` on HTTP 402, advertising SuiPay mainnet USDC settlement (delegate and direct rails).
+- **Strict on-chain verification (`checkSuiPayPayment` / `verifySuiPayPayment`):** Parses and validates the `Authorization: Payment` header, queries Sui mainnet GraphQL for the transaction digest, and requires all of the following before accepting:
+  - transaction succeeded, is finalized, and is within the freshness window (15 minutes by default);
+  - transaction sender matches `payload.payer` (and any signed `X-Passki-*` agent address);
+  - the transaction emitted a settlement event from the pinned SuiPay mainnet package (`0x7a7f42731c1013e67695c258a25a9fe4152a001c4c98d5fe141c30974387e90e`) in `spend_account` or `payment`;
+  - any embedded offer fields, event `recipient`, and event `challenge_id` / `challenge_id_hash` match the server requirement and proof challenge;
+  - on-chain `balanceChanges` delivered at least the required minimum amount of the pinned asset (mainnet USDC) to `payTo`.
+- **Replay protection & receipts:** Digests are consumed once in the endpoint's Durable Object ledger (`PasskiLicenseLedger` for `/api/license/:creator/:item`, `PasskiX402Hub` for `/api/email/bond/release`) only after all on-chain checks pass. Reused digests fail with HTTP 409 (or 402 on bond release). Accepted requests return a standard `Payment-Receipt` header encoded with `encodeSuiPayReceipt`.
