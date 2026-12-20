@@ -64,6 +64,8 @@ export * from './sign-in.js';
 export * from './init.js';
 export { createAgentMcpServer, AGENT_MCP_TOOLS } from './mcp.js';
 export * from './walrus-receipts.js';
+export * from './x402-evm.js';
+import { evmAccountFromPrivateKey, x402FetchMultiChain, type EvmAccount, type X402NetworkPreference, type MultiChainX402Result } from './x402-evm.js';
 import { SuiGrpcClient } from '@mysten/sui/grpc';
 
 /** Fullnode gRPC endpoints. Building goes through gRPC: mainnet GraphQL now returns a
@@ -244,6 +246,8 @@ export class PasskiAgent {
   /** Parent of the primary name. */
   parent: AgentNameParent = DEFAULT_AGENT_NAME_PARENT;
   #seed: Uint8Array;
+  /** EVM account for Base x402 (EIP-3009) payments; never serialized into the agent key file. */
+  #evm: EvmAccount | null = null;
 
   private constructor(seed: Uint8Array, name: string | null) {
     this.#seed = Uint8Array.from(seed);
@@ -282,6 +286,28 @@ export class PasskiAgent {
     agent.parent = parent;
     if (agent.address !== key.address) throw new Error('Key file address does not match its private key');
     return agent;
+  }
+
+  /**
+   * Configure the EVM key used to sign Base x402 (EIP-3009) payments: a 32-byte hex private key, an EvmAccount,
+   * or null to clear. When unset, fetch() uses PASSKI_EVM_PRIVATE_KEY if present, otherwise stays Sui-only.
+   */
+  setEvmKey(key: string | EvmAccount | null): this {
+    this.#evm = key == null ? null : typeof key === 'string' ? evmAccountFromPrivateKey(key) : key;
+    return this;
+  }
+
+  /** The EVM address that pays Base x402 requests, or null when no EVM key is configured. */
+  get evmAddress(): string | null {
+    return this.#evmAccount()?.address ?? null;
+  }
+
+  #evmAccount(explicit?: string | EvmAccount | null): EvmAccount | null {
+    if (explicit === null) return null;
+    if (explicit) return typeof explicit === 'string' ? evmAccountFromPrivateKey(explicit) : explicit;
+    if (this.#evm) return this.#evm;
+    const env = typeof process !== 'undefined' ? process.env?.PASSKI_EVM_PRIVATE_KEY?.trim() : undefined;
+    return env ? evmAccountFromPrivateKey(env) : null;
   }
 
   /** The full name, e.g. scout.passki.eth or grok.whelm.eth (null until claimed). */
@@ -644,7 +670,10 @@ export class PasskiAgent {
     walrusReceipt?: WalrusReceiptOption;
     /** Walrus HTTP transport (tests). Defaults to global fetch. */
     walrusFetch?: typeof fetch;
-  } = {}): Promise<X402FetchResult & { suipayPaid?: SuiPayPaid | null; walrusReceipt?: WalrusReceiptRecord }> {
+    /** Base x402 EVM key for the plain-x402 fallback (see fetch). */
+    evmKey?: string | EvmAccount | null;
+    preferNetwork?: X402NetworkPreference;
+  } = {}): Promise<MultiChainX402Result & { suipayPaid?: SuiPayPaid | null; walrusReceipt?: WalrusReceiptRecord }> {
     const rc = resolveWalrusReceiptOption(opts.walrusReceipt);
     const cap = rc ? captureChallengeFetch(opts.fetch ?? fetch) : null;
     const inner = cap ? { ...opts, fetch: cap.fetch, walrusReceipt: false as WalrusReceiptOption } : opts;
@@ -659,7 +688,7 @@ export class PasskiAgent {
     return { ...r, walrusReceipt: await publishPaidFetchReceipt(receipt, this, rc, { fetch: opts.walrusFetch }) };
   }
 
-  async #fetchWithSuiPayInner(url: string, init: RequestInit = {}, opts: Parameters<PasskiAgent['fetchWithSuiPay']>[2] = {}): Promise<X402FetchResult & { suipayPaid?: SuiPayPaid | null }> {
+  async #fetchWithSuiPayInner(url: string, init: RequestInit = {}, opts: Parameters<PasskiAgent['fetchWithSuiPay']>[2] = {}): Promise<MultiChainX402Result & { suipayPaid?: SuiPayPaid | null }> {
     const cfg = opts.suipay;
     if (cfg && (cfg.grantId || cfg.allowDirect)) {
       const f = opts.fetch ?? fetch;
@@ -701,19 +730,31 @@ export class PasskiAgent {
     /** Opt-in Walrus agent receipt for a paid x402 request (see fetchWithSuiPay). */
     walrusReceipt?: WalrusReceiptOption;
     walrusFetch?: typeof fetch;
-  } = {}): Promise<X402FetchResult & { walrusReceipt?: WalrusReceiptRecord }> {
+    /**
+     * Base x402 (EIP-3009) EVM key for this call: hex private key or EvmAccount. null disables Base for this call.
+     * Default: setEvmKey(), then PASSKI_EVM_PRIVATE_KEY. Without any EVM key the agent stays Sui-only.
+     */
+    evmKey?: string | EvmAccount | null;
+    /** Rail to try first when a 402 offers both Sui and Base (default "sui"). */
+    preferNetwork?: X402NetworkPreference;
+  } = {}): Promise<MultiChainX402Result & { walrusReceipt?: WalrusReceiptRecord }> {
     const rc = resolveWalrusReceiptOption(opts.walrusReceipt);
-    if (rc) {
-      const cap = captureChallengeFetch(opts.fetch ?? fetch);
-      const r = await x402Fetch(url, init, {
-        fetch: cap.fetch,
-        prefer: opts.prefer,
-        maxPrice: opts.maxPrice,
-        retryDelayMs: opts.retryDelayMs,
-        onPaying: opts.onPaying,
-        pay: opts.pay ?? ((c) => this.sendX402Payment(c, { fullnodeUrl: opts.fullnodeUrl })),
+    const evmAccount = this.#evmAccount(opts.evmKey);
+    const run = (f?: typeof fetch) => evmAccount
+      ? x402FetchMultiChain(url, init, {
+        fetch: f ?? opts.fetch, prefer: opts.prefer, maxPrice: opts.maxPrice, retryDelayMs: opts.retryDelayMs,
+        onPaying: opts.onPaying, pay: opts.pay ?? ((c) => this.sendX402Payment(c, { fullnodeUrl: opts.fullnodeUrl })),
+        signHeaders: this.name ? (payment) => this.aiHeaders(payment) : undefined,
+        evmAccount, preferNetwork: opts.preferNetwork,
+      })
+      : x402Fetch(url, init, {
+        fetch: f ?? opts.fetch, prefer: opts.prefer, maxPrice: opts.maxPrice, retryDelayMs: opts.retryDelayMs,
+        onPaying: opts.onPaying, pay: opts.pay ?? ((c) => this.sendX402Payment(c, { fullnodeUrl: opts.fullnodeUrl })),
         signHeaders: this.name ? (payment) => this.aiHeaders(payment) : undefined,
       });
+    if (rc) {
+      const cap = captureChallengeFetch(opts.fetch ?? fetch);
+      const r = await run(cap.fetch);
       if (!r.paid) return r;
       const receipt = receiptFromPaidFetch({
         protocol: 'x402', palias: this.fullName, agentAddress: this.address, url, method: init.method ?? 'GET',
@@ -721,15 +762,7 @@ export class PasskiAgent {
       });
       return { ...r, walrusReceipt: await publishPaidFetchReceipt(receipt, this, rc, { fetch: opts.walrusFetch }) };
     }
-    return x402Fetch(url, init, {
-      fetch: opts.fetch,
-      prefer: opts.prefer,
-      maxPrice: opts.maxPrice,
-      retryDelayMs: opts.retryDelayMs,
-      onPaying: opts.onPaying,
-      pay: opts.pay ?? ((c) => this.sendX402Payment(c, { fullnodeUrl: opts.fullnodeUrl })),
-      signHeaders: this.name ? (payment) => this.aiHeaders(payment) : undefined,
-    });
+    return run();
   }
 
   /**
