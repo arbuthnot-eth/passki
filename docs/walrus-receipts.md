@@ -132,3 +132,75 @@ import {
   uploadBlobToWalrusRelay,
 } from '@passki/agent';
 ```
+
+## Batched receipts (two-tier, `passki-receipt-batch/v1`)
+
+Walrus mainnet runs 1,000 shards, and RedStuff encoding bills every blob for at least **~64 MiB of encoded data**,
+even a 2 KB receipt. A standalone blob per micropayment therefore costs about **$0.003-$0.005** all-in (relay tip,
+WAL storage/write, Sui gas), which can exceed the micropayment itself. The same blob can hold hundreds or
+thousands of receipts for nearly the same price, so Passki uses two tiers:
+
+1. **Per payment, $0:** sign the ML-DSA-65 receipt and append it to a local queue,
+   `~/.passki/receipts/<agent>/pending.jsonl` (file mode `0600`, directory `0700`; override the root with
+   `PASSKI_RECEIPT_QUEUE_DIR` or `--queue-dir`).
+2. **Flush:** bundle every pending receipt into ONE ML-DSA-65 signed `passki-receipt-batch/v1` envelope and store it
+   as ONE Walrus blob. High-value receipts can still be published individually with `--walrus-receipt`.
+
+```bash
+passki-agent fetch juno-agent <url> --walrus-receipt-queue          # sign + queue locally ($0)
+passki-agent receipts status juno-agent                            # pending count, $ spend queued, estimated batch size
+passki-agent receipts flush juno-agent --dry-run                    # sign + archive the batch locally only
+passki-agent receipts flush juno-agent --publisher <authenticated publisher URL> [--walrus-publisher-token TOKEN] [--epochs N]
+passki-agent walrus-relay --bytes 2000000 --receipts 1000           # relay tip in $, plus amortized $ tip per receipt
+passki-agent verify-receipt <blobId|batch.json> [--online]         # auto-detects single receipts and batch bundles
+```
+
+SDK: `agent.fetch(url, init, { walrusReceipt: { mode: 'queue' } })` (same for `fetchWithSuiPay`), then
+`flushReceiptBatch('juno-agent', agent, { publisherUrl })`. MCP: `walrusReceipt: { mode: "queue" }` on
+`passki_x402_fetch` / `passki_suipay_fetch`, then `passki_receipt_batch_status` and `passki_flush_receipt_batch`
+(`dryRun: true` supported).
+
+### Batch bundle
+
+```json
+{
+  "version": "passki-receipt-batch/v1",
+  "batchId": "rb-20261220T171500Z-3f9a…",
+  "createdAt": "2026-12-20T17:15:00.000Z",
+  "agentPalias": "juno-agent.passki.eth",
+  "receiptCount": 1000,
+  "totalAmountUsd": 3.0,
+  "merkleRoot": "<hex SHA-256 Merkle root over the ordered receiptHash values>",
+  "receipts": [ { "receipt": { … }, "receiptHash": "…", "publicKey": "…", "signature": "…" } ],
+  "batchHash": "<hex SHA-256 of the canonical body above>",
+  "signerPublicKey": "<base64 ML-DSA-65 public key>",
+  "signature": "<base64 Sui ML-DSA-65 signature, flag 0x07>",
+  "signatureAlgorithm": "ML-DSA-65"
+}
+```
+
+- **Merkle root:** leaf = `SHA-256("00:" + receiptHash)`, node = `SHA-256("01:" + left + right)`, duplicating the
+  last node on odd levels, in queue order.
+- **Signature:** the agent signs `"Passki Walrus Agent Receipt Batch v1
+" + canonical batch body` as a Sui personal
+  message. The distinct prefix keeps batch signatures separate from single-receipt and login signatures.
+- **Verification** (`verifyReceiptBatchEnvelope`, or `verifyAnyReceiptEnvelope` for auto-detection) checks the
+  schema, `batchHash`, the ML-DSA-65 batch signature, `merkleRoot`, `receiptCount`, the USDC `$` total, and every
+  inner receipt. Each inner receipt must be signed by the batch signer. With `online: true`, the palias binding is
+  looked up only after all local checks pass.
+- **Flush outcomes:** on success the batch is archived to `flushed/<batchId>.json` with its `blobId`, and exactly
+  the flushed lines are removed from `pending.jsonl` (receipts queued during the upload stay pending). `--dry-run`
+  writes `flushed/<batchId>.dry-run.json` and leaves the queue unchanged. If publishing fails, the signed batch is
+  saved as `flushed/<batchId>.unpublished.json` and the queue is kept for retry. The flush result reports
+  `totalAmountUsdFormatted`, `relayTipUsdFormatted` and `amortizedTipUsdFormatted` in `$`.
+
+### Real $ economics (live mainnet, SUI ≈ $0.595)
+
+The relay tip for any blob up to the 64 MiB encoded floor is ~2,621,440 MIST ≈ **~$0.0016**. Batched with storage
+and gas, one blob costs about **$0.003-$0.005**:
+
+| Receipts in one blob | Approx. all-in cost per receipt |
+| --- | --- |
+| 1 | ~$0.003-$0.005 |
+| 100 | ~$0.00003-$0.00005 |
+| 1,000 (~2 MB of ML-DSA-65 receipts) | ~$0.000003-$0.000005 |

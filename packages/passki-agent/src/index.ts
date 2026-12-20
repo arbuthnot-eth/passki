@@ -70,8 +70,9 @@ import { deriveAppSeed, deriveAgentStealthKeys, deriveAppEvmStealthAddress, norm
 import { PSEUDONYMOUS_LOGIN_NAME } from './sign-in.js';
 import {
   captureChallengeFetch, publishPaidFetchReceipt, receiptFromPaidFetch, resolveWalrusReceiptOption,
-  type WalrusReceiptOption, type WalrusReceiptRecord,
+  type AgentReceiptEnvelope, type WalrusReceiptConfig, type WalrusReceiptOption, type WalrusReceiptRecord,
 } from './walrus-receipts.js';
+import { enqueueAgentReceipt } from './receipt-batch.js';
 
 export * from './x402.js';
 export * from './suipay.js';
@@ -80,6 +81,11 @@ export * from './sign-in.js';
 export * from './init.js';
 export { createAgentMcpServer, AGENT_MCP_TOOLS } from './mcp.js';
 export * from './walrus-receipts.js';
+export * from './receipt-batch.js';
+
+/** Local $0 receipt queue writer used by fetch / fetchWithSuiPay when walrusReceipt mode is 'queue'. */
+const queueReceiptHook = (agentName: string, envelope: AgentReceiptEnvelope, cfg: WalrusReceiptConfig) =>
+  enqueueAgentReceipt(agentName, envelope, cfg.queueDir ? { queueDir: cfg.queueDir } : {});
 export * from './agent-vault.js';
 export * from './x402-evm.js';
 import { evmAccountFromPrivateKey, x402FetchMultiChain, type EvmAccount, type X402NetworkPreference, type MultiChainX402Result } from './x402-evm.js';
@@ -710,7 +716,7 @@ export class PasskiAgent {
       protocol: suipay ? 'suipay' : 'x402', palias: this.fullName, agentAddress: this.address, url,
       method: init.method ?? 'GET', challenge: cap.challenge(), result: r,
     });
-    return { ...r, walrusReceipt: await publishPaidFetchReceipt(receipt, this, rc, { fetch: opts.walrusFetch }) };
+    return { ...r, walrusReceipt: await publishPaidFetchReceipt(receipt, this, rc, { fetch: opts.walrusFetch, queue: queueReceiptHook }) };
   }
 
   async #fetchWithSuiPayInner(url: string, init: RequestInit = {}, opts: Parameters<PasskiAgent['fetchWithSuiPay']>[2] = {}): Promise<MultiChainX402Result & { suipayPaid?: SuiPayPaid | null }> {
@@ -791,7 +797,7 @@ export class PasskiAgent {
         protocol: 'x402', palias: this.fullName, agentAddress: this.address, url, method: init.method ?? 'GET',
         challenge: cap.challenge(), result: r,
       });
-      return { ...r, walrusReceipt: await publishPaidFetchReceipt(receipt, this, rc, { fetch: opts.walrusFetch }) };
+      return { ...r, walrusReceipt: await publishPaidFetchReceipt(receipt, this, rc, { fetch: opts.walrusFetch, queue: queueReceiptHook }) };
     }
     return withUsdAmounts(await run(), opts.getSuiUsdPrice);
   }

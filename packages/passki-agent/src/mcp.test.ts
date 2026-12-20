@@ -18,7 +18,7 @@ describe('passki-agent MCP server', () => {
     expect((init!.result as { serverInfo: { name: string } }).serverInfo.name).toBe('@passki/agent');
     const list = await s.handleJsonRpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
     const names = (list!.result as { tools: Array<{ name: string }> }).tools.map((t) => t.name);
-    expect(names).toEqual(['passki_agent_whoami', 'passki_sign_in', 'passki_sign_in_challenge', 'passki_verify_sign_in', 'passki_x402_fetch', 'passki_suipay_fetch', 'passki_suipay_grant_status', 'passki_agent_vault_status', 'passki_verify_receipt', 'passki_stealth_address']);
+    expect(names).toEqual(['passki_agent_whoami', 'passki_sign_in', 'passki_sign_in_challenge', 'passki_verify_sign_in', 'passki_x402_fetch', 'passki_suipay_fetch', 'passki_suipay_grant_status', 'passki_agent_vault_status', 'passki_verify_receipt', 'passki_receipt_batch_status', 'passki_flush_receipt_batch', 'passki_stealth_address']);
     expect(AGENT_MCP_TOOLS.find((t) => t.name === 'passki_sign_in')!.inputSchema.required).toEqual(['domain', 'nonce']);
     expect(await s.handleJsonRpc({ jsonrpc: '2.0', method: 'notifications/initialized' })).toBeNull();
     expect((await s.handleJsonRpc({ jsonrpc: '2.0', id: 3, method: 'nope' }))!.error).toMatchObject({ code: -32601 });
