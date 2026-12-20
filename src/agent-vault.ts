@@ -392,9 +392,24 @@ export function isPayToAllowed(v: Pick<AgentVaultState, 'payTo'>, recipient: str
 
 /** Map a Move abort like "... agent_vault ... }, 12)" to its error name. */
 export function decodeAgentVaultAbort(message: string): string | null {
-  const m = String(message ?? '').match(/agent_vault[\s\S]*?\b(\d+)\)?\s*$/) ?? String(message ?? '').match(/abort(?:ed)?(?: code)?:?\s*(\d+)/i);
-  if (!m) return null;
-  return AGENT_VAULT_ERRORS[Number(m[1])] ?? null;
+  const msg = String(message ?? '');
+  // Linear scan (no backtracking regex): trailing abort code after the last `agent_vault`, else a generic "abort code: N".
+  let code: string | null = null;
+  const at = msg.lastIndexOf('agent_vault');
+  if (at >= 0) {
+    let end = msg.length;
+    while (end > at && /\s/.test(msg[end - 1])) end--;
+    if (end > at && msg[end - 1] === ')') end--;
+    let start = end;
+    while (start > at && /\d/.test(msg[start - 1])) start--;
+    if (start < end && (start === 0 || !/\w/.test(msg[start - 1]))) code = msg.slice(start, end);
+  }
+  if (code == null) {
+    const m = msg.match(/abort(?:ed)?(?: code)?:?\s*(\d+)/i);
+    code = m ? m[1] : null;
+  }
+  if (code == null) return null;
+  return AGENT_VAULT_ERRORS[Number(code)] ?? null;
 }
 
 // ─── GraphQL reads ───────────────────────────────────────────────────
