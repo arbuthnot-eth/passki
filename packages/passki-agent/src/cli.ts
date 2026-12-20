@@ -66,8 +66,10 @@ import {
   type UsdcBridgeChain,
   revokeOperatorPersonaGrant,
   dwalletFundingProblem,
+  WALRUS_UPLOAD_RELAY_MAINNET,
   fetchAgentReceipt,
   isWalrusBlobId,
+  quoteWalrusUploadRelayTip,
   verifyAgentReceipt,
   type WalrusReceiptOption,
   inspectAgentVault,
@@ -76,6 +78,18 @@ import {
   usdAssetKind,
 } from './index.js';
 
+/** --walrus-upload-relay[=url] or PASSKI_WALRUS_UPLOAD_RELAY: Mysten Walrus upload relay URL (defaults to mainnet). */
+function walrusUploadRelayOpt(): string | undefined {
+  const inline = args.find((a) => a.startsWith('--walrus-upload-relay='));
+  if (inline) return inline.slice('--walrus-upload-relay='.length) || WALRUS_UPLOAD_RELAY_MAINNET;
+  const idx = args.indexOf('--walrus-upload-relay');
+  if (idx >= 0) {
+    const next = args[idx + 1];
+    return next && !next.startsWith('--') ? next : WALRUS_UPLOAD_RELAY_MAINNET;
+  }
+  const env = process.env.PASSKI_WALRUS_UPLOAD_RELAY?.trim();
+  return env || undefined;
+}
 /** --sponsor-gas[=url] or PASSKI_SUIPAY_SPONSOR_GAS=1|<api url>: Passki pays the SUI gas of SuiPay delegate settlements. */
 function sponsorGasOpt(): boolean | string | undefined {
   const inline = args.find((a) => a.startsWith('--sponsor-gas='));
@@ -438,7 +452,7 @@ async function main() {
     case 'pay-x402': {
       const agent = withEvmKey(load(positional[1]), positional[1]);
       const url = positional[2];
-      if (!url) die('usage: passki-agent fetch <name> <url> [--method POST] [--data <body>] [--header "k: v"]… [--prefer USDC|SUI] [--max-price <base units>] [--max-price-usd <dollars>] [--suipay-grant <id>] [--sponsor-gas] [--walrus-receipt]');
+      if (!url) die('usage: passki-agent fetch <name> <url> [--method POST] [--data <body>] [--header "k: v"]… [--prefer USDC|SUI] [--max-price <base units>] [--max-price-usd <dollars>] [--suipay-grant <id>] [--sponsor-gas] [--walrus-receipt] [--walrus-publisher URL] [--walrus-publisher-token TOKEN] [--walrus-upload-relay [URL]] [--walrus-max-tip-usd <$> ] [--walrus-aggregator URL] [--walrus-epochs N]');
       const headers: Record<string, string> = {};
       for (const h of flagAll('header')) { const i = h.indexOf(':'); if (i <= 0) die(`bad --header "${h}" (use "name: value")`); headers[h.slice(0, i).trim()] = h.slice(i + 1).trim(); }
       const prefer = flag('prefer')?.toUpperCase();
@@ -462,8 +476,23 @@ async function main() {
       const allowDirect = args.includes('--suipay-direct') || process.env.PASSKI_SUIPAY_DIRECT === '1';
       const epochsRaw = flag('walrus-epochs');
       if (epochsRaw && !/^\d+$/.test(epochsRaw)) die('--walrus-epochs must be a positive integer');
+      const maxTipUsdRaw = flag('walrus-max-tip-usd');
+      let walrusMaxTipUsd: number | undefined;
+      if (maxTipUsdRaw != null) {
+        const n = Number(maxTipUsdRaw.replace(/^\$/, ''));
+        if (!/^\$?\d*\.?\d+$/.test(maxTipUsdRaw) || !Number.isFinite(n) || n < 0) die('--walrus-max-tip-usd must be a dollar amount, e.g. 0.01 or $0.01');
+        walrusMaxTipUsd = n;
+      }
+      const uploadRelayUrl = walrusUploadRelayOpt();
       const walrusReceipt: WalrusReceiptOption | undefined = args.includes('--walrus-receipt')
-        ? { publisherUrl: flag('walrus-publisher'), publisherToken: flag('walrus-publisher-token'), aggregatorUrl: flag('walrus-aggregator'), epochs: epochsRaw ? Number(epochsRaw) : undefined }
+        ? {
+            publisherUrl: flag('walrus-publisher'),
+            publisherToken: flag('walrus-publisher-token'),
+            aggregatorUrl: flag('walrus-aggregator'),
+            epochs: epochsRaw ? Number(epochsRaw) : undefined,
+            ...(uploadRelayUrl ? { uploadRelayUrl } : {}),
+            ...(walrusMaxTipUsd !== undefined ? { maxTipUsd: walrusMaxTipUsd } : {}),
+          }
         : undefined;
       if (grantId || allowDirect) {
         const maxAmount = flag('max-price');
@@ -510,6 +539,30 @@ async function main() {
       const v = await verifyAgentReceipt(envelope, { online: args.includes('--online'), api });
       out({ ...v, ...(blobId ? { blobId } : {}) });
       if (!v.ok) process.exit(1);
+      return;
+    }
+    case 'walrus-relay': {
+      const relayUrl = positional[1] ?? flag('url') ?? process.env.PASSKI_WALRUS_UPLOAD_RELAY ?? WALRUS_UPLOAD_RELAY_MAINNET;
+      const bytesRaw = flag('bytes');
+      if (bytesRaw && !/^\d+$/.test(bytesRaw)) die('--bytes must be a non-negative integer');
+      const unencodedBytes = bytesRaw ? Number(bytesRaw) : 2048;
+      const quote = await quoteWalrusUploadRelayTip(unencodedBytes, { relayUrl });
+      out({
+        relayUrl: quote.relayUrl,
+        tipConfig: quote.tipConfig.kind === 'no_tip'
+          ? { kind: 'no_tip' }
+          : quote.tipConfig.kind === 'const'
+            ? { kind: 'const', address: quote.tipConfig.address, amountMist: quote.tipConfig.amountMist.toString() }
+            : { kind: 'linear', address: quote.tipConfig.address, baseMist: quote.tipConfig.baseMist.toString(), perKibMist: quote.tipConfig.perKibMist.toString() },
+        unencodedBytes: quote.unencodedBytes,
+        encodedBytes: quote.encodedBytes,
+        encodedBytesEstimated: quote.encodedBytesEstimated,
+        tipMist: quote.tipMist.toString(),
+        tipSui: quote.tipSui,
+        suiUsdPrice: quote.suiUsdPrice,
+        tipUsd: quote.tipUsd,
+        tipUsdFormatted: quote.tipUsdFormatted,
+      });
       return;
     }
     case 'vault-status': {
@@ -621,6 +674,7 @@ async function main() {
                                                 one command: key + name (+ dWallet funding hint) + MCP config to paste
   verify-receipt <blobId|file|-> [--online]     check a Walrus agent payment receipt (hash + ML-DSA-65 signature;
                                                 --online also checks the palias binding on passki.xyz)
+  walrus-relay [URL] [--bytes N]                inspect Walrus mainnet upload-relay tip-config & quote tip in $ USD
   suipay-grant <name> <grantId>                 inspect a SuiPay (Sui Agent Payments) grant: budget, caps, policies
   vault-status <vaultId> [--as <agent>] [--package 0x..] [--testnet]
                                                 inspect an AgentVault (passki_alias): status, limits, lease, balances
@@ -628,7 +682,9 @@ async function main() {
   mcp --as <name>                               MCP stdio server acting as the agent (sign-in, x402, stealth tools)
   fetch <name> <url> [--method M] [--data B] [--header "k: v"] [--prefer USDC|SUI] [--max-price N] [--max-price-usd <$>] [--suipay-grant <id>] [--sponsor-gas] [--walrus-receipt]
                                                 (SuiPay: --sponsor-gas lets Passki pay the SUI gas of delegate settlements;
-                                                 --walrus-receipt stores an ML-DSA-65 signed payment receipt on Walrus)
+                                                 --walrus-receipt stores an ML-DSA-65 signed payment receipt on Walrus:
+                                                   [--walrus-publisher URL] [--walrus-publisher-token TOKEN] [--walrus-aggregator URL] [--walrus-epochs N]
+                                                   [--walrus-upload-relay [URL]] [--walrus-max-tip-usd <$>])
                                                 fetch with x402 auto-pay in Sui USDC (or SUI) from the agent's own wallet; with an EVM key also Base USDC
                                                 (EIP-3009): --evm-key <hex|file>, PASSKI_EVM_PRIVATE_KEY, or <name>.evm.key; --prefer-network sui|base
   challenge <domain> [--ttl S]                  issue a Sign in with Passki challenge (nonce + window)

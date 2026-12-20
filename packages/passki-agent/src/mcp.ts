@@ -14,7 +14,7 @@ import { fetchAgentReceipt, isWalrusBlobId, verifyAgentReceipt, type WalrusRecei
 import { inspectAgentVault } from './agent-vault.js';
 import { normalizeMaxPriceUsd } from './usd.js';
 
-/** walrusReceipt tool argument: true/false, or { publisherUrl?, aggregatorUrl?, epochs? }. Absent = env PASSKI_WALRUS_RECEIPTS. */
+/** walrusReceipt tool argument: true/false, or { publisherUrl?, publisherToken?, uploadRelayUrl?, maxTipUsd?, aggregatorUrl?, epochs? }. Absent = env PASSKI_WALRUS_RECEIPTS. */
 function walrusArg(v: unknown): WalrusReceiptOption | undefined {
   if (v === true || v === false) return v;
   if (v && typeof v === 'object' && !Array.isArray(v)) {
@@ -22,6 +22,8 @@ function walrusArg(v: unknown): WalrusReceiptOption | undefined {
     return {
       ...(typeof o.publisherUrl === 'string' ? { publisherUrl: o.publisherUrl } : {}),
       ...(typeof o.publisherToken === 'string' ? { publisherToken: o.publisherToken } : {}),
+      ...(typeof o.uploadRelayUrl === 'string' ? { uploadRelayUrl: o.uploadRelayUrl } : {}),
+      ...(o.maxTipUsd !== undefined ? { maxTipUsd: normalizeMaxPriceUsd(o.maxTipUsd) } : {}),
       ...(typeof o.aggregatorUrl === 'string' ? { aggregatorUrl: o.aggregatorUrl } : {}),
       ...(typeof o.epochs === 'number' ? { epochs: o.epochs } : {}),
     };
@@ -86,7 +88,7 @@ export const AGENT_MCP_TOOLS = [
         preferNetwork: { type: 'string', enum: ['sui', 'base'], description: 'Rail to try first when the 402 offers both Sui and Base (default sui)' },
         maxPriceUsd: { type: 'number', description: 'Per-request ceiling in US dollars ($). USDC is compared exactly; SUI uses the live SUI/USD price and is refused if that price is unavailable' },
         maxPrice: { type: 'string', description: 'Per-request ceiling in base units of the chosen asset (default 1 USDC / 0.1 SUI)' },
-        walrusReceipt: { description: 'Opt-in: after paying, sign an ML-DSA-65 Walrus receipt for this payment and store it on Walrus (true, or { publisherUrl, aggregatorUrl, epochs }). Returns walrusReceipt.blobId.' },
+        walrusReceipt: { description: 'Opt-in: after paying, sign an ML-DSA-65 Walrus receipt for this payment and store it on Walrus (true, or { publisherUrl, publisherToken, uploadRelayUrl, maxTipUsd, aggregatorUrl, epochs }). Returns walrusReceipt.blobId.' },
       },
       required: ['url'],
     },
@@ -106,7 +108,7 @@ export const AGENT_MCP_TOOLS = [
         allowDirect: { type: 'boolean', description: 'Allow direct-rail payment::settle from the agent\'s own coins' },
         maxAmount: { type: 'string', description: 'Per-payment ceiling in base units (default 1 USDC)' },
         maxPriceUsd: { type: 'number', description: 'Per-request ceiling in US dollars ($). USDC is compared exactly; SUI uses the live SUI/USD price and is refused if that price is unavailable' },
-        walrusReceipt: { description: 'Opt-in: after paying, sign an ML-DSA-65 Walrus receipt for this payment and store it on Walrus (true, or { publisherUrl, aggregatorUrl, epochs }). Returns walrusReceipt.blobId.' },
+        walrusReceipt: { description: 'Opt-in: after paying, sign an ML-DSA-65 Walrus receipt for this payment and store it on Walrus (true, or { publisherUrl, publisherToken, uploadRelayUrl, maxTipUsd, aggregatorUrl, epochs }). Returns walrusReceipt.blobId.' },
         sponsorGas: { type: 'boolean', description: 'Have Passki (/api/sponsor-gas) pay the SUI gas of the delegate settlement, so an agent with 0 SUI can spend its USDC grant (or PASSKI_SUIPAY_SPONSOR_GAS=1)' },
       },
       required: ['url'],
