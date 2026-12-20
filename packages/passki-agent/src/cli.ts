@@ -39,7 +39,7 @@
  * Operator token (skips the daily name limits): PASSKI_OPERATOR_TOKEN env var or
  * --operator-token-file <path>. Never pass the token itself as an argument.
  */
-import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve as resolvePath } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -125,10 +125,16 @@ function load(label: string | undefined): PasskiAgent {
 function isFile(p: string): boolean {
   try { return statSync(p).isFile(); } catch { return false; }
 }
-/** Read a key file, warning when it is readable by group/others. */
+/** Read a key file through one file descriptor (fstat + read on the same fd), warning when it is readable by group/others. */
 function readEvmKeyFile(p: string): string {
-  if (statSync(p).mode & 0o077) process.stderr.write('passki-agent: warning: EVM key file ' + p + ' is readable by group/others; run chmod 600 on it\n');
-  return readFileSync(p, 'utf8').trim();
+  const fd = openSync(p, 'r');
+  try {
+    const st = fstatSync(fd);
+    if (st.mode & 0o077) process.stderr.write('passki-agent: warning: EVM key file ' + p + ' is readable by group/others; run chmod 600 on it\n');
+    const buf = Buffer.alloc(st.size);
+    readSync(fd, buf, 0, st.size, 0);
+    return buf.toString('utf8').trim();
+  } finally { closeSync(fd); }
 }
 /** Sidecar EVM key path for an agent label or key-file path. */
 const evmKeyPath = (label: string) => (isFile(label) ? label.replace(/\.json$/, '') : join(dir, agentKeyLabel(label))) + '.evm.key';

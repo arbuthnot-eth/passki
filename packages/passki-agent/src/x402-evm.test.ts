@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, fstatSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { recoverTypedDataAddress, hashTypedData } from 'viem';
@@ -313,7 +313,8 @@ describe('CLI evm-key', () => {
       const out = JSON.parse(g.stdout.toString());
       const file = join(d, 'zq-evm.evm.key');
       expect(readFileSync(file, 'utf8')).toMatch(/^0x[0-9a-f]{64}\n$/);
-      expect(statSync(file).mode & 0o777).toBe(0o600);
+      const fd = openSync(file, 'r');
+      try { expect(fstatSync(fd).mode & 0o777).toBe(0o600); } finally { closeSync(fd); }
       const key = readFileSync(file, 'utf8').trim();
       expect(out.evmAddress).toBe(evmAccountFromPrivateKey(key).address);
       expect(g.stdout.toString()).not.toContain(key.slice(2));
