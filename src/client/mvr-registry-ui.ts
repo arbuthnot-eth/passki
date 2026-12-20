@@ -101,7 +101,7 @@ function renderAddresses(result: MultichainResolution): string {
     ['git', result.texts['mvr.git']],
   ];
   const meta = metaKeys.filter(([, v]) => v).map(([k, v]) => {
-    const href = k === 'git' && v!.startsWith('http') ? v : (k === 'walrus' ? `https://aggregator.walrus-mainnet.h2o-nodes.com/v1/blobs/${v}` : null);
+    const href = k === 'git' && v!.startsWith('http') ? v : (k === 'walrus' ? `https://aggregator.walrus-mainnet.walrus.space/v1/blobs/${v}` : null);
     const body = href
       ? `<a href="${esc(href)}" target="_blank" rel="noopener" class="mvr-addr">${esc(trunc(v!, 16, 10))}</a>`
       : `<span class="mvr-addr" title="${esc(v!)}">${esc(trunc(v!, 16, 10))}</span>`;

@@ -24,20 +24,32 @@ export const AGENT_RECEIPT_SCHEME = 'ml-dsa-65' as const;
 /** Domain separator prepended to the canonical receipt before signing. */
 export const AGENT_RECEIPT_SIGNING_PREFIX = 'Passki Walrus Agent Payment Receipt v1\n';
 
-/** Passki's mainnet Walrus publishers (same operators as src/client/walrus.ts), tried in order. */
+/**
+ * Legacy mainnet Walrus publishers (same list as src/client/walrus.ts), tried in order.
+ * Note: Walrus does not operate a public unauthenticated mainnet publisher
+ * (https://docs.wal.app/docs/network-reference). For mainnet uploads, configure a private
+ * authenticated publisher via PASSKI_WALRUS_PUBLISHER (+ optional PASSKI_WALRUS_PUBLISHER_TOKEN)
+ * or --walrus-publisher, or upload the returned signed envelope via the Walrus upload relay / SDK.
+ */
 export const WALRUS_PUBLISHERS_MAINNET: readonly string[] = [
   'https://publisher.mainnet.walrus.mirai.cloud',
   'https://publisher.walrus-mainnet.h2o-nodes.com',
-  'https://publisher.walrus.space',
-  'https://sm-walrus-mainnet-publisher.stakesquid.com',
+  'https://walrus-publisher.stakely.io',
 ];
-/** Passki's mainnet Walrus aggregators (same operators as src/client/walrus.ts), raced. */
+/**
+ * Verified-live mainnet Walrus aggregators from https://docs.wal.app/operators.json
+ * (same operators as src/client/walrus.ts), raced via Promise.any.
+ */
 export const WALRUS_AGGREGATORS_MAINNET: readonly string[] = [
+  'https://aggregator.walrus-mainnet.walrus.space',
   'https://aggregator.walrus-mainnet.h2o-nodes.com',
   'https://aggregator.mainnet.walrus.mirai.cloud',
-  'https://aggregator.walrus.space',
-  'https://sm-walrus-mainnet-aggregator.stakesquid.com',
+  'https://walrus-aggregator.stakely.io',
+  'https://walrus-mainnet-aggregator.nami.cloud',
+  'https://sui-walrus-mainnet-aggregator.bwarelabs.com',
 ];
+/** Official Mysten Labs Walrus mainnet upload relay (tip-funded). */
+export const WALRUS_UPLOAD_RELAY_MAINNET = 'https://upload-relay.mainnet.walrus.space';
 export const DEFAULT_WALRUS_EPOCHS = 5;
 export const DEFAULT_RECEIPT_API = 'https://passki.xyz';
 
@@ -78,10 +90,12 @@ export interface AgentReceiptEnvelope {
   signature: string;
 }
 
-export type WalrusReceiptOption = boolean | { publisherUrl?: string; aggregatorUrl?: string; epochs?: number };
+export type WalrusReceiptOption = boolean | { publisherUrl?: string; publisherToken?: string; aggregatorUrl?: string; epochs?: number };
 
 export interface WalrusReceiptConfig {
   publisherUrl?: string;
+  /** Optional Bearer token for an authenticated mainnet publisher (or PASSKI_WALRUS_PUBLISHER_TOKEN). */
+  publisherToken?: string;
   aggregatorUrl?: string;
   epochs?: number;
 }
@@ -355,11 +369,15 @@ export async function publishAgentReceipt(envelope: AgentReceiptEnvelope, opts: 
   const f = opts.fetch ?? fetch;
   const epochs = opts.epochs ?? DEFAULT_WALRUS_EPOCHS;
   if (!Number.isInteger(epochs) || epochs < 1) throw new Error('epochs must be a positive integer');
+  const token = opts.publisherToken ?? envVar('PASSKI_WALRUS_PUBLISHER_TOKEN');
+  const hasCustomPublisher = Boolean(opts.publisherUrl ?? envVar('PASSKI_WALRUS_PUBLISHER'));
+  const headers: Record<string, string> = { 'content-type': 'application/json' };
+  if (token) headers.authorization = 'Bearer ' + token;
   const body = JSON.stringify(envelope);
   const errors: string[] = [];
   for (const base of walrusPublishers(opts.publisherUrl)) {
     try {
-      const res = await f(base + '/v1/blobs?epochs=' + epochs, { method: 'PUT', body, headers: { 'content-type': 'application/json' } });
+      const res = await f(base + '/v1/blobs?epochs=' + epochs, { method: 'PUT', body, headers });
       if (!res.ok) { errors.push(base + ': HTTP ' + res.status); continue; }
       const blobId = walrusBlobIdFromPutResponse(await res.json().catch(() => null));
       if (!blobId) { errors.push(base + ': no blobId in response'); continue; }
@@ -368,7 +386,10 @@ export async function publishAgentReceipt(envelope: AgentReceiptEnvelope, opts: 
       errors.push(base + ': ' + (e instanceof Error ? e.message : String(e)));
     }
   }
-  throw new Error('all Walrus publishers failed: ' + errors.join('; '));
+  const hint = hasCustomPublisher
+    ? ''
+    : ' (Walrus has no public unauthenticated mainnet publisher; set PASSKI_WALRUS_PUBLISHER / --walrus-publisher to an authenticated publisher, with optional PASSKI_WALRUS_PUBLISHER_TOKEN)';
+  throw new Error('all Walrus publishers failed: ' + errors.join('; ') + hint);
 }
 
 const BLOB_ID = /^[A-Za-z0-9_-]{43,44}$/;
@@ -406,7 +427,7 @@ export async function fetchAgentReceipt(blobId: string, opts: { aggregatorUrl?: 
 export function resolveWalrusReceiptOption(opt: WalrusReceiptOption | undefined, env: Record<string, string | undefined> = typeof process !== 'undefined' ? process.env : {}): WalrusReceiptConfig | null {
   if (opt === false) return null;
   if (opt === true) return {};
-  if (opt && typeof opt === 'object') return { publisherUrl: opt.publisherUrl, aggregatorUrl: opt.aggregatorUrl, epochs: opt.epochs };
+  if (opt && typeof opt === 'object') return { publisherUrl: opt.publisherUrl, ...(opt.publisherToken !== undefined ? { publisherToken: opt.publisherToken } : {}), aggregatorUrl: opt.aggregatorUrl, epochs: opt.epochs };
   const v = (env.PASSKI_WALRUS_RECEIPTS ?? '').trim().toLowerCase();
   return v === '1' || v === 'true' || v === 'yes' ? {} : null;
 }

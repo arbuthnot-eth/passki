@@ -58,17 +58,31 @@ Nothing changes unless receipts are enabled:
 | Where | How |
 | --- | --- |
 | SDK | `agent.fetch(url, init, { walrusReceipt: true })` or `agent.fetchWithSuiPay(url, init, { suipay, walrusReceipt: { epochs: 10 } })` |
-| CLI | `passki-agent fetch juno-agent <url> --walrus-receipt [--walrus-publisher URL] [--walrus-aggregator URL] [--walrus-epochs N]` |
-| MCP | `walrusReceipt: true` (or `{ publisherUrl, aggregatorUrl, epochs }`) on `passki_x402_fetch` / `passki_suipay_fetch` |
-| Env | `PASSKI_WALRUS_RECEIPTS=1` |
+| CLI | `passki-agent fetch juno-agent <url> --walrus-receipt [--walrus-publisher URL] [--walrus-publisher-token TOKEN] [--walrus-aggregator URL] [--walrus-epochs N]` |
+| MCP | `walrusReceipt: true` (or `{ publisherUrl, publisherToken, aggregatorUrl, epochs }`) on `passki_x402_fetch` / `passki_suipay_fetch` |
+| Env | `PASSKI_WALRUS_RECEIPTS=1`, `PASSKI_WALRUS_PUBLISHER`, `PASSKI_WALRUS_PUBLISHER_TOKEN`, `PASSKI_WALRUS_AGGREGATOR` |
 
 A receipt is published only when the call actually paid. If Walrus is unreachable, the paid request still
 succeeds: `result.walrusReceipt` comes back as `{ ok: false, error, envelope }` with the signed envelope, so it can
 be uploaded later with `publishAgentReceipt(envelope)`.
 
-Walrus endpoints default to Passki's mainnet publisher and aggregator lists. Override them with
-`PASSKI_WALRUS_PUBLISHER` / `PASSKI_WALRUS_AGGREGATOR`, the config object, or the CLI flags. Blobs are stored for
-5 epochs unless `epochs` says otherwise.
+### Mainnet aggregators & publishers
+
+- **Aggregators (reads):** `WALRUS_AGGREGATORS_MAINNET` races verified-live mainnet aggregators from the official
+  Walrus operator list (`https://docs.wal.app/operators.json`), led by Mysten Labs' reference endpoint
+  `https://aggregator.walrus-mainnet.walrus.space`, alongside H2O Nodes, Studio Mirai, Stakely, Nami, and Bware Labs.
+  Override with `PASSKI_WALRUS_AGGREGATOR` or `--walrus-aggregator`.
+- **Publishers (writes):** Per [Walrus's Network Reference](https://docs.wal.app/docs/network-reference), **Walrus
+  does not operate a public unauthenticated publisher on Mainnet** (every write spends real SUI and WAL). To upload
+  receipts on Mainnet:
+  1. Point `PASSKI_WALRUS_PUBLISHER` (or `--walrus-publisher`) at your own authenticated Walrus publisher or a
+     paid operator endpoint, with optional `PASSKI_WALRUS_PUBLISHER_TOKEN` / `--walrus-publisher-token` (sent as
+     `Authorization: Bearer <token>`).
+  2. Or upload the returned signed `envelope` via the Walrus CLI, TypeScript SDK, or the official Mainnet upload
+     relay (`https://upload-relay.mainnet.walrus.space`), then verify the resulting blob id with
+     `passki-agent verify-receipt <blobId> --online`.
+
+Blobs are stored for 5 epochs unless `epochs` says otherwise.
 
 ## Verify
 

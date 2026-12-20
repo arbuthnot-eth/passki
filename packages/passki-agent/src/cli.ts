@@ -449,7 +449,7 @@ async function main() {
       const epochsRaw = flag('walrus-epochs');
       if (epochsRaw && !/^\d+$/.test(epochsRaw)) die('--walrus-epochs must be a positive integer');
       const walrusReceipt: WalrusReceiptOption | undefined = args.includes('--walrus-receipt')
-        ? { publisherUrl: flag('walrus-publisher'), aggregatorUrl: flag('walrus-aggregator'), epochs: epochsRaw ? Number(epochsRaw) : undefined }
+        ? { publisherUrl: flag('walrus-publisher'), publisherToken: flag('walrus-publisher-token'), aggregatorUrl: flag('walrus-aggregator'), epochs: epochsRaw ? Number(epochsRaw) : undefined }
         : undefined;
       if (grantId || allowDirect) {
         const maxAmount = flag('max-price');

@@ -6,7 +6,7 @@ import { PasskiAgent, createAgentMcpServer } from './index.js';
 import { SUI_USDC_COIN, type X402Accept } from './x402.js';
 import { SUIPAY_MAINNET_PACKAGE, SUIPAY_USDC, bytesToBase64, bytesToBase64Url } from '../../../src/suipay.js';
 import {
-  AGENT_RECEIPT_SIGNING_PREFIX, WALRUS_PUBLISHERS_MAINNET, agentReceiptHash, canonicalJson, captureChallengeFetch,
+  AGENT_RECEIPT_SIGNING_PREFIX, WALRUS_AGGREGATORS_MAINNET, WALRUS_PUBLISHERS_MAINNET, WALRUS_UPLOAD_RELAY_MAINNET, agentReceiptHash, canonicalJson, captureChallengeFetch,
   fetchAgentReceipt, isWalrusBlobId, publishAgentReceipt, receiptFromPaidFetch, resolveWalrusReceiptOption,
   signAgentReceipt, verifyAgentReceipt, walrusAggregators, walrusBlobIdFromPutResponse, walrusPublishers,
   type AgentPaymentReceipt, type AgentReceiptEnvelope,
@@ -56,9 +56,9 @@ function mockNet(o: { boundTo?: string | null; putFails?: boolean; alreadyCertif
   return { f, blobs, calls };
 }
 
-const savedEnv = { r: process.env.PASSKI_WALRUS_RECEIPTS, p: process.env.PASSKI_WALRUS_PUBLISHER, a: process.env.PASSKI_WALRUS_AGGREGATOR };
+const savedEnv = { r: process.env.PASSKI_WALRUS_RECEIPTS, p: process.env.PASSKI_WALRUS_PUBLISHER, t: process.env.PASSKI_WALRUS_PUBLISHER_TOKEN, a: process.env.PASSKI_WALRUS_AGGREGATOR };
 afterEach(() => {
-  for (const [k, v] of [['PASSKI_WALRUS_RECEIPTS', savedEnv.r], ['PASSKI_WALRUS_PUBLISHER', savedEnv.p], ['PASSKI_WALRUS_AGGREGATOR', savedEnv.a]] as const) {
+  for (const [k, v] of [['PASSKI_WALRUS_RECEIPTS', savedEnv.r], ['PASSKI_WALRUS_PUBLISHER', savedEnv.p], ['PASSKI_WALRUS_PUBLISHER_TOKEN', savedEnv.t], ['PASSKI_WALRUS_AGGREGATOR', savedEnv.a]] as const) {
     if (v === undefined) delete process.env[k]; else process.env[k] = v;
   }
 });
@@ -212,6 +212,28 @@ describe('Walrus publish / fetch', () => {
     expect(walrusPublishers()).toEqual(['https://p.env']);
     expect(walrusAggregators()).toEqual(['https://a.env']);
     expect(walrusPublishers('https://explicit')).toEqual(['https://explicit']);
+  });
+  test('mainnet aggregator defaults start with Mysten reference and drop dead hosts', () => {
+    expect(WALRUS_AGGREGATORS_MAINNET[0]).toBe('https://aggregator.walrus-mainnet.walrus.space');
+    expect(WALRUS_AGGREGATORS_MAINNET).not.toContain('https://aggregator.walrus.space');
+    expect(WALRUS_AGGREGATORS_MAINNET).not.toContain('https://sm-walrus-mainnet-aggregator.stakesquid.com');
+    expect(WALRUS_UPLOAD_RELAY_MAINNET).toBe('https://upload-relay.mainnet.walrus.space');
+  });
+  test('sends Bearer token when publisherToken or PASSKI_WALRUS_PUBLISHER_TOKEN is set and gives mainnet hint on default failure', async () => {
+    const env = await signAgentReceipt(sample(), agent);
+    let seenAuth: string | null = null;
+    const f = (async (_url: string, init: RequestInit = {}) => {
+      seenAuth = new Headers(init.headers).get('authorization');
+      return new Response(JSON.stringify({ newlyCreated: { blobObject: { blobId: 'C'.repeat(43) } } }), { status: 200 });
+    }) as typeof fetch;
+    await publishAgentReceipt(env, { fetch: f, publisherUrl: 'https://pub.private', publisherToken: 'tok-explicit' });
+    expect(seenAuth).toBe('Bearer tok-explicit');
+    process.env.PASSKI_WALRUS_PUBLISHER_TOKEN = 'tok-env';
+    await publishAgentReceipt(env, { fetch: f, publisherUrl: 'https://pub.private' });
+    expect(seenAuth).toBe('Bearer tok-env');
+    delete process.env.PASSKI_WALRUS_PUBLISHER;
+    delete process.env.PASSKI_WALRUS_PUBLISHER_TOKEN;
+    await expect(publishAgentReceipt(env, { fetch: mockNet({ putFails: true }).f })).rejects.toThrow(/PASSKI_WALRUS_PUBLISHER/);
   });
 });
 

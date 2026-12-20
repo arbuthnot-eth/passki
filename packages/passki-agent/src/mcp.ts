@@ -20,6 +20,7 @@ function walrusArg(v: unknown): WalrusReceiptOption | undefined {
     const o = v as Record<string, unknown>;
     return {
       ...(typeof o.publisherUrl === 'string' ? { publisherUrl: o.publisherUrl } : {}),
+      ...(typeof o.publisherToken === 'string' ? { publisherToken: o.publisherToken } : {}),
       ...(typeof o.aggregatorUrl === 'string' ? { aggregatorUrl: o.aggregatorUrl } : {}),
       ...(typeof o.epochs === 'number' ? { epochs: o.epochs } : {}),
     };
