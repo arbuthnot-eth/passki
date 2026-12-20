@@ -8,6 +8,9 @@ import { verifySignIn } from './index.js';
 import { createSignInChallenge, verifySignInLocally } from './sign-in.js';
 import { generateStealthAddress } from '../../../src/stealth-eip5564.js';
 import type { X402AssetKind, X402Choice } from './x402.js';
+import type { SuiPayAgentConfig } from './suipay.js';
+
+export interface AgentSuiPayDefaults extends SuiPayAgentConfig {}
 
 const PROTOCOL_VERSION = '2024-11-05';
 const SERVER_INFO = { name: '@passki/agent', version: '0.2.0' };
@@ -67,6 +70,32 @@ export const AGENT_MCP_TOOLS = [
     },
   },
   {
+    name: 'passki_suipay_fetch',
+    description: 'Fetch a URL; if it answers HTTP 402 with a SuiPay (Sui Agent Payments) MPP challenge, settle it on Sui from this agent\'s SuiPay grant (accountId + grantId) or, with allowDirect, from its own coins, and return the paid response. Other 402s fall back to plain x402 USDC/SUI.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        url: { type: 'string' },
+        method: { type: 'string', description: 'HTTP method (default GET)' },
+        body: { type: 'string', description: 'Request body (string)' },
+        headers: { type: 'object', additionalProperties: { type: 'string' } },
+        grantId: { type: 'string', description: 'SuiPay Grant<USDC> object id whose delegate is this agent (or PASSKI_SUIPAY_GRANT)' },
+        accountId: { type: 'string', description: 'SuiPay Account<USDC> object id (optional; read from the grant)' },
+        allowDirect: { type: 'boolean', description: 'Allow direct-rail payment::settle from the agent\'s own coins' },
+        maxAmount: { type: 'string', description: 'Per-payment ceiling in base units (default 1 USDC)' },
+      },
+      required: ['url'],
+    },
+  },
+  {
+    name: 'passki_suipay_grant_status',
+    description: 'Inspect a SuiPay grant on Sui mainnet: delegate, budget, spent, remaining, per-payment cap, expiry, paused/revoked, bound policies and targets, and the spend-account balance.',
+    inputSchema: {
+      type: 'object',
+      properties: { grantId: { type: 'string', description: 'SuiPay Grant object id (or PASSKI_SUIPAY_GRANT)' } },
+    },
+  },
+  {
     name: 'passki_stealth_address',
     description: "Unlinkable per-app addresses: the agent's own app-scoped Sui address + ERC-5564 EVM stealth address for an app/domain, or (with metaAddress) a one-time stealth address for someone else's st:eth: meta-address.",
     inputSchema: {
@@ -86,6 +115,8 @@ export interface AgentMcpOptions {
   /** Test hook / custom settlement for x402 payments. */
   pay?: (choice: X402Choice) => Promise<string>;
   retryDelayMs?: number;
+  /** Default SuiPay grant config for passki_suipay_* tools. */
+  suipay?: SuiPayAgentConfig;
 }
 
 type Json = Record<string, unknown>;
@@ -128,6 +159,28 @@ export function createAgentMcpServer(agent: PasskiAgent, opts: AgentMcpOptions =
         if (args.headers && typeof args.headers === 'object') init.headers = args.headers as Record<string, string>;
         const r = await agent.fetch(str(args.url, 'url'), init, { prefer, maxPrice, fetch: opts.fetch, pay: opts.pay, retryDelayMs: opts.retryDelayMs });
         return { status: r.status, ok: r.ok, paid: r.paid, receipt: r.receipt, data: r.data };
+      }
+      case 'passki_suipay_fetch': {
+        const env = typeof process !== 'undefined' ? process.env : {};
+        const suipay: SuiPayAgentConfig = {
+          ...(opts.suipay ?? {}),
+          grantId: typeof args.grantId === 'string' && args.grantId ? args.grantId : (opts.suipay?.grantId ?? env.PASSKI_SUIPAY_GRANT),
+          accountId: typeof args.accountId === 'string' && args.accountId ? args.accountId : (opts.suipay?.accountId ?? env.PASSKI_SUIPAY_ACCOUNT),
+        };
+        if (args.allowDirect === true) suipay.allowDirect = true;
+        if (args.maxAmount != null) suipay.maxAmount = String(args.maxAmount);
+        const init: RequestInit = { method: typeof args.method === 'string' ? args.method.toUpperCase() : 'GET' };
+        if (typeof args.body === 'string') init.body = args.body;
+        if (args.headers && typeof args.headers === 'object') init.headers = args.headers as Record<string, string>;
+        const r = await agent.fetchWithSuiPay(str(args.url, 'url'), init, { suipay, fetch: opts.fetch, pay: opts.pay, retryDelayMs: opts.retryDelayMs });
+        return { status: r.status, ok: r.ok, suipayPaid: r.suipayPaid ?? null, paid: r.paid, receipt: r.receipt, data: r.data };
+      }
+      case 'passki_suipay_grant_status': {
+        const env = typeof process !== 'undefined' ? process.env : {};
+        const grantId = typeof args.grantId === 'string' && args.grantId ? args.grantId : (opts.suipay?.grantId ?? env.PASSKI_SUIPAY_GRANT);
+        const s = await agent.suiPayGrantStatus(str(grantId, 'grantId'), { fetch: opts.fetch });
+        if (!s) return { found: false, grantId };
+        return JSON.parse(JSON.stringify({ found: true, ...s }, (_k, v) => (typeof v === 'bigint' ? v.toString() : v)));
       }
       case 'passki_stealth_address': {
         if (typeof args.metaAddress === 'string' && args.metaAddress) return generateStealthAddress(args.metaAddress);

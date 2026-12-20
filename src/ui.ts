@@ -11,6 +11,7 @@
 
 // @ts-ignore — bun resolves JSON imports at build time
 import { version as SKI_VERSION } from '../package.json';
+import { suiPaySettingsGroupHtml, bindSuiPaySettings } from './client/suipay-ui.js';
 import { BRAVE_CREATORS_TIP_PATH } from './brave-creators-tip.js';
 import { buildSigninPadHtml, type SigninPadView } from './signin-pad.js';
 import { balancePillHtml } from './balance-pill.js';
@@ -7021,6 +7022,7 @@ function _skiSettingsHtml(): string {
           </div>
         </div>
       </div>` : ''}
+      ${ws.address ? suiPaySettingsGroupHtml() : ''}
       ${_skiAdminGroupHtml()}
       <div class="wk-settings-group">
         <span class="wk-settings-group-label">About</span>
@@ -7860,6 +7862,7 @@ function renderSkiMenu() {
   }
 
   // Settings slide-in + Key Aliasing / Relinquish bindings
+  bindSuiPaySettings({ getAddress: () => getState().address, signAndExecute: (tx) => signAndExecuteTransaction(tx) });
   let _cachedRelinquishInv: RelinquishInventory | null = null;
 
   const _readIkaAddrsForAlias = (addr: string) => {
