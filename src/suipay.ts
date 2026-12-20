@@ -792,6 +792,27 @@ function requestBlob(offer: SuiPayOffer): string {
  * The Authorization value proving a settled MPP payment:
  * Payment <base64url(canonical JSON {challenge:{id, realm:"suipay", method:"sui", intent, request, expires?}, payload:{payer, offer, digest}})>.
  */
+function quoteParam(v: string): string {
+  return '"' + v.replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"';
+}
+
+/**
+ * Encode a SuiPayOffer as an official MPP WWW-Authenticate challenge header:
+ * Payment id="...", realm="suipay", method="sui", intent="charge", request="<base64url>", expires="..."
+ */
+export function encodeSuiPayChallenge(offer: SuiPayOffer): string {
+  const intent = offer.intent === 'subscription' ? 'subscription' : 'charge';
+  const parts = [
+    'id=' + quoteParam(offer.challengeId),
+    'realm="suipay"',
+    'method="sui"',
+    'intent=' + quoteParam(intent),
+    'request=' + quoteParam(requestBlob(offer)),
+  ];
+  if (Number.isFinite(offer.expiresAt)) parts.push('expires=' + quoteParam(new Date(offer.expiresAt).toISOString()));
+  return 'Payment ' + parts.join(', ');
+}
+
 export function encodeSuiPayProof(p: { offer: SuiPayOffer; payer: string; txDigest: string }): string {
   const o = p.offer;
   const challenge: Record<string, string> = {
@@ -803,6 +824,21 @@ export function encodeSuiPayProof(p: { offer: SuiPayOffer; payer: string; txDige
 }
 
 export interface SuiPayReceipt { challengeId: string; txDigest: string; network: string; payer: string; amount: string; asset: string; status: 'settled' }
+
+/** Encode a SuiPayReceipt as an official base64url JSON Payment-Receipt response header. */
+export function encodeSuiPayReceipt(receipt: SuiPayReceipt): string {
+  return bytesToBase64Url(enc.encode(canonicalJsonValue({
+    method: 'sui',
+    status: receipt.status,
+    challenge: receipt.challengeId,
+    tx_digest: receipt.txDigest,
+    reference: receipt.txDigest,
+    payer: receipt.payer,
+    amount: receipt.amount,
+    asset: receipt.asset,
+    network: receipt.network,
+  })));
+}
 /** Decode the Payment-Receipt response header (official base64url JSON, or legacy auth-params). */
 export function decodeSuiPayReceipt(header: string | null | undefined): SuiPayReceipt | null {
   if (!header) return null;

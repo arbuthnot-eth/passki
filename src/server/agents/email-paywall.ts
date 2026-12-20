@@ -428,6 +428,7 @@ export interface X402PaymentProof {
   signature: string;
   bondId?: string;
   txDigest?: string;
+  authorization?: string;
   payload?: Record<string, unknown>;
 }
 

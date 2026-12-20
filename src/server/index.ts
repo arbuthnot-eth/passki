@@ -589,9 +589,11 @@ app.post('/api/email/bond/release', async (c) => {
   const stub = getEmailHubStub(c.env, identity.handle);
   if (!stub) return c.json({ error: 'Email hub unavailable' }, 503);
   const paymentSig = c.req.header('PAYMENT-SIGNATURE');
+  const authHeader = c.req.header('Authorization');
   const proof: X402PaymentProof = {
     ...body.proof,
     ...(paymentSig && !body.proof.signature ? { signature: paymentSig } : {}),
+    ...(authHeader && /^Payment\s/i.test(authHeader.trim()) && !body.proof.authorization ? { authorization: authHeader } : {}),
   };
   const result = await stub.releaseHeldEmail(body.bondId, proof, body.autoAllowlist !== false);
   return c.json(result, result.ok ? 200 : 402);
@@ -918,8 +920,8 @@ app.get('/ai', async (c) => {
 // ── Pay-per-use licensing demo (Sui testnet): agents pay creators over x402 ──
 app.options('/api/license/*', () => new Response(null, { status: 204, headers: {
   'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET, OPTIONS',
-  'access-control-allow-headers': 'payment-signature, x-payment, x-passki-name, x-passki-address, x-passki-timestamp, x-passki-signature',
-  'access-control-expose-headers': 'payment-required, payment-response',
+  'access-control-allow-headers': 'authorization, payment-signature, x-payment, x-passki-name, x-passki-address, x-passki-timestamp, x-passki-signature',
+  'access-control-expose-headers': 'payment-required, payment-response, www-authenticate, payment-receipt',
 } }));
 app.get('/api/license/catalog', async (c) => {
   const { handleLicenseCatalog } = await import('./creator-license.js');
@@ -934,7 +936,7 @@ app.get('/api/license/:creator/:item', async (c) => {
   const res = await handleLicenseRequest(c.req.raw, c.req.param('creator').toLowerCase(), c.req.param('item'), c.env, {
     resolveName: (label) => _loginNameAddresses(c.env, label),
   });
-  res.headers.set('access-control-expose-headers', 'payment-required, payment-response');
+  res.headers.set('access-control-expose-headers', 'payment-required, payment-response, www-authenticate, payment-receipt');
   return res;
 });
 app.get('/pay-per-use', async (c) => {
