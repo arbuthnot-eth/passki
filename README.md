@@ -75,6 +75,8 @@ curl https://passki.xyz/api/agent/resolve/brando
 curl https://passki.xyz/llms.txt
 ```
 
+**→ Agentic commerce rundown: [docs/agentic-commerce-rundown.md](docs/agentic-commerce-rundown.md)** — paliases, post-quantum ML-DSA-65 agent identity, x402 + SuiPay rails, `$` spend controls, batched Walrus receipts, and live mainnet proof.
+
 ---
 
 ## Why Passki
