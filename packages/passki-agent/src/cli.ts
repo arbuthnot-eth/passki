@@ -12,6 +12,8 @@
  *
  * Agentic one-liners:
  *   passki-agent init scout [--dev] [--parent whelm.eth] [--check-funds] [--no-claim]   key + name + dWallet hint + MCP config
+ *   passki-agent fetch scout <url> --walrus-receipt      also store an ML-DSA-65 signed receipt on Walrus
+ *   passki-agent verify-receipt <blobId|file> [--online] check a Walrus agent payment receipt
  *   passki-agent mcp --as scout                          MCP stdio server acting as the agent (Claude Code / Cursor / Grok Bot)
  *   passki-agent fetch scout <url> [--method POST --data '{..}' --header 'k: v' --prefer SUI --max-price N]   x402 auto-pay (Sui USDC)
  *   passki-agent challenge example.com                   issue a Sign in with Passki challenge
@@ -61,6 +63,10 @@ import {
   type UsdcBridgeChain,
   revokeOperatorPersonaGrant,
   dwalletFundingProblem,
+  fetchAgentReceipt,
+  isWalrusBlobId,
+  verifyAgentReceipt,
+  type WalrusReceiptOption,
 } from './index.js';
 
 const args = process.argv.slice(2);
@@ -70,7 +76,7 @@ const flag = (name: string) => {
   return i >= 0 ? args[i + 1] : undefined;
 };
 /** Flags that take no value (so the next argument stays positional). */
-const BOOL_FLAGS = new Set(['--suipay-direct', '--no-tools', '--json', '--stealth', '--dev', '--no-claim', '--check-funds', '--local', '--allow-pseudonymous', '--fresh', '--standard', '--cascade']);
+const BOOL_FLAGS = new Set(['--suipay-direct', '--no-tools', '--json', '--stealth', '--dev', '--no-claim', '--check-funds', '--local', '--allow-pseudonymous', '--fresh', '--standard', '--cascade', '--walrus-receipt', '--online']);
 const positional = args.filter((a, i) => !a.startsWith('--') && !(i > 0 && args[i - 1].startsWith('--') && !BOOL_FLAGS.has(args[i - 1])));
 /** All values of a repeatable flag (e.g. --header). */
 const flagAll = (name: string) => args.flatMap((a, i) => (a === `--${name}` && args[i + 1] != null ? [args[i + 1]] : []));
@@ -365,20 +371,51 @@ async function main() {
       const reqInit = { method: (flag('method') ?? (flag('data') != null ? 'POST' : 'GET')).toUpperCase(), headers, body: flag('data') };
       const grantId = flag('suipay-grant') ?? process.env.PASSKI_SUIPAY_GRANT;
       const allowDirect = args.includes('--suipay-direct') || process.env.PASSKI_SUIPAY_DIRECT === '1';
+      const epochsRaw = flag('walrus-epochs');
+      if (epochsRaw && !/^\d+$/.test(epochsRaw)) die('--walrus-epochs must be a positive integer');
+      const walrusReceipt: WalrusReceiptOption | undefined = args.includes('--walrus-receipt')
+        ? { publisherUrl: flag('walrus-publisher'), aggregatorUrl: flag('walrus-aggregator'), epochs: epochsRaw ? Number(epochsRaw) : undefined }
+        : undefined;
       if (grantId || allowDirect) {
         const maxAmount = flag('max-price');
         const r = await agent.fetchWithSuiPay(url, reqInit, {
           suipay: { grantId: grantId || undefined, accountId: flag('suipay-account') ?? process.env.PASSKI_SUIPAY_ACCOUNT, allowDirect: !!allowDirect, maxAmount: maxAmount && /^\d+$/.test(maxAmount) ? maxAmount : undefined },
+          walrusReceipt,
         });
-        out({ status: r.status, paid: r.suipayPaid ?? r.paid, receipt: r.receipt, data: r.data });
+        out({ status: r.status, paid: r.suipayPaid ?? r.paid, receipt: r.receipt, data: r.data, ...(r.walrusReceipt ? { walrusReceipt: r.walrusReceipt } : {}) });
         return;
       }
       const r = await agent.fetch(url, reqInit, {
         prefer: prefer as X402AssetKind | undefined,
         maxPrice: max != null ? { USDC: max, SUI: max } : undefined,
         onPaying: (c) => process.stderr.write(`paying ${c.amount} ${c.kind} base units to ${c.payTo} on ${c.network}…\n`),
+        walrusReceipt,
       });
-      out({ status: r.status, paid: r.paid, receipt: r.receipt, data: r.data });
+      out({ status: r.status, paid: r.paid, receipt: r.receipt, data: r.data, ...(r.walrusReceipt ? { walrusReceipt: r.walrusReceipt } : {}) });
+      return;
+    }
+    case 'verify-receipt': {
+      const ref = positional[1];
+      if (!ref) die('usage: passki-agent verify-receipt <blobId-or-file> [--online] [--walrus-aggregator URL]');
+      let envelope: unknown;
+      let blobId: string | undefined;
+      try {
+        if (ref === '-') {
+          envelope = JSON.parse(readFileSync(0, 'utf8'));
+        } else if (existsSync(ref)) {
+          envelope = JSON.parse(readFileSync(ref, 'utf8'));
+        } else if (isWalrusBlobId(ref!)) {
+          blobId = ref;
+          envelope = (await fetchAgentReceipt(ref!, { aggregatorUrl: flag('walrus-aggregator') })).envelope;
+        } else {
+          die('not a Walrus blob id or an existing file: ' + ref);
+        }
+      } catch (e) {
+        die(e instanceof Error ? e.message : String(e));
+      }
+      const v = await verifyAgentReceipt(envelope, { online: args.includes('--online'), api });
+      out({ ...v, ...(blobId ? { blobId } : {}) });
+      if (!v.ok) process.exit(1);
       return;
     }
     case 'suipay-grant': {
@@ -478,6 +515,8 @@ async function main() {
 
   init <name> [--dev | --parent P] [--check-funds] [--no-claim]
                                                 one command: key + name (+ dWallet funding hint) + MCP config to paste
+  verify-receipt <blobId|file|-> [--online]     check a Walrus agent payment receipt (hash + ML-DSA-65 signature;
+                                                --online also checks the palias binding on passki.xyz)
   suipay-grant <name> <grantId>                 inspect a SuiPay (Sui Agent Payments) grant: budget, caps, policies
   mcp --as <name>                               MCP stdio server acting as the agent (sign-in, x402, stealth tools)
   fetch <name> <url> [--method M] [--data B] [--header "k: v"] [--prefer USDC|SUI] [--max-price N]

@@ -9,6 +9,21 @@ import { createSignInChallenge, verifySignInLocally } from './sign-in.js';
 import { generateStealthAddress } from '../../../src/stealth-eip5564.js';
 import type { X402AssetKind, X402Choice } from './x402.js';
 import type { SuiPayAgentConfig } from './suipay.js';
+import { fetchAgentReceipt, isWalrusBlobId, verifyAgentReceipt, type WalrusReceiptOption } from './walrus-receipts.js';
+
+/** walrusReceipt tool argument: true/false, or { publisherUrl?, aggregatorUrl?, epochs? }. Absent = env PASSKI_WALRUS_RECEIPTS. */
+function walrusArg(v: unknown): WalrusReceiptOption | undefined {
+  if (v === true || v === false) return v;
+  if (v && typeof v === 'object' && !Array.isArray(v)) {
+    const o = v as Record<string, unknown>;
+    return {
+      ...(typeof o.publisherUrl === 'string' ? { publisherUrl: o.publisherUrl } : {}),
+      ...(typeof o.aggregatorUrl === 'string' ? { aggregatorUrl: o.aggregatorUrl } : {}),
+      ...(typeof o.epochs === 'number' ? { epochs: o.epochs } : {}),
+    };
+  }
+  return undefined;
+}
 
 export interface AgentSuiPayDefaults extends SuiPayAgentConfig {}
 
@@ -65,6 +80,7 @@ export const AGENT_MCP_TOOLS = [
         headers: { type: 'object', additionalProperties: { type: 'string' } },
         prefer: { type: 'string', enum: ['USDC', 'SUI'] },
         maxPrice: { type: 'string', description: 'Per-request ceiling in base units of the chosen asset (default 1 USDC / 0.1 SUI)' },
+        walrusReceipt: { description: 'Opt-in: after paying, sign an ML-DSA-65 Walrus receipt for this payment and store it on Walrus (true, or { publisherUrl, aggregatorUrl, epochs }). Returns walrusReceipt.blobId.' },
       },
       required: ['url'],
     },
@@ -83,6 +99,7 @@ export const AGENT_MCP_TOOLS = [
         accountId: { type: 'string', description: 'SuiPay Account<USDC> object id (optional; read from the grant)' },
         allowDirect: { type: 'boolean', description: 'Allow direct-rail payment::settle from the agent\'s own coins' },
         maxAmount: { type: 'string', description: 'Per-payment ceiling in base units (default 1 USDC)' },
+        walrusReceipt: { description: 'Opt-in: after paying, sign an ML-DSA-65 Walrus receipt for this payment and store it on Walrus (true, or { publisherUrl, aggregatorUrl, epochs }). Returns walrusReceipt.blobId.' },
       },
       required: ['url'],
     },
@@ -93,6 +110,19 @@ export const AGENT_MCP_TOOLS = [
     inputSchema: {
       type: 'object',
       properties: { grantId: { type: 'string', description: 'SuiPay Grant object id (or PASSKI_SUIPAY_GRANT)' } },
+    },
+  },
+  {
+    name: 'passki_verify_receipt',
+    description: 'Verify a Walrus agent payment receipt: pass a Walrus blobId or the envelope JSON ({ receipt, receiptHash, publicKey, signature }). Checks the canonical SHA-256 hash and the ML-DSA-65 signature; online=true also checks the signer is the key bound to the receipt palias via passki.xyz /api/pq/name/:handle.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        blobId: { type: 'string', description: 'Walrus blob id of the stored envelope' },
+        envelope: { description: 'The envelope object (or its JSON string) instead of a blobId' },
+        online: { type: 'boolean', description: 'Also check the palias binding on passki.xyz' },
+        aggregatorUrl: { type: 'string', description: 'Walrus aggregator override (or PASSKI_WALRUS_AGGREGATOR)' },
+      },
     },
   },
   {
@@ -157,8 +187,8 @@ export function createAgentMcpServer(agent: PasskiAgent, opts: AgentMcpOptions =
         const init: RequestInit = { method: typeof args.method === 'string' ? args.method.toUpperCase() : 'GET' };
         if (typeof args.body === 'string') init.body = args.body;
         if (args.headers && typeof args.headers === 'object') init.headers = args.headers as Record<string, string>;
-        const r = await agent.fetch(str(args.url, 'url'), init, { prefer, maxPrice, fetch: opts.fetch, pay: opts.pay, retryDelayMs: opts.retryDelayMs });
-        return { status: r.status, ok: r.ok, paid: r.paid, receipt: r.receipt, data: r.data };
+        const r = await agent.fetch(str(args.url, 'url'), init, { prefer, maxPrice, fetch: opts.fetch, pay: opts.pay, retryDelayMs: opts.retryDelayMs, walrusReceipt: walrusArg(args.walrusReceipt) });
+        return { status: r.status, ok: r.ok, paid: r.paid, receipt: r.receipt, data: r.data, ...(r.walrusReceipt ? { walrusReceipt: r.walrusReceipt } : {}) };
       }
       case 'passki_suipay_fetch': {
         const env = typeof process !== 'undefined' ? process.env : {};
@@ -172,8 +202,8 @@ export function createAgentMcpServer(agent: PasskiAgent, opts: AgentMcpOptions =
         const init: RequestInit = { method: typeof args.method === 'string' ? args.method.toUpperCase() : 'GET' };
         if (typeof args.body === 'string') init.body = args.body;
         if (args.headers && typeof args.headers === 'object') init.headers = args.headers as Record<string, string>;
-        const r = await agent.fetchWithSuiPay(str(args.url, 'url'), init, { suipay, fetch: opts.fetch, pay: opts.pay, retryDelayMs: opts.retryDelayMs });
-        return { status: r.status, ok: r.ok, suipayPaid: r.suipayPaid ?? null, paid: r.paid, receipt: r.receipt, data: r.data };
+        const r = await agent.fetchWithSuiPay(str(args.url, 'url'), init, { suipay, fetch: opts.fetch, pay: opts.pay, retryDelayMs: opts.retryDelayMs, walrusReceipt: walrusArg(args.walrusReceipt) });
+        return { status: r.status, ok: r.ok, suipayPaid: r.suipayPaid ?? null, paid: r.paid, receipt: r.receipt, data: r.data, ...(r.walrusReceipt ? { walrusReceipt: r.walrusReceipt } : {}) };
       }
       case 'passki_suipay_grant_status': {
         const env = typeof process !== 'undefined' ? process.env : {};
@@ -181,6 +211,21 @@ export function createAgentMcpServer(agent: PasskiAgent, opts: AgentMcpOptions =
         const s = await agent.suiPayGrantStatus(str(grantId, 'grantId'), { fetch: opts.fetch });
         if (!s) return { found: false, grantId };
         return JSON.parse(JSON.stringify({ found: true, ...s }, (_k, v) => (typeof v === 'bigint' ? v.toString() : v)));
+      }
+      case 'passki_verify_receipt': {
+        let envelope: unknown = args.envelope;
+        let blobId: string | undefined;
+        const agg = typeof args.aggregatorUrl === 'string' ? args.aggregatorUrl : undefined;
+        if (typeof args.blobId === 'string' && args.blobId.trim()) {
+          blobId = args.blobId.trim();
+          envelope = (await fetchAgentReceipt(blobId, { aggregatorUrl: agg, fetch: opts.fetch })).envelope;
+        } else if (typeof envelope === 'string' && isWalrusBlobId(envelope.trim())) {
+          blobId = envelope.trim();
+          envelope = (await fetchAgentReceipt(blobId, { aggregatorUrl: agg, fetch: opts.fetch })).envelope;
+        }
+        if (envelope == null) throw new Error('blobId or envelope is required');
+        const v = await verifyAgentReceipt(envelope, { online: args.online === true, api: opts.api, fetch: opts.fetch });
+        return { ...v, ...(blobId ? { blobId } : {}), envelope };
       }
       case 'passki_stealth_address': {
         if (typeof args.metaAddress === 'string' && args.metaAddress) return generateStealthAddress(args.metaAddress);
