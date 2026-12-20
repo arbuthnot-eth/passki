@@ -1,0 +1,213 @@
+# Passki Agentic Commerce — Project Rundown
+
+> **Living document.** Last updated: 2026-12-20, after [PR #255](https://github.com/arbuthnot-eth/passki/pull/255) merged into `master` (`e66f457`).
+> Update this file whenever an agentic-commerce PR merges. All costs are in US dollars (`$`).
+
+## 1. Overview
+
+**Passki Agentic Commerce** gives AI agents a verifiable identity, a way to pay per request across several
+payment rails, dollar-denominated spending limits, and a tamper-evident audit trail:
+
+- **Human-readable paliases.** Each agent is a *palias* (payment alias), such as `juno-agent.passki.eth`, with a
+  public profile at a wildcard subdomain such as [https://juno-agent.passki.xyz/](https://juno-agent.passki.xyz/).
+- **Post-quantum identity.** Agents hold their own Sui ML-DSA-65 key (Sui signature flag `0x07`, live on mainnet
+  since protocol 145). The key is generated and kept on the agent's machine (`~/.passki/agents/<name>.json`, mode
+  `0600`); passki.xyz only ever sees signatures. The palias binds the name to that key through the
+  `passki.pq` record, which anyone can look up at `GET https://passki.xyz/api/pq/name/<palias>`.
+- **Multi-rail HTTP 402 settlement.** Sui x402 (USDC and SUI), Base mainnet and Base Sepolia x402 (EIP-3009 USDC),
+  and SuiPay (Mysten's Sui Agent Payments) MPP, with server-side SuiPay verification and optional gas sponsorship.
+- **`$` spend controls.** Per-request dollar ceilings (`--max-price-usd` / `maxPriceUsd`) and paid responses
+  that report `amountUsd` / `amountUsdFormatted`.
+- **Batched Walrus audit trail.** Every payment can produce an ML-DSA-65 signed receipt. Receipts are signed and
+  queued locally at `$0`, then flushed as one Merkle-rooted, ML-DSA-65 signed batch blob on Walrus.
+
+Status: mainnet beta, unaudited, single maintainer (see [README.md](../README.md)).
+
+## 2. Architecture and shipped stack
+
+### 2.1 Identity and paliases
+
+| Piece | Detail |
+| --- | --- |
+| Name | `<name>.passki.eth` ENS subname (CCIP-Read, `$0` ETH gas to claim) |
+| Profile | `<name>.passki.xyz` (zone route `*.passki.xyz/*`) |
+| Key | ML-DSA-65 post-quantum Sui key, stored locally with mode `0600` |
+| Binding | `passki.pq` text record → `GET /api/pq/name/<name>`, verify with `POST /api/pq/verify` |
+| Personas | One owner can delegate persona-name claims to an agent (`passki-agent persona …`) |
+
+Package: [`packages/passki-agent`](../packages/passki-agent/README.md).
+
+### 2.2 Payment rails
+
+| Rail | Networks / assets | Buyer side | Server side |
+| --- | --- | --- | --- |
+| x402 on Sui | `sui:mainnet` USDC and SUI | `PasskiAgent.fetch`, CLI `passki-agent fetch`, MCP `passki_x402_fetch` | `PAYMENT-REQUIRED` / `PAYMENT-SIGNATURE` |
+| x402 on Base | Base mainnet (`eip155:8453`) and Base Sepolia (`eip155:84532`) USDC, gasless EIP-3009 `transferWithAuthorization` | Same `fetch` path once an EVM key is configured (`passki-agent evm-key <agent> --generate`); `--prefer-network base` | x402 v1 `X-PAYMENT` / v2 `PAYMENT-SIGNATURE` |
+| SuiPay MPP | Sui mainnet USDC, delegate grant or direct rail | `PasskiAgent.fetchWithSuiPay`, `--suipay-grant`, MCP `passki_suipay_fetch` | `src/server/suipay-verify.ts`, fail-closed on-chain checks, replay protection |
+| Gas sponsorship | SuiPay delegate settlements | `--sponsor-gas` / `sponsorGas: true`, `executeSponsoredTransaction` | `POST /api/sponsor-gas` with `evaluateSuiPaySponsoredSettlement` (`src/server/sponsor-policy.ts`) |
+
+Details: [docs/suipay-integration.md](./suipay-integration.md).
+
+### 2.3 On-chain guardrails: AgentVault
+
+[`contracts/passki-alias/sources/agent_vault.move`](../contracts/passki-alias/sources/agent_vault.move) defines a
+shared `AgentVault` whose heir is a shared `PasskiAlias`. The agent's address never holds the funds. The heir
+sets a lease, hard TTL, rolling spend window, window limit, per-payment cap and optional payTo allowlist, and can
+freeze, revoke or reclaim. The agent can only `spend` within those limits and `heartbeat` its lease. Anyone can
+sweep a dead vault back to the heir.
+
+It is wired into the SDK (`src/agent-vault.ts`), the Settings UI (**Agent Vaults**), the CLI
+(`passki-agent vault-status`) and MCP (`passki_agent_vault_status`). **`passki_alias` is not yet published on Sui
+mainnet**: `PASSKI_ALIAS_MAINNET_PACKAGE` is `null`, so every builder fails closed with
+`AgentVaultNotPublishedError` until a package id is supplied. See [docs/agent-vault.md](./agent-vault.md).
+
+### 2.4 Dollar-denominated spend controls
+
+- `--max-price-usd <dollars>` (CLI), `maxPriceUsd` (SDK `fetch` / `fetchWithSuiPay`, MCP `passki_x402_fetch`
+  and `passki_suipay_fetch`).
+- USDC (Sui, Base, SuiPay) is compared exactly with 6-decimal math.
+- SUI payments are checked against the live SUI/USD spot price (Coinbase, cached 60 s). If a `$` cap was requested
+  and the price cannot be fetched, the agent refuses to pay (fails closed).
+- Paid results carry `amountUsd` / `amountUsdFormatted`, e.g. `"$0.005"` for USDC or `"~$0.003"` for SUI.
+- Helpers in `packages/passki-agent/src/usd.ts`: `formatUsd`, `usdcBaseUnitsToUsd`, `usdToUsdcBaseUnits`,
+  `suiMistToUsd`, `usdToSuiMist`, `fetchSuiUsdPrice`, `formatPaymentAmountUsd`.
+
+### 2.5 Two-tier post-quantum Walrus receipt log
+
+Details: [docs/walrus-receipts.md](./walrus-receipts.md).
+
+1. **Tier 1, per payment, `$0`:** `--walrus-receipt-queue` (SDK `walrusReceipt: { mode: 'queue' }`, MCP
+   `walrusReceipt: { mode: "queue" }`) signs the ML-DSA-65 receipt and appends it to
+   `~/.passki/receipts/<agent>/pending.jsonl` (file `0600`, directory `0700`).
+2. **Tier 2, flush:** `passki-agent receipts flush <agent>` bundles all pending receipts into one
+   `passki-receipt-batch/v1` envelope with a SHA-256 Merkle root, signs it with a distinct domain prefix
+   (`Passki Walrus Agent Receipt Batch v1`), and stores it as one Walrus blob. Archives go to
+   `flushed/<batchId>.json`; failures keep the queue and save `flushed/<batchId>.unpublished.json`.
+3. **Inspect and verify:** `passki-agent receipts status <agent>`; `passki-agent verify-receipt` and MCP
+   `passki_verify_receipt` auto-detect single receipts and batch bundles (`--online` also checks the palias binding).
+4. **Single high-value receipts** can still be published immediately with `--walrus-receipt`.
+5. **Mysten mainnet upload relay:** `passki-agent walrus-relay [--bytes N] [--receipts N]` quotes the live relay tip
+   in `$`; `--walrus-upload-relay` / `--walrus-max-tip-usd` apply a fail-closed `$` tip cap. The estimator uses
+   the real ~64 MiB RedStuff encoded floor for 1,000-shard mainnet. Note: Mysten's
+   `POST /v1/blob-upload-relay` requires the blob to be registered on Sui first (`uploadRelay.registerBlob`), or an
+   authenticated publisher, or Passki's sponsored `PUT /api/aggron/publish`.
+
+## 3. Verified mainnet proof and economics (in `$`)
+
+### 3.1 Live mainnet post-quantum x402 payment
+
+| Field | Value |
+| --- | --- |
+| Payer | `juno-agent.passki.eth`, `0xac58ecd0d8a9312387f15512ad63a4503b6ca0fe800a2be53cfded01e35dc2cc` |
+| Seller | `brando.passki.eth`, resource `https://passki.xyz/api/license/brando/catalog-card` |
+| Payment | `5000000` MIST = 0.005 SUI ≈ **`$0.003`** |
+| Sui gas (net) | 1,088,099 MIST ≈ **`$0.00065`** |
+| Transaction | [C1rWtiiTAWrzMypUZo4GKPpXkVvTMffaxAMsuuZauhBD](https://suiscan.xyz/mainnet/tx/C1rWtiiTAWrzMypUZo4GKPpXkVvTMffaxAMsuuZauhBD) (SUCCESS, 2026-12-20 05:02 ET) |
+| License receipt | `lic_C1rWtiiTAWrzMypU` (`postQuantum: true`, `agentName: juno-agent.passki.eth`) |
+
+The ML-DSA-65 signed Walrus receipt envelope for this payment was re-verified on 2026-12-20 with
+`verifyAgentReceipt(envelope, { online: true })`: hash, signature and signer all valid, and the signer bound to
+`juno-agent.passki.eth`. That envelope was signed but **not** stored on Walrus, because every public publisher
+attempt failed at the time (this is what motivated [#252](https://github.com/arbuthnot-eth/passki/pull/252) and the
+upload-relay support in [#254](https://github.com/arbuthnot-eth/passki/pull/254)).
+
+### 3.2 Live HTTP 402 dual challenge
+
+`GET https://passki.xyz/api/license/brando/ep-1-notes` returns HTTP 402 with both the x402 v2 `PAYMENT-REQUIRED`
+header (Sui mainnet, `0.01` SUI at the time of checking) and the SuiPay MPP `WWW-Authenticate: Payment … realm="suipay"`
+challenge (mainnet USDC, delegate and direct rails).
+
+### 3.3 Walrus mainnet storage economics
+
+Checked live on 2026-12-20: Walrus mainnet Epoch 46, 1,000 shards, `write_price_per_unit_size` 190,248 FROST,
+`storage_price_per_unit_size` 104,592 FROST; WAL ≈ `$0.0206`, SUI ≈ `$0.597`.
+
+| Component | Standalone 2 KB receipt (hits the ~64 MiB floor) |
+| --- | --- |
+| One-time write fee | `$0.00025` |
+| Storage | `$0.00014` per 14-day epoch (≈ `$0.00069` for 5 epochs) |
+| Mysten upload-relay tip | `~$0.00157` (2,621,440 MIST, live quote) |
+| Sui gas (register + certify) | `~$0.001`–`$0.003` (estimate) |
+| **All-in** | **`~$0.003`–`$0.005`** |
+
+| Receipts in one blob | Approx. all-in cost per receipt |
+| --- | --- |
+| 1 | ~`$0.003`–`$0.005` |
+| 100 | ~`$0.00003`–`$0.00005` |
+| 1,000 (~2 MB of ML-DSA-65 receipts) | ~`$0.000003`–`$0.000005` (≈ **`$0.000004`**), relay tip ≈ **`$0.00000157`** per receipt |
+
+Because a standalone receipt can cost more to store than the micropayment itself, the two-tier design batches
+micropayment receipts and publishes high-value receipts immediately.
+
+## 4. Shipped PR ledger
+
+| PR | Title | Outcome | Status |
+| --- | --- | --- | --- |
+| [#246](https://github.com/arbuthnot-eth/passki/pull/246) | Integrate live SuiPay (Sui Agent Payments) into Passki | SuiPay protocol module, agent SDK, CLI, MCP, Settings UI | Merged (`4b9463c`) |
+| [#247](https://github.com/arbuthnot-eth/passki/pull/247) | Sponsor SUI gas for SuiPay delegate settlements (zero-SUI PQ agent paliases) | `/api/sponsor-gas` SuiPay policy, `--sponsor-gas` | Merged (`1f2f8eb`) |
+| [#248](https://github.com/arbuthnot-eth/passki/pull/248) | ML-DSA-65 signed Walrus receipt log for SuiPay and x402 agent payments | Signed receipt envelope, `verify-receipt` | Merged (`4149a52`) |
+| [#249](https://github.com/arbuthnot-eth/passki/pull/249) | feat(passki-agent): Base (EIP-3009 USDC) x402 buyer support | Base mainnet + Base Sepolia x402 buyer | Merged (`437e450`) |
+| [#250](https://github.com/arbuthnot-eth/passki/pull/250) | feat(server): add server-side SuiPay MPP payment verification | Fail-closed server verification, dual 402 challenge | Merged (`ce60efc`) |
+| [#251](https://github.com/arbuthnot-eth/passki/pull/251) | feat(agent-vault): wire passki_alias::agent_vault into the SDK, Settings UI, and @passki/agent | AgentVault SDK/UI/CLI/MCP (fails closed until published) | Merged (`d607406`) |
+| [#252](https://github.com/arbuthnot-eth/passki/pull/252) | fix(walrus): update mainnet aggregators & authenticated publisher support | Live mainnet aggregators, publisher bearer token | Merged (`b430830`) |
+| [#253](https://github.com/arbuthnot-eth/passki/pull/253) | feat(agent): USD ($) micropayment display and --max-price-usd ceilings | `$` formatting and dollar caps | Merged (`904fdef`) |
+| [#254](https://github.com/arbuthnot-eth/passki/pull/254) | fix(passki-agent): resolve CodeQL #166 and add Walrus upload-relay support | CodeQL #166 fixed, `walrus-relay` client | Merged (`baef691`) |
+| [#255](https://github.com/arbuthnot-eth/passki/pull/255) | feat(passki-agent): batched ML-DSA-65 Walrus receipts (passki-receipt-batch/v1) + 64 MiB RedStuff floor estimator | Two-tier batched receipts, accurate floor estimator, CodeQL #171 fixed | Merged (`e66f457`) |
+
+## 5. CLI and MCP surface
+
+### CLI (`passki-agent`)
+
+| Command | Purpose |
+| --- | --- |
+| `init` / `create` / `whoami` | Create the agent key, claim the palias, show identity |
+| `fetch <agent> <url>` | x402 auto-pay (Sui USDC/SUI, Base with EVM key); `--max-price-usd`, `--prefer-network`, `--walrus-receipt`, `--walrus-receipt-queue` |
+| `fetch <agent> <url> --suipay-grant <id>` | SuiPay MPP settlement; `--sponsor-gas` |
+| `suipay-grant <agent> <grantId>` | Inspect a SuiPay grant |
+| `evm-key <agent> [--generate]` | Base x402 EVM address (key file `0600`) |
+| `verify-receipt <blobId\|file\|-> [--online]` | Verify a single receipt or batch bundle |
+| `walrus-relay [URL] [--bytes N] [--receipts N]` | Quote Mysten mainnet relay tip in `$` |
+| `receipts status <agent>` | Pending queued receipts, `$` spend queued |
+| `receipts flush <agent> [--dry-run] …` | Flush the queue as one signed batch blob |
+| `vault-status <vaultId>` | Inspect an AgentVault |
+| `mcp --as <agent>` | MCP stdio server acting as the agent |
+
+### MCP tools (`packages/passki-agent/src/mcp.ts`)
+
+| Tool | Purpose |
+| --- | --- |
+| `passki_agent_whoami` | Agent identity |
+| `passki_sign_in`, `passki_sign_in_challenge`, `passki_verify_sign_in` | Sign in with Passki |
+| `passki_x402_fetch` | x402 auto-pay on Sui / Base, `maxPriceUsd`, `walrusReceipt` |
+| `passki_suipay_fetch` | SuiPay MPP payment, `maxPriceUsd`, `sponsorGas`, `walrusReceipt` |
+| `passki_suipay_grant_status` | Inspect a SuiPay grant |
+| `passki_agent_vault_status` | Read-only AgentVault inspection |
+| `passki_verify_receipt` | Verify single receipts or batch bundles |
+| `passki_receipt_batch_status` | Local receipt queue status |
+| `passki_flush_receipt_batch` | Flush queued receipts as one batch blob |
+| `passki_stealth_address` | Per-app unlinkable addresses |
+
+## 6. Security, testing and CI posture
+
+- **Tests:** 1,272 passing, 0 failing (`bun test`, 143 files, `master` at `e66f457`).
+- **CI:** GitHub Actions `CI` (`test-and-build`, including `scripts/check-no-private-keys.mjs`), `CodeQL`, and
+  `OpenSSF Scorecard`, all green on `master` `e66f457`.
+- **Local secrets:** agent keys, EVM keys and the receipt queue are written with mode `0600` (queue directory `0700`).
+- **Fail-closed controls:** `$` caps refuse SUI payments when the price feed is unavailable; relay tip caps fail
+  closed; AgentVault builders refuse to run until the package is published; server-side SuiPay verification and
+  sponsor policy are strict and replay-protected.
+- **Sanitized inputs:** online receipt verification validates and rebuilds paliases from a strict allowlist and skips
+  outbound lookups when local checks fail (CodeQL #166); receipt batch archive paths sanitize `batchId` and `blobId`
+  (CodeQL #171).
+- **Open CodeQL alerts:** #149 and #151 (`js/file-access-to-http`, `packages/passki-agent/src/cli.ts`), among others.
+
+## 7. Roadmap / next up
+
+1. Publish the `contracts/passki-alias` Move package (`alias` + `agent_vault`) to Sui mainnet and set
+   `PASSKI_ALIAS_MAINNET_PACKAGE`.
+2. Add an on-chain Walrus blob registration adapter (`uploadRelay.registerBlob`) so agents can use Mysten's mainnet
+   upload relay end to end without an authenticated publisher.
+3. Sponsored receipt batch flushing, so agent paliases can publish batches without holding SUI.
+4. Resolve CodeQL alerts #149 and #151 in `packages/passki-agent/src/cli.ts`.
+5. Live mainnet checks still open per [docs/suipay-integration.md](./suipay-integration.md): whether an ML-DSA-65
+   address can act as a SuiPay grant delegate, and sponsored ML-DSA-65 settlement.
