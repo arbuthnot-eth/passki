@@ -80,6 +80,7 @@ import {
   formatPaymentAmountUsd,
   usdAssetKind,
 } from './index.js';
+import { buildAgentNameLookupUrl, buildAiUsageUrl, sanitizeSignedAiHeaders } from './outbound-safe.js';
 
 /** --walrus-upload-relay[=url] or PASSKI_WALRUS_UPLOAD_RELAY: Mysten Walrus upload relay URL (defaults to mainnet). */
 function walrusUploadRelayOpt(): string | undefined {
@@ -382,9 +383,8 @@ async function main() {
       let live: unknown = null;
       if (agent.name) {
         // /api/pq/name only looks under passki.eth; other parents resolve via /api/ens/profile.
-        const url = agent.parent === 'passki.eth'
-          ? `${api}/api/pq/name/${agent.name}`
-          : `${api}/api/ens/profile/${agent.name}?parent=${encodeURIComponent(agent.parent)}`;
+        // The key-file name/parent are validated and rebuilt from constant allowlists first (CodeQL #151).
+        const url = buildAgentNameLookupUrl(api, agent)!;
         const r = await fetch(url).catch(() => null);
         live = r ? await r.json().catch(() => null) : null;
       }
@@ -699,7 +699,9 @@ async function main() {
       return;
     case 'ai-usage': {
       const agent = load(positional[1]);
-      const res = await fetch(`${api}/api/ai/v1/usage`, { headers: await agent.aiHeaders('') });
+      // Signed headers derive from the key file, so rebuild them from allowlists before sending (CodeQL #149).
+      const headers = sanitizeSignedAiHeaders(await agent.aiHeaders(''));
+      const res = await fetch(buildAiUsageUrl(api), { headers });
       out(await res.json());
       return;
     }
