@@ -39,7 +39,7 @@
  * Operator token (skips the daily name limits): PASSKI_OPERATOR_TOKEN env var or
  * --operator-token-file <path>. Never pass the token itself as an argument.
  */
-import { chmodSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve as resolvePath } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -56,6 +56,9 @@ import {
   verifySignIn,
   verifySignInLocally,
   type X402AssetKind,
+  evmAccountFromPrivateKey,
+  generateEvmPrivateKey,
+  type X402NetworkPreference,
   completeUsdcBridge,
   getUsdcBridgeStatus,
   listPersonas,
@@ -85,7 +88,7 @@ const flag = (name: string) => {
   return i >= 0 ? args[i + 1] : undefined;
 };
 /** Flags that take no value (so the next argument stays positional). */
-const BOOL_FLAGS = new Set(['--suipay-direct', '--sponsor-gas', '--no-tools', '--json', '--stealth', '--dev', '--no-claim', '--check-funds', '--local', '--allow-pseudonymous', '--fresh', '--standard', '--cascade', '--walrus-receipt', '--online']);
+const BOOL_FLAGS = new Set(['--generate', '--suipay-direct', '--sponsor-gas', '--no-tools', '--json', '--stealth', '--dev', '--no-claim', '--check-funds', '--local', '--allow-pseudonymous', '--fresh', '--standard', '--cascade', '--walrus-receipt', '--online']);
 const positional = args.filter((a, i) => !a.startsWith('--') && !(i > 0 && args[i - 1].startsWith('--') && !BOOL_FLAGS.has(args[i - 1])));
 /** All values of a repeatable flag (e.g. --header). */
 const flagAll = (name: string) => args.flatMap((a, i) => (a === `--${name}` && args[i + 1] != null ? [args[i + 1]] : []));
@@ -113,6 +116,41 @@ function load(label: string | undefined): PasskiAgent {
   if (!existsSync(p)) die(`no key file at ${p}`);
   return PasskiAgent.from(readFileSync(p, 'utf8'));
 }
+/**
+ * Base x402 EVM key for an agent, in priority order: --evm-key <hex|file>, PASSKI_EVM_PRIVATE_KEY <hex|file>,
+ * then <dir>/<agent>.evm.key (written 0600 by evm-key --generate). Returns null when none is configured.
+ * The key itself is never printed.
+ */
+function evmKeyFor(label: string | undefined): string | null {
+  const readKeyFile = (p: string) => {
+    const mode = statSync(p).mode & 0o077;
+    if (mode) process.stderr.write('passki-agent: warning: EVM key file ' + p + ' is readable by group/others; run chmod 600 on it\n');
+    return readFileSync(p, 'utf8').trim();
+  };
+  const resolve = (v: string) => (existsSync(v) && statSync(v).isFile() ? readKeyFile(v) : v.trim());
+  const inline = flag('evm-key');
+  if (inline) return resolve(inline);
+  const env = process.env.PASSKI_EVM_PRIVATE_KEY?.trim();
+  if (env) return resolve(env);
+  if (label) {
+    const base = existsSync(label) ? label.replace(/\.json$/, '') : join(dir, agentKeyLabel(label));
+    const p = base + '.evm.key';
+    if (existsSync(p)) return readKeyFile(p);
+  }
+  return null;
+}
+function withEvmKey(agent: PasskiAgent, label: string | undefined): PasskiAgent {
+  const k = evmKeyFor(label);
+  if (k) agent.setEvmKey(k);
+  return agent;
+}
+function preferNetworkOpt(): X402NetworkPreference | undefined {
+  const v = (flag('prefer-network') ?? process.env.PASSKI_X402_PREFER_NETWORK)?.toLowerCase();
+  if (!v) return undefined;
+  if (v !== 'sui' && v !== 'base') die('--prefer-network must be sui or base');
+  return v as X402NetworkPreference;
+}
+
 function operatorToken(): string | undefined {
   const file = flag('operator-token-file');
   if (file) return readFileSync(file, 'utf8').trim();
@@ -353,7 +391,7 @@ async function main() {
       return;
     }
     case 'mcp': {
-      const agent = load(flag('as') ?? positional[1]);
+      const agent = withEvmKey(load(flag('as') ?? positional[1]), flag('as') ?? positional[1]);
       const server = createAgentMcpServer(agent, { api });
       const rl = createInterface({ input: process.stdin, terminal: false });
       rl.on('line', async (line) => {
@@ -365,9 +403,24 @@ async function main() {
       });
       return;
     }
+    case 'evm-key': {
+      const label = positional[1];
+      if (!label) die('usage: passki-agent evm-key <name> [--generate]   show (or create) the Base x402 EVM address; the key is stored 0600 and never printed');
+      const base = existsSync(label) ? label.replace(/\.json$/, '') : join(dir, agentKeyLabel(label));
+      const p = base + '.evm.key';
+      if (args.includes('--generate') && !existsSync(p)) {
+        mkdirSync(dir, { recursive: true, mode: 0o700 });
+        writeFileSync(p, generateEvmPrivateKey() + '\n', { mode: 0o600 });
+        chmodSync(p, 0o600);
+      }
+      const k = evmKeyFor(label);
+      if (!k) die('no EVM key for ' + label + ' (run: passki-agent evm-key ' + label + ' --generate, or set PASSKI_EVM_PRIVATE_KEY)');
+      out({ evmAddress: evmAccountFromPrivateKey(k!).address, keyFile: existsSync(p) ? p : null, network: 'Base (eip155:8453) / Base Sepolia (eip155:84532)' });
+      return;
+    }
     case 'fetch':
     case 'pay-x402': {
-      const agent = load(positional[1]);
+      const agent = withEvmKey(load(positional[1]), positional[1]);
       const url = positional[2];
       if (!url) die('usage: passki-agent fetch <name> <url> [--method POST] [--data <body>] [--header "k: v"]… [--prefer USDC|SUI] [--max-price <base units>] [--suipay-grant <id>] [--sponsor-gas]');
       const headers: Record<string, string> = {};
@@ -388,6 +441,7 @@ async function main() {
       if (grantId || allowDirect) {
         const maxAmount = flag('max-price');
         const r = await agent.fetchWithSuiPay(url, reqInit, {
+          preferNetwork: preferNetworkOpt(),
           suipay: { grantId: grantId || undefined, accountId: flag('suipay-account') ?? process.env.PASSKI_SUIPAY_ACCOUNT, allowDirect: !!allowDirect, maxAmount: maxAmount && /^\d+$/.test(maxAmount) ? maxAmount : undefined, sponsorGas: sponsorGasOpt() },
           walrusReceipt,
         });
@@ -396,6 +450,7 @@ async function main() {
       }
       const r = await agent.fetch(url, reqInit, {
         prefer: prefer as X402AssetKind | undefined,
+        preferNetwork: preferNetworkOpt(),
         maxPrice: max != null ? { USDC: max, SUI: max } : undefined,
         onPaying: (c) => process.stderr.write(`paying ${c.amount} ${c.kind} base units to ${c.payTo} on ${c.network}…\n`),
         walrusReceipt,
@@ -527,10 +582,12 @@ async function main() {
   verify-receipt <blobId|file|-> [--online]     check a Walrus agent payment receipt (hash + ML-DSA-65 signature;
                                                 --online also checks the palias binding on passki.xyz)
   suipay-grant <name> <grantId>                 inspect a SuiPay (Sui Agent Payments) grant: budget, caps, policies
+  evm-key <name> [--generate]                   Base x402 EVM address (creates <name>.evm.key, 0600; key never printed)
   mcp --as <name>                               MCP stdio server acting as the agent (sign-in, x402, stealth tools)
   fetch <name> <url> [--method M] [--data B] [--header "k: v"] [--prefer USDC|SUI] [--max-price N] [--suipay-grant <id>] [--sponsor-gas]
                                                 (SuiPay: --sponsor-gas lets Passki pay the SUI gas of delegate settlements)
-                                                fetch with x402 auto-pay in Sui USDC (or SUI) from the agent's own wallet
+                                                fetch with x402 auto-pay in Sui USDC (or SUI) from the agent's own wallet; with an EVM key also Base USDC
+                                                (EIP-3009): --evm-key <hex|file>, PASSKI_EVM_PRIVATE_KEY, or <name>.evm.key; --prefer-network sui|base
   challenge <domain> [--ttl S]                  issue a Sign in with Passki challenge (nonce + window)
   verify-sign-in --domain D --nonce N --message-file F|- [--local] [--allow-pseudonymous]
                                                 verify a login (passki.xyz checks the name; --local = offline signature check)
