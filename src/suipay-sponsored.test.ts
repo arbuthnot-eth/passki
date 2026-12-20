@@ -143,3 +143,22 @@ describe('sponsored SuiPay settlement (agent side)', () => {
     await expect(agent.executeSponsoredTransaction(tx, { fetch: f, submit: async () => { throw new Error('must not submit'); } })).rejects.toThrow(/refused: Sponsorship refused: nope/);
   });
 });
+
+describe('SuiPay USD ceiling and $ results', () => {
+  test('maxPriceUsd rejects a SuiPay USDC offer over the $ cap before settling, and passes under it with amountUsd attached', async () => {
+    const agent = PasskiAgent.generate();
+    const gql = graphqlMock(agent.address.toLowerCase());
+    const srv = mppServer();
+    const f = (async (url: string, init: RequestInit = {}) => (String(url).includes('graphql') ? gql(String(url), init) : srv.f(url, init))) as typeof fetch;
+    let executed = 0;
+    (agent as any).executeTransaction = async () => { executed++; return 'SELF'; };
+    // Offer is 40513 micro-USDC = $0.040513.
+    await expect(agent.fetchWithSuiPay(LIVE_URL, { method: 'POST', body: '{}' }, { suipay: { grantId: GRANT }, fetch: f, maxPriceUsd: 0.04 })).rejects.toThrow(/USD ceiling of \$0\.04/);
+    await expect(agent.fetchWithSuiPay(LIVE_URL, { method: 'POST', body: '{}' }, { suipay: { grantId: GRANT, maxPriceUsd: 0.04 }, fetch: f })).rejects.toThrow(/USD ceiling/);
+    expect(executed).toBe(0);
+    const r = await agent.fetchWithSuiPay(LIVE_URL, { method: 'POST', body: '{}' }, { suipay: { grantId: GRANT }, fetch: f, maxPriceUsd: 0.05 });
+    expect(r.status).toBe(200);
+    expect(executed).toBe(1);
+    expect(r.suipayPaid).toMatchObject({ amount: '40513', amountUsd: 0.040513, amountUsdFormatted: '$0.040513' });
+  });
+});

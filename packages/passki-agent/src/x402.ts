@@ -1,3 +1,4 @@
+import { enforceUsdCap } from './usd.js';
 /**
  * x402 auto-pay for Passki agents: read an HTTP 402's payment requirements (the v2 PAYMENT-REQUIRED header or a
  * JSON body), pick a Sui option (USDC preferred, SUI accepted), pay it from the agent's own wallet, and retry with
@@ -155,7 +156,11 @@ export interface X402FetchOptions {
   /** Retries while the server hasn't indexed the payment yet (default 5, 1.5 s apart). */
   retries?: number;
   retryDelayMs?: number;
-  onPaying?: (choice: X402Choice) => void;
+  onPaying?: (choice: X402Choice) => void | Promise<void>;
+  /** Per-request ceiling in US dollars (USDC exact; SUI via the live SUI/USD price, failing closed if unavailable). */
+  maxPriceUsd?: number;
+  /** SUI/USD price lookup override (tests). Defaults to the cached Coinbase spot lookup. */
+  getSuiUsdPrice?: () => Promise<number | null>;
 }
 
 export interface X402FetchResult {
@@ -164,7 +169,7 @@ export interface X402FetchResult {
   data: unknown;
   headers: Record<string, string>;
   /** What this call paid, or null when the resource was free / not x402. */
-  paid: null | { digest: string; network: SuiNetwork; asset: X402AssetKind; coinType: string; amount: string; payTo: string };
+  paid: null | { digest: string; network: SuiNetwork; asset: X402AssetKind; coinType: string; amount: string; payTo: string; amountUsd?: number; amountUsdFormatted?: string };
   receipt: Record<string, unknown> | null;
 }
 
@@ -196,7 +201,8 @@ export async function x402Fetch(url: string, init: RequestInit = {}, opts: X402F
   }
   const max = opts.maxPrice?.[choice.kind] ?? DEFAULT_MAX_PRICE[choice.kind];
   if (choice.amount > max) throw new Error('Price ' + choice.amount + ' (' + choice.kind + ' base units) is over the ceiling of ' + max + ' for this request');
-  opts.onPaying?.(choice);
+  await enforceUsdCap({ asset: choice.kind, amount: choice.amount, maxPriceUsd: opts.maxPriceUsd, getSuiUsdPrice: opts.getSuiUsdPrice });
+  await opts.onPaying?.(choice);
   const digest = await opts.pay(choice);
   const payment = encodePaymentSignature({ network: choice.network, digest, scheme: choice.accept.scheme });
   const paid = { digest, network: choice.network, asset: choice.kind, coinType: choice.coinType, amount: choice.amount.toString(), payTo: choice.payTo };

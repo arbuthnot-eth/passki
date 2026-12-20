@@ -1,3 +1,4 @@
+import { enforceUsdCap } from './usd.js';
 /**
  * Base (EVM) x402 buyer support for Passki agents: the x402 "exact" scheme on Base mainnet (eip155:8453 / "base")
  * and Base Sepolia (eip155:84532 / "base-sepolia"), paid with a gasless EIP-3009 transferWithAuthorization that the
@@ -286,12 +287,15 @@ export interface MultiChainX402Options {
   signHeaders?: (paymentHeader: string) => Promise<Record<string, string>>;
   retries?: number;
   retryDelayMs?: number;
-  onPaying?: (choice: X402Choice) => void;
+  onPaying?: (choice: X402Choice) => void | Promise<void>;
+  /** Per-request ceiling in US dollars (see X402FetchOptions.maxPriceUsd). */
+  maxPriceUsd?: number;
+  getSuiUsdPrice?: () => Promise<number | null>;
   /** EVM account that signs Base EIP-3009 authorizations. Without it, Base options are ignored (Sui-only). */
   evmAccount?: EvmAccount | null;
   /** Which rail to try first when the 402 offers both (default "sui"). */
   preferNetwork?: X402NetworkPreference;
-  onPayingBase?: (choice: BaseX402Choice) => void;
+  onPayingBase?: (choice: BaseX402Choice) => void | Promise<void>;
 }
 
 export interface MultiChainX402Result {
@@ -349,7 +353,11 @@ export async function x402FetchMultiChain(url: string, init: RequestInit, opts: 
   const choice = pick.base;
   const max = opts.maxPrice?.USDC ?? DEFAULT_MAX_PRICE.USDC;
   if (choice.amount > max) throw new Error('Price ' + choice.amount + ' (USDC base units) is over the ceiling of ' + max + ' for this request');
-  opts.onPayingBase?.(choice);
+  await enforceUsdCap({ asset: 'USDC', amount: choice.amount, maxPriceUsd: opts.maxPriceUsd });
+  await opts.onPayingBase?.(choice);
+  if (!opts.onPayingBase && opts.onPaying) {
+    await opts.onPaying({ accept: choice.accept, kind: 'USDC', network: choice.network as never, amount: choice.amount, payTo: choice.payTo, coinType: choice.asset });
+  }
   const signed = signBaseAuthorization(choice, opts.evmAccount!);
   const payHeaders = encodeBasePaymentHeaders({ x402Version: required.x402Version, choice, signed });
   const primary = payHeaders['payment-signature'] ?? payHeaders['x-payment'];

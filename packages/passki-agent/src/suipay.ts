@@ -7,6 +7,7 @@
  * existing plain x402 USDC/SUI flow unchanged.
  */
 import { Transaction } from '@mysten/sui/transactions';
+import { enforceUsdCap } from './usd.js';
 import { normalizeSuiAddress, normalizeStructTag } from '@mysten/sui/utils';
 import {
   SUIPAY_MAINNET, SUIPAY_USDC, SUI_CLOCK,
@@ -33,6 +34,8 @@ export interface SuiPayAgentConfig {
   allowDirect?: boolean;
   /** Per-payment ceiling in base units (default 1 USDC = 1_000_000). */
   maxAmount?: bigint | string;
+  /** Per-payment ceiling in US dollars (USDC exact; a SUI offer uses the live SUI/USD price and fails closed if unavailable). */
+  maxPriceUsd?: number;
   deployment?: SuiPayDeployment;
   /**
    * Ask Passki's /api/sponsor-gas to pay the SUI gas of delegate settlement transactions, so a PQ agent palias with
@@ -63,6 +66,8 @@ export interface SuiPayHooks {
   executeSponsored?: (tx: Transaction, network: SuiPayNetwork, sponsorApi: string) => Promise<string>;
   fetch?: typeof fetch;
   now?: () => number;
+  /** SUI/USD price lookup override (tests). */
+  getSuiUsdPrice?: () => Promise<number | null>;
 }
 
 export class SuiPayError extends Error {
@@ -102,6 +107,14 @@ export async function prepareSuiPaySettlement(offer: SuiPayOffer, url: string, i
   if (offer.expiresAt <= now) throw new SuiPayError('SuiPay challenge expired', 'expired');
   const max = BigInt(cfg.maxAmount ?? 1_000_000n);
   if (BigInt(offer.amount) > max) throw new SuiPayError('SuiPay price ' + offer.amount + ' base units is over the ceiling of ' + max, 'over_ceiling');
+  if (cfg.maxPriceUsd != null) {
+    try {
+      await enforceUsdCap({ asset: offer.asset, amount: offer.amount, maxPriceUsd: cfg.maxPriceUsd, getSuiUsdPrice: hooks.getSuiUsdPrice });
+    } catch (e) {
+      if (e instanceof Error && e.name === 'UsdCapError') throw new SuiPayError(e.message, (e as { code: string }).code);
+      throw e;
+    }
+  }
   const u = new URL(url);
   if (offer.resource && new URL(offer.resource).origin !== u.origin) throw new SuiPayError('SuiPay offer resource origin differs from the request origin', 'origin');
   const method = (init.method ?? 'GET').toUpperCase();

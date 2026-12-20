@@ -57,6 +57,31 @@ receipt (`PAYMENT-RESPONSE`) comes back decoded. No spending-policy engine: the 
 ceiling (default 1 USDC / 0.1 SUI, `--max-price` in base units) against a bad quote. In code:
 `await agent.fetch(url, init)`, or the chain-agnostic `x402Fetch(url, init, { pay })`.
 
+### Micropayments in US dollars ($)
+
+Paid results report the price in dollars: `paid.amountUsd` / `paid.amountUsdFormatted` (and the same on
+`suipayPaid`). USDC (Sui, Base, SuiPay) is exact, so 5000 base units is `amountUsd: 0.005`, `"$0.005"`.
+SUI is converted with the live SUI/USD spot price (Coinbase, cached 60 s, 2.5 s timeout) and marked approximate,
+e.g. `"~$0.003"`; if the price feed is offline the fields are simply omitted and the payment still succeeds.
+The CLI `fetch` progress line on stderr shows the same $ amounts:
+
+```
+paying $0.005 USDC to 0x… on sui:mainnet…
+paying ~$0.003 (0.005 SUI) to 0x… on sui:mainnet…
+```
+
+`--max-price-usd <dollars>` (in code `maxPriceUsd`, MCP `maxPriceUsd` on `passki_x402_fetch` and
+`passki_suipay_fetch`) sets a per-request ceiling in dollars on top of the base-unit ceilings:
+
+```sh
+node passki-agent.mjs fetch scout https://api.example.com/report --max-price-usd 0.01   # refuse anything over $0.01
+```
+
+For USDC the cap is exact (`$0.01` = 10000 base units). For a SUI payment the cap is checked against the live
+SUI/USD price; if a USD cap was requested and the price cannot be fetched, the agent refuses to pay (fails closed).
+Helpers are exported from `@passki/agent`: `formatUsd`, `usdcBaseUnitsToUsd`, `usdToUsdcBaseUnits`, `suiMistToUsd`,
+`usdToSuiMist`, `fetchSuiUsdPrice`, `formatPaymentAmountUsd`.
+
 ## x402 auto-pay on Base (EIP-3009 USDC)
 
 With an EVM key configured, `fetch` (CLI `passki-agent fetch`, MCP `passki_x402_fetch`) can also pay x402
