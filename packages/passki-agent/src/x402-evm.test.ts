@@ -312,6 +312,7 @@ describe('CLI evm-key', () => {
       expect(g.exitCode).toBe(0);
       const out = JSON.parse(g.stdout.toString());
       const file = join(d, 'zq-evm.evm.key');
+      expect(readFileSync(file, 'utf8')).toMatch(/^0x[0-9a-f]{64}\n$/);
       expect(statSync(file).mode & 0o777).toBe(0o600);
       const key = readFileSync(file, 'utf8').trim();
       expect(out.evmAddress).toBe(evmAccountFromPrivateKey(key).address);

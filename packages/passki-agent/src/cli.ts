@@ -121,21 +121,27 @@ function load(label: string | undefined): PasskiAgent {
  * then <dir>/<agent>.evm.key (written 0600 by evm-key --generate). Returns null when none is configured.
  * The key itself is never printed.
  */
+/** True when p is an existing regular file (one stat call, no check-then-use race). */
+function isFile(p: string): boolean {
+  try { return statSync(p).isFile(); } catch { return false; }
+}
+/** Read a key file, warning when it is readable by group/others. */
+function readEvmKeyFile(p: string): string {
+  if (statSync(p).mode & 0o077) process.stderr.write('passki-agent: warning: EVM key file ' + p + ' is readable by group/others; run chmod 600 on it\n');
+  return readFileSync(p, 'utf8').trim();
+}
+/** Sidecar EVM key path for an agent label or key-file path. */
+const evmKeyPath = (label: string) => (isFile(label) ? label.replace(/\.json$/, '') : join(dir, agentKeyLabel(label))) + '.evm.key';
+
 function evmKeyFor(label: string | undefined): string | null {
-  const readKeyFile = (p: string) => {
-    const mode = statSync(p).mode & 0o077;
-    if (mode) process.stderr.write('passki-agent: warning: EVM key file ' + p + ' is readable by group/others; run chmod 600 on it\n');
-    return readFileSync(p, 'utf8').trim();
-  };
-  const resolve = (v: string) => (existsSync(v) && statSync(v).isFile() ? readKeyFile(v) : v.trim());
+  const resolve = (v: string) => (isFile(v) ? readEvmKeyFile(v) : v.trim());
   const inline = flag('evm-key');
   if (inline) return resolve(inline);
   const env = process.env.PASSKI_EVM_PRIVATE_KEY?.trim();
   if (env) return resolve(env);
   if (label) {
-    const base = existsSync(label) ? label.replace(/\.json$/, '') : join(dir, agentKeyLabel(label));
-    const p = base + '.evm.key';
-    if (existsSync(p)) return readKeyFile(p);
+    const p = evmKeyPath(label);
+    if (isFile(p)) return readEvmKeyFile(p);
   }
   return null;
 }
@@ -406,16 +412,16 @@ async function main() {
     case 'evm-key': {
       const label = positional[1];
       if (!label) die('usage: passki-agent evm-key <name> [--generate]   show (or create) the Base x402 EVM address; the key is stored 0600 and never printed');
-      const base = existsSync(label) ? label.replace(/\.json$/, '') : join(dir, agentKeyLabel(label));
-      const p = base + '.evm.key';
-      if (args.includes('--generate') && !existsSync(p)) {
+      const p = evmKeyPath(label);
+      if (args.includes('--generate')) {
         mkdirSync(dir, { recursive: true, mode: 0o700 });
-        writeFileSync(p, generateEvmPrivateKey() + '\n', { mode: 0o600 });
+        // 'wx' creates the file only if it does not exist yet, so an existing key is never overwritten.
+        try { writeFileSync(p, generateEvmPrivateKey() + '\n', { mode: 0o600, flag: 'wx' }); } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e; }
         chmodSync(p, 0o600);
       }
       const k = evmKeyFor(label);
       if (!k) die('no EVM key for ' + label + ' (run: passki-agent evm-key ' + label + ' --generate, or set PASSKI_EVM_PRIVATE_KEY)');
-      out({ evmAddress: evmAccountFromPrivateKey(k!).address, keyFile: existsSync(p) ? p : null, network: 'Base (eip155:8453) / Base Sepolia (eip155:84532)' });
+      out({ evmAddress: evmAccountFromPrivateKey(k!).address, keyFile: isFile(p) ? p : null, network: 'Base (eip155:8453) / Base Sepolia (eip155:84532)' });
       return;
     }
     case 'fetch':
