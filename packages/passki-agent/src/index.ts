@@ -52,6 +52,10 @@ import { suiPayFetch, inspectSuiPayGrant, type SuiPayAgentConfig, type SuiPayPai
 import type { SuiPayNetwork } from '../../../src/suipay.js';
 import { deriveAppSeed, deriveAgentStealthKeys, deriveAppEvmStealthAddress, normalizeAppScope, type AppEvmStealth } from './stealth.js';
 import { PSEUDONYMOUS_LOGIN_NAME } from './sign-in.js';
+import {
+  captureChallengeFetch, publishPaidFetchReceipt, receiptFromPaidFetch, resolveWalrusReceiptOption,
+  type WalrusReceiptOption, type WalrusReceiptRecord,
+} from './walrus-receipts.js';
 
 export * from './x402.js';
 export * from './suipay.js';
@@ -59,6 +63,7 @@ export * from './stealth.js';
 export * from './sign-in.js';
 export * from './init.js';
 export { createAgentMcpServer, AGENT_MCP_TOOLS } from './mcp.js';
+export * from './walrus-receipts.js';
 import { SuiGrpcClient } from '@mysten/sui/grpc';
 
 /** Fullnode gRPC endpoints. Building goes through gRPC: mainnet GraphQL now returns a
@@ -632,7 +637,29 @@ export class PasskiAgent {
     pay?: (choice: X402Choice) => Promise<string>;
     retryDelayMs?: number;
     onPaying?: (choice: X402Choice) => void;
-  } = {}): Promise<X402FetchResult & { suipayPaid?: SuiPayPaid | null }> {
+    /**
+     * Opt-in: sign this payment as a Walrus agent receipt (ML-DSA-65) and store it on Walrus. Default off
+     * (or PASSKI_WALRUS_RECEIPTS=1). A Walrus failure never fails the paid request; see result.walrusReceipt.
+     */
+    walrusReceipt?: WalrusReceiptOption;
+    /** Walrus HTTP transport (tests). Defaults to global fetch. */
+    walrusFetch?: typeof fetch;
+  } = {}): Promise<X402FetchResult & { suipayPaid?: SuiPayPaid | null; walrusReceipt?: WalrusReceiptRecord }> {
+    const rc = resolveWalrusReceiptOption(opts.walrusReceipt);
+    const cap = rc ? captureChallengeFetch(opts.fetch ?? fetch) : null;
+    const inner = cap ? { ...opts, fetch: cap.fetch, walrusReceipt: false as WalrusReceiptOption } : opts;
+    const r = await this.#fetchWithSuiPayInner(url, init, inner);
+    if (!rc || !cap) return r;
+    const suipay = !!r.suipayPaid;
+    if (!suipay && !r.paid) return r;
+    const receipt = receiptFromPaidFetch({
+      protocol: suipay ? 'suipay' : 'x402', palias: this.fullName, agentAddress: this.address, url,
+      method: init.method ?? 'GET', challenge: cap.challenge(), result: r,
+    });
+    return { ...r, walrusReceipt: await publishPaidFetchReceipt(receipt, this, rc, { fetch: opts.walrusFetch }) };
+  }
+
+  async #fetchWithSuiPayInner(url: string, init: RequestInit = {}, opts: Parameters<PasskiAgent['fetchWithSuiPay']>[2] = {}): Promise<X402FetchResult & { suipayPaid?: SuiPayPaid | null }> {
     const cfg = opts.suipay;
     if (cfg && (cfg.grantId || cfg.allowDirect)) {
       const f = opts.fetch ?? fetch;
@@ -671,7 +698,29 @@ export class PasskiAgent {
     pay?: (choice: X402Choice) => Promise<string>;
     retryDelayMs?: number;
     onPaying?: (choice: X402Choice) => void;
-  } = {}): Promise<X402FetchResult> {
+    /** Opt-in Walrus agent receipt for a paid x402 request (see fetchWithSuiPay). */
+    walrusReceipt?: WalrusReceiptOption;
+    walrusFetch?: typeof fetch;
+  } = {}): Promise<X402FetchResult & { walrusReceipt?: WalrusReceiptRecord }> {
+    const rc = resolveWalrusReceiptOption(opts.walrusReceipt);
+    if (rc) {
+      const cap = captureChallengeFetch(opts.fetch ?? fetch);
+      const r = await x402Fetch(url, init, {
+        fetch: cap.fetch,
+        prefer: opts.prefer,
+        maxPrice: opts.maxPrice,
+        retryDelayMs: opts.retryDelayMs,
+        onPaying: opts.onPaying,
+        pay: opts.pay ?? ((c) => this.sendX402Payment(c, { fullnodeUrl: opts.fullnodeUrl })),
+        signHeaders: this.name ? (payment) => this.aiHeaders(payment) : undefined,
+      });
+      if (!r.paid) return r;
+      const receipt = receiptFromPaidFetch({
+        protocol: 'x402', palias: this.fullName, agentAddress: this.address, url, method: init.method ?? 'GET',
+        challenge: cap.challenge(), result: r,
+      });
+      return { ...r, walrusReceipt: await publishPaidFetchReceipt(receipt, this, rc, { fetch: opts.walrusFetch }) };
+    }
     return x402Fetch(url, init, {
       fetch: opts.fetch,
       prefer: opts.prefer,

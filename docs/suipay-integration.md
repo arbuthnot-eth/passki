@@ -106,6 +106,9 @@ Use small amounts (for example 1 USDC in the account, a 0.5 USDC budget).
 - **Not merged or deployed.** This branch is for review only.
 
 
+## Walrus receipts
+
+Agents can opt in to ML-DSA-65 signed Walrus receipts for each SuiPay or x402 micropayment (\`--walrus-receipt\`, \`walrusReceipt\`, or \`PASSKI_WALRUS_RECEIPTS=1\`). See [walrus-receipts.md](./walrus-receipts.md).
 
 ## Sponsored SuiPay settlement (zero-SUI agent paliases)
 

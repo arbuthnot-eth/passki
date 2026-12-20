@@ -1,0 +1,101 @@
+# Walrus agent payment receipts (ML-DSA-65)
+
+Every micropayment a Passki agent makes can leave a signed, content-addressed receipt on Walrus. Each agent is a
+**palias** (a payment alias, such as `juno-agent.passki.eth`): a name that points at the agent's post-quantum
+ML-DSA-65 key. Anyone holding a receipt's Walrus blob id can check what the agent bought, what it paid, which
+SuiPay grant authorized it, and which palias signed it. This answers the founders' call for agent actions that can
+be verified through a credibly neutral layer.
+
+Code: [`packages/passki-agent/src/walrus-receipts.ts`](../packages/passki-agent/src/walrus-receipts.ts). It reuses
+Passki's existing ML-DSA-65 helpers (`src/sui-pq.ts`) and Walrus mainnet operators (`src/client/walrus.ts`). No new
+dependencies.
+
+## Envelope
+
+```json
+{
+  "receipt": {
+    "version": 1,
+    "protocol": "suipay",
+    "palias": "juno-agent.passki.eth",
+    "agentAddress": "0xac58…c2cc",
+    "scheme": "ml-dsa-65",
+    "timestamp": "2026-12-20T08:30:00.000Z",
+    "url": "https://suipay-gateway.sui.io/v1/…",
+    "method": "POST",
+    "challenge": { "status": 402, "wwwAuthenticate": "Payment id=…, realm=suipay, …" },
+    "paymentReceipt": { "status": "settled", "txDigest": "…" },
+    "txDigest": "…",
+    "grantId": "0x…",
+    "accountId": "0x…",
+    "amount": "40513",
+    "asset": "0xdba3…::usdc::USDC",
+    "recipient": "0x…"
+  },
+  "receiptHash": "<hex sha256 of the canonical receipt JSON>",
+  "publicKey": "<base64 1952-byte ML-DSA-65 public key>",
+  "signature": "<base64 Sui ML-DSA-65 serialized signature, flag 0x07>"
+}
+```
+
+- `protocol` is `"suipay"` or `"x402"`. `grantId` / `accountId` appear only for SuiPay delegate payments.
+- `challenge` is the first HTTP 402 the agent saw: the SuiPay MPP `WWW-Authenticate` header, or the x402
+  `PAYMENT-REQUIRED` header (decoded) or JSON body.
+- `paymentReceipt` is the server's `Payment-Receipt` (SuiPay) or `PAYMENT-RESPONSE` (x402), decoded when possible.
+- **Canonical JSON**: object keys sorted recursively, no whitespace, `undefined` members dropped. The hash is the
+  SHA-256 of that string.
+- **Signature**: the agent signs `"Passki Walrus Agent Payment Receipt v1\n" + canonical receipt` as a Sui personal
+  message with its ML-DSA-65 key. The domain prefix keeps a receipt signature from being replayed as a login or
+  other Passki signature. The result is a standard flag-0x07 signature, so
+  `POST https://passki.xyz/api/pq/verify` accepts it too.
+- Only public material is stored: the receipt, its hash, the public key and the signature. The agent's key never
+  leaves its machine.
+
+## Opt in (off by default)
+
+Nothing changes unless receipts are enabled:
+
+| Where | How |
+| --- | --- |
+| SDK | `agent.fetch(url, init, { walrusReceipt: true })` or `agent.fetchWithSuiPay(url, init, { suipay, walrusReceipt: { epochs: 10 } })` |
+| CLI | `passki-agent fetch juno-agent <url> --walrus-receipt [--walrus-publisher URL] [--walrus-aggregator URL] [--walrus-epochs N]` |
+| MCP | `walrusReceipt: true` (or `{ publisherUrl, aggregatorUrl, epochs }`) on `passki_x402_fetch` / `passki_suipay_fetch` |
+| Env | `PASSKI_WALRUS_RECEIPTS=1` |
+
+A receipt is published only when the call actually paid. If Walrus is unreachable, the paid request still
+succeeds: `result.walrusReceipt` comes back as `{ ok: false, error, envelope }` with the signed envelope, so it can
+be uploaded later with `publishAgentReceipt(envelope)`.
+
+Walrus endpoints default to Passki's mainnet publisher and aggregator lists. Override them with
+`PASSKI_WALRUS_PUBLISHER` / `PASSKI_WALRUS_AGGREGATOR`, the config object, or the CLI flags. Blobs are stored for
+5 epochs unless `epochs` says otherwise.
+
+## Verify
+
+```bash
+passki-agent verify-receipt <blobId>            # fetch from Walrus, check hash + ML-DSA-65 signature
+passki-agent verify-receipt receipt.json        # or a saved envelope (also "-" for stdin)
+passki-agent verify-receipt <blobId> --online   # also check the palias binding on passki.xyz
+```
+
+The exit code is 0 only when the receipt is valid. MCP: `passki_verify_receipt` with `blobId` or `envelope`, plus
+optional `online: true`.
+
+`verifyAgentReceipt(envelope, { online })` checks that:
+
+1. the receipt matches the v1 schema (unknown fields are rejected);
+2. `receiptHash` equals the SHA-256 of the canonical receipt;
+3. `publicKey` is the key inside the signature, and derives the signer address;
+4. the ML-DSA-65 signature verifies over the domain-separated canonical receipt;
+5. the signer address equals `receipt.agentAddress`;
+6. with `online: true`, `GET https://passki.xyz/api/pq/name/<palias>` reports the signer as the ML-DSA-65 key bound
+   to that palias (`passki.pq`).
+
+Online binding covers `.passki.eth` paliases. A tampered field breaks the hash, and re-hashing a tampered receipt
+breaks the signature.
+
+## Library
+
+```ts
+import { signAgentReceipt, publishAgentReceipt, fetchAgentReceipt, verifyAgentReceipt } from '@passki/agent';
+```
