@@ -4,7 +4,7 @@ import { limitReverseNames } from './name-index-privacy.js';
 import { Hono } from 'hono';
 import { agentsMiddleware } from 'hono-agents';
 import { ultronKeypair, hasUltronKey, requireUltronSig, internalAuthToken, constantTimeEqual } from './ultron-key.js';
-import { evaluateSponsorTx, enforceSponsorInputOwnership, rpcOwnerLookup } from './sponsor-policy.js';
+import { evaluateSponsorTx, enforceSponsorInputOwnership, rpcOwnerLookup, targetsSuiPayPackage, evaluateSuiPaySponsoredSettlement } from './sponsor-policy.js';
 import { createUsdcBridgeApp } from './cctp-v2.js';
 import { handleSuiJsonRpc, handleSuiJsonRpcBody } from './sui-jsonrpc-shim.js';
 import { reserveSponsorBudget, sponsorSpentToday, reserveDailyBudgets } from './agents/sponsor-quota.js';
@@ -1925,7 +1925,16 @@ app.post('/api/sponsor-gas', async (c) => {
     const bytes = Uint8Array.from(atob(txBytes), ch => ch.charCodeAt(0));
 
     // Decode and police the tx before signing — see sponsor-policy.ts.
-    const decision = evaluateSponsorTx(bytes, keypair.toSuiAddress(), senderAddress);
+    // Any tx that calls the SuiPay package takes the strict, pinned SuiPay
+    // settlement path (no SuiNS gate: agents are PQ paliases). It never falls
+    // through to the general policy.
+    let decision: { ok: true; sender: string; gated: boolean; budgetMist: bigint } | { ok: false; reason: string };
+    if (targetsSuiPayPackage(bytes)) {
+      const sp = evaluateSuiPaySponsoredSettlement(bytes, keypair.toSuiAddress(), senderAddress);
+      decision = sp.ok ? { ok: true, sender: sp.sender, gated: false, budgetMist: sp.budgetMist } : sp;
+    } else {
+      decision = evaluateSponsorTx(bytes, keypair.toSuiAddress(), senderAddress);
+    }
     if (!decision.ok) {
       console.warn('[sponsor-gas] refused:', decision.reason);
       return c.json({ error: `Sponsorship refused: ${decision.reason}` }, 403);

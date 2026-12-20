@@ -100,8 +100,35 @@ Use small amounts (for example 1 USDC in the account, a 0.5 USDC budget).
 - **Registry shard recipient.** It is not settled which recipient selects the shard. The live settlement's event recipient (\`0x7373...\`) differed from the live 402 \`payTo\` (\`0x1774...\`). The agent tries the policy-target recipient first and falls back to \`payTo\`. Check this against a real settlement.
 - **Direct refundable argument order.** The argument roles of \`payment::settle_direct_to_refund_vault\` were inferred from the package disassembly, not confirmed by a live transaction. The grant settlement paths match live transactions.
 - **Post-quantum delegate.** It is untested whether a Passki ML-DSA-65 agent address works as a grant delegate on chain. Settlement requires the sender to equal the delegate, so this needs a live check.
-- **Gas.** Sponsored gas is not implemented; the agent pays its own SUI gas for settlement.
+- **Gas.** By default the agent pays its own SUI gas for settlement. Opt-in sponsored gas is described below.
 - **Server-side verification (deferred).** This PR does not add SuiPay MPP verification to \`src/server\`. Passki's existing x402 verification is untouched. Verifying \`Authorization: Payment\` proofs (checking the settlement digest, payer, amount and challenge binding against the chain) is an optional follow-up.
 - **Discovery limits.** Account and grant discovery scans recent \`PoolCreated\` / \`GrantCreated\` events (up to 500 of each).
 - **Not merged or deployed.** This branch is for review only.
 
+
+
+## Sponsored SuiPay settlement (zero-SUI agent paliases)
+
+An agent palias (a Passki payment/account alias such as `juno-agent.passki.eth`) can spend a USDC grant without holding any SUI. Passki's gas sponsor co-signs the settlement transaction as gas owner.
+
+**Server (`POST /api/sponsor-gas`).** Any transaction that calls the SuiPay mainnet package `0x7a7f42731c1013e67695c258a25a9fe4152a001c4c98d5fe141c30974387e90e` is checked by `evaluateSuiPaySponsoredSettlement` in `src/server/sponsor-policy.ts` and never falls through to the general sponsor policy. It is co-signed only if all of these hold:
+
+- the sender is set and is not the sponsor, and the gas owner is the sponsor;
+- the gas budget is set and at most 0.05 SUI (`MAX_SUIPAY_SPONSOR_BUDGET_MIST`);
+- if `senderAddress` is given, it matches the transaction sender;
+- there is exactly one command, a call to `spend_account::settle_policy`, `settle_policy_to_refund_vault`, `settle_any_recipient` or `settle_any_recipient_to_refund_vault`, with mainnet USDC as the only type argument;
+- every input is a pure value or a shared object (no owned or receiving objects), and the gas coin is never an argument;
+- the arguments follow the live settlement layout: the pinned `ExclusionDirectory` first, shared registry, account and grant, pure scalars and hashes, the `Clock` (`0x6`), and for the refund-vault variants the pinned `RefundConfig`.
+
+The existing guards still run afterwards: `enforceSponsorInputOwnership` (no sponsor-owned inputs, fails closed), the per-IP and per-sender rate limits, and the daily per-sender and global sponsor quota. The SuiNS-NFT gate is not applied on this path, because agent paliases are post-quantum names rather than SuiNS registrations; the pinned shape is what limits what the sponsor pays for. Direct-rail `payment::settle` calls are not sponsored, since they spend the agent's own coins.
+
+**Agent.** `PasskiAgent.executeSponsoredTransaction(tx)` reads `/api/sponsor-info` (sponsor address and gas coins), sets the sponsor as gas owner, builds, signs with the agent's ML-DSA-65 key, asks `/api/sponsor-gas` to co-sign, and submits both signatures. With `sponsorGas` set, `fetchWithSuiPay` uses it for delegate-rail settlements.
+
+```
+passki-agent fetch juno-agent <url> --suipay-grant <grantId> --sponsor-gas
+# or: PASSKI_SUIPAY_SPONSOR_GAS=1   (a URL instead of 1 points at another Passki API)
+```
+
+The MCP tool `passki_suipay_fetch` accepts `sponsorGas: true`.
+
+**Mainnet caveats.** Not yet exercised on mainnet: whether an ML-DSA-65 sender can be a SuiPay grant delegate, and whether validators accept a transaction co-signed by an ML-DSA-65 sender and the sponsor's key scheme. Both need a live sponsored settlement. This branch is not merged or deployed, so production `/api/sponsor-gas` does not yet accept SuiPay settlements.

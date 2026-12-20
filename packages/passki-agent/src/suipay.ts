@@ -34,6 +34,11 @@ export interface SuiPayAgentConfig {
   /** Per-payment ceiling in base units (default 1 USDC = 1_000_000). */
   maxAmount?: bigint | string;
   deployment?: SuiPayDeployment;
+  /**
+   * Ask Passki's /api/sponsor-gas to pay the SUI gas of delegate settlement transactions, so a PQ agent palias with
+   * 0 SUI can spend its USDC grant. `true` uses https://passki.xyz; a string is the API base URL. Delegate rail only.
+   */
+  sponsorGas?: boolean | string;
 }
 
 export interface SuiPayPaid {
@@ -54,6 +59,8 @@ export interface SuiPayHooks {
   address: string;
   /** Builds, signs with the agent's key and executes; returns the digest. */
   execute: (tx: Transaction, network: SuiPayNetwork) => Promise<string>;
+  /** Executes a delegate settlement with Passki-sponsored gas (required when cfg.sponsorGas is set). */
+  executeSponsored?: (tx: Transaction, network: SuiPayNetwork, sponsorApi: string) => Promise<string>;
   fetch?: typeof fetch;
   now?: () => number;
 }
@@ -214,7 +221,14 @@ export async function suiPayFetch(url: string, init: RequestInit, cfg: SuiPayAge
   if (!(rail === 'delegate' && cfg.grantId) && !(rail === 'direct' && cfg.allowDirect)) return null;
   await res0.arrayBuffer().catch(() => undefined);
   const { tx, paid, network } = await prepareSuiPaySettlement(offer, url, init, cfg, hooks);
-  const digest = await hooks.execute(tx, network);
+  let digest: string;
+  if (cfg.sponsorGas && paid.rail === 'delegate') {
+    if (!hooks.executeSponsored) throw new SuiPayError('Sponsored SuiPay settlement is not available in this context', 'sponsor_unavailable');
+    const api = typeof cfg.sponsorGas === 'string' ? cfg.sponsorGas : 'https://passki.xyz';
+    digest = await hooks.executeSponsored(tx, network, api);
+  } else {
+    digest = await hooks.execute(tx, network);
+  }
   const headers = new Headers(init.headers);
   headers.set('authorization', encodeSuiPayProof({ offer, payer: normalizeSuiAddress(hooks.address), txDigest: digest }));
   const res = await f(url, { ...init, headers });
