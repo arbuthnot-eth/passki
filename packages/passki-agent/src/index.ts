@@ -366,6 +366,50 @@ export class PasskiAgent {
   }
 
   /**
+   * Execute a transaction this agent sends while Passki (/api/sponsor-gas) pays the SUI gas: fetch the sponsor's
+   * address and gas coins, set the sponsor as gas owner, sign the built bytes with this agent's ML-DSA-65 key, ask
+   * /api/sponsor-gas to co-sign, and submit both signatures. The agent needs no SUI. The server only co-signs the
+   * pinned SuiPay delegate settlement shape (see src/server/sponsor-policy.ts).
+   */
+  async executeSponsoredTransaction(tx: Transaction, opts: { sponsorApi?: string; fullnodeUrl?: string; fetch?: typeof fetch; gasBudgetMist?: bigint; submit?: (bytes: Uint8Array, signatures: string[]) => Promise<string> } = {}): Promise<string> {
+    const api = (opts.sponsorApi ?? DEFAULT_API).replace(/\/$/, '');
+    const f = opts.fetch ?? fetch;
+    const client = new SuiGrpcClient({ baseUrl: opts.fullnodeUrl ?? SUI_FULLNODE['sui:mainnet'], network: 'mainnet' });
+    const infoRes = await f(api + '/api/sponsor-info');
+    const info = await infoRes.json().catch(() => ({})) as { sponsorAddress?: string; gasCoins?: Array<{ objectId: string; version: string; digest: string }>; error?: string };
+    if (!infoRes.ok || !info.sponsorAddress || !info.gasCoins?.length) {
+      throw new Error('Gas sponsorship unavailable: ' + (info.error ?? ('HTTP ' + infoRes.status + ' from ' + api + '/api/sponsor-info')));
+    }
+    tx.setSenderIfNotSet(this.address);
+    tx.setGasOwner(info.sponsorAddress);
+    tx.setGasPayment(info.gasCoins.map((c) => ({ objectId: c.objectId, version: String(c.version), digest: c.digest })));
+    tx.setGasBudget(opts.gasBudgetMist ?? 50_000_000n);
+    const { referenceGasPrice } = await client.getReferenceGasPrice();
+    tx.setGasPrice(BigInt(referenceGasPrice));
+    const bytes = await tx.build({ client: client as never });
+    const { signature } = this.signTransaction(bytes);
+    let b64 = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) b64 += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    const sigRes = await f(api + '/api/sponsor-gas', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ txBytes: btoa(b64), senderAddress: this.address }),
+    });
+    const sig = await sigRes.json().catch(() => ({})) as { sponsorSig?: string; error?: string };
+    if (!sigRes.ok || !sig.sponsorSig) throw new Error('Gas sponsorship refused: ' + (sig.error ?? ('HTTP ' + sigRes.status)));
+    const digest = TransactionDataBuilder.getDigestFromBytes(bytes);
+    type Failed = { digest?: string; status?: { error?: unknown }; effects?: { status?: { error?: unknown } } };
+    if (opts.submit) return opts.submit(bytes, [signature, sig.sponsorSig]);
+    const exec = await client.executeTransaction({ transaction: bytes, signatures: [signature, sig.sponsorSig], include: { effects: true } } as never) as { Transaction?: { digest: string }; FailedTransaction?: Failed };
+    if (!exec.Transaction) {
+      const fl = exec.FailedTransaction;
+      throw new Error(`Sponsored transaction ${fl?.digest ?? digest} failed: ${JSON.stringify(fl?.status?.error ?? fl?.effects?.status?.error ?? 'unknown')}`);
+    }
+    await client.waitForTransaction({ digest, timeout: 60_000 }).catch(() => {});
+    return digest;
+  }
+
+  /**
    * From nothing to an active dWallet in one call, paid by this agent: prepare the DKG locally (its own seed and
    * address), pay for it, accept the encrypted share, wait until active, and return the new addresses. The DKG's
    * digest is remembered in `pending` the moment it is paid for, so a failure later resumes instead of paying twice.
@@ -598,6 +642,7 @@ export class PasskiAgent {
           address: this.address,
           fetch: opts.fetch,
           execute: (tx, network: SuiPayNetwork) => this.executeTransaction(tx, { fullnodeUrl: opts.fullnodeUrl ?? SUI_FULLNODE[network] }),
+          executeSponsored: (tx, network: SuiPayNetwork, sponsorApi: string) => this.executeSponsoredTransaction(tx, { sponsorApi, fullnodeUrl: opts.fullnodeUrl ?? SUI_FULLNODE[network], fetch: opts.fetch }),
         }, first.clone());
         if (r) return { status: r.status, ok: r.ok, data: r.data, headers: r.headers, paid: null, receipt: (r.receipt as Record<string, unknown> | null) ?? null, suipayPaid: r.paid };
       }
