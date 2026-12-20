@@ -10,7 +10,8 @@ import { generateStealthAddress } from '../../../src/stealth-eip5564.js';
 import type { X402AssetKind, X402Choice } from './x402.js';
 import type { X402NetworkPreference } from './x402-evm.js';
 import type { SuiPayAgentConfig } from './suipay.js';
-import { fetchAgentReceipt, isWalrusBlobId, verifyAgentReceipt, type WalrusReceiptOption } from './walrus-receipts.js';
+import { fetchWalrusBlobJson, isWalrusBlobId, type WalrusReceiptOption } from './walrus-receipts.js';
+import { flushReceiptBatch, receiptQueueStatus, verifyAnyReceiptEnvelope } from './receipt-batch.js';
 import { inspectAgentVault } from './agent-vault.js';
 import { normalizeMaxPriceUsd } from './usd.js';
 
@@ -26,9 +27,16 @@ function walrusArg(v: unknown): WalrusReceiptOption | undefined {
       ...(o.maxTipUsd !== undefined ? { maxTipUsd: normalizeMaxPriceUsd(o.maxTipUsd) } : {}),
       ...(typeof o.aggregatorUrl === 'string' ? { aggregatorUrl: o.aggregatorUrl } : {}),
       ...(typeof o.epochs === 'number' ? { epochs: o.epochs } : {}),
+      ...(o.mode === 'queue' || o.mode === 'publish' ? { mode: o.mode } : {}),
+      ...(typeof o.queueDir === 'string' ? { queueDir: o.queueDir } : {}),
     };
   }
   return undefined;
+}
+
+/** Queue directory for batch tools: explicit queueDir, or PASSKI_RECEIPT_QUEUE_DIR / ~/.passki/receipts. */
+function queueOpts(args: Json): { queueDir?: string } {
+  return typeof args.queueDir === 'string' && args.queueDir ? { queueDir: args.queueDir } : {};
 }
 
 export interface AgentSuiPayDefaults extends SuiPayAgentConfig {}
@@ -88,7 +96,7 @@ export const AGENT_MCP_TOOLS = [
         preferNetwork: { type: 'string', enum: ['sui', 'base'], description: 'Rail to try first when the 402 offers both Sui and Base (default sui)' },
         maxPriceUsd: { type: 'number', description: 'Per-request ceiling in US dollars ($). USDC is compared exactly; SUI uses the live SUI/USD price and is refused if that price is unavailable' },
         maxPrice: { type: 'string', description: 'Per-request ceiling in base units of the chosen asset (default 1 USDC / 0.1 SUI)' },
-        walrusReceipt: { description: 'Opt-in: after paying, sign an ML-DSA-65 Walrus receipt for this payment and store it on Walrus (true, or { publisherUrl, publisherToken, uploadRelayUrl, maxTipUsd, aggregatorUrl, epochs }). Returns walrusReceipt.blobId.' },
+        walrusReceipt: { description: 'Opt-in: after paying, sign an ML-DSA-65 Walrus receipt for this payment and store it on Walrus (true, or { publisherUrl, publisherToken, uploadRelayUrl, maxTipUsd, aggregatorUrl, epochs }). Returns walrusReceipt.blobId. Use { mode: "queue" } to sign and queue it locally at $0 for a later batched flush (passki_flush_receipt_batch).' },
       },
       required: ['url'],
     },
@@ -108,7 +116,7 @@ export const AGENT_MCP_TOOLS = [
         allowDirect: { type: 'boolean', description: 'Allow direct-rail payment::settle from the agent\'s own coins' },
         maxAmount: { type: 'string', description: 'Per-payment ceiling in base units (default 1 USDC)' },
         maxPriceUsd: { type: 'number', description: 'Per-request ceiling in US dollars ($). USDC is compared exactly; SUI uses the live SUI/USD price and is refused if that price is unavailable' },
-        walrusReceipt: { description: 'Opt-in: after paying, sign an ML-DSA-65 Walrus receipt for this payment and store it on Walrus (true, or { publisherUrl, publisherToken, uploadRelayUrl, maxTipUsd, aggregatorUrl, epochs }). Returns walrusReceipt.blobId.' },
+        walrusReceipt: { description: 'Opt-in: after paying, sign an ML-DSA-65 Walrus receipt for this payment and store it on Walrus (true, or { publisherUrl, publisherToken, uploadRelayUrl, maxTipUsd, aggregatorUrl, epochs }). Returns walrusReceipt.blobId. Use { mode: "queue" } to sign and queue it locally at $0 for a later batched flush (passki_flush_receipt_batch).' },
         sponsorGas: { type: 'boolean', description: 'Have Passki (/api/sponsor-gas) pay the SUI gas of the delegate settlement, so an agent with 0 SUI can spend its USDC grant (or PASSKI_SUIPAY_SPONSOR_GAS=1)' },
       },
       required: ['url'],
@@ -136,7 +144,7 @@ export const AGENT_MCP_TOOLS = [
   },
   {
     name: 'passki_verify_receipt',
-    description: 'Verify a Walrus agent payment receipt: pass a Walrus blobId or the envelope JSON ({ receipt, receiptHash, publicKey, signature }). Checks the canonical SHA-256 hash and the ML-DSA-65 signature; online=true also checks the signer is the key bound to the receipt palias via passki.xyz /api/pq/name/:handle.',
+    description: 'Verify a Walrus agent payment receipt or a passki-receipt-batch/v1 batch bundle (auto-detected; batches also check the batch hash, ML-DSA-65 batch signature, Merkle root and every inner receipt): pass a Walrus blobId or the envelope JSON ({ receipt, receiptHash, publicKey, signature }). Checks the canonical SHA-256 hash and the ML-DSA-65 signature; online=true also checks the signer is the key bound to the receipt palias via passki.xyz /api/pq/name/:handle.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -144,6 +152,32 @@ export const AGENT_MCP_TOOLS = [
         envelope: { description: 'The envelope object (or its JSON string) instead of a blobId' },
         online: { type: 'boolean', description: 'Also check the palias binding on passki.xyz' },
         aggregatorUrl: { type: 'string', description: 'Walrus aggregator override (or PASSKI_WALRUS_AGGREGATOR)' },
+      },
+    },
+  },
+  {
+    name: 'passki_receipt_batch_status',
+    description: 'Show this agent\'s local $0 Walrus receipt queue: pending receipt count, total $ spend queued, and estimated batch size. Queue receipts with walrusReceipt: { mode: "queue" } on passki_x402_fetch / passki_suipay_fetch.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        queueDir: { type: 'string', description: 'Queue root override (default PASSKI_RECEIPT_QUEUE_DIR or ~/.passki/receipts)' },
+      },
+    },
+  },
+  {
+    name: 'passki_flush_receipt_batch',
+    description: 'Flush this agent\'s pending receipts into ONE ML-DSA-65 signed passki-receipt-batch/v1 bundle (with a SHA-256 Merkle root) and publish it as ONE Walrus blob. dryRun=true signs and archives locally without publishing or clearing the queue. Reports the batch $ total and the amortized relay tip per receipt in $.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        dryRun: { type: 'boolean', description: 'Sign + archive locally only (no Walrus publish, queue unchanged)' },
+        publisherUrl: { type: 'string', description: 'Authenticated Walrus publisher URL (or PASSKI_WALRUS_PUBLISHER)' },
+        publisherToken: { type: 'string', description: 'Bearer token for the publisher (or PASSKI_WALRUS_PUBLISHER_TOKEN)' },
+        uploadRelayUrl: { type: 'string', description: 'Walrus upload relay URL (requires uploadRelay registration in the SDK)' },
+        maxTipUsd: { type: 'number', description: 'Max relay tip in US dollars ($); fails closed if exceeded' },
+        epochs: { type: 'number', description: 'Walrus storage epochs (default 5)' },
+        queueDir: { type: 'string', description: 'Queue root override' },
       },
     },
   },
@@ -256,14 +290,32 @@ export function createAgentMcpServer(agent: PasskiAgent, opts: AgentMcpOptions =
         const agg = typeof args.aggregatorUrl === 'string' ? args.aggregatorUrl : undefined;
         if (typeof args.blobId === 'string' && args.blobId.trim()) {
           blobId = args.blobId.trim();
-          envelope = (await fetchAgentReceipt(blobId, { aggregatorUrl: agg, fetch: opts.fetch })).envelope;
+          envelope = (await fetchWalrusBlobJson(blobId, { aggregatorUrl: agg, fetch: opts.fetch })).json;
         } else if (typeof envelope === 'string' && isWalrusBlobId(envelope.trim())) {
           blobId = envelope.trim();
-          envelope = (await fetchAgentReceipt(blobId, { aggregatorUrl: agg, fetch: opts.fetch })).envelope;
+          envelope = (await fetchWalrusBlobJson(blobId, { aggregatorUrl: agg, fetch: opts.fetch })).json;
         }
         if (envelope == null) throw new Error('blobId or envelope is required');
-        const v = await verifyAgentReceipt(envelope, { online: args.online === true, api: opts.api, fetch: opts.fetch });
+        const v = await verifyAnyReceiptEnvelope(envelope, { online: args.online === true, api: opts.api, fetch: opts.fetch });
         return { ...v, ...(blobId ? { blobId } : {}), envelope };
+      }
+      case 'passki_receipt_batch_status': {
+        return receiptQueueStatus(agent.name ?? agent.address, queueOpts(args));
+      }
+      case 'passki_flush_receipt_batch': {
+        const r = await flushReceiptBatch(agent.name ?? agent.address, agent, {
+          ...queueOpts(args),
+          dryRun: args.dryRun === true,
+          ...(agent.fullName ? { agentPalias: agent.fullName } : {}),
+          ...(typeof args.publisherUrl === 'string' ? { publisherUrl: args.publisherUrl } : {}),
+          ...(typeof args.publisherToken === 'string' ? { publisherToken: args.publisherToken } : {}),
+          ...(typeof args.uploadRelayUrl === 'string' && typeof args.publisherUrl !== 'string' ? { uploadRelayUrl: args.uploadRelayUrl } : {}),
+          ...(args.maxTipUsd !== undefined ? { maxTipUsd: normalizeMaxPriceUsd(args.maxTipUsd) } : {}),
+          ...(typeof args.epochs === 'number' ? { epochs: args.epochs } : {}),
+          fetch: opts.fetch,
+        });
+        const { batch: _batch, ...summary } = r;
+        return summary;
       }
       case 'passki_stealth_address': {
         if (typeof args.metaAddress === 'string' && args.metaAddress) return generateStealthAddress(args.metaAddress);

@@ -558,7 +558,7 @@ describe('Walrus upload-relay protocol (tip-config, $ USD quoting, /v1/blob-uplo
     const linear = parseWalrusUploadRelayTipConfig(LIVE_TIP_CONFIG, RELAY);
     expect(computeWalrusRelayTipMist(linear, 64 * 1024)).toBe(2560n); // 64 KiB * 40 MIST
     expect(computeWalrusRelayTipMist(linear, 64 * 1024 + 1)).toBe(2600n); // 65 KiB * 40 MIST
-    expect(estimateWalrusEncodedSizeBytes(2048)).toBe(64 * 1024);
+    expect(estimateWalrusEncodedSizeBytes(2048)).toBe(67_108_864); // 64 MiB RedStuff floor (1,000 shards)
 
     const f = (async (url: string) => {
       if (String(url).endsWith('/v1/tip-config')) {
@@ -571,10 +571,11 @@ describe('Walrus upload-relay protocol (tip-config, $ USD quoting, /v1/blob-uplo
     expect(cfg).toEqual(linear);
 
     const quote = await quoteWalrusUploadRelayTip(2048, { relayUrl: RELAY, suiUsdPrice: 2.5, fetch: f });
-    expect(quote.tipMist).toBe(2560n);
-    expect(quote.tipSui).toBe('0.00000256');
-    expect(quote.tipUsd).toBeCloseTo(0.0000064, 10);
-    expect(quote.tipUsdFormatted).toBe('~$0.0000064 (0.00000256 SUI)');
+    expect(quote.encodedBytes).toBe(67_108_864);
+    expect(quote.tipMist).toBe(2_621_440n);
+    expect(quote.tipSui).toBe('0.00262144');
+    expect(quote.tipUsd).toBeCloseTo(0.0065536, 10);
+    expect(quote.tipUsdFormatted).toBe('~$0.0065536 (0.00262144 SUI)');
 
     const noTipQuote = await quoteWalrusUploadRelayTip(2048, { tipConfig: { kind: 'no_tip', relayUrl: RELAY } });
     expect(noTipQuote.tipMist).toBe(0n);
@@ -615,8 +616,8 @@ describe('Walrus upload-relay protocol (tip-config, $ USD quoting, /v1/blob-uplo
     expect(res.blobId).toBe(SAMPLE_BLOB_ID);
     expect(res.url).toBe('https://agg.test/v1/blobs/' + SAMPLE_BLOB_ID);
     expect(res.confirmationCertificate).toEqual({ signers: [1, 2], signature: 'sig' });
-    expect(res.tipMist).toBe(2560n);
-    expect(res.tipUsdFormatted).toBe('~$0.0000064 (0.00000256 SUI)');
+    expect(res.tipMist).toBe(2_621_440n); // 64 MiB encoded = 65,536 KiB * 40 MIST
+    expect(res.tipUsdFormatted).toBe('~$0.0065536 (0.00262144 SUI)');
     expect(calls.length).toBe(1);
     expect(calls[0].contentType).toBe('application/octet-stream');
     expect(calls[0].bytes).toBe(payload.byteLength);
@@ -673,7 +674,7 @@ describe('Walrus upload-relay protocol (tip-config, $ USD quoting, /v1/blob-uplo
         maxTipUsd: 0.01,
         suiUsdPrice: 2.5,
         registerBlob: async ({ tipQuote }) => {
-          expect(tipQuote.tipUsdFormatted).toBe('~$0.0000064 (0.00000256 SUI)');
+          expect(tipQuote.tipUsdFormatted).toBe('~$0.0065536 (0.00262144 SUI)');
           return { blobId: SAMPLE_BLOB_ID, txId: SAMPLE_TX_ID, nonce: SAMPLE_NONCE };
         },
       },
@@ -682,7 +683,7 @@ describe('Walrus upload-relay protocol (tip-config, $ USD quoting, /v1/blob-uplo
     expect(up.publisher).toBe(RELAY);
     expect(up.url).toBe('https://agg.test/v1/blobs/' + SAMPLE_BLOB_ID);
     expect(up.confirmationCertificate).toEqual({ ok: true });
-    expect(up.tipUsdFormatted).toBe('~$0.0000064 (0.00000256 SUI)');
+    expect(up.tipUsdFormatted).toBe('~$0.0065536 (0.00262144 SUI)');
 
     // Without registration / registerBlob, reports the live relay tip in $ and explains on-chain registration
     await expect(

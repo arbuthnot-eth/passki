@@ -94,6 +94,10 @@ by the server's `maxTimeoutSeconds` and at most 1 hour) and retries with `X-PAYM
 node passki-agent.mjs evm-key scout --generate     # creates ~/.passki/agents/scout.evm.key (mode 0600), prints the address
 node passki-agent.mjs fetch scout https://api.example.com/report --walrus-receipt
 node passki-agent.mjs walrus-relay                                       # quote mainnet upload-relay tip in $ USD
+node passki-agent.mjs walrus-relay --receipts 1000                       # + amortized $ relay tip per batched receipt
+node passki-agent.mjs fetch scout https://api.example.com/report --walrus-receipt-queue   # sign + queue receipt locally ($0)
+node passki-agent.mjs receipts status scout                              # pending count, $ spend queued
+node passki-agent.mjs receipts flush scout --publisher <url>             # ONE signed passki-receipt-batch/v1 blob
 node passki-agent.mjs fetch scout https://api.example.com/report --prefer-network base   # Base before Sui
 ```
 
@@ -208,3 +212,14 @@ passki-agent bridge complete base 0x<burn tx hash>            # agent claims on 
 
 In code: `quoteUsdcBridge(p, opts)`, `getUsdcBridgeStatus(chain, txHash, opts)`,
 `completeUsdcBridge({ sourceChain, txHash }, opts)`. Dev and test personas use `whelm.eth`.
+
+## Batched Walrus receipts
+
+Walrus mainnet bills every blob for at least ~64 MiB of RedStuff-encoded data (1,000 shards), so publishing one
+blob per micropayment costs about $0.003-$0.005 each time. With `--walrus-receipt-queue` (SDK
+`walrusReceipt: { mode: 'queue' }`, MCP `walrusReceipt: { mode: "queue" }`), each paid call signs its ML-DSA-65
+receipt and appends it to `~/.passki/receipts/<agent>/pending.jsonl` at $0. `passki-agent receipts flush <agent>`
+(MCP `passki_flush_receipt_batch`) then signs all pending receipts into one `passki-receipt-batch/v1` bundle with a
+SHA-256 Merkle root and publishes it as one Walrus blob, which brings the cost to a few millionths of a dollar per
+receipt at 1,000 receipts. `passki-agent verify-receipt` and MCP `passki_verify_receipt` auto-detect single
+receipts and batch bundles. See [docs/walrus-receipts.md](../../docs/walrus-receipts.md).

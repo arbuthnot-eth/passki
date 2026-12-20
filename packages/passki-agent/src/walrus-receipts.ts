@@ -114,6 +114,12 @@ export interface WalrusUploadRelayTipQuote {
   tipUsd: number | null;
   /** Human-readable US dollar amount (e.g. "$0.00 (no tip)", "~$0.0001 (0.00000256 SUI)"). */
   tipUsdFormatted: string;
+  /** Number of receipts sharing this blob (when opts.receiptCount was given). */
+  receiptCount?: number;
+  /** Amortized relay tip per receipt in US dollars ($) when receiptCount was given. */
+  tipUsdPerReceipt?: number | null;
+  /** Human-readable amortized tip per receipt (e.g. "~$0.0000016 per receipt (1000 receipts)"). */
+  tipUsdPerReceiptFormatted?: string;
 }
 
 export interface WalrusUploadRelayRegistration {
@@ -162,6 +168,14 @@ export interface WalrusUploadRelayResult {
 export type WalrusReceiptOption =
   | boolean
   | {
+      /**
+       * 'publish' (default): store each signed receipt as its own Walrus blob right away.
+       * 'queue': sign the receipt and append it to the local $0 pending queue (~/.passki/receipts/<agent>/pending.jsonl)
+       * for a later batched flush (passki-receipt-batch/v1).
+       */
+      mode?: 'publish' | 'queue';
+      /** Queue root for mode 'queue' (default PASSKI_RECEIPT_QUEUE_DIR or ~/.passki/receipts). */
+      queueDir?: string;
       publisherUrl?: string;
       publisherToken?: string;
       aggregatorUrl?: string;
@@ -175,6 +189,9 @@ export type WalrusReceiptOption =
     };
 
 export interface WalrusReceiptConfig {
+  /** 'queue' signs + queues locally at $0 instead of publishing each receipt (see WalrusReceiptOption). */
+  mode?: 'publish' | 'queue';
+  queueDir?: string;
   publisherUrl?: string;
   /** Optional Bearer token for an authenticated mainnet publisher (or PASSKI_WALRUS_PUBLISHER_TOKEN). */
   publisherToken?: string;
@@ -192,6 +209,12 @@ export interface WalrusReceiptConfig {
 export interface WalrusReceiptRecord {
   ok: boolean;
   blobId?: string;
+  /** True when the signed receipt was queued locally ($0) instead of published. */
+  queued?: boolean;
+  /** Pending queue file the receipt was appended to (mode 'queue'). */
+  queuePath?: string;
+  /** Receipts now pending in the queue (mode 'queue'). */
+  pendingCount?: number;
   /** Aggregator URL that serves the envelope. */
   url?: string;
   receiptHash: string;
@@ -560,14 +583,25 @@ export async function fetchWalrusUploadRelayTipConfig(
 }
 
 /**
- * Conservative RS2 encoded-size estimate (bytes) for quoting a Walrus upload-relay tip before
- * erasure encoding. Mainnet RS2 expands blobs ~4.5-5x plus sliver/metadata overhead (64 KiB floor).
+ * Walrus mainnet runs 1,000 shards. RedStuff (RS2) encoding stores primary + secondary slivers, and the
+ * per-shard symbol size has a minimum, so every blob (even a 2 KB receipt) is billed for at least
+ * ~64 MiB of encoded data: 64 storage units of 1 MiB.
+ */
+export const WALRUS_MAINNET_SHARDS = 1000;
+export const WALRUS_ENCODED_SIZE_FLOOR_BYTES = 64 * 1024 * 1024;
+/** Approximate RS2 expansion (primary + secondary slivers + metadata) above the encoded floor. */
+export const WALRUS_RS2_EXPANSION = 4.5;
+
+/**
+ * RS2 encoded-size estimate (bytes) for quoting a Walrus upload-relay tip / storage before erasure encoding:
+ *   max(64 MiB, ceil(unencodedBytes * 4.5))
+ * Callers that know the exact encoded size can pass it explicitly (quoteWalrusUploadRelayTip opts.encodedBytes).
  */
 export function estimateWalrusEncodedSizeBytes(unencodedBytes: number): number {
   if (!Number.isSafeInteger(unencodedBytes) || unencodedBytes < 0) {
     throw new RangeError('unencodedBytes must be a non-negative integer');
   }
-  return Math.max(64 * 1024, Math.ceil(unencodedBytes * 5));
+  return Math.max(WALRUS_ENCODED_SIZE_FLOOR_BYTES, Math.ceil(unencodedBytes * WALRUS_RS2_EXPANSION));
 }
 
 /**
@@ -597,9 +631,15 @@ export async function quoteWalrusUploadRelayTip(
     encodedBytes?: number;
     tipConfig?: WalrusUploadRelayTipConfig;
     suiUsdPrice?: number | null;
+    /** Receipts batched into this one blob: also report the amortized tip per receipt in $. */
+    receiptCount?: number;
     fetch?: typeof fetch;
   } = {},
 ): Promise<WalrusUploadRelayTipQuote> {
+  const receiptCount = opts.receiptCount;
+  if (receiptCount !== undefined && (!Number.isSafeInteger(receiptCount) || receiptCount < 1)) {
+    throw new RangeError('receiptCount must be a positive integer');
+  }
   const tipConfig = opts.tipConfig ?? (await fetchWalrusUploadRelayTipConfig(opts.relayUrl, { fetch: opts.fetch }));
   const encodedBytesEstimated = opts.encodedBytes === undefined;
   const encodedBytes = opts.encodedBytes ?? estimateWalrusEncodedSizeBytes(unencodedBytes);
@@ -627,6 +667,15 @@ export async function quoteWalrusUploadRelayTip(
     suiUsdPrice,
     tipUsd,
     tipUsdFormatted,
+    ...(receiptCount !== undefined
+      ? {
+          receiptCount,
+          tipUsdPerReceipt: tipUsd == null ? null : tipUsd / receiptCount,
+          tipUsdPerReceiptFormatted: tipUsd == null
+            ? tipSui + ' SUI total (USD price unavailable)'
+            : (tipMist === 0n ? '$0.00' : '~' + formatUsd(tipUsd / receiptCount)) + ' per receipt (' + receiptCount + ' receipt' + (receiptCount === 1 ? '' : 's') + ')',
+        }
+      : {}),
   };
 }
 
@@ -733,16 +782,7 @@ export async function uploadBlobToWalrusRelay(
   };
 }
 
-/**
- * Store an envelope on Walrus.
- * - When uploadRelay / uploadRelayUrl (or PASSKI_WALRUS_UPLOAD_RELAY) is configured without an explicit
- *   publisherUrl, uses Mysten's Walrus upload-relay protocol (GET /v1/tip-config + POST /v1/blob-upload-relay).
- * - Otherwise uses HTTP publishers (PUT /v1/blobs?epochs=N), trying each publisher in turn.
- */
-export async function publishAgentReceipt(
-  envelope: AgentReceiptEnvelope,
-  opts: WalrusReceiptConfig & { fetch?: typeof fetch } = {},
-): Promise<{
+export interface WalrusPublishResult {
   blobId: string;
   publisher: string;
   url: string;
@@ -750,11 +790,30 @@ export async function publishAgentReceipt(
   tipMist?: bigint;
   tipUsd?: number | null;
   tipUsdFormatted?: string;
-}> {
+}
+
+/** Store an envelope on Walrus (see publishWalrusJson for the publisher / upload-relay selection). */
+export async function publishAgentReceipt(
+  envelope: AgentReceiptEnvelope,
+  opts: WalrusReceiptConfig & { fetch?: typeof fetch } = {},
+): Promise<WalrusPublishResult> {
+  return publishWalrusJson(envelope, opts);
+}
+
+/**
+ * Store any JSON value (a single receipt envelope or a signed passki-receipt-batch/v1 bundle) on Walrus as ONE blob.
+ * - When uploadRelay / uploadRelayUrl (or PASSKI_WALRUS_UPLOAD_RELAY) is configured without an explicit
+ *   publisherUrl, uses Mysten's Walrus upload-relay protocol (GET /v1/tip-config + POST /v1/blob-upload-relay).
+ * - Otherwise uses HTTP publishers (PUT /v1/blobs?epochs=N), trying each publisher in turn.
+ */
+export async function publishWalrusJson(
+  payload: unknown,
+  opts: WalrusReceiptConfig & { fetch?: typeof fetch } = {},
+): Promise<WalrusPublishResult> {
   const f = opts.fetch ?? fetch;
   const epochs = opts.epochs ?? DEFAULT_WALRUS_EPOCHS;
   if (!Number.isInteger(epochs) || epochs < 1) throw new Error('epochs must be a positive integer');
-  const body = JSON.stringify(envelope);
+  const body = JSON.stringify(payload);
 
   const relayOpt = opts.uploadRelay;
   const relayUrlRaw = relayOpt?.relayUrl ?? opts.uploadRelayUrl ?? (!opts.publisherUrl ? envVar('PASSKI_WALRUS_UPLOAD_RELAY') : undefined);
@@ -830,30 +889,49 @@ export async function publishAgentReceipt(
   throw new Error('all Walrus publishers failed: ' + errors.join('; ') + hint);
 }
 
+const WALRUS_BLOB_ID_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-';
 const BLOB_ID = /^[A-Za-z0-9_-]{43,44}$/;
 export function isWalrusBlobId(s: string): boolean {
   return BLOB_ID.test(s);
 }
 
-/** Fetch an envelope by blob id (races the aggregators; first 2xx wins). */
-export async function fetchAgentReceipt(blobId: string, opts: { aggregatorUrl?: string; fetch?: typeof fetch } = {}): Promise<{ envelope: AgentReceiptEnvelope; aggregator: string }> {
-  const id = blobId.trim();
-  if (!isWalrusBlobId(id)) throw new Error('Not a Walrus blob id: ' + blobId);
+/**
+ * Fetch a raw receipt blob (single envelope or batch bundle JSON) by blob id. The blob id is validated against
+ * the base64url Walrus blob-id alphabet and percent-encoded before it is placed in the aggregator URL.
+ */
+export async function fetchWalrusBlobJson(blobId: string, opts: { aggregatorUrl?: string; fetch?: typeof fetch } = {}): Promise<{ json: unknown; text: string; aggregator: string }> {
+  const raw = String(blobId ?? '').trim();
+  if (!isWalrusBlobId(raw)) throw new Error('Not a Walrus blob id: ' + blobId);
+  // Reconstruct from a constant alphabet so blob content / caller input cannot alter the request path.
+  let id = '';
+  for (let i = 0; i < raw.length; i++) {
+    const idx = WALRUS_BLOB_ID_ALPHABET.indexOf(raw[i]!);
+    if (idx < 0) throw new Error('Not a Walrus blob id: ' + blobId);
+    id += WALRUS_BLOB_ID_ALPHABET.charAt(idx);
+  }
   const f = opts.fetch ?? fetch;
   const errors: string[] = [];
   const attempts = walrusAggregators(opts.aggregatorUrl).map(async (base) => {
     const res = await f(base + '/v1/blobs/' + encodeURIComponent(id));
     if (!res.ok) { errors.push(base + ': HTTP ' + res.status); throw new Error('HTTP ' + res.status); }
     const text = await res.text();
-    const env = parseAgentReceiptEnvelope(text);
-    if (!env) { errors.push(base + ': blob is not a receipt envelope'); throw new Error('not an envelope'); }
-    return { envelope: env, aggregator: base };
+    let json: unknown;
+    try { json = JSON.parse(text); } catch { errors.push(base + ': blob is not JSON'); throw new Error('not JSON'); }
+    return { json, text, aggregator: base };
   });
   try {
     return await Promise.any(attempts);
   } catch {
     throw new Error('could not fetch receipt blob ' + id + ': ' + errors.join('; '));
   }
+}
+
+/** Fetch an envelope by blob id (races the aggregators; first 2xx wins). */
+export async function fetchAgentReceipt(blobId: string, opts: { aggregatorUrl?: string; fetch?: typeof fetch } = {}): Promise<{ envelope: AgentReceiptEnvelope; aggregator: string }> {
+  const b = await fetchWalrusBlobJson(blobId, opts);
+  const env = parseAgentReceiptEnvelope(b.text);
+  if (!env) throw new Error('could not fetch receipt blob ' + blobId.trim() + ': blob is not a receipt envelope');
+  return { envelope: env, aggregator: b.aggregator };
 }
 
 // ── opt-in hook ─────────────────────────────────────────────────────────────
@@ -866,6 +944,8 @@ export function resolveWalrusReceiptOption(opt: WalrusReceiptOption | undefined,
   if (opt === false) return null;
   if (opt === true) return {};
   if (opt && typeof opt === 'object') return {
+    ...(opt.mode !== undefined ? { mode: opt.mode } : {}),
+    ...(opt.queueDir !== undefined ? { queueDir: opt.queueDir } : {}),
     publisherUrl: opt.publisherUrl,
     ...(opt.publisherToken !== undefined ? { publisherToken: opt.publisherToken } : {}),
     aggregatorUrl: opt.aggregatorUrl,
@@ -963,9 +1043,19 @@ export async function publishPaidFetchReceipt(
   receipt: AgentPaymentReceipt,
   signer: ReceiptSigner,
   cfg: WalrusReceiptConfig,
-  opts: { fetch?: typeof fetch } = {},
+  opts: { fetch?: typeof fetch; queue?: (agentName: string, envelope: AgentReceiptEnvelope, cfg: WalrusReceiptConfig) => Promise<{ queuePath: string; pendingCount: number }> } = {},
 ): Promise<WalrusReceiptRecord> {
   const envelope = await signAgentReceipt(receipt, signer);
+  if (cfg.mode === 'queue') {
+    // Tier 1: queue the signed receipt locally at $0; a later flush publishes the whole batch as one Walrus blob.
+    try {
+      if (!opts.queue) throw new Error('receipt queue is unavailable in this runtime');
+      const q = await opts.queue(receipt.palias || receipt.agentAddress, envelope, cfg);
+      return { ok: true, queued: true, queuePath: q.queuePath, pendingCount: q.pendingCount, receiptHash: envelope.receiptHash, envelope };
+    } catch (e) {
+      return { ok: false, queued: false, receiptHash: envelope.receiptHash, envelope, error: e instanceof Error ? e.message : String(e) };
+    }
+  }
   try {
     const up = await publishAgentReceipt(envelope, { ...cfg, fetch: opts.fetch });
     return { ok: true, blobId: up.blobId, url: up.url, receiptHash: envelope.receiptHash, envelope };
