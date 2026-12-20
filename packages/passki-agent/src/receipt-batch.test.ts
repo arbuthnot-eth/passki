@@ -393,3 +393,48 @@ describe('SDK queue mode (walrusReceipt: { mode: "queue" })', () => {
     expect((await verifyAnyReceiptEnvelope(JSON.parse([...net.blobs.values()][0]!))).ok).toBe(true);
   });
 });
+
+describe('CodeQL #171 hardening: archive paths and archived HTTP response fields', () => {
+  test('sanitizeReceiptBatchId rebuilds valid ids and rejects traversal / junk', async () => {
+    const { sanitizeReceiptBatchId, sanitizeArchiveBlobId, describePublishFailure } = await import('./receipt-batch.js');
+    const batch = await signReceiptBatch(await envelopes(1), agent);
+    expect(sanitizeReceiptBatchId(batch.batchId)).toBe(batch.batchId);
+    for (const bad of ['../../etc/passwd', 'rb-20261220T172235Z-../x', 'rb-20261220t172235z-0123456789abcdef', '', 'rb-x']) {
+      expect(() => sanitizeReceiptBatchId(bad)).toThrow(/invalid receipt batch id/);
+    }
+    const id = 'E7_nNXvFU_3qZVu3OH1yycRG7LZlyn1-UxEDCDDqGGU';
+    expect(sanitizeArchiveBlobId(id)).toBe(id);
+    for (const bad of ['../../x', 'a'.repeat(42), 'a'.repeat(45), 'abc/def' + 'a'.repeat(40), 42, null]) expect(sanitizeArchiveBlobId(bad)).toBeNull();
+    expect(describePublishFailure(new Error('all Walrus publishers failed: https://p: HTTP 503 <html>evil</html>'))).toEqual({ category: 'all_publishers_failed', httpStatus: 503 });
+    expect(describePublishFailure('raw string')).toEqual({ category: 'publish_failed' });
+  });
+
+  test('failed publish archive stores only a bounded local failure description, not remote error text', async () => {
+    const queueDir = tmpQueue();
+    for (const e of await envelopes(1)) await enqueueAgentReceipt('zq-batch-bot', e, { queueDir });
+    const f = (async (input: string | URL | Request, init: RequestInit = {}) => {
+      if ((init.method ?? 'GET').toUpperCase() === 'PUT') return new Response('<script>remote-body-marker<\/script>', { status: 503 });
+      return new Response('{}', { status: 500 });
+    }) as typeof fetch;
+    const r = await flushReceiptBatch('zq-batch-bot', agent, { queueDir, publisherUrl: 'https://publisher.test', fetch: f, quoteRelayTip: false });
+    expect(r.ok).toBe(false);
+    const text = readFileSync(r.archivePath!, 'utf8');
+    expect(text).not.toContain('remote-body-marker');
+    expect(text).not.toContain('publishError');
+    expect(JSON.parse(text).publishFailure).toEqual({ category: 'all_publishers_failed', httpStatus: 503 });
+    expect(r.error).toContain('HTTP 503');
+  });
+
+  test('successful flush archive stores the allowlisted blobId and no response URLs', async () => {
+    const queueDir = tmpQueue();
+    for (const e of await envelopes(1)) await enqueueAgentReceipt('zq-batch-bot', e, { queueDir });
+    const net = mockNet();
+    const r = await flushReceiptBatch('zq-batch-bot', agent, { queueDir, publisherUrl: 'https://publisher.test', fetch: net.f, quoteRelayTip: false });
+    const archived = JSON.parse(readFileSync(r.archivePath!, 'utf8'));
+    expect(archived.blobId).toBe(r.blobId);
+    expect(archived.url).toBeUndefined();
+    expect(archived.publisher).toBeUndefined();
+    const { blobId: _b, flushedAt: _f, ...bundle } = archived;
+    expect((await verifyReceiptBatchEnvelope(bundle)).ok).toBe(true);
+  });
+});

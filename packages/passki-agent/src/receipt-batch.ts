@@ -423,6 +423,59 @@ export function receiptQueuePaths(agentName: string, opts: ReceiptQueueOptions =
   return { agent, dir, pending: join(dir, 'pending.jsonl'), flushedDir: join(dir, 'flushed'), lock: join(dir, '.lock') };
 }
 
+
+/**
+ * Rebuild a locally generated batch id character by character from a constant allowlist before it is used in any
+ * file path, so no archive path can ever depend on unexpected (or externally influenced) data.
+ */
+export function sanitizeReceiptBatchId(batchId: string): string {
+  const raw = String(batchId ?? '');
+  if (!BATCH_ID_RE.test(raw)) throw new Error('invalid receipt batch id');
+  let safe = '';
+  for (let i = 0; i < raw.length; i++) {
+    const idx = BATCH_ID_ALPHABET.indexOf(raw[i]!);
+    if (idx < 0) throw new Error('invalid receipt batch id');
+    safe += BATCH_ID_ALPHABET.charAt(idx);
+  }
+  return safe;
+}
+const BATCH_ID_ALPHABET = 'abcdefghijklmnopqrstuvwxyzTZ0123456789-';
+
+/**
+ * Rebuild a Walrus blob id returned by a publisher / relay HTTP response from the constant base64url alphabet
+ * (43-44 chars) before it is written to the local archive. Returns null for anything that is not a blob id.
+ */
+export function sanitizeArchiveBlobId(blobId: unknown): string | null {
+  if (typeof blobId !== 'string' || !/^[A-Za-z0-9_-]{43,44}$/.test(blobId)) return null;
+  let safe = '';
+  for (let i = 0; i < blobId.length; i++) {
+    const idx = BLOB_ID_ALPHABET.indexOf(blobId[i]!);
+    if (idx < 0) return null;
+    safe += BLOB_ID_ALPHABET.charAt(idx);
+  }
+  return safe;
+}
+const BLOB_ID_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-';
+
+/**
+ * Reduce a publish failure to a bounded, locally generated description. Raw error text can embed HTTP response
+ * bodies / status text from remote publishers, so it is never written to disk; only a known failure category and an
+ * HTTP status parsed as digits are kept.
+ */
+export function describePublishFailure(e: unknown): { category: string; httpStatus?: number } {
+  const msg = e instanceof Error ? e.message : '';
+  const m = /HTTP (\d{3})(?!\d)/.exec(msg);
+  const status = m ? Number(m[1]) : NaN;
+  const httpStatus = Number.isInteger(status) && status >= 100 && status <= 599 ? status : undefined;
+  let category = 'publish_failed';
+  if (/requires on-chain Sui blob registration/.test(msg)) category = 'upload_relay_registration_required';
+  else if (/all Walrus publishers failed/.test(msg)) category = 'all_publishers_failed';
+  else if (/upload relay/i.test(msg)) category = 'upload_relay_failed';
+  else if (/USD ceiling|price could not be fetched/.test(msg)) category = 'relay_tip_cap';
+  else if (/epochs must be/.test(msg)) category = 'invalid_epochs';
+  return { category, ...(httpStatus !== undefined ? { httpStatus } : {}) };
+}
+
 function ensureDir(dir: string): void {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   try { chmodSync(dir, 0o700); } catch { /* best effort */ }
@@ -575,7 +628,7 @@ export async function flushReceiptBatch(agentName: string, signer: ReceiptSigner
   };
 
   if (opts.dryRun) {
-    const archivePath = join(p.flushedDir, batch.batchId + '.dry-run.json');
+    const archivePath = join(p.flushedDir, sanitizeReceiptBatchId(batch.batchId) + '.dry-run.json');
     writePrivate(archivePath, JSON.stringify(batch, null, 2) + '\n');
     return { ...common, ok: true, published: false, archivePath, pendingAfter: receipts.length };
   }
@@ -584,14 +637,17 @@ export async function flushReceiptBatch(agentName: string, signer: ReceiptSigner
   try {
     up = await publishWalrusJson(batch, opts);
   } catch (e) {
+    // The full error (which may quote remote HTTP responses) is returned to the caller but never written to disk.
     const error = e instanceof Error ? e.message : String(e);
-    const archivePath = join(p.flushedDir, batch.batchId + '.unpublished.json');
-    writePrivate(archivePath, JSON.stringify({ ...batch, publishError: error }, null, 2) + '\n');
+    const archivePath = join(p.flushedDir, sanitizeReceiptBatchId(batch.batchId) + '.unpublished.json');
+    writePrivate(archivePath, JSON.stringify({ ...batch, publishFailure: describePublishFailure(e) }, null, 2) + '\n');
     return { ...common, ok: false, published: false, archivePath, pendingAfter: readPendingReceipts(agentName, opts).length, error };
   }
 
-  const archivePath = join(p.flushedDir, batch.batchId + '.json');
-  writePrivate(archivePath, JSON.stringify({ ...batch, blobId: up.blobId, url: up.url, publisher: up.publisher, flushedAt: new Date().toISOString() }, null, 2) + '\n');
+  const archivePath = join(p.flushedDir, sanitizeReceiptBatchId(batch.batchId) + '.json');
+  // Only an allowlist-rebuilt blob id from the HTTP publish response is archived (no raw URLs / response fields).
+  const archivedBlobId = sanitizeArchiveBlobId(up.blobId);
+  writePrivate(archivePath, JSON.stringify({ ...batch, ...(archivedBlobId ? { blobId: archivedBlobId } : {}), flushedAt: new Date().toISOString() }, null, 2) + '\n');
 
   // Remove exactly the snapshot lines; receipts appended while publishing stay pending.
   const pendingAfter = withQueueLock(p.lock, () => {
