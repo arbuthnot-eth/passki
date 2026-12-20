@@ -64,6 +64,7 @@ export * from './sign-in.js';
 export * from './init.js';
 export { createAgentMcpServer, AGENT_MCP_TOOLS } from './mcp.js';
 export * from './walrus-receipts.js';
+export * from './agent-vault.js';
 export * from './x402-evm.js';
 import { evmAccountFromPrivateKey, x402FetchMultiChain, type EvmAccount, type X402NetworkPreference, type MultiChainX402Result } from './x402-evm.js';
 import { SuiGrpcClient } from '@mysten/sui/grpc';
