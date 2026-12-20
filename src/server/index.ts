@@ -99,6 +99,8 @@ interface Env {
   CDP_ACCESS_TOKEN?: string; // Optional Coinbase CDP v2 Onramp Bearer token for headless Apple Pay / Google Pay
   CDP_PROJECT_ID?: string; // Optional Coinbase CDP project ID for prefilled Onramp checkout URLs
   PEER_API_KEY?: string; // Optional Peer (peer.xyz / ZKP2P) Pay API key for zero-KYC Cash App/Venmo/Zelle zkTLS orders
+  WALRUS_PUBLISHER_URL?: string; // Optional private authenticated Walrus mainnet publisher base URL
+  WALRUS_PUBLISHER_TOKEN?: string; // Optional Bearer token for WALRUS_PUBLISHER_URL
 }
 
 const app = new Hono<{ Bindings: Env }>();
@@ -258,7 +260,7 @@ app.use('*', async (c, next) => {
     "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net",
     "style-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com",
     "img-src 'self' data: https:",
-    `connect-src 'self' https://*.sui.io https://rpc-mainnet.suiscan.xyz https://sui-rpc.publicnode.com https://rpc.ankr.com https://*.blockvision.org https://*.walrus.space https://*.h2o-nodes.com ${WAAP_CONNECT}`,
+    `connect-src 'self' https://*.sui.io https://rpc-mainnet.suiscan.xyz https://sui-rpc.publicnode.com https://rpc.ankr.com https://*.blockvision.org https://*.walrus.space https://*.h2o-nodes.com https://*.mirai.cloud https://walrus-aggregator.stakely.io https://walrus-mainnet-aggregator.nami.cloud https://sui-walrus-mainnet-aggregator.bwarelabs.com ${WAAP_CONNECT}`,
     `frame-src 'self' ${WAAP_FRAME}`,
     "frame-ancestors 'self' https://*.sui.ski https://*.passki.xyz",
     "base-uri 'self'",
@@ -1778,7 +1780,7 @@ app.get('/squids', async (c) => {
   const cached = await cache.match(cacheKey);
   if (cached) return cached;
 
-  const md = await fetch(`https://aggregator.walrus-mainnet.h2o-nodes.com/v1/blobs/${SQUIDS_BLOB}`).then(r => r.text());
+  const md = await fetch(`https://aggregator.walrus-mainnet.walrus.space/v1/blobs/${SQUIDS_BLOB}`).then(r => r.text());
   const html = `<!DOCTYPE html>
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -2898,17 +2900,27 @@ app.get('/api/aggron/intent/:index', async (c) => {
 // CORS failures against the Walrus publisher pool. Worker edge has
 // clean DNS + we control CORS, so the browser can always reach us.
 app.put('/api/walrus/publish', async (c) => {
-  const publishers = [
-    'https://publisher.mainnet.walrus.mirai.cloud',
-    'https://publisher.walrus-mainnet.h2o-nodes.com',
-    'https://publisher.walrus.space',
-    'https://sm-walrus-mainnet-publisher.stakesquid.com',
-  ];
+  // Walrus has no public unauthenticated mainnet publisher (docs.wal.app/docs/network-reference).
+  // Prefer a configured private publisher (WALRUS_PUBLISHER_URL) when set; otherwise fall back to
+  // legacy community endpoints (primary Worker upload path is PUT /api/aggron/publish via upload relay).
+  const customPub = c.env.WALRUS_PUBLISHER_URL?.trim().replace(/\/$/, '');
+  const customToken = c.env.WALRUS_PUBLISHER_TOKEN?.trim();
+  const publishers = customPub
+    ? [customPub]
+    : [
+        'https://publisher.mainnet.walrus.mirai.cloud',
+        'https://publisher.walrus-mainnet.h2o-nodes.com',
+        'https://walrus-publisher.stakely.io',
+      ];
   const body = await c.req.arrayBuffer();
   const errors: string[] = [];
   for (const base of publishers) {
     try {
-      const res = await fetch(`${base}/v1/blobs`, { method: 'PUT', body });
+      const headers: Record<string, string> = {};
+      if (customPub && base === customPub && customToken) {
+        headers.authorization = `Bearer ${customToken}`;
+      }
+      const res = await fetch(`${base}/v1/blobs`, { method: 'PUT', body, headers });
       if (res.ok) {
         const json = await res.json();
         return c.json(json);
@@ -2918,7 +2930,10 @@ app.put('/api/walrus/publish', async (c) => {
       errors.push(`${base}: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
-  return c.json({ error: `all Walrus publishers failed: ${errors.join('; ')}` }, 502);
+  const hint = customPub
+    ? ''
+    : ' (Walrus has no public unauthenticated mainnet publisher; use /api/aggron/publish or configure WALRUS_PUBLISHER_URL)';
+  return c.json({ error: `all Walrus publishers failed: ${errors.join('; ')}${hint}` }, 502);
 });
 
 // ── Weavile Assurance Move 6 — persist paymaster-signer dWallet ──────

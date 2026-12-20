@@ -9,20 +9,33 @@
 // suiami-seal.ts / thunder-stack.ts). Keeping Walrus reads on the same
 // operators narrows the trust surface to one set of custodians.
 
-/** Mainnet aggregators — order is preference for fastest-wins but all race. */
+/**
+ * Verified-live mainnet aggregators from the official Walrus operator list
+ * (https://docs.wal.app/operators.json), led by Mysten Labs' reference endpoint.
+ * Order is preference for fastest-wins, and all race via Promise.any.
+ */
 export const WALRUS_AGGREGATORS_MAINNET: readonly string[] = [
+    'https://aggregator.walrus-mainnet.walrus.space',
     'https://aggregator.walrus-mainnet.h2o-nodes.com',
     'https://aggregator.mainnet.walrus.mirai.cloud',
-    'https://aggregator.walrus.space',
-    'https://sm-walrus-mainnet-aggregator.stakesquid.com',
+    'https://walrus-aggregator.stakely.io',
+    'https://walrus-mainnet-aggregator.nami.cloud',
+    'https://sui-walrus-mainnet-aggregator.bwarelabs.com',
 ] as const;
 
-/** Mainnet publishers — writes are sequential until one accepts. */
+/** Official Mysten Labs Walrus mainnet upload relay (tip-funded; used by /api/aggron/publish). */
+export const WALRUS_UPLOAD_RELAY_MAINNET = 'https://upload-relay.mainnet.walrus.space';
+
+/**
+ * Legacy mainnet HTTP publishers — last-resort fallback only.
+ * Walrus does not provide a public unauthenticated publisher on mainnet
+ * (https://docs.wal.app/docs/network-reference); browser writes go through
+ * /api/aggron/publish (upload relay + @mysten/walrus SDK) first.
+ */
 export const WALRUS_PUBLISHERS_MAINNET: readonly string[] = [
     'https://publisher.mainnet.walrus.mirai.cloud',
     'https://publisher.walrus-mainnet.h2o-nodes.com',
-    'https://publisher.walrus.space',
-    'https://sm-walrus-mainnet-publisher.stakesquid.com',
+    'https://walrus-publisher.stakely.io',
 ] as const;
 
 /** Legacy single-URL export for code paths still reading a single string. */

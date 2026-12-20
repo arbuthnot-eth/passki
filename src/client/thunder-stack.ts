@@ -57,7 +57,7 @@ const SHIELDED_DUST_THRESHOLD_MIST = 3_000_000n;
 // (Seal envelope per file) and uploaded as quilts via the HTTP publisher.
 // The blob IDs travel with the message through the TimestreamAgent DO.
 const WALRUS_PUBLISHER_URL = 'https://publisher.walrus-mainnet.h2o-nodes.com';
-const WALRUS_AGGREGATOR_URL = 'https://aggregator.walrus-mainnet.h2o-nodes.com';
+const WALRUS_AGGREGATOR_URL = 'https://aggregator.walrus-mainnet.walrus.space';
 const WALRUS_EPOCHS = 10;
 
 // Attachment size limits — kept well under public publisher 413 ceilings.
