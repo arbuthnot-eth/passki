@@ -100,6 +100,7 @@ export const AGENT_MCP_TOOLS = [
         allowDirect: { type: 'boolean', description: 'Allow direct-rail payment::settle from the agent\'s own coins' },
         maxAmount: { type: 'string', description: 'Per-payment ceiling in base units (default 1 USDC)' },
         walrusReceipt: { description: 'Opt-in: after paying, sign an ML-DSA-65 Walrus receipt for this payment and store it on Walrus (true, or { publisherUrl, aggregatorUrl, epochs }). Returns walrusReceipt.blobId.' },
+        sponsorGas: { type: 'boolean', description: 'Have Passki (/api/sponsor-gas) pay the SUI gas of the delegate settlement, so an agent with 0 SUI can spend its USDC grant (or PASSKI_SUIPAY_SPONSOR_GAS=1)' },
       },
       required: ['url'],
     },
@@ -199,6 +200,12 @@ export function createAgentMcpServer(agent: PasskiAgent, opts: AgentMcpOptions =
         };
         if (args.allowDirect === true) suipay.allowDirect = true;
         if (args.maxAmount != null) suipay.maxAmount = String(args.maxAmount);
+        if (args.sponsorGas === true) suipay.sponsorGas = true;
+        else if (typeof args.sponsorGas === 'string' && args.sponsorGas) suipay.sponsorGas = args.sponsorGas;
+        else if (suipay.sponsorGas === undefined) {
+          const sg = env.PASSKI_SUIPAY_SPONSOR_GAS;
+          if (sg && sg !== '0') suipay.sponsorGas = sg === '1' ? true : sg;
+        }
         const init: RequestInit = { method: typeof args.method === 'string' ? args.method.toUpperCase() : 'GET' };
         if (typeof args.body === 'string') init.body = args.body;
         if (args.headers && typeof args.headers === 'object') init.headers = args.headers as Record<string, string>;

@@ -310,3 +310,123 @@ export function evaluateCctpMintTx(txBytes: Uint8Array, scope: CctpMintScope): {
   }
   return { ok: true, budgetMist: budget };
 }
+
+
+// ── Sponsored SuiPay delegate settlement (zero-SUI PQ agents) ─────────
+//
+// A Passki agent (ML-DSA-65) paying a SuiPay MPP 402 from its USDC grant
+// still needs SUI for gas. To let a pure-USDC agent settle, ultron can pay
+// gas for exactly one delegate settlement call on the live SuiPay mainnet
+// package. The shape is pinned end to end; anything else is refused:
+//
+//   - sender set, not the sponsor; gas owner is the sponsor
+//   - budget set and <= MAX_SUIPAY_SPONSOR_BUDGET_MIST
+//   - exactly one command: <SUIPAY>::spend_account::settle_policy |
+//     settle_policy_to_refund_vault | settle_any_recipient |
+//     settle_any_recipient_to_refund_vault, type argument mainnet USDC
+//   - every input is pure or a shared object (no owned / receiving objects,
+//     so no sponsor-owned coin can enter; enforceSponsorInputOwnership
+//     still runs on top), the gas coin is never an argument
+//   - arguments follow the live settlement layout: pinned ExclusionDirectory
+//     and Clock (and RefundConfig for the refund-vault variants), shared
+//     registry / account / grant, pure scalars and hashes
+//
+// This path does not use the SuiNS gate: agent paliases are PQ names, not
+// SuiNS NFTs. The per-IP / per-sender rate limits and the daily sponsor
+// quota still apply.
+
+export const MAX_SUIPAY_SPONSOR_BUDGET_MIST = 50_000_000n; // 0.05 SUI
+export const SUIPAY_SPONSOR_PACKAGE = normalizeSuiAddress('0x7a7f42731c1013e67695c258a25a9fe4152a001c4c98d5fe141c30974387e90e');
+const SUIPAY_EXCLUSION_DIRECTORY = normalizeSuiAddress('0x7daf93f5df6656826d6f4e59398b756ffcf7d56929f4e299c6b70a6a548fdcb1');
+const SUIPAY_REFUND_CONFIG = normalizeSuiAddress('0x0b36bac32e89864e1c4b2e183a4ada666c9b3baa8dc4955bd96d4442c25cfbf5');
+const SUIPAY_USDC_MAINNET = normalizeStructTagSafe('0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC');
+const SUI_CLOCK_ID = normalizeSuiAddress('0x6');
+
+function normalizeStructTagSafe(t: string): string {
+  return t.replace(/^0x[0-9a-fA-F]+/, (a) => normalizeSuiAddress(a)).toLowerCase();
+}
+
+type SuiPaySettleFn = 'settle_policy' | 'settle_policy_to_refund_vault' | 'settle_any_recipient' | 'settle_any_recipient_to_refund_vault';
+/** Argument layout per function: 'shared' any shared object, 'dir', 'clock', 'refund', 'pure'. */
+const SUIPAY_LAYOUTS: Record<SuiPaySettleFn, string[]> = {
+  settle_policy: ['dir', 'shared', 'shared', 'shared', 'pure', 'pure', 'pure', 'pure', 'pure', 'pure', 'clock'],
+  settle_policy_to_refund_vault: ['dir', 'shared', 'shared', 'shared', 'pure', 'pure', 'pure', 'pure', 'pure', 'pure', 'clock', 'pure', 'refund', 'pure', 'pure', 'pure'],
+  settle_any_recipient: ['dir', 'shared', 'shared', 'shared', 'pure', 'pure', 'pure', 'pure', 'pure', 'pure', 'clock'],
+  settle_any_recipient_to_refund_vault: ['dir', 'shared', 'shared', 'shared', 'pure', 'pure', 'pure', 'pure', 'pure', 'pure', 'clock', 'pure', 'refund', 'pure', 'pure', 'pure'],
+};
+
+export type SuiPaySponsorDecision =
+  | { ok: true; sender: string; function: SuiPaySettleFn; budgetMist: bigint }
+  | { ok: false; reason: string };
+
+/** True when any Move call in the tx targets the SuiPay mainnet package (such txs take the strict SuiPay path). */
+export function targetsSuiPayPackage(txBytes: Uint8Array): boolean {
+  try {
+    const data = Transaction.from(txBytes).getData();
+    return (data.commands as Array<Record<string, any>>).some((c) =>
+      c.$kind === 'MoveCall' && c.MoveCall?.package && normalizeSuiAddress(c.MoveCall.package) === SUIPAY_SPONSOR_PACKAGE);
+  } catch { return false; }
+}
+
+export function evaluateSuiPaySponsoredSettlement(
+  txBytes: Uint8Array,
+  sponsorAddress: string,
+  claimedSender?: string,
+): SuiPaySponsorDecision {
+  let data: TxData;
+  try { data = Transaction.from(txBytes).getData(); } catch { return { ok: false, reason: 'Unparseable transaction' }; }
+  const sponsor = normalizeSuiAddress(sponsorAddress);
+  if (!data.sender) return { ok: false, reason: 'Transaction has no sender' };
+  const sender = normalizeSuiAddress(data.sender);
+  if (sender === sponsor) return { ok: false, reason: 'Sponsor cannot be the sender' };
+  const owner = data.gasData.owner ? normalizeSuiAddress(data.gasData.owner) : sender;
+  if (owner !== sponsor) return { ok: false, reason: 'Gas owner is not the sponsor' };
+  let budget: bigint;
+  try { budget = BigInt(data.gasData.budget ?? -1); } catch { budget = -1n; }
+  if (budget < 0n) return { ok: false, reason: 'Gas budget not set' };
+  if (budget > MAX_SUIPAY_SPONSOR_BUDGET_MIST) return { ok: false, reason: 'Gas budget exceeds the SuiPay sponsorship limit' };
+  if (claimedSender && normalizeSuiAddress(claimedSender) !== sender) return { ok: false, reason: 'senderAddress does not match transaction sender' };
+
+  const inputs = data.inputs as Array<InputEntry & { Pure?: { bytes: string } }>;
+  for (const inp of inputs) {
+    if (inp?.$kind === 'Pure') continue;
+    if (inp?.$kind === 'Object' && inp.Object?.$kind === 'SharedObject') continue;
+    return { ok: false, reason: 'SuiPay settlement may only take pure values and shared objects' };
+  }
+  const sharedId = (a: Arg | undefined): string | null => {
+    if (!a || a.$kind !== 'Input' || a.Input === undefined) return null;
+    const inp = inputs[a.Input];
+    if (inp?.$kind !== 'Object' || inp.Object?.$kind !== 'SharedObject') return null;
+    return normalizeSuiAddress(inp.Object.SharedObject.objectId);
+  };
+  const isPure = (a: Arg | undefined) => !!a && a.$kind === 'Input' && a.Input !== undefined && inputs[a.Input]?.$kind === 'Pure';
+
+  const cmds = data.commands as Array<Record<string, any>>;
+  if (cmds.length !== 1 || cmds[0].$kind !== 'MoveCall') return { ok: false, reason: 'SuiPay settlement must be exactly one Move call' };
+  const mc = cmds[0].MoveCall;
+  if (normalizeSuiAddress(mc.package) !== SUIPAY_SPONSOR_PACKAGE || mc.module !== 'spend_account') {
+    return { ok: false, reason: 'Not a SuiPay spend_account call' };
+  }
+  const fn = String(mc.function) as SuiPaySettleFn;
+  const layout = Object.prototype.hasOwnProperty.call(SUIPAY_LAYOUTS, fn) ? SUIPAY_LAYOUTS[fn] : null;
+  if (!layout) return { ok: false, reason: 'Move call ' + mc.module + '::' + mc.function + ' is not a SuiPay delegate settlement' };
+  const types = ((mc.typeArguments ?? []) as string[]).map(normalizeStructTagSafe);
+  if (types.length !== 1 || types[0] !== SUIPAY_USDC_MAINNET) return { ok: false, reason: 'SuiPay settlement must settle mainnet USDC' };
+  const args = (mc.arguments ?? []) as Arg[];
+  if (args.length !== layout.length) return { ok: false, reason: 'Malformed ' + fn + ' arguments' };
+  if (args.some(isGas)) return { ok: false, reason: 'Gas coin cannot be passed to a Move call' };
+  for (let i = 0; i < layout.length; i++) {
+    const want = layout[i];
+    const a = args[i];
+    if (want === 'pure') {
+      if (!isPure(a)) return { ok: false, reason: fn + ' argument ' + i + ' must be a pure value' };
+      continue;
+    }
+    const id = sharedId(a);
+    if (!id) return { ok: false, reason: fn + ' argument ' + i + ' must be a shared object' };
+    if (want === 'dir' && id !== SUIPAY_EXCLUSION_DIRECTORY) return { ok: false, reason: 'Unexpected SuiPay ExclusionDirectory' };
+    if (want === 'clock' && id !== SUI_CLOCK_ID) return { ok: false, reason: 'Unexpected clock object' };
+    if (want === 'refund' && id !== SUIPAY_REFUND_CONFIG) return { ok: false, reason: 'Unexpected SuiPay RefundConfig' };
+  }
+  return { ok: true, sender, function: fn, budgetMist: budget };
+}
