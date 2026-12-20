@@ -93,6 +93,7 @@ by the server's `maxTimeoutSeconds` and at most 1 hour) and retries with `X-PAYM
 ```sh
 node passki-agent.mjs evm-key scout --generate     # creates ~/.passki/agents/scout.evm.key (mode 0600), prints the address
 node passki-agent.mjs fetch scout https://api.example.com/report --walrus-receipt
+node passki-agent.mjs walrus-relay                                       # quote mainnet upload-relay tip in $ USD
 node passki-agent.mjs fetch scout https://api.example.com/report --prefer-network base   # Base before Sui
 ```
 

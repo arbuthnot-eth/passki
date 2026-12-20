@@ -18,6 +18,13 @@ import {
   parseMlDsa65SerializedSignature,
   verifySuiPersonalMessageMlDsa65,
 } from '../../../src/sui-pq.js';
+import {
+  enforceUsdCap,
+  fetchSuiUsdPrice,
+  formatSuiAmount,
+  formatUsd,
+  suiMistToUsd,
+} from './usd.js';
 
 export const AGENT_RECEIPT_VERSION = 1 as const;
 export const AGENT_RECEIPT_SCHEME = 'ml-dsa-65' as const;
@@ -90,7 +97,82 @@ export interface AgentReceiptEnvelope {
   signature: string;
 }
 
-export type WalrusReceiptOption = boolean | { publisherUrl?: string; publisherToken?: string; aggregatorUrl?: string; epochs?: number };
+export type WalrusUploadRelayTipConfig =
+  | { kind: 'no_tip'; relayUrl: string }
+  | { kind: 'const'; relayUrl: string; address: string; amountMist: bigint }
+  | { kind: 'linear'; relayUrl: string; address: string; baseMist: bigint; perKibMist: bigint };
+
+export interface WalrusUploadRelayTipQuote {
+  relayUrl: string;
+  tipConfig: WalrusUploadRelayTipConfig;
+  unencodedBytes: number;
+  encodedBytes: number;
+  encodedBytesEstimated: boolean;
+  tipMist: bigint;
+  tipSui: string;
+  suiUsdPrice: number | null;
+  tipUsd: number | null;
+  /** Human-readable US dollar amount (e.g. "$0.00 (no tip)", "~$0.0001 (0.00000256 SUI)"). */
+  tipUsdFormatted: string;
+}
+
+export interface WalrusUploadRelayRegistration {
+  blobId: string;
+  /** Base58 Sui transaction digest that registered the blob & paid the relay tip (required when relay requires a tip). */
+  txId?: string;
+  /** 32-byte nonce as URL-safe base64 without padding (required when relay requires a tip). */
+  nonce?: string;
+  /** Optional Sui object ID (0x + 64 hex) when storing a deletable blob. */
+  deletableBlobObject?: string;
+  /** Encoding type (defaults to RS2). */
+  encodingType?: 'RS2';
+}
+
+export interface WalrusUploadRelayOptions {
+  /** Upload relay base URL. Defaults to PASSKI_WALRUS_UPLOAD_RELAY or https://upload-relay.mainnet.walrus.space. */
+  relayUrl?: string;
+  /** Optional max relay tip cap in US dollars ($). Fails closed if exceeded or SUI/USD price is unavailable. */
+  maxTipUsd?: number | string;
+  /** Pre-registered blob metadata (blobId + tip txId + nonce) to upload directly via POST /v1/blob-upload-relay. */
+  registration?: WalrusUploadRelayRegistration;
+  /**
+   * Optional callback that registers the blob on Sui (paying WAL storage + SUI relay tip) and returns
+   * { blobId, txId, nonce, deletableBlobObject? } for POST /v1/blob-upload-relay.
+   */
+  registerBlob?: (ctx: {
+    bytes: Uint8Array;
+    epochs: number;
+    tipConfig: WalrusUploadRelayTipConfig;
+    tipQuote: WalrusUploadRelayTipQuote;
+  }) => Promise<WalrusUploadRelayRegistration>;
+  /** Optional SUI/USD spot price override (tests / callers that already fetched it). */
+  suiUsdPrice?: number | null;
+}
+
+export interface WalrusUploadRelayResult {
+  blobId: string;
+  relayUrl: string;
+  url: string;
+  confirmationCertificate: unknown;
+  tipMist: bigint;
+  tipUsd: number | null;
+  tipUsdFormatted: string;
+}
+
+export type WalrusReceiptOption =
+  | boolean
+  | {
+      publisherUrl?: string;
+      publisherToken?: string;
+      aggregatorUrl?: string;
+      epochs?: number;
+      /** Walrus mainnet upload relay URL (or true for https://upload-relay.mainnet.walrus.space). */
+      uploadRelayUrl?: string;
+      /** Optional max relay tip cap in US dollars ($). */
+      maxTipUsd?: number | string;
+      /** Full upload-relay configuration (pre-registered blob or registerBlob hook). */
+      uploadRelay?: WalrusUploadRelayOptions;
+    };
 
 export interface WalrusReceiptConfig {
   publisherUrl?: string;
@@ -98,6 +180,12 @@ export interface WalrusReceiptConfig {
   publisherToken?: string;
   aggregatorUrl?: string;
   epochs?: number;
+  /** Walrus upload relay base URL (or PASSKI_WALRUS_UPLOAD_RELAY). */
+  uploadRelayUrl?: string;
+  /** Optional max relay tip cap in US dollars ($). */
+  maxTipUsd?: number | string;
+  /** Full upload-relay configuration (pre-registered blob or registerBlob hook). */
+  uploadRelay?: WalrusUploadRelayOptions;
 }
 
 /** What the opt-in hook reports back on a paid fetch. */
@@ -309,7 +397,9 @@ export async function verifyAgentReceipt(input: unknown, opts: VerifyAgentReceip
   }
 
   let binding: PaliasBindingCheck | undefined;
-  if (opts.online) {
+  // Only perform an outbound palias lookup after local schema, hash, and ML-DSA-65 signature checks pass,
+  // so untrusted or forged local files can never trigger arbitrary outbound network requests.
+  if (opts.online && errors.length === 0) {
     binding = await checkPaliasBinding(receipt.palias, signerAddress ?? receipt.agentAddress, opts);
     if (!binding.bound) errors.push('palias binding: ' + (binding.error ?? 'signer is not bound to ' + receipt.palias));
   }
@@ -325,21 +415,62 @@ export async function verifyAgentReceipt(input: unknown, opts: VerifyAgentReceip
   };
 }
 
+const PALIAS_SAFE_ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789.-';
+const PALIAS_HANDLE_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.passki\.eth)?$/;
+
+/**
+ * Strictly validate a `.passki.eth` palias handle and reconstruct it from a constant character
+ * allowlist before interpolating it into an outbound lookup URL. Prevents arbitrary local file data
+ * from ever reaching HTTP request paths (CWE-200 / js/file-access-to-http).
+ */
+export function sanitizePaliasHandle(palias: string): string | null {
+  const raw = String(palias ?? '').trim().toLowerCase().replace(/^@+/, '');
+  if (!PALIAS_HANDLE_RE.test(raw)) return null;
+  let safe = '';
+  for (let i = 0; i < raw.length; i++) {
+    const idx = PALIAS_SAFE_ALPHABET.indexOf(raw[i]!);
+    if (idx < 0) return null;
+    safe += PALIAS_SAFE_ALPHABET.charAt(idx);
+  }
+  return safe;
+}
+
+function validateHttpOrigin(url: string, label: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new Error(label + ' must be a valid http(s) URL');
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new Error(label + ' must use http:// or https://');
+  }
+  return parsed.toString().replace(/\/$/, '');
+}
+
 /** Look up the palias on passki.xyz and compare its bound ML-DSA-65 address with the signer. */
 export async function checkPaliasBinding(palias: string, signerAddress: string, opts: { api?: string; fetch?: typeof fetch } = {}): Promise<PaliasBindingCheck> {
-  const handle = String(palias ?? '').trim().toLowerCase().replace(/^@+/, '');
-  if (!handle) return { checked: false, bound: false, palias: handle, error: 'receipt has no palias' };
-  if (/\.(whelm|waap)\.eth$/.test(handle)) return { checked: false, bound: false, palias: handle, error: 'online binding is only available for .passki.eth paliases' };
-  const api = (opts.api ?? DEFAULT_RECEIPT_API).replace(/\/$/, '');
+  const raw = String(palias ?? '').trim().toLowerCase().replace(/^@+/, '');
+  if (!raw) return { checked: false, bound: false, palias: raw, error: 'receipt has no palias' };
+  if (/\.(whelm|waap)\.eth$/.test(raw)) return { checked: false, bound: false, palias: raw, error: 'online binding is only available for .passki.eth paliases' };
+  const safeHandle = sanitizePaliasHandle(raw);
+  if (!safeHandle) return { checked: false, bound: false, palias: raw, error: 'invalid .passki.eth palias format' };
+  let api: string;
   try {
-    const res = await (opts.fetch ?? fetch)(api + '/api/pq/name/' + encodeURIComponent(handle), { cache: 'no-store' } as RequestInit);
-    const data = (await res.json().catch(() => ({}))) as { ok?: boolean; name?: string; bound?: boolean; pqAddress?: string | null; error?: string };
-    if (!res.ok || !data.ok) return { checked: true, bound: false, palias: handle, error: data.error ?? ('lookup failed (HTTP ' + res.status + ')') };
-    if (!data.bound || !data.pqAddress) return { checked: true, bound: false, palias: handle, name: data.name, pqAddress: data.pqAddress ?? null, error: 'no ML-DSA-65 key is bound to ' + (data.name ?? handle) };
-    const match = data.pqAddress.toLowerCase() === signerAddress.toLowerCase();
-    return { checked: true, bound: match, palias: handle, name: data.name, pqAddress: data.pqAddress, ...(match ? {} : { error: (data.name ?? handle) + ' is bound to ' + data.pqAddress + ', not the signer ' + signerAddress }) };
+    api = validateHttpOrigin(opts.api ?? DEFAULT_RECEIPT_API, 'Passki API URL');
   } catch (e) {
-    return { checked: false, bound: false, palias: handle, error: 'lookup error: ' + (e instanceof Error ? e.message : String(e)) };
+    return { checked: false, bound: false, palias: safeHandle, error: e instanceof Error ? e.message : String(e) };
+  }
+  try {
+    const lookupUrl = api + '/api/pq/name/' + safeHandle;
+    const res = await (opts.fetch ?? fetch)(lookupUrl, { cache: 'no-store' } as RequestInit);
+    const data = (await res.json().catch(() => ({}))) as { ok?: boolean; name?: string; bound?: boolean; pqAddress?: string | null; error?: string };
+    if (!res.ok || !data.ok) return { checked: true, bound: false, palias: safeHandle, error: data.error ?? ('lookup failed (HTTP ' + res.status + ')') };
+    if (!data.bound || !data.pqAddress) return { checked: true, bound: false, palias: safeHandle, name: data.name, pqAddress: data.pqAddress ?? null, error: 'no ML-DSA-65 key is bound to ' + (data.name ?? safeHandle) };
+    const match = data.pqAddress.toLowerCase() === signerAddress.toLowerCase();
+    return { checked: true, bound: match, palias: safeHandle, name: data.name, pqAddress: data.pqAddress, ...(match ? {} : { error: (data.name ?? safeHandle) + ' is bound to ' + data.pqAddress + ', not the signer ' + signerAddress }) };
+  } catch (e) {
+    return { checked: false, bound: false, palias: safeHandle, error: 'lookup error: ' + (e instanceof Error ? e.message : String(e)) };
   }
 }
 
@@ -364,16 +495,323 @@ export function walrusBlobIdFromPutResponse(json: unknown): string | null {
   return j?.newlyCreated?.blobObject?.blobId ?? j?.alreadyCertified?.blobId ?? null;
 }
 
-/** Store an envelope on Walrus (PUT /v1/blobs?epochs=N). Tries each publisher in turn. */
-export async function publishAgentReceipt(envelope: AgentReceiptEnvelope, opts: WalrusReceiptConfig & { fetch?: typeof fetch } = {}): Promise<{ blobId: string; publisher: string; url: string }> {
+const SUI_OBJECT_ID_RE = /^0x[0-9a-fA-F]{64}$/;
+const SUI_TX_DIGEST_RE = /^[1-9A-HJ-NP-Za-km-z]{32,64}$/;
+const WALRUS_NONCE_B64URL_RE = /^[A-Za-z0-9_-]{43}$/;
+
+export function walrusUploadRelayUrl(relayUrl?: string): string {
+  const u = relayUrl ?? envVar('PASSKI_WALRUS_UPLOAD_RELAY') ?? WALRUS_UPLOAD_RELAY_MAINNET;
+  return validateHttpOrigin(u, 'Walrus upload relay URL');
+}
+
+/** Parse and validate Mysten's GET /v1/tip-config JSON response. */
+export function parseWalrusUploadRelayTipConfig(json: unknown, relayUrl: string): WalrusUploadRelayTipConfig {
+  const base = validateHttpOrigin(relayUrl, 'Walrus upload relay URL');
+  if (json === 'no_tip') return { kind: 'no_tip', relayUrl: base };
+  if (!json || typeof json !== 'object' || Array.isArray(json)) {
+    throw new Error('invalid Walrus upload relay tip-config response');
+  }
+  const sendTip = (json as Record<string, unknown>).send_tip;
+  if (!sendTip || typeof sendTip !== 'object' || Array.isArray(sendTip)) {
+    throw new Error('invalid Walrus upload relay tip-config: missing send_tip');
+  }
+  const address = (sendTip as Record<string, unknown>).address;
+  if (typeof address !== 'string' || !SUI_OBJECT_ID_RE.test(address)) {
+    throw new Error('invalid Walrus upload relay tip-config: invalid Sui tip address');
+  }
+  const kind = (sendTip as Record<string, unknown>).kind;
+  if (!kind || typeof kind !== 'object' || Array.isArray(kind)) {
+    throw new Error('invalid Walrus upload relay tip-config: missing tip kind');
+  }
+  const k = kind as Record<string, unknown>;
+  if ('const' in k) {
+    const amount = k.const;
+    if (typeof amount !== 'number' || !Number.isSafeInteger(amount) || amount < 0) {
+      throw new Error('invalid Walrus upload relay tip-config: const tip must be a non-negative integer');
+    }
+    return { kind: 'const', relayUrl: base, address: address.toLowerCase(), amountMist: BigInt(amount) };
+  }
+  if ('linear' in k && k.linear && typeof k.linear === 'object' && !Array.isArray(k.linear)) {
+    const lin = k.linear as Record<string, unknown>;
+    const baseTip = lin.base;
+    const perKib = lin.encoded_size_mul_per_kib;
+    if (typeof baseTip !== 'number' || !Number.isSafeInteger(baseTip) || baseTip < 0) {
+      throw new Error('invalid Walrus upload relay tip-config: linear.base must be a non-negative integer');
+    }
+    if (typeof perKib !== 'number' || !Number.isSafeInteger(perKib) || perKib < 0) {
+      throw new Error('invalid Walrus upload relay tip-config: linear.encoded_size_mul_per_kib must be a non-negative integer');
+    }
+    return { kind: 'linear', relayUrl: base, address: address.toLowerCase(), baseMist: BigInt(baseTip), perKibMist: BigInt(perKib) };
+  }
+  throw new Error('invalid Walrus upload relay tip-config: unsupported tip kind');
+}
+
+/** Fetch Mysten's Walrus upload-relay tip configuration (GET /v1/tip-config). */
+export async function fetchWalrusUploadRelayTipConfig(
+  relayUrl?: string,
+  opts: { fetch?: typeof fetch } = {},
+): Promise<WalrusUploadRelayTipConfig> {
+  const base = walrusUploadRelayUrl(relayUrl);
+  const f = opts.fetch ?? fetch;
+  const res = await f(base + '/v1/tip-config', { headers: { accept: 'application/json' } });
+  if (!res.ok) throw new Error('Walrus upload relay tip-config failed: HTTP ' + res.status);
+  const json = await res.json().catch(() => null);
+  return parseWalrusUploadRelayTipConfig(json, base);
+}
+
+/**
+ * Conservative RS2 encoded-size estimate (bytes) for quoting a Walrus upload-relay tip before
+ * erasure encoding. Mainnet RS2 expands blobs ~4.5-5x plus sliver/metadata overhead (64 KiB floor).
+ */
+export function estimateWalrusEncodedSizeBytes(unencodedBytes: number): number {
+  if (!Number.isSafeInteger(unencodedBytes) || unencodedBytes < 0) {
+    throw new RangeError('unencodedBytes must be a non-negative integer');
+  }
+  return Math.max(64 * 1024, Math.ceil(unencodedBytes * 5));
+}
+
+/**
+ * Compute the relay tip in SUI MIST per Mysten's OpenAPI spec:
+ *   no_tip -> 0
+ *   const  -> amountMist
+ *   linear -> baseMist + ceil(encodedSizeBytes / 1024) * perKibMist
+ */
+export function computeWalrusRelayTipMist(config: WalrusUploadRelayTipConfig, encodedSizeBytes: number): bigint {
+  if (!Number.isSafeInteger(encodedSizeBytes) || encodedSizeBytes < 0) {
+    throw new RangeError('encodedSizeBytes must be a non-negative integer');
+  }
+  if (config.kind === 'no_tip') return 0n;
+  if (config.kind === 'const') return config.amountMist;
+  const kib = BigInt(Math.ceil(encodedSizeBytes / 1024));
+  return config.baseMist + kib * config.perKibMist;
+}
+
+/**
+ * Quote the Walrus upload-relay tip in both SUI MIST and US dollars ($).
+ * Fetches GET /v1/tip-config and the live SUI/USD spot price unless pre-supplied.
+ */
+export async function quoteWalrusUploadRelayTip(
+  unencodedBytes: number,
+  opts: {
+    relayUrl?: string;
+    encodedBytes?: number;
+    tipConfig?: WalrusUploadRelayTipConfig;
+    suiUsdPrice?: number | null;
+    fetch?: typeof fetch;
+  } = {},
+): Promise<WalrusUploadRelayTipQuote> {
+  const tipConfig = opts.tipConfig ?? (await fetchWalrusUploadRelayTipConfig(opts.relayUrl, { fetch: opts.fetch }));
+  const encodedBytesEstimated = opts.encodedBytes === undefined;
+  const encodedBytes = opts.encodedBytes ?? estimateWalrusEncodedSizeBytes(unencodedBytes);
+  const tipMist = computeWalrusRelayTipMist(tipConfig, encodedBytes);
+  const tipSui = formatSuiAmount(tipMist);
+  const suiUsdPrice = tipMist === 0n
+    ? (opts.suiUsdPrice ?? null)
+    : (opts.suiUsdPrice !== undefined ? opts.suiUsdPrice : await fetchSuiUsdPrice(opts.fetch));
+  const tipUsd = tipMist === 0n
+    ? 0
+    : (suiUsdPrice != null && Number.isFinite(suiUsdPrice) && suiUsdPrice > 0 ? suiMistToUsd(tipMist, suiUsdPrice) : null);
+  const tipUsdFormatted = tipMist === 0n
+    ? '$0.00 (no tip)'
+    : tipUsd != null
+      ? '~' + formatUsd(tipUsd) + ' (' + tipSui + ' SUI)'
+      : tipSui + ' SUI (USD price unavailable)';
+  return {
+    relayUrl: tipConfig.relayUrl,
+    tipConfig,
+    unencodedBytes,
+    encodedBytes,
+    encodedBytesEstimated,
+    tipMist,
+    tipSui,
+    suiUsdPrice,
+    tipUsd,
+    tipUsdFormatted,
+  };
+}
+
+/**
+ * Compute the 32-byte Walrus upload-relay tip authentication hash:
+ *   SHA-256(blobDigest[32] || nonce[32] || u64_le(unencodedLength))
+ * This digest is embedded as a pure input in the Sui registration+tip transaction.
+ */
+export async function buildWalrusRelayTipAuthHash(
+  blobDigest: Uint8Array,
+  nonce: Uint8Array,
+  unencodedLength: number | bigint,
+): Promise<Uint8Array> {
+  if (blobDigest.length !== 32) throw new RangeError('blobDigest must be 32 bytes');
+  if (nonce.length !== 32) throw new RangeError('nonce must be 32 bytes');
+  const len = typeof unencodedLength === 'bigint' ? unencodedLength : BigInt(unencodedLength);
+  if (len < 0n) throw new RangeError('unencodedLength must be non-negative');
+  const buf = new Uint8Array(72);
+  buf.set(blobDigest, 0);
+  buf.set(nonce, 32);
+  new DataView(buf.buffer).setBigUint64(64, len, true);
+  return new Uint8Array(await crypto.subtle.digest('SHA-256', buf));
+}
+
+/**
+ * Upload raw blob bytes to Mysten's Walrus Upload Relay (POST /v1/blob-upload-relay).
+ *
+ * Per Mysten's Walrus Upload Relay OpenAPI specification, the blob must already be registered
+ * on Sui (paying WAL for storage epochs and SUI for any required relay tip, with the tip auth
+ * hash included in the transaction inputs). The relay fans out slivers to storage nodes and
+ * returns the confirmation certificate used to certify the blob on Sui.
+ */
+export async function uploadBlobToWalrusRelay(
+  bytes: Uint8Array,
+  registration: WalrusUploadRelayRegistration,
+  opts: {
+    relayUrl?: string;
+    aggregatorUrl?: string;
+    tipConfig?: WalrusUploadRelayTipConfig;
+    maxTipUsd?: number | string;
+    encodedBytes?: number;
+    suiUsdPrice?: number | null;
+    fetch?: typeof fetch;
+  } = {},
+): Promise<WalrusUploadRelayResult> {
+  const f = opts.fetch ?? fetch;
+  if (!isWalrusBlobId(registration.blobId)) {
+    throw new Error('Not a valid Walrus blobId: ' + registration.blobId);
+  }
+  const tipQuote = await quoteWalrusUploadRelayTip(bytes.byteLength, {
+    relayUrl: opts.relayUrl,
+    encodedBytes: opts.encodedBytes,
+    tipConfig: opts.tipConfig,
+    suiUsdPrice: opts.suiUsdPrice,
+    fetch: f,
+  });
+  if (opts.maxTipUsd !== undefined && tipQuote.tipMist > 0n) {
+    await enforceUsdCap({
+      asset: 'SUI',
+      amount: tipQuote.tipMist,
+      maxPriceUsd: opts.maxTipUsd,
+      suiUsdPrice: tipQuote.suiUsdPrice,
+      getSuiUsdPrice: () => Promise.resolve(tipQuote.suiUsdPrice),
+    });
+  }
+  const needsTip = tipQuote.tipConfig.kind !== 'no_tip';
+  if (needsTip) {
+    if (!registration.txId || !SUI_TX_DIGEST_RE.test(registration.txId)) {
+      throw new Error('Walrus upload relay requires a valid Base58 Sui txId that paid the tip (' + tipQuote.tipUsdFormatted + ')');
+    }
+    if (!registration.nonce || !WALRUS_NONCE_B64URL_RE.test(registration.nonce)) {
+      throw new Error('Walrus upload relay requires a 32-byte base64url (no padding) nonce');
+    }
+  }
+  if (registration.deletableBlobObject !== undefined && !SUI_OBJECT_ID_RE.test(registration.deletableBlobObject)) {
+    throw new Error('deletableBlobObject must be a 0x + 64 hex Sui object ID');
+  }
+  const params = new URLSearchParams({ blob_id: registration.blobId });
+  if (registration.txId) params.set('tx_id', registration.txId);
+  if (registration.nonce) params.set('nonce', registration.nonce);
+  if (registration.deletableBlobObject) params.set('deletable_blob_object', registration.deletableBlobObject);
+  if (registration.encodingType) params.set('encoding_type', registration.encodingType);
+
+  const endpoint = tipQuote.relayUrl + '/v1/blob-upload-relay?' + params.toString();
+  const res = await f(endpoint, {
+    method: 'POST',
+    headers: { 'content-type': 'application/octet-stream' },
+    body: bytes as unknown as BodyInit,
+  });
+  if (!res.ok) {
+    const detail = await res.text().catch(() => '');
+    throw new Error('Walrus upload relay failed (HTTP ' + res.status + ')' + (detail ? ': ' + detail.slice(0, 240) : ''));
+  }
+  const json = (await res.json().catch(() => null)) as { blob_id?: string; confirmation_certificate?: unknown } | null;
+  const blobId = json?.blob_id && isWalrusBlobId(json.blob_id) ? json.blob_id : registration.blobId;
+  return {
+    blobId,
+    relayUrl: tipQuote.relayUrl,
+    url: walrusAggregators(opts.aggregatorUrl)[0] + '/v1/blobs/' + blobId,
+    confirmationCertificate: json?.confirmation_certificate ?? json,
+    tipMist: tipQuote.tipMist,
+    tipUsd: tipQuote.tipUsd,
+    tipUsdFormatted: tipQuote.tipUsdFormatted,
+  };
+}
+
+/**
+ * Store an envelope on Walrus.
+ * - When uploadRelay / uploadRelayUrl (or PASSKI_WALRUS_UPLOAD_RELAY) is configured without an explicit
+ *   publisherUrl, uses Mysten's Walrus upload-relay protocol (GET /v1/tip-config + POST /v1/blob-upload-relay).
+ * - Otherwise uses HTTP publishers (PUT /v1/blobs?epochs=N), trying each publisher in turn.
+ */
+export async function publishAgentReceipt(
+  envelope: AgentReceiptEnvelope,
+  opts: WalrusReceiptConfig & { fetch?: typeof fetch } = {},
+): Promise<{
+  blobId: string;
+  publisher: string;
+  url: string;
+  confirmationCertificate?: unknown;
+  tipMist?: bigint;
+  tipUsd?: number | null;
+  tipUsdFormatted?: string;
+}> {
   const f = opts.fetch ?? fetch;
   const epochs = opts.epochs ?? DEFAULT_WALRUS_EPOCHS;
   if (!Number.isInteger(epochs) || epochs < 1) throw new Error('epochs must be a positive integer');
+  const body = JSON.stringify(envelope);
+
+  const relayOpt = opts.uploadRelay;
+  const relayUrlRaw = relayOpt?.relayUrl ?? opts.uploadRelayUrl ?? (!opts.publisherUrl ? envVar('PASSKI_WALRUS_UPLOAD_RELAY') : undefined);
+  if (relayOpt || relayUrlRaw) {
+    const relayUrl = walrusUploadRelayUrl(relayUrlRaw);
+    const bytes = new TextEncoder().encode(body);
+    const tipQuote = await quoteWalrusUploadRelayTip(bytes.byteLength, {
+      relayUrl,
+      suiUsdPrice: relayOpt?.suiUsdPrice,
+      fetch: f,
+    });
+    const maxTipUsd = relayOpt?.maxTipUsd ?? opts.maxTipUsd;
+    if (maxTipUsd !== undefined && tipQuote.tipMist > 0n) {
+      await enforceUsdCap({
+        asset: 'SUI',
+        amount: tipQuote.tipMist,
+        maxPriceUsd: maxTipUsd,
+        suiUsdPrice: tipQuote.suiUsdPrice,
+        getSuiUsdPrice: () => Promise.resolve(tipQuote.suiUsdPrice),
+      });
+    }
+    const registration = relayOpt?.registration
+      ?? (relayOpt?.registerBlob
+        ? await relayOpt.registerBlob({ bytes, epochs, tipConfig: tipQuote.tipConfig, tipQuote })
+        : null);
+    if (!registration) {
+      const tipAddr = tipQuote.tipConfig.kind === 'no_tip' ? 'none (no_tip)' : tipQuote.tipConfig.address;
+      throw new Error(
+        'Walrus upload relay (' + relayUrl + ', tip ' + tipQuote.tipUsdFormatted + ', tip address ' + tipAddr +
+        ') requires on-chain Sui blob registration (WAL storage + SUI tip) before POST /v1/blob-upload-relay; ' +
+        'pass uploadRelay.registerBlob / uploadRelay.registration in the SDK, or use an authenticated publisher ' +
+        '(--walrus-publisher + --walrus-publisher-token)',
+      );
+    }
+    const relayed = await uploadBlobToWalrusRelay(bytes, registration, {
+      relayUrl,
+      aggregatorUrl: opts.aggregatorUrl,
+      tipConfig: tipQuote.tipConfig,
+      maxTipUsd,
+      suiUsdPrice: tipQuote.suiUsdPrice,
+      fetch: f,
+    });
+    return {
+      blobId: relayed.blobId,
+      publisher: relayed.relayUrl,
+      url: relayed.url,
+      confirmationCertificate: relayed.confirmationCertificate,
+      tipMist: relayed.tipMist,
+      tipUsd: relayed.tipUsd,
+      tipUsdFormatted: relayed.tipUsdFormatted,
+    };
+  }
+
   const token = opts.publisherToken ?? envVar('PASSKI_WALRUS_PUBLISHER_TOKEN');
   const hasCustomPublisher = Boolean(opts.publisherUrl ?? envVar('PASSKI_WALRUS_PUBLISHER'));
   const headers: Record<string, string> = { 'content-type': 'application/json' };
   if (token) headers.authorization = 'Bearer ' + token;
-  const body = JSON.stringify(envelope);
   const errors: string[] = [];
   for (const base of walrusPublishers(opts.publisherUrl)) {
     try {
@@ -388,7 +826,7 @@ export async function publishAgentReceipt(envelope: AgentReceiptEnvelope, opts: 
   }
   const hint = hasCustomPublisher
     ? ''
-    : ' (Walrus has no public unauthenticated mainnet publisher; set PASSKI_WALRUS_PUBLISHER / --walrus-publisher to an authenticated publisher, with optional PASSKI_WALRUS_PUBLISHER_TOKEN)';
+    : ' (Walrus has no public unauthenticated mainnet publisher; set PASSKI_WALRUS_PUBLISHER / --walrus-publisher to an authenticated publisher with optional PASSKI_WALRUS_PUBLISHER_TOKEN, or use --walrus-upload-relay)';
   throw new Error('all Walrus publishers failed: ' + errors.join('; ') + hint);
 }
 
@@ -427,7 +865,15 @@ export async function fetchAgentReceipt(blobId: string, opts: { aggregatorUrl?: 
 export function resolveWalrusReceiptOption(opt: WalrusReceiptOption | undefined, env: Record<string, string | undefined> = typeof process !== 'undefined' ? process.env : {}): WalrusReceiptConfig | null {
   if (opt === false) return null;
   if (opt === true) return {};
-  if (opt && typeof opt === 'object') return { publisherUrl: opt.publisherUrl, ...(opt.publisherToken !== undefined ? { publisherToken: opt.publisherToken } : {}), aggregatorUrl: opt.aggregatorUrl, epochs: opt.epochs };
+  if (opt && typeof opt === 'object') return {
+    publisherUrl: opt.publisherUrl,
+    ...(opt.publisherToken !== undefined ? { publisherToken: opt.publisherToken } : {}),
+    aggregatorUrl: opt.aggregatorUrl,
+    epochs: opt.epochs,
+    ...(opt.uploadRelayUrl !== undefined ? { uploadRelayUrl: opt.uploadRelayUrl } : {}),
+    ...(opt.maxTipUsd !== undefined ? { maxTipUsd: opt.maxTipUsd } : {}),
+    ...(opt.uploadRelay !== undefined ? { uploadRelay: opt.uploadRelay } : {}),
+  };
   const v = (env.PASSKI_WALRUS_RECEIPTS ?? '').trim().toLowerCase();
   return v === '1' || v === 'true' || v === 'yes' ? {} : null;
 }

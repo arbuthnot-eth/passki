@@ -58,9 +58,9 @@ Nothing changes unless receipts are enabled:
 | Where | How |
 | --- | --- |
 | SDK | `agent.fetch(url, init, { walrusReceipt: true })` or `agent.fetchWithSuiPay(url, init, { suipay, walrusReceipt: { epochs: 10 } })` |
-| CLI | `passki-agent fetch juno-agent <url> --walrus-receipt [--walrus-publisher URL] [--walrus-publisher-token TOKEN] [--walrus-aggregator URL] [--walrus-epochs N]` |
-| MCP | `walrusReceipt: true` (or `{ publisherUrl, publisherToken, aggregatorUrl, epochs }`) on `passki_x402_fetch` / `passki_suipay_fetch` |
-| Env | `PASSKI_WALRUS_RECEIPTS=1`, `PASSKI_WALRUS_PUBLISHER`, `PASSKI_WALRUS_PUBLISHER_TOKEN`, `PASSKI_WALRUS_AGGREGATOR` |
+| CLI | `passki-agent fetch juno-agent <url> --walrus-receipt [--walrus-publisher URL] [--walrus-publisher-token TOKEN] [--walrus-upload-relay [URL]] [--walrus-max-tip-usd <$>] [--walrus-aggregator URL] [--walrus-epochs N]` |
+| MCP | `walrusReceipt: true` (or `{ publisherUrl, publisherToken, uploadRelayUrl, maxTipUsd, aggregatorUrl, epochs }`) on `passki_x402_fetch` / `passki_suipay_fetch` |
+| Env | `PASSKI_WALRUS_RECEIPTS=1`, `PASSKI_WALRUS_PUBLISHER`, `PASSKI_WALRUS_PUBLISHER_TOKEN`, `PASSKI_WALRUS_UPLOAD_RELAY`, `PASSKI_WALRUS_AGGREGATOR` |
 
 A receipt is published only when the call actually paid. If Walrus is unreachable, the paid request still
 succeeds: `result.walrusReceipt` comes back as `{ ok: false, error, envelope }` with the signed envelope, so it can
@@ -78,9 +78,20 @@ be uploaded later with `publishAgentReceipt(envelope)`.
   1. Point `PASSKI_WALRUS_PUBLISHER` (or `--walrus-publisher`) at your own authenticated Walrus publisher or a
      paid operator endpoint, with optional `PASSKI_WALRUS_PUBLISHER_TOKEN` / `--walrus-publisher-token` (sent as
      `Authorization: Bearer <token>`).
-  2. Or upload the returned signed `envelope` via the Walrus CLI, TypeScript SDK, or the official Mainnet upload
-     relay (`https://upload-relay.mainnet.walrus.space`), then verify the resulting blob id with
-     `passki-agent verify-receipt <blobId> --online`.
+  2. Or use Mysten's official Mainnet upload relay (`https://upload-relay.mainnet.walrus.space`):
+     - Inspect live relay tip pricing in US dollars (`$`) at any time:
+       `passki-agent walrus-relay [--bytes 2048]` (fetches `GET /v1/tip-config` and quotes the SUI tip in `$`).
+     - In the SDK, `fetchWalrusUploadRelayTipConfig`, `quoteWalrusUploadRelayTip`, `buildWalrusRelayTipAuthHash`,
+       and `uploadBlobToWalrusRelay` implement Mysten's OpenAPI upload-relay protocol (`GET /v1/tip-config` and
+       `POST /v1/blob-upload-relay`) with optional `maxTipUsd` dollar caps (fail-closed if exceeded or if the
+       SUI/USD price feed is unreachable).
+     - **Important protocol note:** Per Mysten's Walrus Upload Relay specification, `POST /v1/blob-upload-relay`
+       requires the blob to be registered on Sui first (paying WAL for storage epochs + any required SUI tip,
+       with `SHA-256(blobDigest || nonce || u64_le(unencodedLength))` in the Sui transaction inputs) and
+       certified on Sui using the returned `confirmation_certificate`. Pass `uploadRelay: { registerBlob }` or
+       `uploadRelay: { registration: { blobId, txId, nonce } }` to `publishAgentReceipt` (or use Passki's
+       sponsored `PUT /api/aggron/publish` endpoint, which wraps `@mysten/walrus` + the upload relay), then
+       verify the resulting blob id with `passki-agent verify-receipt <blobId> --online`.
 
 Blobs are stored for 5 epochs unless `epochs` says otherwise.
 
@@ -111,5 +122,13 @@ breaks the signature.
 ## Library
 
 ```ts
-import { signAgentReceipt, publishAgentReceipt, fetchAgentReceipt, verifyAgentReceipt } from '@passki/agent';
+import {
+  signAgentReceipt,
+  publishAgentReceipt,
+  fetchAgentReceipt,
+  verifyAgentReceipt,
+  fetchWalrusUploadRelayTipConfig,
+  quoteWalrusUploadRelayTip,
+  uploadBlobToWalrusRelay,
+} from '@passki/agent';
 ```

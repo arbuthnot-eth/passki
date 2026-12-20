@@ -6,9 +6,12 @@ import { PasskiAgent, createAgentMcpServer } from './index.js';
 import { SUI_USDC_COIN, type X402Accept } from './x402.js';
 import { SUIPAY_MAINNET_PACKAGE, SUIPAY_USDC, bytesToBase64, bytesToBase64Url } from '../../../src/suipay.js';
 import {
-  AGENT_RECEIPT_SIGNING_PREFIX, WALRUS_AGGREGATORS_MAINNET, WALRUS_PUBLISHERS_MAINNET, WALRUS_UPLOAD_RELAY_MAINNET, agentReceiptHash, canonicalJson, captureChallengeFetch,
-  fetchAgentReceipt, isWalrusBlobId, publishAgentReceipt, receiptFromPaidFetch, resolveWalrusReceiptOption,
-  signAgentReceipt, verifyAgentReceipt, walrusAggregators, walrusBlobIdFromPutResponse, walrusPublishers,
+  AGENT_RECEIPT_SIGNING_PREFIX, WALRUS_AGGREGATORS_MAINNET, WALRUS_PUBLISHERS_MAINNET, WALRUS_UPLOAD_RELAY_MAINNET, agentReceiptHash,
+  buildWalrusRelayTipAuthHash, canonicalJson, captureChallengeFetch, checkPaliasBinding, computeWalrusRelayTipMist,
+  estimateWalrusEncodedSizeBytes, fetchAgentReceipt, fetchWalrusUploadRelayTipConfig, isWalrusBlobId,
+  parseWalrusUploadRelayTipConfig, publishAgentReceipt, quoteWalrusUploadRelayTip, receiptFromPaidFetch,
+  resolveWalrusReceiptOption, sanitizePaliasHandle, signAgentReceipt, uploadBlobToWalrusRelay, verifyAgentReceipt,
+  walrusAggregators, walrusBlobIdFromPutResponse, walrusPublishers, walrusUploadRelayUrl,
   type AgentPaymentReceipt, type AgentReceiptEnvelope,
 } from './walrus-receipts.js';
 
@@ -464,5 +467,234 @@ describe('opt-in hook in fetchWithSuiPay (SuiPay delegate path)', () => {
     expect(r.suipayPaid?.digest).toBe('DIG');
     expect(r.walrusReceipt).toBeUndefined();
     expect(net.calls.length).toBe(0);
+  });
+});
+
+
+describe('CodeQL #166 palias sanitization & online-lookup guard', () => {
+  test('sanitizePaliasHandle accepts valid .passki.eth handles and rejects traversal/injection/garbage', () => {
+    expect(sanitizePaliasHandle('scout.passki.eth')).toBe('scout.passki.eth');
+    expect(sanitizePaliasHandle('@Juno-Agent.passki.eth')).toBe('juno-agent.passki.eth');
+    expect(sanitizePaliasHandle('a')).toBe('a');
+    expect(sanitizePaliasHandle('a-b-0')).toBe('a-b-0');
+    for (const bad of [
+      '',
+      '../secret',
+      'scout?leak=1',
+      'scout#frag',
+      'scout/sub',
+      'scout\nheader:val',
+      'scout.evil.com',
+      '-leading-hyphen.passki.eth',
+      'trailing-hyphen-.passki.eth',
+      'a'.repeat(64) + '.passki.eth',
+      'scout with spaces',
+    ]) {
+      expect(sanitizePaliasHandle(bad), bad).toBeNull();
+    }
+  });
+
+  test('checkPaliasBinding makes zero outbound HTTP calls for invalid handles', async () => {
+    const net = mockNet();
+    const r = await checkPaliasBinding('../../etc/passwd?x=1', agent.address, { fetch: net.f });
+    expect(r.checked).toBe(false);
+    expect(r.bound).toBe(false);
+    expect(r.error).toMatch(/invalid .passki.eth palias/);
+    expect(net.calls.length).toBe(0);
+  });
+
+  test('verifyAgentReceipt --online skips network lookup when local signature verification fails', async () => {
+    const env = await signAgentReceipt(sample(), agent);
+    const tampered = { ...env, receipt: { ...env.receipt, amount: '999999' } };
+    const net = mockNet();
+    const v = await verifyAgentReceipt(tampered, { online: true, fetch: net.f });
+    expect(v.ok).toBe(false);
+    expect(v.binding).toBeUndefined();
+    expect(net.calls.length).toBe(0);
+  });
+});
+
+describe('CLI --help flags', () => {
+  test('--help lists --walrus-publisher-token, --walrus-upload-relay, --walrus-max-tip-usd, and walrus-relay', () => {
+    const proc = Bun.spawnSync(['bun', 'run', 'packages/passki-agent/src/cli.ts', '--help'], {
+      cwd: join(import.meta.dir, '../../..'),
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+    expect(proc.exitCode).toBe(0);
+    const help = new TextDecoder().decode(proc.stdout);
+    expect(help).toContain('--walrus-publisher-token');
+    expect(help).toContain('--walrus-upload-relay');
+    expect(help).toContain('--walrus-max-tip-usd');
+    expect(help).toContain('walrus-relay');
+  });
+});
+
+describe('Walrus upload-relay protocol (tip-config, $ USD quoting, /v1/blob-upload-relay)', () => {
+  const RELAY = WALRUS_UPLOAD_RELAY_MAINNET;
+  const TIP_ADDR = '0x765a6ff2c13b47e2603416d0b5a156df498a5c51bc8085be3838e43e06086256';
+  const LIVE_TIP_CONFIG = { send_tip: { address: TIP_ADDR, kind: { linear: { base: 0, encoded_size_mul_per_kib: 40 } } } };
+  const SAMPLE_BLOB_ID = 'E7_nNXvFU_3qZVu3OH1yycRG7LZlyn1-UxEDCDDqGGU';
+  const SAMPLE_TX_ID = '5t1k5W7pQ9vN2mR8xL3cF6hJ4bD9gK1yZ8wP2eT4aB7c';
+  const SAMPLE_NONCE = 'rw8xIuqxwMpdOcF_3jOprsD9TtPWfXK97tT_lWr1teQ';
+
+  afterEach(() => {
+    delete process.env.PASSKI_WALRUS_UPLOAD_RELAY;
+  });
+
+  test('parseWalrusUploadRelayTipConfig handles no_tip, const, and mainnet linear configs', () => {
+    expect(parseWalrusUploadRelayTipConfig('no_tip', RELAY)).toEqual({ kind: 'no_tip', relayUrl: RELAY });
+    expect(parseWalrusUploadRelayTipConfig({ send_tip: { address: TIP_ADDR, kind: { const: 5000 } } }, RELAY)).toEqual({
+      kind: 'const', relayUrl: RELAY, address: TIP_ADDR, amountMist: 5000n,
+    });
+    expect(parseWalrusUploadRelayTipConfig(LIVE_TIP_CONFIG, RELAY)).toEqual({
+      kind: 'linear', relayUrl: RELAY, address: TIP_ADDR, baseMist: 0n, perKibMist: 40n,
+    });
+    expect(() => parseWalrusUploadRelayTipConfig({ send_tip: { address: 'bad', kind: { const: 1 } } }, RELAY)).toThrow(/Sui tip address/);
+    expect(() => parseWalrusUploadRelayTipConfig({ send_tip: { address: TIP_ADDR, kind: { unknown: 1 } } }, RELAY)).toThrow(/unsupported tip kind/);
+  });
+
+  test('computeWalrusRelayTipMist & quoteWalrusUploadRelayTip compute MIST and $ USD', async () => {
+    const linear = parseWalrusUploadRelayTipConfig(LIVE_TIP_CONFIG, RELAY);
+    expect(computeWalrusRelayTipMist(linear, 64 * 1024)).toBe(2560n); // 64 KiB * 40 MIST
+    expect(computeWalrusRelayTipMist(linear, 64 * 1024 + 1)).toBe(2600n); // 65 KiB * 40 MIST
+    expect(estimateWalrusEncodedSizeBytes(2048)).toBe(64 * 1024);
+
+    const f = (async (url: string) => {
+      if (String(url).endsWith('/v1/tip-config')) {
+        return new Response(JSON.stringify(LIVE_TIP_CONFIG), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      return new Response('not found', { status: 404 });
+    }) as typeof fetch;
+
+    const cfg = await fetchWalrusUploadRelayTipConfig(RELAY, { fetch: f });
+    expect(cfg).toEqual(linear);
+
+    const quote = await quoteWalrusUploadRelayTip(2048, { relayUrl: RELAY, suiUsdPrice: 2.5, fetch: f });
+    expect(quote.tipMist).toBe(2560n);
+    expect(quote.tipSui).toBe('0.00000256');
+    expect(quote.tipUsd).toBeCloseTo(0.0000064, 10);
+    expect(quote.tipUsdFormatted).toBe('~$0.0000064 (0.00000256 SUI)');
+
+    const noTipQuote = await quoteWalrusUploadRelayTip(2048, { tipConfig: { kind: 'no_tip', relayUrl: RELAY } });
+    expect(noTipQuote.tipMist).toBe(0n);
+    expect(noTipQuote.tipUsd).toBe(0);
+    expect(noTipQuote.tipUsdFormatted).toBe('$0.00 (no tip)');
+  });
+
+  test('buildWalrusRelayTipAuthHash produces deterministic 32-byte digest', async () => {
+    const a = await buildWalrusRelayTipAuthHash(new Uint8Array(32).fill(1), new Uint8Array(32).fill(2), 2048);
+    const b = await buildWalrusRelayTipAuthHash(new Uint8Array(32).fill(1), new Uint8Array(32).fill(2), 2048n);
+    expect(a.length).toBe(32);
+    expect(a).toEqual(b);
+    await expect(buildWalrusRelayTipAuthHash(new Uint8Array(31), new Uint8Array(32), 10)).rejects.toThrow(/32 bytes/);
+  });
+
+  test('uploadBlobToWalrusRelay posts octet-stream with query params and enforces maxTipUsd', async () => {
+    const calls: Array<{ url: string; method: string; contentType: string | null; bytes: number }> = [];
+    const f = (async (input: string | URL | Request, init: RequestInit = {}) => {
+      const url = String(input);
+      const method = (init.method ?? 'GET').toUpperCase();
+      if (url.endsWith('/v1/tip-config')) {
+        return new Response(JSON.stringify(LIVE_TIP_CONFIG), { status: 200 });
+      }
+      if (method === 'POST' && url.includes('/v1/blob-upload-relay?')) {
+        const bodyBytes = init.body instanceof Uint8Array ? init.body.byteLength : 0;
+        calls.push({ url, method, contentType: new Headers(init.headers).get('content-type'), bytes: bodyBytes });
+        return new Response(JSON.stringify({ blob_id: SAMPLE_BLOB_ID, confirmation_certificate: { signers: [1, 2], signature: 'sig' } }), { status: 200 });
+      }
+      return new Response('nope', { status: 404 });
+    }) as typeof fetch;
+
+    const payload = new TextEncoder().encode('{"receipt":"ok"}');
+    const res = await uploadBlobToWalrusRelay(
+      payload,
+      { blobId: SAMPLE_BLOB_ID, txId: SAMPLE_TX_ID, nonce: SAMPLE_NONCE, encodingType: 'RS2' },
+      { relayUrl: RELAY, aggregatorUrl: 'https://agg.test', maxTipUsd: 0.01, suiUsdPrice: 2.5, fetch: f },
+    );
+    expect(res.blobId).toBe(SAMPLE_BLOB_ID);
+    expect(res.url).toBe('https://agg.test/v1/blobs/' + SAMPLE_BLOB_ID);
+    expect(res.confirmationCertificate).toEqual({ signers: [1, 2], signature: 'sig' });
+    expect(res.tipMist).toBe(2560n);
+    expect(res.tipUsdFormatted).toBe('~$0.0000064 (0.00000256 SUI)');
+    expect(calls.length).toBe(1);
+    expect(calls[0].contentType).toBe('application/octet-stream');
+    expect(calls[0].bytes).toBe(payload.byteLength);
+    expect(calls[0].url).toContain('blob_id=' + SAMPLE_BLOB_ID);
+    expect(calls[0].url).toContain('tx_id=' + SAMPLE_TX_ID);
+    expect(calls[0].url).toContain('nonce=' + SAMPLE_NONCE);
+
+    // Over maxTipUsd cap -> refused before POST
+    const highTipCfg = parseWalrusUploadRelayTipConfig({ send_tip: { address: TIP_ADDR, kind: { const: 50_000_000 } } }, RELAY);
+    await expect(
+      uploadBlobToWalrusRelay(payload, { blobId: SAMPLE_BLOB_ID, txId: SAMPLE_TX_ID, nonce: SAMPLE_NONCE }, {
+        tipConfig: highTipCfg, maxTipUsd: 0.01, suiUsdPrice: 2.0, fetch: f,
+      }),
+    ).rejects.toThrow(/over the USD ceiling/);
+
+    // maxTipUsd with unavailable SUI/USD price -> fails closed
+    await expect(
+      uploadBlobToWalrusRelay(payload, { blobId: SAMPLE_BLOB_ID, txId: SAMPLE_TX_ID, nonce: SAMPLE_NONCE }, {
+        tipConfig: highTipCfg, maxTipUsd: 0.5, suiUsdPrice: null, fetch: f,
+      }),
+    ).rejects.toThrow(/price could not be fetched/);
+
+    // Missing txId when tip is required -> refused
+    await expect(
+      uploadBlobToWalrusRelay(payload, { blobId: SAMPLE_BLOB_ID }, { tipConfig: highTipCfg, suiUsdPrice: 2.0, fetch: f }),
+    ).rejects.toThrow(/Base58 Sui txId/);
+
+    // no_tip relay works without txId / nonce
+    const noTipRes = await uploadBlobToWalrusRelay(
+      payload,
+      { blobId: SAMPLE_BLOB_ID },
+      { tipConfig: { kind: 'no_tip', relayUrl: RELAY }, aggregatorUrl: 'https://agg.test', fetch: f },
+    );
+    expect(noTipRes.blobId).toBe(SAMPLE_BLOB_ID);
+    expect(noTipRes.tipMist).toBe(0n);
+  });
+
+  test('publishAgentReceipt supports uploadRelay.registerBlob and reports honest error without registration', async () => {
+    const env = await signAgentReceipt(sample(), agent);
+    const f = (async (input: string | URL | Request, init: RequestInit = {}) => {
+      const url = String(input);
+      if (url.endsWith('/v1/tip-config')) return new Response(JSON.stringify(LIVE_TIP_CONFIG), { status: 200 });
+      if ((init.method ?? 'GET').toUpperCase() === 'POST' && url.includes('/v1/blob-upload-relay?')) {
+        return new Response(JSON.stringify({ blob_id: SAMPLE_BLOB_ID, confirmation_certificate: { ok: true } }), { status: 200 });
+      }
+      return new Response('nope', { status: 404 });
+    }) as typeof fetch;
+
+    const up = await publishAgentReceipt(env, {
+      fetch: f,
+      aggregatorUrl: 'https://agg.test',
+      uploadRelay: {
+        relayUrl: RELAY,
+        maxTipUsd: 0.01,
+        suiUsdPrice: 2.5,
+        registerBlob: async ({ tipQuote }) => {
+          expect(tipQuote.tipUsdFormatted).toBe('~$0.0000064 (0.00000256 SUI)');
+          return { blobId: SAMPLE_BLOB_ID, txId: SAMPLE_TX_ID, nonce: SAMPLE_NONCE };
+        },
+      },
+    });
+    expect(up.blobId).toBe(SAMPLE_BLOB_ID);
+    expect(up.publisher).toBe(RELAY);
+    expect(up.url).toBe('https://agg.test/v1/blobs/' + SAMPLE_BLOB_ID);
+    expect(up.confirmationCertificate).toEqual({ ok: true });
+    expect(up.tipUsdFormatted).toBe('~$0.0000064 (0.00000256 SUI)');
+
+    // Without registration / registerBlob, reports the live relay tip in $ and explains on-chain registration
+    await expect(
+      publishAgentReceipt(env, { fetch: f, uploadRelay: { relayUrl: RELAY, suiUsdPrice: 2.5 } }),
+    ).rejects.toThrow(/requires on-chain Sui blob registration/);
+
+    // resolveWalrusReceiptOption forwards uploadRelayUrl and maxTipUsd
+    expect(resolveWalrusReceiptOption({ uploadRelayUrl: RELAY, maxTipUsd: 0.02 })).toMatchObject({
+      uploadRelayUrl: RELAY,
+      maxTipUsd: 0.02,
+    });
+    process.env.PASSKI_WALRUS_UPLOAD_RELAY = 'https://relay.env/';
+    expect(walrusUploadRelayUrl()).toBe('https://relay.env');
   });
 });
