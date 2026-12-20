@@ -10,6 +10,7 @@ import { generateStealthAddress } from '../../../src/stealth-eip5564.js';
 import type { X402AssetKind, X402Choice } from './x402.js';
 import type { SuiPayAgentConfig } from './suipay.js';
 import { fetchAgentReceipt, isWalrusBlobId, verifyAgentReceipt, type WalrusReceiptOption } from './walrus-receipts.js';
+import { inspectAgentVault } from './agent-vault.js';
 
 /** walrusReceipt tool argument: true/false, or { publisherUrl?, aggregatorUrl?, epochs? }. Absent = env PASSKI_WALRUS_RECEIPTS. */
 function walrusArg(v: unknown): WalrusReceiptOption | undefined {
@@ -111,6 +112,18 @@ export const AGENT_MCP_TOOLS = [
     inputSchema: {
       type: 'object',
       properties: { grantId: { type: 'string', description: 'SuiPay Grant object id (or PASSKI_SUIPAY_GRANT)' } },
+    },
+  },
+  {
+    name: 'passki_agent_vault_status',
+    description: 'Inspect an on-chain AgentVault (passki_alias::agent_vault) on Sui: agent, heir alias, status (active/frozen/revoked/expired/lease_lapsed), per-tx cap, rolling-window limit and remaining budget, lease and expiry, payTo allowlist, balances, and whether this agent is the vault agent. Read-only. Needs the passki_alias package id (packageId or PASSKI_ALIAS_PACKAGE) until it is published on mainnet.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        vaultId: { type: 'string', description: 'AgentVault object id (or PASSKI_AGENT_VAULT)' },
+        packageId: { type: 'string', description: 'passki_alias package id (or PASSKI_ALIAS_PACKAGE)' },
+        network: { type: 'string', enum: ['sui:mainnet', 'sui:testnet'], description: 'Default sui:mainnet' },
+      },
     },
   },
   {
@@ -217,6 +230,14 @@ export function createAgentMcpServer(agent: PasskiAgent, opts: AgentMcpOptions =
         const grantId = typeof args.grantId === 'string' && args.grantId ? args.grantId : (opts.suipay?.grantId ?? env.PASSKI_SUIPAY_GRANT);
         const s = await agent.suiPayGrantStatus(str(grantId, 'grantId'), { fetch: opts.fetch });
         if (!s) return { found: false, grantId };
+        return JSON.parse(JSON.stringify({ found: true, ...s }, (_k, v) => (typeof v === 'bigint' ? v.toString() : v)));
+      }
+      case 'passki_agent_vault_status': {
+        const env = typeof process !== 'undefined' ? process.env : {};
+        const vaultId = typeof args.vaultId === 'string' && args.vaultId ? args.vaultId : env.PASSKI_AGENT_VAULT;
+        const network = args.network === 'sui:testnet' ? 'sui:testnet' as const : 'sui:mainnet' as const;
+        const s = await inspectAgentVault(str(vaultId, 'vaultId'), { packageId: typeof args.packageId === 'string' ? args.packageId : undefined, network, fetch: opts.fetch, agentAddress: agent.address });
+        if (!s) return { found: false, vaultId };
         return JSON.parse(JSON.stringify({ found: true, ...s }, (_k, v) => (typeof v === 'bigint' ? v.toString() : v)));
       }
       case 'passki_verify_receipt': {

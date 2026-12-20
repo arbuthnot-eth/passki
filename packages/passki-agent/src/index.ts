@@ -64,6 +64,7 @@ export * from './sign-in.js';
 export * from './init.js';
 export { createAgentMcpServer, AGENT_MCP_TOOLS } from './mcp.js';
 export * from './walrus-receipts.js';
+export * from './agent-vault.js';
 import { SuiGrpcClient } from '@mysten/sui/grpc';
 
 /** Fullnode gRPC endpoints. Building goes through gRPC: mainnet GraphQL now returns a

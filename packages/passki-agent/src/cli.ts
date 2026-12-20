@@ -67,6 +67,7 @@ import {
   isWalrusBlobId,
   verifyAgentReceipt,
   type WalrusReceiptOption,
+  inspectAgentVault,
 } from './index.js';
 
 /** --sponsor-gas[=url] or PASSKI_SUIPAY_SPONSOR_GAS=1|<api url>: Passki pays the SUI gas of SuiPay delegate settlements. */
@@ -85,7 +86,7 @@ const flag = (name: string) => {
   return i >= 0 ? args[i + 1] : undefined;
 };
 /** Flags that take no value (so the next argument stays positional). */
-const BOOL_FLAGS = new Set(['--suipay-direct', '--sponsor-gas', '--no-tools', '--json', '--stealth', '--dev', '--no-claim', '--check-funds', '--local', '--allow-pseudonymous', '--fresh', '--standard', '--cascade', '--walrus-receipt', '--online']);
+const BOOL_FLAGS = new Set(['--suipay-direct', '--sponsor-gas', '--no-tools', '--json', '--stealth', '--dev', '--no-claim', '--check-funds', '--local', '--allow-pseudonymous', '--fresh', '--standard', '--cascade', '--walrus-receipt', '--online', '--testnet']);
 const positional = args.filter((a, i) => !a.startsWith('--') && !(i > 0 && args[i - 1].startsWith('--') && !BOOL_FLAGS.has(args[i - 1])));
 /** All values of a repeatable flag (e.g. --header). */
 const flagAll = (name: string) => args.flatMap((a, i) => (a === `--${name}` && args[i + 1] != null ? [args[i + 1]] : []));
@@ -427,6 +428,16 @@ async function main() {
       if (!v.ok) process.exit(1);
       return;
     }
+    case 'vault-status': {
+      const vaultId = positional[1] ?? process.env.PASSKI_AGENT_VAULT;
+      if (!vaultId) die('usage: passki-agent vault-status <vaultId> [--as <agent>] [--package 0x..] [--testnet]');
+      const asName = flag('as');
+      const agentAddress = asName ? load(asName).address : undefined;
+      const network = args.includes('--testnet') ? 'sui:testnet' as const : 'sui:mainnet' as const;
+      const s = await inspectAgentVault(vaultId!, { packageId: flag('package'), network, agentAddress });
+      out(s ? { found: true, ...s } : { found: false, vaultId });
+      return;
+    }
     case 'suipay-grant': {
       const agent = load(positional[1]);
       const grantId = positional[2] ?? process.env.PASSKI_SUIPAY_GRANT;
@@ -527,6 +538,8 @@ async function main() {
   verify-receipt <blobId|file|-> [--online]     check a Walrus agent payment receipt (hash + ML-DSA-65 signature;
                                                 --online also checks the palias binding on passki.xyz)
   suipay-grant <name> <grantId>                 inspect a SuiPay (Sui Agent Payments) grant: budget, caps, policies
+  vault-status <vaultId> [--as <agent>] [--package 0x..] [--testnet]
+                                                inspect an AgentVault (passki_alias): status, limits, lease, balances
   mcp --as <name>                               MCP stdio server acting as the agent (sign-in, x402, stealth tools)
   fetch <name> <url> [--method M] [--data B] [--header "k: v"] [--prefer USDC|SUI] [--max-price N] [--suipay-grant <id>] [--sponsor-gas]
                                                 (SuiPay: --sponsor-gas lets Passki pay the SUI gas of delegate settlements)
