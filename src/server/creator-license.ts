@@ -21,6 +21,13 @@ export type LedgerLookup = (ns: DurableObjectNamespace<PasskiLicenseLedger>, nam
 const defaultLedgerLookup: LedgerLookup = async (ns, name) => (await import('agents')).getAgentByName(ns, name) as never;
 import type { PasskiLicenseLedger, LicenseReceipt } from './agents/passki-license-ledger.js';
 import { resolveWeb4Auth, type NameAddressResolver } from './web4-open-models.js';
+import { SUIPAY_MAINNET_PACKAGE, SUIPAY_USDC } from '../suipay.js';
+import {
+  buildPasskiSuiPayChallenge,
+  decodeSuiPayProof,
+  verifySuiPayPayment,
+  type SuiPayTxFacts,
+} from './suipay-verify.js';
 
 export type LicenseNet = 'mainnet' | 'testnet';
 export const LICENSE_NETS = {
@@ -41,6 +48,8 @@ export interface LicenseItem {
   kind: 'episode-notes' | 'transcript' | 'dataset-card';
   /** Price per use in MIST (1 SUI = 1e9 MIST). */
   priceMist: number;
+  /** Optional SuiPay USDC price in base units (1 USDC = 1e6; mainnet SuiPay MPP). */
+  priceUsdcMicros: number;
   preview: string;
   content: string;
 }
@@ -53,6 +62,7 @@ export const LICENSE_CATALOG: readonly LicenseItem[] = [
     title: 'Episode 1 notes: why agents should pay per use',
     kind: 'episode-notes',
     priceMist: 10_000_000,
+    priceUsdcMicros: 10_000,
     preview: 'Show notes on per-use licensing versus one-off data deals.',
     content: [
       'Episode 1: why agents should pay per use',
@@ -69,6 +79,7 @@ export const LICENSE_CATALOG: readonly LicenseItem[] = [
     title: 'Episode 1 transcript excerpt',
     kind: 'transcript',
     priceMist: 20_000_000,
+    priceUsdcMicros: 20_000,
     preview: 'A two-minute excerpt, timestamped.',
     content: [
       '[00:00] Today: what happens when the main readers of your work are AI agents.',
@@ -84,6 +95,7 @@ export const LICENSE_CATALOG: readonly LicenseItem[] = [
     title: 'Dataset card: channel catalog metadata',
     kind: 'dataset-card',
     priceMist: 5_000_000,
+    priceUsdcMicros: 5_000,
     preview: 'Titles, durations and topics for a small sample catalog (JSON).',
     content: JSON.stringify({
       license: 'per-use, non-exclusive, attribution required',
@@ -230,6 +242,7 @@ export interface LicenseEnv {
 export interface LicenseDeps {
   resolveName: NameAddressResolver;
   fetchTx?: (digest: string) => Promise<SuiTxFacts | null>;
+  fetchSuiPayTx?: (digest: string) => Promise<SuiPayTxFacts | null>;
   now?: () => number;
   /** Injectable for tests; defaults to the Agents SDK lookup. */
   getLedger?: LedgerLookup;
@@ -292,12 +305,94 @@ export async function handleLicenseRequest(request: Request, creator: string, it
   const url = new URL(request.url);
   const resource = `${url.origin}${url.pathname}`;
   const challenge = buildLicenseChallenge(item, payTo, resource, net);
+  const suipayChallenge = net === 'mainnet'
+    ? await buildPasskiSuiPayChallenge({
+        resource,
+        description: item.title,
+        mimeType: challenge.resource.mimeType,
+        amount: item.priceUsdcMicros,
+        payTo,
+        now: deps.now?.(),
+      })
+    : null;
+  const challengeHeaders: Record<string, string> = {
+    'PAYMENT-REQUIRED': b64encode(JSON.stringify(challenge)),
+    ...(suipayChallenge ? { 'WWW-Authenticate': suipayChallenge.wwwAuthenticate } : {}),
+  };
+
+  // SuiPay MPP path: Authorization: Payment <base64url JSON> (Sui mainnet USDC).
+  const authHeader = request.headers.get('authorization');
+  const suiPayParsed = decodeSuiPayProof(authHeader);
+  if (suiPayParsed !== null) {
+    if (net !== 'mainnet') {
+      return json({ ...challenge, error: 'SuiPay MPP payments are only supported on sui:mainnet' }, 402, challengeHeaders);
+    }
+    if ('error' in suiPayParsed) {
+      return json({ ...challenge, error: suiPayParsed.error }, 402, challengeHeaders);
+    }
+    const auth = await resolveWeb4Auth(request.headers, authHeader ?? '', deps.resolveName, deps.now?.());
+    if (!auth.ok) return json({ error: auth.error }, auth.status);
+
+    let claimedReceipt: LicenseReceipt | null = null;
+    const ledger = await (deps.getLedger ?? defaultLedgerLookup)(env.PASSKI_LICENSE_LEDGER, `creator:${creator}`);
+    const verified = await verifySuiPayPayment(
+      authHeader,
+      {
+        payTo,
+        amount: BigInt(item.priceUsdcMicros),
+        asset: SUIPAY_USDC['sui:mainnet'],
+        packageId: SUIPAY_MAINNET_PACKAGE,
+        network: 'sui:mainnet',
+        expectedSender: auth.auth.verifiedAddress,
+        resource,
+        now: deps.now?.(),
+      },
+      {
+        fetchTx: deps.fetchSuiPayTx,
+        consumeDigest: async (digest, check) => {
+          const receipt: LicenseReceipt = {
+            id: `lic_${digest.slice(0, 16)}`,
+            createdAt: deps.now?.() ?? Date.now(),
+            creator: `${creator}.passki.eth`,
+            item: item.id,
+            title: item.title,
+            priceMist: String(item.priceUsdcMicros),
+            paidMist: check.paid.toString(),
+            payer: check.payer,
+            agentName: auth.auth.verifiedHandle,
+            postQuantum: auth.auth.postQuantum,
+            digest,
+            network: n.caip,
+            explorer: `${n.explorer}${digest}`,
+          };
+          const claimed = await ledger.claim(receipt);
+          if (claimed.ok) claimedReceipt = receipt;
+          return claimed.ok;
+        },
+      },
+    );
+    if (!verified.ok) {
+      if (verified.status === 409) return json({ error: 'This payment was already used for a license' }, 409);
+      if (verified.status === 503) return json({ error: verified.error }, 503);
+      return json({ ...challenge, error: verified.error }, 402, challengeHeaders);
+    }
+    const receipt = claimedReceipt!;
+    return json(
+      { item: { creator: receipt.creator, id: item.id, title: item.title, kind: item.kind, content: item.content }, receipt },
+      200,
+      {
+        'Payment-Receipt': verified.receiptHeader,
+        'PAYMENT-RESPONSE': b64encode(JSON.stringify({ success: true, network: n.caip, transaction: verified.digest, payer: verified.payer, rail: verified.rail })),
+      },
+    );
+  }
+
   const paymentHeader = request.headers.get('payment-signature') || request.headers.get('x-payment');
   const payment = decodeLicensePayment(paymentHeader, net);
   if (!payment) {
-    return json(challenge, 402, { 'PAYMENT-REQUIRED': b64encode(JSON.stringify(challenge)) });
+    return json(challenge, 402, challengeHeaders);
   }
-  if ('error' in payment) return json({ ...challenge, error: payment.error }, 402);
+  if ('error' in payment) return json({ ...challenge, error: payment.error }, 402, challengeHeaders);
 
   // Optional agent identity, bound to this exact payment header.
   const auth = await resolveWeb4Auth(request.headers, paymentHeader ?? '', deps.resolveName, deps.now?.());

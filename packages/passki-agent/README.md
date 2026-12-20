@@ -57,6 +57,28 @@ receipt (`PAYMENT-RESPONSE`) comes back decoded. No spending-policy engine: the 
 ceiling (default 1 USDC / 0.1 SUI, `--max-price` in base units) against a bad quote. In code:
 `await agent.fetch(url, init)`, or the chain-agnostic `x402Fetch(url, init, { pay })`.
 
+## x402 auto-pay on Base (EIP-3009 USDC)
+
+With an EVM key configured, `fetch` (CLI `passki-agent fetch`, MCP `passki_x402_fetch`) can also pay x402
+`exact` options on Base mainnet (`eip155:8453` / `base`) and Base Sepolia (`eip155:84532` / `base-sepolia`).
+It signs a gasless EIP-3009 `transferWithAuthorization` (EIP-712, random 32-byte nonce, validity window bounded
+by the server's `maxTimeoutSeconds` and at most 1 hour) and retries with `X-PAYMENT` (x402 v1) or
+`PAYMENT-SIGNATURE` (v2). The same per-request USDC ceiling applies (default 1 USDC, `--max-price`).
+
+```sh
+node passki-agent.mjs evm-key scout --generate     # creates ~/.passki/agents/scout.evm.key (mode 0600), prints the address
+node passki-agent.mjs fetch scout https://api.example.com/report --walrus-receipt
+node passki-agent.mjs fetch scout https://api.example.com/report --prefer-network base   # Base before Sui
+```
+
+Key sources, in order: `--evm-key <hex|file>`, `PASSKI_EVM_PRIVATE_KEY` (hex or file path), `<agent>.evm.key`.
+In code: `agent.setEvmKey(hex)` or `agent.fetch(url, init, { evmKey, preferNetwork })`. Without an EVM key the
+agent stays Sui-only. When a 402 offers both Sui and Base, Sui is paid first unless `preferNetwork: 'base'`
+(`--prefer-network base`, MCP `preferNetwork`). Fund the printed EVM address with USDC on Base; no ETH is needed.
+The EVM key is never printed or written to the agent key file. `--walrus-receipt` works the same for Base
+payments: the ML-DSA-65 receipt records the Base USDC contract, amount, recipient and the settlement tx hash
+from `PAYMENT-RESPONSE` (or the EIP-3009 nonce when the server reports no hash).
+
 ## Sign in with Passki (apps and agent APIs)
 
 ```sh

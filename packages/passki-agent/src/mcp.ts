@@ -8,6 +8,7 @@ import { verifySignIn } from './index.js';
 import { createSignInChallenge, verifySignInLocally } from './sign-in.js';
 import { generateStealthAddress } from '../../../src/stealth-eip5564.js';
 import type { X402AssetKind, X402Choice } from './x402.js';
+import type { X402NetworkPreference } from './x402-evm.js';
 import type { SuiPayAgentConfig } from './suipay.js';
 import { fetchAgentReceipt, isWalrusBlobId, verifyAgentReceipt, type WalrusReceiptOption } from './walrus-receipts.js';
 import { inspectAgentVault } from './agent-vault.js';
@@ -71,7 +72,7 @@ export const AGENT_MCP_TOOLS = [
   },
   {
     name: 'passki_x402_fetch',
-    description: 'Fetch a URL; if it answers HTTP 402 (x402), pay it in Sui USDC (or SUI) from this agent\'s own wallet and return the paid response.',
+    description: 'Fetch a URL; if it answers HTTP 402 (x402), pay it in Sui USDC (or SUI) from this agent\'s own wallet and return the paid response. When an EVM key is configured (PASSKI_EVM_PRIVATE_KEY or <agent>.evm.key), Base / Base Sepolia USDC exact options are paid too with a gasless EIP-3009 authorization (Sui first unless preferNetwork is base).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -80,6 +81,7 @@ export const AGENT_MCP_TOOLS = [
         body: { type: 'string', description: 'Request body (string)' },
         headers: { type: 'object', additionalProperties: { type: 'string' } },
         prefer: { type: 'string', enum: ['USDC', 'SUI'] },
+        preferNetwork: { type: 'string', enum: ['sui', 'base'], description: 'Rail to try first when the 402 offers both Sui and Base (default sui)' },
         maxPrice: { type: 'string', description: 'Per-request ceiling in base units of the chosen asset (default 1 USDC / 0.1 SUI)' },
         walrusReceipt: { description: 'Opt-in: after paying, sign an ML-DSA-65 Walrus receipt for this payment and store it on Walrus (true, or { publisherUrl, aggregatorUrl, epochs }). Returns walrusReceipt.blobId.' },
       },
@@ -201,7 +203,9 @@ export function createAgentMcpServer(agent: PasskiAgent, opts: AgentMcpOptions =
         const init: RequestInit = { method: typeof args.method === 'string' ? args.method.toUpperCase() : 'GET' };
         if (typeof args.body === 'string') init.body = args.body;
         if (args.headers && typeof args.headers === 'object') init.headers = args.headers as Record<string, string>;
-        const r = await agent.fetch(str(args.url, 'url'), init, { prefer, maxPrice, fetch: opts.fetch, pay: opts.pay, retryDelayMs: opts.retryDelayMs, walrusReceipt: walrusArg(args.walrusReceipt) });
+        const pn = args.preferNetwork ?? (typeof process !== 'undefined' ? process.env?.PASSKI_X402_PREFER_NETWORK : undefined);
+        if (pn != null && pn !== 'sui' && pn !== 'base') throw new Error('preferNetwork must be "sui" or "base"');
+        const r = await agent.fetch(str(args.url, 'url'), init, { prefer, preferNetwork: pn as X402NetworkPreference | undefined, maxPrice, fetch: opts.fetch, pay: opts.pay, retryDelayMs: opts.retryDelayMs, walrusReceipt: walrusArg(args.walrusReceipt) });
         return { status: r.status, ok: r.ok, paid: r.paid, receipt: r.receipt, data: r.data, ...(r.walrusReceipt ? { walrusReceipt: r.walrusReceipt } : {}) };
       }
       case 'passki_suipay_fetch': {
