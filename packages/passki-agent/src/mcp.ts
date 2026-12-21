@@ -15,7 +15,14 @@ import { fetchAnchoredReceiptBatch, flushReceiptBatch, isReceiptBatchId, receipt
 import { inspectAgentVault } from './agent-vault.js';
 import { normalizeMaxPriceUsd } from './usd.js';
 import { runAgentDoctor } from './doctor.js';
-import { authorizeAgentCardSpend, fetchAgentCard, fetchStepUp, usdToMicroUsd } from './agent-card.js';
+import {
+  signWithAgentDWallet, normalizeDWalletCurve, parseSignMessageHex, usdToMicroUsd as dwalletUsdToMicroUsd, type DWalletPolicyApproval,
+} from './dwallet-sign.js';
+
+import { closeSync, fstatSync, openSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { authorizeAgentCardSpend, fetchAgentCard, fetchStepUp, usdToMicroUsd as cardUsdToMicroUsd } from './agent-card.js';
 
 /** walrusReceipt tool argument: true/false, or { publisherUrl?, publisherToken?, uploadRelayUrl?, maxTipUsd?, aggregatorUrl?, epochs? }. Absent = env PASSKI_WALRUS_RECEIPTS. */
 function walrusArg(v: unknown): WalrusReceiptOption | undefined {
@@ -201,6 +208,23 @@ export const AGENT_MCP_TOOLS = [
     },
   },
   {
+    name: 'passki_dwallet_sign',
+    description: 'Sign a message with this agent\'s Ika dWallet (2PC-MPC: the agent\'s encrypted user share plus the Ika network), with no EVM or Solana private key on disk. curve secp256k1 (default; EVM/Bitcoin): digest is the hex message Ika hashes with keccak256, and the result includes the 65-byte EVM signature (r||s||v) recovered against the dWallet Ethereum address. For an EIP-3009 authorization pass the EIP-712 preimage 0x1901||domainSeparator||structHash. curve ed25519: digest is the Solana message. Optional policyId routes approval through the on-chain x402_dwallet_policy Move policy (needs cardId, origin and amountUsd, the $ spend the policy records). The agent pays the IKA presign/sign fees.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        digest: { type: 'string', description: 'Hex message to sign (secp256k1: the bytes Ika keccak256-hashes; ed25519: the message)' },
+        curve: { type: 'string', enum: ['secp256k1', 'ed25519'], description: 'dWallet curve (default secp256k1)' },
+        policyId: { type: 'string', description: 'Shared x402_dwallet_policy object id (secp256k1 only)' },
+        policyPackage: { type: 'string', description: 'Published package id of x402_dwallet_policy (or PASSKI_X402_DWALLET_POLICY_PACKAGE)' },
+        cardId: { type: 'string', description: 'Agent card id inside the policy' },
+        origin: { type: 'string', description: 'x402 origin the card is scoped to' },
+        amountUsd: { type: ['number', 'string'], description: 'Spend in US dollars ($) recorded by the policy, e.g. 0.003' },
+      },
+      required: ['digest'],
+    },
+  },
+  {
     name: 'passki_agent_card_status',
     description: 'Check an ephemeral $-capped agent card (ac-...): status (active|revoked|expired), $ budget, $ spent, $ remaining, per-transaction $ cap, passkey step-up $ threshold, allowed origins and expiry. With amountUsd + payee + origin, asks the card to authorize a spend as this agent: returns decision "approved" (budget charged atomically) or "step_up_required" (HTTP 202 with stepUpId + approveUrl; the owner must co-sign with their passkey, poll stepUpId) or "denied" with a fail-closed reason. With stepUpId, returns that passkey step-up request status.',
     inputSchema: {
@@ -370,6 +394,40 @@ export function createAgentMcpServer(agent: PasskiAgent, opts: AgentMcpOptions =
           ...(opts.fetch ? { fetch: opts.fetch } : {}),
         });
       }
+      case 'passki_dwallet_sign': {
+        const curve = normalizeDWalletCurve(args.curve);
+        const message = parseSignMessageHex(args.digest);
+        const label = agent.name ?? agent.address;
+        const keyDir = typeof process !== 'undefined' && process.env?.PASSKI_AGENT_DIR ? process.env.PASSKI_AGENT_DIR : join(homedir(), '.passki', 'agents');
+        const metaPath = join(keyDir, label + '.json.dwallet-' + curve + '.json');
+        // One open + fstat + read on the same descriptor: no check-then-use race (CodeQL js/file-system-race).
+        let metadata: unknown;
+        let fd: number | null = null;
+        try {
+          fd = openSync(metaPath, 'r');
+          if (!fstatSync(fd).isFile()) throw new Error('not a file');
+          metadata = JSON.parse(readFileSync(fd, 'utf8'));
+        } catch {
+          throw new Error('no ' + curve + ' dWallet for this agent (or unreadable metadata); run: passki-agent dwallet create ' + label + ' --curve ' + curve);
+        } finally { if (fd !== null) closeSync(fd); }
+        let policy: DWalletPolicyApproval | null = null;
+        if (typeof args.policyId === 'string' && args.policyId) {
+          if (args.cardId == null || typeof args.origin !== 'string' || !args.origin || args.amountUsd == null) throw new Error('policyId needs cardId, origin and amountUsd (the $ spend the policy records)');
+          if (!/^\d+$/.test(String(args.cardId))) throw new Error('cardId must be a non-negative integer');
+          const t = String(args.amountUsd).trim().replace(/^\$/, '');
+          const micro = dwalletUsdToMicroUsd(t);
+          if (micro === null) throw new Error('amountUsd must be a dollar amount with at most 6 decimals');
+          policy = {
+            policyId: args.policyId,
+            ...(typeof args.policyPackage === 'string' && args.policyPackage ? { packageId: args.policyPackage } : {}),
+            cardId: String(args.cardId), origin: args.origin,
+            amountMicroUsd: micro!,
+          };
+        }
+        const signer = agent as unknown as { address: string; ikaEncryptionSeed(): Uint8Array; executeTransaction(tx: unknown): Promise<string>; fullName: string | null };
+        const r = await signWithAgentDWallet(signer, { curve, metadata, message, policy });
+        return { palias: signer.fullName, ...r };
+      }
       case 'passki_agent_card_status': {
         const capi = typeof args.api === 'string' && args.api ? args.api : opts.api;
         const o = { ...(capi ? { api: capi } : {}), ...(opts.fetch ? { fetch: opts.fetch } : {}) };
@@ -383,7 +441,7 @@ export function createAgentMcpServer(agent: PasskiAgent, opts: AgentMcpOptions =
           const r = await authorizeAgentCardSpend(agent, {
             cardId,
             agentPalias: kf.fullName ?? agent.name ?? agent.address,
-            amountMicroUsd: usdToMicroUsd(args.amountUsd as string | number),
+            amountMicroUsd: cardUsdToMicroUsd(args.amountUsd as string | number),
             payee: str(args.payee, 'payee'),
             origin: str(args.origin, 'origin'),
             ...(typeof args.requestHash === 'string' && args.requestHash ? { requestHash: args.requestHash } : {}),
