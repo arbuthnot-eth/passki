@@ -77,7 +77,7 @@ export function looksSecret(text: string): boolean {
   if (SECRET_RES.some((re) => re.test(text))) return true;
   if (/(?<![0-9a-f])(?:0x)?[0-9a-f]{64}(?![0-9a-f])/i.test(text) && !/\b(?:address|account|object|package|digest|hash|tx|transaction|blob)\b/i.test(text)) return true;
   let run = 0;
-  for (const w of text.toLowerCase().split(/[\s,]+/)) { run = WORDS.has(w) ? run + 1 : 0; if (run >= 12) return true; }
+  for (const w of text.toLowerCase().split(/[^a-z]+/)) { run = WORDS.has(w) ? run + 1 : 0; if (run >= 12) return true; }
   return false;
 }
 

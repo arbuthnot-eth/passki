@@ -66,7 +66,7 @@ describe('agent memory on Walrus', () => {
 
   test('common secrets are caught; ordinary facts are not', () => {
     const phrase = 'abandon ability able about above absent absorb abstract absurd abuse access accident';
-    for (const t of ['wallet 0x' + 'ab'.repeat(32), 'cd'.repeat(32), phrase, 'my words: ' + phrase, 'my seed is hunter', 'API_KEY=abc123', 'token: abc', 'AKIAABCDEFGHIJKLMNOP',
+    for (const t of ['wallet 0x' + 'ab'.repeat(32), 'cd'.repeat(32), phrase, 'my words: ' + phrase, phrase.replaceAll(' ', '. ') + '.', 'my seed is hunter', 'API_KEY=abc123', 'token: abc', 'AKIAABCDEFGHIJKLMNOP',
       'Authorization: Bearer abcdefghijklmnop1234', 'eyJhbGciOiJIUzI1.eyJzdWIiOiIx.c2ln', 'ghp_abcdefghijklmnop1234', 'secret=x']) expect([t, looksSecret(t)]).toEqual([t, true]);
     for (const t of ['The user prefers dark mode and works in TypeScript', 'treasury address is 0x' + 'ab'.repeat(32), 'Refund tx digest 0x' + 'cd'.repeat(32), 'The API uses token auth',
       'They asked for weekly updates about the password reset page every Friday morning before lunch']) expect([t, looksSecret(t)]).toEqual([t, false]);
