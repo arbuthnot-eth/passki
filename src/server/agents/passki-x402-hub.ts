@@ -1,5 +1,6 @@
 import type { AnchoredBatchRecord } from '../receipt-batch-anchor.js';
 import { AgentHumanStore, type HumanLinkRequest } from '../agent-human.js';
+import { ReceiptLogStore, type LogEntry } from '../receipt-log.js';
 import {
   AGENT_CARD_MAX_PER_AGENT,
   AGENT_CARD_STEP_UP_TTL_MS,
@@ -943,6 +944,14 @@ export class PasskiX402Hub extends DurableObject<PasskiHubEnv> {
     ).toArray();
     return rows.map((r) => this.receiptAnchorRow(r as Record<string, unknown>));
   }
+
+  // ── Signed receipt windows (src/server/receipt-log.ts), on the "receipt-log" instance ──
+
+  private _receiptLog: ReceiptLogStore | null = null;
+  private get receiptLog(): ReceiptLogStore { return (this._receiptLog ??= new ReceiptLogStore(this.ctx.storage.sql as never)); }
+  async receiptLogAppend(label: string, e: LogEntry) { return this.receiptLog.append(label, e); }
+  async receiptLogGet(label: string, seq: number) { return this.receiptLog.get(label, seq); }
+  async receiptLogList(label: string, before: number) { return this.receiptLog.list(label, before); }
 
   // ── Agents approved by a human's passkey (src/server/agent-human.ts), on the "agent-humans" instance ──
 

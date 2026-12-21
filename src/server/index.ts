@@ -1015,6 +1015,24 @@ async function _receiptBatchAnchorDeps(env: Env) {
     walrusPublisherToken: env.WALRUS_PUBLISHER_TOKEN,
   };
 }
+function _receiptLogDeps(env: Env): import('./receipt-log.js').ReceiptLogDeps {
+  const hub = env.PASSKI_X402_HUB;
+  const stub = hub ? hub.get(hub.idFromName('receipt-log')) : null;
+  return {
+    store: stub ? {
+      append: (label, e) => stub.receiptLogAppend(label, e),
+      get: (label, seq) => stub.receiptLogGet(label, seq),
+      list: (label, before) => stub.receiptLogList(label, before),
+    } : null,
+    lookupPq: async (label: string) => {
+      const { record, pq } = await _pqLookupName(env, label);
+      return { claimed: !!record, pqAddress: pq?.address ?? null };
+    },
+  };
+}
+app.post('/api/receipts/log', async (c) => (await import('./receipt-log.js')).handleReceiptLogPost(c.req.raw, _receiptLogDeps(c.env)));
+app.get('/api/receipts/log/:name', async (c) => (await import('./receipt-log.js')).handleReceiptLogGet(c.req.raw, c.req.param('name'), undefined, _receiptLogDeps(c.env)));
+app.get('/api/receipts/log/:name/:seq', async (c) => (await import('./receipt-log.js')).handleReceiptLogGet(c.req.raw, c.req.param('name'), c.req.param('seq'), _receiptLogDeps(c.env)));
 app.options('/api/receipts/*', async () => (await import('./receipt-batch-anchor.js')).receiptBatchAnchorOptions());
 app.post('/api/receipts/batch', async (c) => {
   const m = await import('./receipt-batch-anchor.js');

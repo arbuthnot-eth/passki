@@ -19,6 +19,7 @@
  *   passki-agent card status <cardId> | card authorize <agent> <cardId> ...   ephemeral $-capped agent cards + passkey step-up
  *   passki-agent card limits <cardId> [<owner> --hourly-usd <$> --daily-usd <$> ...]   rolling loss-limit circuit breakers
  *   passki-agent dispute open|status|list ...   signed payment disputes
+ *   passki-agent receipts log|sync|prove|check ...      one signature per window of receipts, posted to a public numbered log
  *   passki-agent receipts status|flush <agent>        batched Walrus receipts (local $0 queue -> one signed blob)
  *   passki-agent memory key|remember|recall <agent> [text] --account <id>   long-term memory on Walrus
  *   passki-agent human request|status|unlink <agent>     link the agent to a human who approves it with a passkey
@@ -119,6 +120,7 @@ import {
   configureLossLimits, fetchDispute, fetchLossLimits, freezeLossLimits, listAgentDisputes, openDispute, unfreezeLossLimits,
   DISPUTE_REASON_CODES, type DisputeReasonCode,
 } from './agent-recourse.js';
+import { checkReceiptProof, proveReceipt, receiptLogStatus, syncReceiptLog } from './receipt-log.js';
 import { fetchHumanLink, requestHumanLink, unlinkHuman } from './agent-human.js';
 import { usdToMicroUsd as dwalletUsdToMicroUsd } from './dwallet-sign.js';
 import { buildAgentNameLookupUrl, buildAiUsageUrl, sanitizeSignedAiHeaders } from './outbound-safe.js';
@@ -681,7 +683,7 @@ async function main() {
       }
       const uploadRelayUrl = walrusUploadRelayOpt();
       const queueReceipts = args.includes('--walrus-receipt-queue');
-      const walrusReceipt: WalrusReceiptOption | undefined = args.includes('--walrus-receipt') || queueReceipts
+      const walrusReceipt: WalrusReceiptOption | undefined = args.includes('--receipt-log') ? { mode: 'log' } : args.includes('--walrus-receipt') || queueReceipts
         ? {
             ...(queueReceipts ? { mode: 'queue' as const, ...(flag('queue-dir') ? { queueDir: flag('queue-dir') } : {}) } : {}),
             publisherUrl: flag('walrus-publisher'),
@@ -887,6 +889,19 @@ async function main() {
     case 'receipts': {
       const sub = positional[1];
       const name = positional[2];
+      if (sub === 'log' || sub === 'sync' || sub === 'prove' || sub === 'check') {
+        if (!name || (sub === 'prove' && !positional[3])) die('usage: passki-agent receipts log <agent> | receipts sync <agent> [--now] [--window-seconds N] | receipts prove <agent> <txDigest> | receipts check <proof.json> [--offline]   [--api URL]');
+        const w = flag('window-seconds') ?? process.env.PASSKI_RECEIPT_WINDOW_SECONDS;
+        const o = { api, ...(w ? { windowSeconds: Number(w) } : {}) };
+        if (sub === 'check') { const r = await checkReceiptProof(JSON.parse(readFileSync(name!, 'utf8')), { ...o, online: !args.includes('--offline') }); out(r); if (!r.ok) process.exit(1); return; }
+        const agent = load(name);
+        const palias = agent.fullName ?? die('this agent has no name');
+        if (sub === 'log') { out(receiptLogStatus(palias, agent.address, o)); return; }
+        if (sub === 'prove') { out(await proveReceipt(palias, positional[3]!, agent, o)); return; }
+        const r = await syncReceiptLog(palias, agent, { ...o, sealNow: args.includes('--now') });
+        out(r); if (!r.ok) process.exit(1);
+        return;
+      }
       if ((sub !== 'status' && sub !== 'flush' && sub !== 'reveal' && sub !== 'verify-disclosure') || !name) die('usage: passki-agent receipts status <agent> | receipts reveal <agent> --batch <rb-id> [--palias P] | receipts verify-disclosure ... | receipts flush <agent> [--stealth --stealth-scope <scope> [--stealth-fresh | --fresh-scope S] [--commit-palias [P]] [--dry-run] [--no-anchor]] [--publisher URL] [--walrus-publisher-token TOKEN] [--walrus-upload-relay [URL]] [--walrus-max-tip-usd <$>] [--epochs N] [--dry-run] [--passki-anchor] [--api URL]');
       const queueDir = flag('queue-dir');
       const qopts = queueDir ? { queueDir } : {};

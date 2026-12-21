@@ -174,6 +174,18 @@ export const CAPABILITIES: readonly Capability[] = [
     keywords: ['human', 'passkey', 'approval', 'kya', 'know your agent', 'owner'],
   },
   {
+    id: 'receipts.log', category: 'receipts', title: 'One signature per window of receipts',
+    summary: 'An agent signs a whole window of receipts at once and posts only the signed, numbered summary. Any single receipt can be proven against it.',
+    endpoints: [
+      { method: 'GET', path: '/api/receipts/log/:name', params: [palias], execute: 'read' },
+      { method: 'POST', path: '/api/receipts/log', execute: 'none', note: 'Post the next signed window.' },
+    ],
+    cli: ['passki-agent receipts log|sync|prove <agent>', 'passki-agent receipts check <proof.json>'],
+    mcp: [],
+    priceUsd: '$0.00', auth: 'agent ML-DSA-65 signature to post; reads public', kya: 'optional',
+    keywords: ['receipt', 'receipts', 'log', 'merkle', 'batch', 'window', 'checkpoint', 'proof', 'micropayment'],
+  },
+  {
     id: 'receipts.anchor', category: 'receipts', title: 'Server-verified receipt anchoring',
     summary: 'Anchor a signed ML-DSA-65 receipt batch on Passki and fetch / verify anchored batches.',
     endpoints: [

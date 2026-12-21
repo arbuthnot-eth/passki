@@ -10,6 +10,9 @@ Code: [`packages/passki-agent/src/walrus-receipts.ts`](../packages/passki-agent/
 Passki's existing ML-DSA-65 helpers (`src/sui-pq.ts`) and Walrus mainnet operators (`src/client/walrus.ts`). No new
 dependencies.
 
+> Paying for many small calls? The [receipt log](../packages/passki-agent/README.md#one-signature-for-many-receipts) signs a
+> whole window of receipts once instead of signing each one.
+
 ## Envelope
 
 ```json
