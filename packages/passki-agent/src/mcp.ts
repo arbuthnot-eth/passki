@@ -14,6 +14,7 @@ import { fetchWalrusBlobJson, isWalrusBlobId, type WalrusReceiptOption } from '.
 import { flushReceiptBatch, receiptQueueStatus, verifyAnyReceiptEnvelope } from './receipt-batch.js';
 import { inspectAgentVault } from './agent-vault.js';
 import { normalizeMaxPriceUsd } from './usd.js';
+import { runAgentDoctor } from './doctor.js';
 
 /** walrusReceipt tool argument: true/false, or { publisherUrl?, publisherToken?, uploadRelayUrl?, maxTipUsd?, aggregatorUrl?, epochs? }. Absent = env PASSKI_WALRUS_RECEIPTS. */
 function walrusArg(v: unknown): WalrusReceiptOption | undefined {
@@ -182,6 +183,20 @@ export const AGENT_MCP_TOOLS = [
     },
   },
   {
+    name: 'passki_doctor',
+    description: 'Read-only live scorecard of the Passki agentic commerce stack: ML-DSA-65 receipt self-test, passki.xyz API + palias PQ binding, HTTP 402 dual challenge (x402 + SuiPay MPP) with quoted $ price, live SUI/USD price, and Walrus mainnet relay tip in $ (standalone and per receipt in a 1,000-receipt batch). Makes no payments and uses no secrets. localAudit=true also checks this agent\'s key-file mode (stat only) and $0 receipt queue.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        api: { type: 'string', description: 'Passki API base (default the server API or https://passki.xyz)' },
+        palias: { type: 'string', description: 'Palias label to check (default juno-agent)' },
+        probePath: { type: 'string', description: 'Path expected to answer HTTP 402 (default /api/license/brando/ep-1-notes)' },
+        localAudit: { type: 'boolean', description: "Also audit this agent's local key-file permissions and receipt queue" },
+        queueDir: { type: 'string', description: 'Queue root override for the local audit' },
+      },
+    },
+  },
+  {
     name: 'passki_stealth_address',
     description: "Unlinkable per-app addresses: the agent's own app-scoped Sui address + ERC-5564 EVM stealth address for an app/domain, or (with metaAddress) a one-time stealth address for someone else's st:eth: meta-address.",
     inputSchema: {
@@ -316,6 +331,16 @@ export function createAgentMcpServer(agent: PasskiAgent, opts: AgentMcpOptions =
         });
         const { batch: _batch, ...summary } = r;
         return summary;
+      }
+      case 'passki_doctor': {
+        return runAgentDoctor({
+          api: typeof args.api === 'string' && args.api ? args.api : opts.api,
+          ...(typeof args.palias === 'string' && args.palias ? { palias: args.palias } : {}),
+          ...(typeof args.probePath === 'string' && args.probePath ? { probePath: args.probePath } : {}),
+          ...(args.localAudit === true ? { agentName: agent.name ?? agent.address } : {}),
+          ...queueOpts(args),
+          ...(opts.fetch ? { fetch: opts.fetch } : {}),
+        });
       }
       case 'passki_stealth_address': {
         if (typeof args.metaAddress === 'string' && args.metaAddress) return generateStealthAddress(args.metaAddress);

@@ -1,7 +1,30 @@
 # Passki Agentic Commerce — Project Rundown
 
-> **Living document.** Last updated: 2026-12-20, after [PR #256](https://github.com/arbuthnot-eth/passki/pull/256) merged into `master` (`290f9b0`).
+> **Living document.** Last updated: 2026-12-21, after [PR #257](https://github.com/arbuthnot-eth/passki/pull/257) merged into `master` (`df7a552`); `passki-agent doctor` is added by the PR that updates this file.
 > Update this file whenever an agentic-commerce PR merges. All costs are in US dollars (`$`).
+
+## Verify Live in 3 Seconds
+
+Any Brave engineer or grant reviewer can check the whole stack live, read-only, with no keys and no payments:
+
+```sh
+curl -fsSLO https://passki.xyz/passki-agent.mjs
+node passki-agent.mjs doctor                 # human scorecard; add --json for CI
+node passki-agent.mjs doctor juno-agent      # also audits the local key file (mode 0600) and $0 receipt queue
+```
+
+`passki-agent doctor [agent] [--api URL] [--palias NAME] [--json]` (SDK `runAgentDoctor()`, MCP `passki_doctor`) runs five fast checks, plus a sixth local audit when an agent is named:
+
+| Check | What it proves |
+| --- | --- |
+| `ml_dsa_65_self_test` | An ephemeral in-memory ML-DSA-65 key signs a receipt; the SHA-256 hash and signature verify, and a tampered copy is rejected (`$0`, no disk writes) |
+| `passki_api_health` | `GET https://passki.xyz/` returns 200 and `juno-agent.passki.eth` has a live ML-DSA-65 palias binding |
+| `http_402_dual_challenge` | `GET /api/license/brando/ep-1-notes` returns HTTP 402 with both x402 `PAYMENT-REQUIRED` and SuiPay MPP `WWW-Authenticate: Payment`, with the quoted price in `$` |
+| `usd_price_feed` | Live SUI/USD spot price used for `$` amounts and dollar caps |
+| `walrus_mainnet_relay` | Mysten mainnet upload-relay tip for a 2 KB receipt at the ~64 MiB RedStuff floor, standalone and amortized per receipt across 1,000 batched receipts, in `$` |
+| `local_agent_audit` | Key file present with mode `0600` (checked with `stat` only; key bytes are never read) and pending `$0`-queued receipts with their `$` total |
+
+Each check reports `PASS` / `WARN` / `FAIL` and its latency; the command exits `1` if any check fails. Invalid `--api` values (non-http(s)) are rejected before any request.
 
 ## 1. Overview
 
@@ -154,7 +177,8 @@ micropayment receipts and publishes high-value receipts immediately.
 | [#254](https://github.com/arbuthnot-eth/passki/pull/254) | fix(passki-agent): resolve CodeQL #166 and add Walrus upload-relay support | CodeQL #166 fixed, `walrus-relay` client | Merged (`baef691`) |
 | [#255](https://github.com/arbuthnot-eth/passki/pull/255) | feat(passki-agent): batched ML-DSA-65 Walrus receipts (passki-receipt-batch/v1) + 64 MiB RedStuff floor estimator | Two-tier batched receipts, accurate floor estimator, CodeQL #171 fixed | Merged (`e66f457`) |
 | [#256](https://github.com/arbuthnot-eth/passki/pull/256) | docs: add Passki agentic commerce rundown | This living rundown, linked from `README.md` | Merged (`290f9b0`) |
-| [#257](https://github.com/arbuthnot-eth/passki/pull/257) (this PR) | fix(passki-agent): resolve CodeQL #149 and #151 in `cli.ts` | `whoami` lookup URLs and `ai-usage` signed headers rebuilt from constant allowlists; http(s) API base check | Open, not merged yet |
+| [#257](https://github.com/arbuthnot-eth/passki/pull/257) | fix(passki-agent): resolve CodeQL #149 and #151 in `cli.ts` | `whoami` lookup URLs and `ai-usage` signed headers rebuilt from constant allowlists; http(s) API base check | Merged (`df7a552`) |
+| `passki-agent doctor` (this PR) | feat(passki-agent): `passki-agent doctor` read-only live stack scorecard | CLI `doctor`, SDK `runAgentDoctor`, MCP `passki_doctor` | Open |
 
 ## 5. CLI and MCP surface
 
@@ -162,6 +186,7 @@ micropayment receipts and publishes high-value receipts immediately.
 
 | Command | Purpose |
 | --- | --- |
+| `doctor [agent] [--json]` | Read-only live scorecard of the whole stack (see "Verify Live in 3 Seconds") |
 | `init` / `create` / `whoami` | Create the agent key, claim the palias, show identity |
 | `fetch <agent> <url>` | x402 auto-pay (Sui USDC/SUI, Base with EVM key); `--max-price-usd`, `--prefer-network`, `--walrus-receipt`, `--walrus-receipt-queue` |
 | `fetch <agent> <url> --suipay-grant <id>` | SuiPay MPP settlement; `--sponsor-gas` |
@@ -187,13 +212,14 @@ micropayment receipts and publishes high-value receipts immediately.
 | `passki_verify_receipt` | Verify single receipts or batch bundles |
 | `passki_receipt_batch_status` | Local receipt queue status |
 | `passki_flush_receipt_batch` | Flush queued receipts as one batch blob |
+| `passki_doctor` | Read-only live stack scorecard (`localAudit: true` adds the local key-file and queue audit) |
 | `passki_stealth_address` | Per-app unlinkable addresses |
 
 ## 6. Security, testing and CI posture
 
-- **Tests:** 1,272 passing, 0 failing (`bun test`, 143 files, `master` at `e66f457`).
+- **Tests:** 1,295 passing, 0 failing (`bun test`, 145 files) with this PR; 1,287 on `master` at `df7a552`.
 - **CI:** GitHub Actions `CI` (`test-and-build`, including `scripts/check-no-private-keys.mjs`), `CodeQL`, and
-  `OpenSSF Scorecard`, all green on `master` `e66f457`.
+  `OpenSSF Scorecard`, all green on `master` `df7a552`.
 - **Local secrets:** agent keys, EVM keys and the receipt queue are written with mode `0600` (queue directory `0700`).
 - **Fail-closed controls:** `$` caps refuse SUI payments when the price feed is unavailable; relay tip caps fail
   closed; AgentVault builders refuse to run until the package is published; server-side SuiPay verification and
@@ -202,9 +228,8 @@ micropayment receipts and publishes high-value receipts immediately.
   outbound lookups when local checks fail (CodeQL #166); receipt batch archive paths sanitize `batchId` and `blobId`
   (CodeQL #171). The `whoami` live-record lookup rebuilds the key-file name label and parent from strict allowlists
   before building the URL, and `ai-usage` rebuilds its signed `x-passki-*` headers (name, address, timestamp,
-  ML-DSA-65 signature) from allowlists; both refuse a non-http(s) API base (CodeQL #151 and #149, in this PR).
-- **Open CodeQL alerts:** #149 and #151 (`js/file-access-to-http`, `packages/passki-agent/src/cli.ts`) are addressed
-  by this PR (not merged yet). Other open alerts are outside `packages/passki-agent/`.
+  ML-DSA-65 signature) from allowlists; both refuse a non-http(s) API base (CodeQL #151 and #149, fixed by #257). `doctor` validates and rebuilds its API base, palias and probe path before any request, and only stats local key files.
+- **Open CodeQL alerts:** none in `packages/passki-agent/` after #257. Remaining open alerts are outside `packages/passki-agent/`.
 
 ## 7. Roadmap / next up
 
@@ -213,6 +238,6 @@ micropayment receipts and publishes high-value receipts immediately.
 2. Add an on-chain Walrus blob registration adapter (`uploadRelay.registerBlob`) so agents can use Mysten's mainnet
    upload relay end to end without an authenticated publisher.
 3. Sponsored receipt batch flushing, so agent paliases can publish batches without holding SUI.
-4. Merge the CodeQL #149 / #151 cleanup PR for `packages/passki-agent/src/cli.ts` once reviewed and green.
+4. Keep `passki-agent doctor` in CI or a scheduled monitor so regressions in the live stack are caught automatically.
 5. Live mainnet checks still open per [docs/suipay-integration.md](./suipay-integration.md): whether an ML-DSA-65
    address can act as a SuiPay grant delegate, and sponsored ML-DSA-65 settlement.
