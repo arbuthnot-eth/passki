@@ -1021,6 +1021,10 @@ app.get('/api/receipts/batch/:batchId', async (c) => {
   const m = await import('./receipt-batch-anchor.js');
   return m.handleReceiptBatchAnchorGet(c.req.raw, c.req.param('batchId'), await _receiptBatchAnchorDeps(c.env));
 });
+app.post('/api/receipts/verify-disclosure', async (c) => {
+  const m = await import('./receipt-batch-anchor.js');
+  return m.handleStealthDisclosureVerify(c.req.raw, await _receiptBatchAnchorDeps(c.env));
+});
 app.get('/api/receipts/agent/:name', async (c) => {
   const m = await import('./receipt-batch-anchor.js');
   return m.handleReceiptBatchAgentList(c.req.raw, c.req.param('name'), await _receiptBatchAnchorDeps(c.env));

@@ -268,6 +268,9 @@ public, independently verifiable home.
 | `passki_flush_receipt_batch` | Flush queued receipts as one batch blob; `passkiAnchor: true` anchors it on Passki |
 | `passki_doctor` | Read-only live stack scorecard (`localAudit: true` adds the local key-file and queue audit) |
 | `passki_stealth_address` | Per-app unlinkable addresses |
+| `passki_anchor_stealth_receipts` | Anchor queued stealth SuiPay receipts as one stealth batch on Passki (optional salted palias commitment) |
+| `passki_stealth_receipt_reveal` | Return the locally saved disclosure proof for a stealth batch |
+| `passki_verify_stealth_disclosure` | Check a disclosure proof against a commitment, offline or via `POST /api/receipts/verify-disclosure` |
 | `passki_suipay_stealth_address`, `passki_suipay_create_grant` | Stealth SuiPay address for a merchant scope; create a grant delegated to it (`stealth` / `stealthScope` on `passki_suipay_fetch`) |
 
 ## 5a. Stealth SuiPay (Sui Agent Payments)
@@ -306,7 +309,45 @@ separate, opt-in audit trail.
   metadata (IP, timing) unless traffic goes through a privacy relay. Closing the funder link needs a SpendAccount
   created and funded from a separate stealth or shielded pool.
 
-## 5b. Cloudflare Code-Mode MCP and Workers AI boundary KYA
+## 5b. Selective-disclosure stealth receipt anchoring
+
+Stealth SuiPay receipts (`palias: ""`, signed by the app-scoped stealth ML-DSA-65 key) can now be anchored publicly on
+passki.xyz without revealing the agent's main palias, and optionally disclosed later to a chosen auditor.
+
+- **Stealth batch:** `stealth: true`, no `agentPalias`, every inner receipt has `palias: ""`. `stealth` and the optional
+  `paliasCommitment` are part of the signed batch body, so they are covered by the ML-DSA-65 batch signature.
+- **Server verification (`POST /api/receipts/batch`):** verifies the batch and every inner receipt against
+  `signerPublicKey` (no palias registry lookup). It rejects a stealth batch that names an `agentPalias`, any receipt
+  with a non-empty palias, and any receipt whose `agentAddress` is not the Sui ML-DSA-65 address derived from
+  `signerPublicKey`, so nobody can anchor receipts under someone else's address.
+- **Public read (`GET /api/receipts/batch/:id`):** returns `mode: "stealth"`, `bound: false`, `verified: true`,
+  `stealthAddress` and `paliasCommitment` (if present). No palias is stored or returned. Stealth batches are never
+  listed by `GET /api/receipts/agent/:name`.
+- **Storage:** reuses the existing `PASSKI_X402_HUB` SQLite table with no new bindings or migration. Stealth rows store
+  `stealth:<stealth address>` in `agent_label` (':' cannot occur in a palias label) and the commitment in `agent_palias`.
+- **Selective disclosure:** `paliasCommitment = hex SHA-256("passki/stealth-receipt-reveal/v1:" + <label>.passki.eth + ":" + salt)`
+  with a 128-bit random salt. The proof `{ palias, salt }` is kept locally (`<batchId>.disclosure.json`, `0600`) and is
+  checked offline, or by the stateless `POST /api/receipts/verify-disclosure` `{ batchId | paliasCommitment, palias, salt }`
+  which returns `{ ok, valid }` and never stores or echoes the revealed palias or salt.
+- **Backwards compatible:** palias-bound batches (`--passki-anchor`) and `GET /api/receipts/agent/:name` are unchanged.
+  `verify-receipt <rb-...> --online` verifies both kinds: palias-bound batches still check the palias binding, stealth
+  batches are checked against the stealth key and the anchor's `mode: "stealth"` metadata.
+
+CLI:
+```
+passki-agent receipts flush juno-agent --stealth --stealth-scope suipay-gateway.sui.io --commit-palias
+passki-agent verify-receipt <rb-batchId> --online
+passki-agent receipt reveal juno-agent --batch <rb-batchId> --stealth-scope suipay-gateway.sui.io
+passki-agent receipt verify-disclosure --batch <rb-batchId> --proof <batchId>.disclosure.json [--online]
+```
+Queue stealth receipts first with `fetch ... --stealth --walrus-receipt-queue`; they are queued under the stealth address.
+
+MCP: `passki_anchor_stealth_receipts`, `passki_stealth_receipt_reveal`, `passki_verify_stealth_disclosure`.
+
+**Privacy note:** the commitment hides the palias only while the salt stays secret. The anchored batch still shows the
+stealth address, and the SpendAccount owner link described in 5a still applies on chain.
+
+## 5c. Cloudflare Code-Mode MCP and Workers AI boundary KYA
 
 Inspired by Cloudflare's Code-Mode MCP pattern (search + execute over a whole API catalog instead of dozens of tool
 schemas) and by enforcing agent identity policy at the edge boundary.
