@@ -89,6 +89,7 @@ import {
   normalizeDWalletCurve,
   parseSignMessageHex,
   type DWalletPolicyApproval,
+  usdToMicroUsd,
 } from './index.js';
 import { buildAgentNameLookupUrl, buildAiUsageUrl, sanitizeSignedAiHeaders } from './outbound-safe.js';
 
@@ -282,9 +283,9 @@ function dwalletPolicyFromFlags(): DWalletPolicyApproval | null {
   let amountMicroUsd: bigint | undefined;
   if (amountUsd != null) {
     const t = amountUsd.replace(/^\$/, '');
-    if (!/^\d*\.?\d+$/.test(t) || (t.split('.')[1]?.length ?? 0) > 6) die('--amount-usd must be a dollar amount with at most 6 decimals, e.g. 0.003 or $0.003');
-    const [w, f = ''] = t.split('.');
-    amountMicroUsd = BigInt(w || '0') * 1_000_000n + BigInt((f + '000000').slice(0, 6));
+    const micro = usdToMicroUsd(t);
+    if (micro === null) die('--amount-usd must be a dollar amount with at most 6 decimals, e.g. 0.003 or $0.003');
+    amountMicroUsd = micro!;
   }
   return {
     policyId,

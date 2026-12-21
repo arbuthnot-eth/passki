@@ -55,6 +55,17 @@ export class DWalletSignError extends Error {
   }
 }
 
+/** Dollar string -> micro-dollars without regex backtracking; null if malformed or more than 6 decimals. */
+export function usdToMicroUsd(input: string): bigint | null {
+  const t = input.trim();
+  if (!t || t.length > 32) return null;
+  const dot = t.indexOf('.');
+  const whole = dot < 0 ? t : t.slice(0, dot);
+  const frac = dot < 0 ? '' : t.slice(dot + 1);
+  const digits = (x: string) => { for (let i = 0; i < x.length; i++) { const c = x.charCodeAt(i); if (c < 48 || c > 57) return false; } return true; };
+  if (!digits(whole) || !digits(frac) || (whole === '' && frac === '') || frac.length > 6 || t.indexOf('.', dot + 1) >= 0) return null;
+  return BigInt(whole || '0') * 1_000_000n + BigInt((frac + '000000').slice(0, 6));
+}
 // ── hex helpers ─────────────────────────────────────────────────────────────
 
 

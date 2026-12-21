@@ -16,9 +16,10 @@ import { inspectAgentVault } from './agent-vault.js';
 import { normalizeMaxPriceUsd } from './usd.js';
 import { runAgentDoctor } from './doctor.js';
 import {
-  signWithAgentDWallet, normalizeDWalletCurve, parseSignMessageHex, type DWalletPolicyApproval,
+  signWithAgentDWallet, normalizeDWalletCurve, parseSignMessageHex, usdToMicroUsd, type DWalletPolicyApproval,
 } from './dwallet-sign.js';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+
+import { closeSync, fstatSync, openSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -381,22 +382,28 @@ export function createAgentMcpServer(agent: PasskiAgent, opts: AgentMcpOptions =
         const label = agent.name ?? agent.address;
         const keyDir = typeof process !== 'undefined' && process.env?.PASSKI_AGENT_DIR ? process.env.PASSKI_AGENT_DIR : join(homedir(), '.passki', 'agents');
         const metaPath = join(keyDir, label + '.json.dwallet-' + curve + '.json');
-        let isFile = false;
-        try { isFile = statSync(metaPath).isFile(); } catch { isFile = false; }
-        if (!existsSync(metaPath) || !isFile) throw new Error('no ' + curve + ' dWallet for this agent; run: passki-agent dwallet create ' + label + ' --curve ' + curve);
-        const metadata = JSON.parse(readFileSync(metaPath, 'utf8'));
+        // One open + fstat + read on the same descriptor: no check-then-use race (CodeQL js/file-system-race).
+        let metadata: unknown;
+        let fd: number | null = null;
+        try {
+          fd = openSync(metaPath, 'r');
+          if (!fstatSync(fd).isFile()) throw new Error('not a file');
+          metadata = JSON.parse(readFileSync(fd, 'utf8'));
+        } catch {
+          throw new Error('no ' + curve + ' dWallet for this agent (or unreadable metadata); run: passki-agent dwallet create ' + label + ' --curve ' + curve);
+        } finally { if (fd !== null) closeSync(fd); }
         let policy: DWalletPolicyApproval | null = null;
         if (typeof args.policyId === 'string' && args.policyId) {
           if (args.cardId == null || typeof args.origin !== 'string' || !args.origin || args.amountUsd == null) throw new Error('policyId needs cardId, origin and amountUsd (the $ spend the policy records)');
           if (!/^\d+$/.test(String(args.cardId))) throw new Error('cardId must be a non-negative integer');
           const t = String(args.amountUsd).trim().replace(/^\$/, '');
-          if (!/^\d*\.?\d+$/.test(t) || (t.split('.')[1]?.length ?? 0) > 6) throw new Error('amountUsd must be a dollar amount with at most 6 decimals');
-          const [w, f = ''] = t.split('.');
+          const micro = usdToMicroUsd(t);
+          if (micro === null) throw new Error('amountUsd must be a dollar amount with at most 6 decimals');
           policy = {
             policyId: args.policyId,
             ...(typeof args.policyPackage === 'string' && args.policyPackage ? { packageId: args.policyPackage } : {}),
             cardId: String(args.cardId), origin: args.origin,
-            amountMicroUsd: BigInt(w || '0') * 1_000_000n + BigInt((f + '000000').slice(0, 6)),
+            amountMicroUsd: micro!,
           };
         }
         const signer = agent as unknown as { address: string; ikaEncryptionSeed(): Uint8Array; executeTransaction(tx: unknown): Promise<string>; fullName: string | null };
