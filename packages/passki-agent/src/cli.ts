@@ -18,6 +18,7 @@
  *   passki-agent doctor [agent] [--palias NAME] [--json]   read-only live scorecard of the whole stack
  *   passki-agent card status <cardId> | card authorize <agent> <cardId> ...   ephemeral $-capped agent cards + passkey step-up
  *   passki-agent receipts status|flush <agent>        batched Walrus receipts (local $0 queue -> one signed blob)
+ *   passki-agent memory key|remember|recall <agent> [text] --account <id>   long-term memory on Walrus
  *   passki-agent mcp --as scout                          MCP stdio server acting as the agent (Claude Code / Cursor / Grok Bot)
  *   passki-agent fetch scout <url> [--method POST --data '{..}' --header 'k: v' --prefer SUI --max-price N]   x402 auto-pay (Sui USDC)
  *   passki-agent challenge example.com                   issue a Sign in with Passki challenge
@@ -108,6 +109,7 @@ import {
   revokeAgentCard,
   decideStepUpById,
   awaitStepUpDecision,
+  type AgentMemoryConfig,
 } from './index.js';
 import { usdToMicroUsd as cardUsdToMicroUsd } from './agent-card.js';
 import { usdToMicroUsd as dwalletUsdToMicroUsd } from './dwallet-sign.js';
@@ -133,6 +135,14 @@ function sponsorGasOpt(): boolean | string | undefined {
   const env = process.env.PASSKI_SUIPAY_SPONSOR_GAS;
   if (!env || env === '0') return undefined;
   return env === '1' ? true : env;
+}
+/** Walrus Memory account from --account / --memory-account or PASSKI_MEMORY_ACCOUNT. */
+function memoryOpt(): AgentMemoryConfig | undefined {
+  const accountId = flag('account') ?? flag('memory-account') ?? process.env.PASSKI_MEMORY_ACCOUNT;
+  if (!accountId) return undefined;
+  const namespace = flag('namespace') ?? process.env.PASSKI_MEMORY_NAMESPACE;
+  const serverUrl = flag('relayer') ?? process.env.PASSKI_MEMORY_RELAYER;
+  return { accountId, ...(namespace ? { namespace } : {}), ...(serverUrl ? { serverUrl } : {}) };
 }
 const args = process.argv.slice(2);
 const cmd = args[0];
@@ -586,7 +596,8 @@ async function main() {
     }
     case 'mcp': {
       const agent = withEvmKey(load(flag('as') ?? positional[1]), flag('as') ?? positional[1]);
-      const server = createAgentMcpServer(agent, { api });
+      const memory = memoryOpt();
+      const server = createAgentMcpServer(agent, { api, ...(memory ? { memory } : {}) });
       const rl = createInterface({ input: process.stdin, terminal: false });
       rl.on('line', async (line) => {
         const t = line.trim();
@@ -595,6 +606,19 @@ async function main() {
         try { reply = await server.handleJsonRpc(JSON.parse(t)); } catch (e) { reply = { jsonrpc: '2.0', id: null, error: { code: -32700, message: String(e) } }; }
         if (reply) process.stdout.write(JSON.stringify(reply) + '\n');
       });
+      return;
+    }
+    case 'memory': {
+      const sub = positional[1], agentName = positional[2], text = positional.slice(3).join(' ');
+      if (!agentName || !['key', 'remember', 'recall'].includes(sub ?? '') || (sub !== 'key' && !text)) {
+        die('usage: passki-agent memory key <agent> | memory remember <agent> "<fact>" | memory recall <agent> "<query>" [--limit 5]   [--account <MemWalAccount id>] [--namespace NAME] [--relayer URL]');
+      }
+      const agent = load(agentName);
+      const cfg = memoryOpt();
+      if (sub === 'key') { out({ ...agent.memoryDelegate(), next: 'Register publicKey as a delegate key on your Walrus Memory account (https://memory.walrus.xyz)' }); return; }
+      if (!cfg) die('set PASSKI_MEMORY_ACCOUNT or pass --account <MemWalAccount id>');
+      const memory = agent.memory(cfg!);
+      out(sub === 'remember' ? await memory.remember(text) : await memory.recall(text, flag('limit') ? Number(flag('limit')) : 5));
       return;
     }
     case 'evm-key': {

@@ -215,6 +215,22 @@ passki-agent bridge complete base 0x<burn tx hash>            # agent claims on 
 In code: `quoteUsdcBridge(p, opts)`, `getUsdcBridgeStatus(chain, txHash, opts)`,
 `completeUsdcBridge({ sourceChain, txHash }, opts)`. Dev and test personas use `whelm.eth`.
 
+## Memory on Walrus
+
+An agent can keep long-term memory in [Walrus Memory](https://docs.wal.app/walrus-memory). Its memory key comes from the
+agent's own seed, so there is no second secret to store.
+
+```bash
+passki-agent memory key scout                                  # public key: register it on your memory account
+export PASSKI_MEMORY_ACCOUNT=0x...                             # your MemWalAccount id from memory.walrus.xyz
+passki-agent memory remember scout "The user prefers dark mode"
+passki-agent memory recall scout "theme preferences"
+```
+
+The MCP server offers the same as `passki_memory_key`, `passki_remember` and `passki_recall`. Each agent uses its own space
+by default. Every registered key can read the whole account, so use separate accounts for agents that must not see each other's
+memory. The hosted relayer reads the text while it saves it, before the encrypted copy goes to Walrus.
+
 ## Batched Walrus receipts
 
 Walrus mainnet bills every blob for at least ~64 MiB of RedStuff-encoded data (1,000 shards), so publishing one

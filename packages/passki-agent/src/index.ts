@@ -80,6 +80,7 @@ import {
 } from './stealth-suipay.js';
 import { buildCreatePolicyAndGrantTx, buildCreateOpenRecipientGrantTx, findSuiPayGrants, type PolicyTargetInput } from '../../../src/suipay.js';
 import { usdToUsdcBaseUnits, formatUsdcAmount } from './usd.js';
+import { AgentMemory, memoryDelegateOf, normalizeMemoryConfig, type AgentMemoryConfig, type MemoryClientFactory, type MemoryDelegate } from './memory.js';
 
 export * from './x402.js';
 export * from './suipay.js';
@@ -92,6 +93,7 @@ export * from './walrus-receipts.js';
 export * from './receipt-batch.js';
 export * from './stealth-receipt-anchor.js';
 export * from './doctor.js';
+export * from './memory.js';
 export * from './rfc9421.js';
 export * from './agent-card.js'; // usdToMicroUsd (number) is the SDK name
 
@@ -650,6 +652,14 @@ export class PasskiAgent {
     const k = deriveAgentStealthKeys(this.#seed);
     k.spendPriv32.fill(0); k.viewPriv32.fill(0);
     return k.metaAddress;
+  }
+
+  /** Public half of this agent's Walrus Memory key: the memory account owner registers it once. */
+  memoryDelegate(): MemoryDelegate { return memoryDelegateOf(this.#seed); }
+
+  /** Long-term memory on Walrus, in a space named after this agent unless `namespace` is given. */
+  memory(config: AgentMemoryConfig, factory?: MemoryClientFactory): AgentMemory {
+    return new AgentMemory(this.#seed, normalizeMemoryConfig(config, this.fullName ?? this.address), factory);
   }
 
   /** Fresh unlinkable receive addresses for one app: its Sui address and an ERC-5564 EVM stealth address. */
