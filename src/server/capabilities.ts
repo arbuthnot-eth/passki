@@ -84,8 +84,8 @@ export const CAPABILITIES: readonly Capability[] = [
     keywords: ['suipay', 'mpp', 'grant', 'delegate', 'usdc', 'sponsor', 'agent payments'],
   },
   {
-    id: 'suipay.deepseek-v41-flash', category: 'suipay', title: 'DeepSeek V4.1 Flash 1214 (OpenRouter via SuiPay)',
-    summary: 'Paid DeepSeek V4.1 Flash 1214 chat completions over OpenRouter, gated by SuiPay MPP on Sui mainnet with stealth + sponsored gas support.',
+    id: 'suipay.deepseek-v41-flash', category: 'suipay', title: 'DeepSeek V4.1 Flash 1214 (paid with SuiPay)',
+    summary: 'Paid DeepSeek V4.1 Flash 1214 chat completions, gated by SuiPay MPP on Sui mainnet with stealth + sponsored gas support.',
     endpoints: [
       { method: 'GET', path: '/api/ai/v1/openrouter/deepseek-v4.1-flash-1214', execute: 'read', note: 'Terms, availability, and SuiPay payment instructions.' },
       { method: 'POST', path: '/api/ai/v1/openrouter/deepseek-v4.1-flash-1214', execute: 'plan', note: 'Body { prompt } or { messages }; 402 SuiPay offer ($0.005 USDC), retry with Authorization: Payment <proof>.' },

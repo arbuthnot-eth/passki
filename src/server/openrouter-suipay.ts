@@ -1,5 +1,5 @@
 /**
- * Paid DeepSeek V4.1 Flash (1214) over OpenRouter, gated by SuiPay (Sui Agent Payments) MPP.
+ * Paid DeepSeek V4.1 Flash (1214), run on Cloudflare with OpenRouter as the backup, gated by SuiPay (Sui Agent Payments) MPP.
  *
  *   GET  /api/ai/v1/openrouter/deepseek-v4.1-flash-1214  — terms (price, model, how to pay)
  *   POST /api/ai/v1/openrouter/deepseek-v4.1-flash-1214  — body { prompt } or { messages }
@@ -8,7 +8,7 @@
  * Sui mainnet, paid to brando.passki.eth's address (same payout rule as /api/license).
  * Paid POST: `Authorization: Payment <proof>`; the settlement is verified on chain with the
  * fail-closed SuiPay verifier, the digest is claimed once in the license ledger, then the
- * prompt is sent to OpenRouter with the fixed model `deepseek/deepseek-v4.1-flash-1214`.
+ * prompt is sent to the fixed model. The path still says openrouter because payments and links are tied to it.
  * The upstream URL and model are constants; nothing in the request can redirect them.
  * Both routes sit behind the /api/ai/v1 RFC 9421 KYA boundary (see index.ts).
  */
@@ -25,35 +25,62 @@ import type { PasskiLicenseLedger } from './agents/passki-license-ledger.js';
 
 export const OPENROUTER_CHAT_URL = 'https://openrouter.ai/api/v1/chat/completions';
 export const DEEPSEEK_V41_FLASH_MODEL = 'deepseek/deepseek-v4.1-flash-1214';
+/** The same model on Workers AI, billed to the Cloudflare account Passki already runs on. */
+export const CLOUDFLARE_DEEPSEEK_MODEL = '@cf/deepseek-ai/deepseek-v4.1-flash-1214';
 export const OPENROUTER_ROUTE_PATH = '/api/ai/v1/openrouter/deepseek-v4.1-flash-1214';
 /** $0.005 USDC per call (6 decimals), same as Sui Agent Payments' $0.005 AI calls. */
 export const OPENROUTER_PRICE_USDC_MICROS = 5_000;
 export const OPENROUTER_PAYOUT_LABEL = 'brando';
 const MAX_PROMPT_BYTES = 16_000;
-const MAX_OUTPUT_TOKENS = 1024;
+/** The model's thinking counts too. Too few and it can stop before it answers. */
+const MAX_OUTPUT_TOKENS = 2048;
 const LEDGER_NAME = 'merchant:openrouter-deepseek-v41-flash';
 
-/** A payment is good for a day: if OpenRouter is down, the payer can come back with it. Each digest still works once. */
+/** A payment is good for a day: if DeepSeek is down, the payer can come back with it. Each digest still works once. */
 const MAX_PAYMENT_AGE_MS = 24 * 60 * 60_000;
-const UPSTREAM_TIMEOUT_MS = 90_000;
+/** For each provider. Both together must fit inside one payment try (TRY_MS in payment-tries.ts). */
+const UPSTREAM_TIMEOUT_MS = 60_000;
 
 type OpenRouterLedger = Pick<PasskiLicenseLedger, 'begin' | 'finish' | 'giveBack'>;
 
-/** Whether OpenRouter answered lately. Kept per Worker instance. Only the result: a Worker can't wait on another request's fetch. */
+/** Whether DeepSeek answered lately. Kept per Worker instance. Only the result: a Worker can't wait on another request's fetch. */
 export interface UpstreamHealth { ok: boolean; until: number; checkingUntil?: number }
 const sharedHealth: UpstreamHealth = { ok: false, until: 0 };
 const note = (h: UpstreamHealth, ok: boolean, now: number) => { h.ok = ok; h.until = now + (ok ? 10 * 60_000 : 60_000); return ok; };
 
-async function callOpenRouter(env: OpenRouterSuiPayEnv, f: typeof fetch, messages: ChatMessage[], maxTokens: number, timeoutMs: number): Promise<Response> {
-  return f(OPENROUTER_CHAT_URL, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', authorization: `Bearer ${env.OPENROUTER_API_KEY}`, 'HTTP-Referer': 'https://passki.xyz', 'X-Title': 'Passki' },
-    body: JSON.stringify({ model: DEEPSEEK_V41_FLASH_MODEL, messages, max_tokens: maxTokens }),
-    signal: AbortSignal.timeout(timeoutMs),
-  });
+type Completion = {
+  id?: string; model?: string; provider?: string;
+  choices?: Array<{ message?: { content?: string | null; reasoning?: string | null }; finish_reason?: string }>;
+  usage?: unknown;
+};
+type Provider = 'cloudflare' | 'openrouter';
+
+/** Cloudflare first, then OpenRouter if there is a key. Throws when neither gives a completion that `good` accepts. */
+async function askDeepSeek(env: OpenRouterSuiPayEnv, f: typeof fetch, messages: ChatMessage[], maxTokens: number, timeoutMs: number, good: (c: Completion) => boolean): Promise<{ data: Completion; provider: Provider }> {
+  let problem = 'DeepSeek returned no answer';
+  if (env.AI) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const late = new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error('timeout')), timeoutMs); });
+      const data = await Promise.race([env.AI.run(CLOUDFLARE_DEEPSEEK_MODEL, { messages, max_tokens: maxTokens }), late]) as Completion;
+      if (data && good(data)) return { data, provider: 'cloudflare' };
+    } catch { problem = 'DeepSeek could not be reached'; } finally { clearTimeout(timer); }
+  }
+  if (env.OPENROUTER_API_KEY) {
+    const r = await f(OPENROUTER_CHAT_URL, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${env.OPENROUTER_API_KEY}`, 'HTTP-Referer': 'https://passki.xyz', 'X-Title': 'Passki' },
+      body: JSON.stringify({ model: DEEPSEEK_V41_FLASH_MODEL, messages, max_tokens: maxTokens }),
+      signal: AbortSignal.timeout(timeoutMs),
+    }).catch(() => null);
+    const data = r?.ok ? await r.json().catch(() => null) as Completion | null : null;
+    if (data && good(data)) return { data, provider: 'openrouter' };
+    if (r && !r.ok) await r.body?.cancel();
+  }
+  throw new Error(problem);
 }
 
-/** Asks OpenRouter for a few words when it hasn't answered lately, so nobody is asked to pay for a call that can't run. */
+/** Asks DeepSeek for a few words when it hasn't answered lately, so nobody is asked to pay for a call that can't run. */
 async function upstreamReady(env: OpenRouterSuiPayEnv, deps: Pick<OpenRouterSuiPayDeps, 'fetch' | 'now' | 'health'>): Promise<boolean> {
   const h = deps.health ?? sharedHealth, now = deps.now ?? Date.now;
   if (now() < h.until) return h.ok;
@@ -62,15 +89,16 @@ async function upstreamReady(env: OpenRouterSuiPayEnv, deps: Pick<OpenRouterSuiP
   h.checkingUntil = now() + 20_000;
   let ok = false;
   try {
-    const r = await callOpenRouter(env, deps.fetch ?? fetch, [{ role: 'user', content: 'Say OK.' }], 16, 15_000);
-    ok = r.ok || r.status === 429; // busy is not broken
-    await r.body?.cancel();
-  } catch { /* unreachable */ }
+    // It may still be thinking after 16 tokens, so any reply at all counts.
+    await askDeepSeek(env, deps.fetch ?? fetch, [{ role: 'user', content: 'Say OK.' }], 16, 9_000, (c) => !!c.choices?.length);
+    ok = true;
+  } catch { /* neither answered */ }
   h.checkingUntil = 0;
   return note(h, ok, now());
 }
 
 export interface OpenRouterSuiPayEnv {
+  AI?: { run: (model: string, input: { messages: ChatMessage[]; max_tokens: number }) => Promise<unknown> };
   OPENROUTER_API_KEY?: string;
   PASSKI_LICENSE_LEDGER?: DurableObjectNamespace<PasskiLicenseLedger>;
 }
@@ -98,8 +126,8 @@ export const OPENROUTER_MODEL_ENTRY = {
   created: 0,
   owned_by: 'DeepSeek',
   passki: {
-    provider: 'openrouter',
-    upstreamModel: DEEPSEEK_V41_FLASH_MODEL,
+    provider: 'cloudflare',
+    upstreamModel: CLOUDFLARE_DEEPSEEK_MODEL,
     license: 'MIT',
     endpoint: `POST https://passki.xyz${OPENROUTER_ROUTE_PATH}`,
     pricing: { priceUsd: 0.005, priceUsdFormatted: '$0.005', unit: 'per call', asset: 'USDC', network: 'sui:mainnet', rail: 'SuiPay MPP (delegate or direct)' },
@@ -110,7 +138,7 @@ export async function handleOpenRouterTerms(env: OpenRouterSuiPayEnv, origin: st
   return json({
     ...OPENROUTER_MODEL_ENTRY,
     url: `${origin}${OPENROUTER_ROUTE_PATH}`,
-    available: Boolean(env.OPENROUTER_API_KEY && env.PASSKI_LICENSE_LEDGER && await upstreamReady(env, deps)),
+    available: Boolean((env.AI || env.OPENROUTER_API_KEY) && env.PASSKI_LICENSE_LEDGER && await upstreamReady(env, deps)),
     request: { prompt: 'string (or messages: [{role, content}])', maxBytes: MAX_PROMPT_BYTES },
     howToPay: 'POST without payment to get a 402 SuiPay offer, pay it in USDC on Sui mainnet, then retry the identical request with Authorization: Payment <proof>. passki-agent: passki-agent fetch <agent> <url> --method POST --data \'{"prompt":"..."}\' --suipay-grant <id> --stealth --sponsor-gas',
   });
@@ -152,7 +180,7 @@ async function payoutAddress(resolveName: NameAddressResolver): Promise<string |
 }
 
 export async function handleOpenRouterDeepSeek(request: Request, env: OpenRouterSuiPayEnv, deps: OpenRouterSuiPayDeps): Promise<Response> {
-  if (!env.OPENROUTER_API_KEY) return json({ error: { message: 'OpenRouter is not configured on this gateway', type: 'not_configured' } }, 503);
+  if (!env.AI && !env.OPENROUTER_API_KEY) return json({ error: { message: 'DeepSeek is not configured on this gateway', type: 'not_configured' } }, 503);
   if (!env.PASSKI_LICENSE_LEDGER) return json({ error: { message: 'Payment ledger unavailable', type: 'unavailable' } }, 503);
 
   const bodyText = await request.text();
@@ -171,7 +199,7 @@ export async function handleOpenRouterDeepSeek(request: Request, env: OpenRouter
   const resource = `${url.origin}${url.pathname}`;
   const { wwwAuthenticate } = await buildPasskiSuiPayChallenge({
     resource,
-    description: 'DeepSeek V4.1 Flash 1214 via OpenRouter',
+    description: 'DeepSeek V4.1 Flash 1214',
     amount: OPENROUTER_PRICE_USDC_MICROS,
     payTo,
     now: deps.now?.(),
@@ -225,23 +253,15 @@ export async function handleOpenRouterDeepSeek(request: Request, env: OpenRouter
   }
   const token = (attempt as { token: string } | null)?.token ?? '';
 
-  type Completion = {
-    id?: string; model?: string; provider?: string;
-    choices?: Array<{ message?: { content?: string | null; reasoning?: string | null }; finish_reason?: string }>;
-    usage?: unknown;
-  };
-  let data: Completion | null = null, problem = 'OpenRouter returned no completion';
-  let account = false; // our key or credit: true for every caller, whatever the prompt
+  let answer: Awaited<ReturnType<typeof askDeepSeek>> | null = null, problem = '';
   try {
-    const upstream = await callOpenRouter(env, deps.fetch ?? fetch, parsed.messages, MAX_OUTPUT_TOKENS, UPSTREAM_TIMEOUT_MS);
-    if (upstream.ok) data = await upstream.json() as Completion | null;
-    else { problem = `OpenRouter returned HTTP ${upstream.status}`; account = upstream.status === 401 || upstream.status === 402; }
-  } catch { problem = 'OpenRouter could not be reached'; }
-  const choice = data?.choices?.[0];
-  if (!data || !choice) {
-    // Anything else may be down to this prompt, so it only makes the next caller check again.
+    // A blank answer (all thinking, no words) is not a delivery.
+    answer = await askDeepSeek(env, deps.fetch ?? fetch, parsed.messages, MAX_OUTPUT_TOKENS, UPSTREAM_TIMEOUT_MS, (c) => !!c.choices?.[0]?.message?.content?.trim());
+  } catch (err) { problem = (err as Error).message; }
+  if (!answer) {
+    // It may be down to this prompt, so it only makes the next caller check again.
     const h = deps.health ?? sharedHealth;
-    if (account) note(h, false, clock()); else h.until = Math.min(h.until, clock());
+    h.until = Math.min(h.until, clock());
     // Nothing was delivered, so the payment is handed back for another try.
     const released = await Promise.resolve(ledger.giveBack(verified.digest, token)).then(() => true, () => false);
     return json({
@@ -250,13 +270,14 @@ export async function handleOpenRouterDeepSeek(request: Request, env: OpenRouter
     }, 502, released ? { 'Retry-After': '60' } : {});
   }
 
+  const { data, provider } = answer, choice = data.choices![0]!;
   // If this can't be recorded the payer still gets the answer they paid for.
   await Promise.resolve(ledger.finish({
     id: `or_${verified.digest.slice(0, 16)}`,
     createdAt: clock(),
     creator: `${OPENROUTER_PAYOUT_LABEL}.passki.eth`,
     item: 'deepseek-v4.1-flash-1214',
-    title: 'DeepSeek V4.1 Flash 1214 via OpenRouter',
+    title: 'DeepSeek V4.1 Flash 1214',
     priceMist: String(OPENROUTER_PRICE_USDC_MICROS),
     paidMist: verified.paid.toString(),
     payer,
@@ -271,7 +292,7 @@ export async function handleOpenRouterDeepSeek(request: Request, env: OpenRouter
     id: data.id ?? null,
     object: 'chat.completion',
     model: data.model ?? null,
-    provider: 'openrouter',
+    provider,
     upstreamProvider: data.provider ?? null,
     completion: choice.message?.content ?? '',
     ...(choice.message?.reasoning ? { reasoning: choice.message.reasoning } : {}),
