@@ -13,6 +13,7 @@ import {
 import {
   applyResolution,
   emptyLossLimitPolicy,
+  refundAlreadyUsed,
   evaluateLossLimits,
   windowTotals,
   type DisputeRecord,
@@ -985,6 +986,8 @@ export class PasskiX402Hub extends DurableObject<PasskiHubEnv> {
       'status TEXT NOT NULL, refund_tx_digest TEXT, rejection_reason TEXT, resolution_note TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, resolved_at TEXT)',
     );
     sql.exec('CREATE INDEX IF NOT EXISTS idx_recourse_disputes_agent ON recourse_disputes (agent_label, created_at)');
+    sql.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_recourse_disputes_payment ON recourse_disputes (agent_label, tx_digest)');
+    sql.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_recourse_disputes_refund ON recourse_disputes (refund_tx_digest) WHERE refund_tx_digest IS NOT NULL');
     this._agentCardSchemaReady = true;
   }
 
@@ -1102,9 +1105,23 @@ export class PasskiX402Hub extends DurableObject<PasskiHubEnv> {
     return rows.length ? this.disputeRow(rows[0] as Record<string, unknown>) : null;
   }
 
-  async recourseDisputeInsert(d: DisputeRecord): Promise<{ inserted: boolean }> {
+  /** True when the agent signed, and the card approved, a spend to this payee of at least this amount. */
+  async recourseHasApprovedSpend(cardId: string, payee: string, minMicroUsd: number): Promise<boolean> {
     this.ensureAgentCardSchema();
-    if (this.disputeLoad(d.disputeId)) return { inserted: false };
+    return this.ctx.storage.sql.exec(
+      'SELECT 1 FROM agent_card_loss_events e JOIN agent_card_authorizations a ON a.authorization_id = e.authorization_id AND a.card_id = e.card_id ' +
+      'LEFT JOIN agent_card_step_ups s ON s.step_up_id = a.step_up_id ' +
+      "WHERE e.card_id = ? AND lower(e.merchant) = lower(?) AND CAST(e.amount_micro_usd AS INTEGER) >= ? AND (a.status = 'approved' OR s.status = 'approved') LIMIT 1",
+      cardId, payee, minMicroUsd,
+    ).toArray().length > 0;
+  }
+
+  async recourseDisputeInsert(d: DisputeRecord): Promise<{ inserted: boolean; reason?: 'dispute_id_exists' | 'payment_already_disputed' }> {
+    this.ensureAgentCardSchema();
+    if (this.disputeLoad(d.disputeId)) return { inserted: false, reason: 'dispute_id_exists' };
+    if (this.ctx.storage.sql.exec('SELECT 1 FROM recourse_disputes WHERE agent_label = ? AND tx_digest = ?', d.agentLabel, d.txDigest).toArray().length) {
+      return { inserted: false, reason: 'payment_already_disputed' };
+    }
     this.ctx.storage.sql.exec(
       'INSERT INTO recourse_disputes (dispute_id, agent_label, claimant_label, owner_label, card_id, reason_code, disputed_micro_usd, tx_digest, merchant, ' +
       'evidence_kind, evidence_hash, evidence_ref, evidence_signer, payment_at, refund_window_ends_at, status, refund_tx_digest, rejection_reason, resolution_note, created_at, updated_at, resolved_at) ' +
@@ -1134,6 +1151,9 @@ export class PasskiX402Hub extends DurableObject<PasskiHubEnv> {
     const r = applyResolution(d, i);
     if (!r.ok) return r;
     const n = r.value.dispute;
+    if (n.refundTxDigest && this.ctx.storage.sql.exec('SELECT 1 FROM recourse_disputes WHERE refund_tx_digest = ? AND dispute_id <> ?', n.refundTxDigest, id).toArray().length) {
+      return refundAlreadyUsed();
+    }
     this.ctx.storage.sql.exec(
       'UPDATE recourse_disputes SET status = ?, refund_tx_digest = ?, rejection_reason = ?, resolution_note = ?, updated_at = ?, resolved_at = ? WHERE dispute_id = ?',
       n.status, n.refundTxDigest, n.rejectionReason, n.resolutionNote, n.updatedAt, n.resolvedAt, id,

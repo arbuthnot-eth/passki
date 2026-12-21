@@ -374,10 +374,7 @@ schemas) and by enforcing agent identity policy at the edge boundary.
   signature); otherwise the boundary answers `401` with a KYA challenge, and a declared-but-invalid attestation gets `403`.
   No new Wrangler bindings: nonce replay reuses the existing `PASSKI_X402_HUB` KYA replay store.
 
-## 5d. Agent Recourse, Rolling Loss-Limit Circuit Breakers, and NIST FIPS 204 Compliance
-
-Inspired by recent calls for FDIC-style, loss-limited accounts for AI agents, enforceable spend limits before agents run
-procurement, billing and payroll, and enterprise reviewers asking for ML-DSA-65 (NIST FIPS 204) by name.
+## 5d. Loss limits, payment disputes and FIPS 204 metadata
 
 - **Rolling loss-limit circuit breakers** (`/api/recourse/limits/:cardId`): the owner palias signs (ML-DSA-65) rolling
   **hourly `$`**, **daily `$`** and **per-merchant `$`** caps plus a **velocity-spike** detector (max spend count or `$`
@@ -385,16 +382,18 @@ procurement, billing and payroll, and enterprise reviewers asking for ML-DSA-65 
   existing `PASSKI_X402_HUB` `"agent-cards"` instance. A trip denies the spend and freezes the card as
   `status: "frozen_circuit_breaker"` with the exact reason and window totals in `$`, until the owner unfreezes it
   (owner-signed `unfreeze`, which resets the rolling windows).
-- **Cryptographic disputes & financial recourse** (`/api/recourse/disputes`, `/api/recourse/disputes/:id`,
-  `/api/recourse/agent/:name`, `/api/recourse/disputes/:id/resolve`): the agent or owner opens an ML-DSA-65 signed
-  dispute (`refund_vault`, `merchant_overcharge`, `failed_delivery`, `unauthorized_spend`) with a `$` disputed amount
-  and tamper-evident evidence: a signed ML-DSA-65 receipt, or an anchored receipt batch id + tx digest. The server
-  verifies the evidence, checks that the disputed `$` does not exceed the receipt, and enforces the refund window
-  (7 days by default). Receipt evidence must be signed by the key registered to the agent palias, or be a stealth
-  receipt (empty palias) whose `agentAddress` matches its signer; a receipt claiming a palias but signed by an unbound
-  key is rejected, so nobody can forge a receipt under someone else's palias. Lifecycle: `open` -> `under_review` ->
-  `refunded` | `rejected`, resolved only by the owner / arbiter palias, recording the refund tx digest or rejection
-  reason and `$` loss-coverage accounting.
+- **Payment disputes** (`/api/recourse/disputes`, `/api/recourse/disputes/:id`, `/api/recourse/agent/:name`,
+  `/api/recourse/disputes/:id/resolve`): the agent or the card owner opens an ML-DSA-65 signed dispute over a Sui USDC
+  payment, with a signed receipt or an anchored receipt batch as evidence. This is a verifiable record, not insurance:
+  Passki holds no funds and pays nothing out.
+  - Every dispute names an agent card, and only that card's owner can decide it. An owner can only dispute a payment the
+    agent itself signed for on that card, so nobody can put disputes on another agent's record. Only the agent can use a
+    stealth receipt as evidence.
+  - One dispute per payment; the disputed `$` cannot exceed the receipt; default window 7 days after the payment.
+  - `refunded` is accepted only when Sui mainnet shows a later, successful transaction in which the merchant address
+    loses, and the agent or owner address gains, at least the disputed USDC. One refund transaction settles one dispute.
+    Refunds sent from another merchant wallet, or into a refund vault object, cannot be verified and are not accepted.
+  - Signed requests (limits, freeze, unfreeze, open, resolve) work once and expire after 5 minutes.
 - **NIST FIPS 204 compliance**: `/api/kya/jwks/:name` advertises `"standard": "NIST FIPS 204"`, `"alg": "ML-DSA-65"`,
   `"securityLevel": "NIST Level 3"`, and `passki-agent doctor` includes a `fips_204_compliance` check.
 - **SDK / CLI / MCP**: SDK `configureLossLimits`, `unfreezeLossLimits`, `fetchLossLimits`, `openDispute`, `fetchDispute`,

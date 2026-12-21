@@ -308,13 +308,12 @@ const AGENT_BASE_MCP_TOOLS = [
   },
   {
     name: 'passki_dispute_open',
-    description: 'Open a cryptographic financial-recourse dispute (signed by this agent with its NIST FIPS 204 ML-DSA-65 key) against a payment: SuiPay refund_vault settlement, merchant_overcharge, failed_delivery or unauthorized_spend. Evidence is a signed ML-DSA-65 receipt envelope (receipt) or an anchored receipt batch id (batchId) plus the tx digest; the server verifies the evidence, the $ disputed amount and the refund window. Returns the rd-... dispute id and status "open".',
+    description: 'Open a payment dispute (signed by this agent with its NIST FIPS 204 ML-DSA-65 key) against a payment: SuiPay refund_vault settlement, merchant_overcharge, failed_delivery or unauthorized_spend. Evidence is a signed ML-DSA-65 receipt envelope (receipt) or an anchored receipt batch id (batchId) plus the tx digest; the server verifies the evidence, the $ disputed amount and the refund window. Returns the rd-... dispute id and status "open".',
     inputSchema: {
       type: 'object',
       properties: {
         agentPalias: { type: 'string', description: 'Agent palias whose payment is disputed (default: this agent)' },
-        ownerPalias: { type: 'string', description: 'Owner / arbiter palias that resolves the dispute (required without cardId)' },
-        cardId: { type: 'string', description: 'Optional agent card id (ac-...) the payment was made on' },
+        cardId: { type: 'string', description: 'Agent card id (ac-...) the payment was made on; the card owner decides the dispute' },
         reasonCode: { type: 'string', enum: ['refund_vault', 'merchant_overcharge', 'failed_delivery', 'unauthorized_spend'] },
         amountUsd: { type: ['number', 'string'], description: 'Disputed $ amount, e.g. 0.005' },
         txDigest: { type: 'string', description: 'Sui transaction digest of the disputed payment' },
@@ -323,12 +322,12 @@ const AGENT_BASE_MCP_TOOLS = [
         refundWindowDays: { type: 'number', description: 'Refund window in days after the payment (default 7)' },
         api: { type: 'string', description: 'Passki API base (default https://passki.xyz)' },
       },
-      required: ['reasonCode', 'amountUsd', 'txDigest'],
+      required: ['cardId', 'reasonCode', 'amountUsd', 'txDigest'],
     },
   },
   {
     name: 'passki_dispute_status',
-    description: 'Inspect recourse disputes: with disputeId, returns status (open|under_review|refunded|rejected), evidence hash, $ disputed amount and payout / clawback state; with agentPalias (default: this agent), lists that palias disputes and loss-coverage accounting in $; with cardId, returns the rolling loss-limit circuit breakers (hourly / daily / per-merchant $ caps, velocity spike detector), frozen state and rolling window totals in $.',
+    description: 'Inspect recourse disputes: with disputeId, returns status (open|under_review|refunded|rejected), evidence hash, $ disputed amount and refund state; with agentPalias (default: this agent), lists that palias disputes and $ totals; with cardId, returns the rolling loss-limit circuit breakers (hourly / daily / per-merchant $ caps, velocity spike detector), frozen state and rolling window totals in $.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -674,8 +673,7 @@ export function createAgentMcpServer(agent: PasskiAgent, opts: AgentMcpOptions =
         const r = await openDispute(agent, {
           claimantPalias: self,
           agentPalias: typeof args.agentPalias === 'string' && args.agentPalias ? args.agentPalias : self,
-          ...(typeof args.ownerPalias === 'string' && args.ownerPalias ? { ownerPalias: args.ownerPalias } : {}),
-          ...(typeof args.cardId === 'string' && args.cardId ? { cardId: args.cardId } : {}),
+          cardId: str(args.cardId, 'cardId'),
           reasonCode: reason,
           disputedAmountUsd: args.amountUsd as string | number,
           txDigest: str(args.txDigest, 'txDigest'),

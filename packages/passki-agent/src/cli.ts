@@ -18,7 +18,7 @@
  *   passki-agent doctor [agent] [--palias NAME] [--json]   read-only live scorecard of the whole stack
  *   passki-agent card status <cardId> | card authorize <agent> <cardId> ...   ephemeral $-capped agent cards + passkey step-up
  *   passki-agent card limits <cardId> [<owner> --hourly-usd <$> --daily-usd <$> ...]   rolling loss-limit circuit breakers
- *   passki-agent dispute open|status|list ...   cryptographic disputes & financial recourse
+ *   passki-agent dispute open|status|list ...   signed payment disputes
  *   passki-agent receipts status|flush <agent>        batched Walrus receipts (local $0 queue -> one signed blob)
  *   passki-agent mcp --as scout                          MCP stdio server acting as the agent (Claude Code / Cursor / Grok Bot)
  *   passki-agent fetch scout <url> [--method POST --data '{..}' --header 'k: v' --prefer SUI --max-price N]   x402 auto-pay (Sui USDC)
@@ -1069,7 +1069,7 @@ async function main() {
       const dopts = { api: flag('api') ?? api };
       if (sub === 'open') {
         const label = positional[2];
-        if (!label) die('usage: passki-agent dispute open <claimant> --agent <agentPalias> (--owner <ownerPalias> | --card <cardId>) --reason refund_vault|merchant_overcharge|failed_delivery|unauthorized_spend --amount-usd <$> --tx <txDigest> (--receipt <file.json> | --batch <rb-...>) [--refund-window-days N] [--api URL]');
+        if (!label) die('usage: passki-agent dispute open <claimant> --agent <agentPalias> --card <cardId> --reason refund_vault|merchant_overcharge|failed_delivery|unauthorized_spend --amount-usd <$> --tx <txDigest> (--receipt <file.json> | --batch <rb-...>) [--refund-window-days N] [--api URL]');
         const claimant = load(label!);
         const kf = claimant.toKeyFile();
         const reason = flag('reason') as DisputeReasonCode | undefined;
@@ -1080,6 +1080,8 @@ async function main() {
         if (!tx) die('--tx <txDigest> is required');
         const agentPalias = flag('agent');
         if (!agentPalias) die('--agent <agentPalias> is required');
+        const disputeCard = flag('card');
+        if (!disputeCard) die('--card <cardId> is required: the card owner decides the dispute');
         const receiptFile = flag('receipt');
         const batch = flag('batch');
         if (!receiptFile && !batch) die('--receipt <file.json> or --batch <rb-...> is required as ML-DSA-65 evidence');
@@ -1094,8 +1096,7 @@ async function main() {
         const r = await openDispute(claimant, {
           claimantPalias: flag('claimant-palias') ?? kf.fullName ?? label!,
           agentPalias: agentPalias!,
-          ...(flag('owner') ? { ownerPalias: flag('owner') } : {}),
-          ...(flag('card') ? { cardId: flag('card') } : {}),
+          cardId: disputeCard!,
           reasonCode: reason!,
           disputedAmountUsd: amountUsd!,
           txDigest: tx!,
@@ -1326,7 +1327,7 @@ async function main() {
   card limits <cardId> [<owner> --hourly-usd <$> --daily-usd <$> --per-merchant-usd <$>] [--unfreeze]
                                                 rolling loss-limit circuit breakers on an agent card
   dispute open <claimant> ... | dispute status <disputeId> | dispute list <agentPalias>
-                                                cryptographic disputes & financial recourse with ML-DSA-65 receipt evidence
+                                                signed payment disputes with ML-DSA-65 receipt evidence (Passki holds no funds)
   fetch <name> <url> [--method M] [--data B] [--header "k: v"] [--prefer USDC|SUI] [--max-price N] [--max-price-usd <$>] [--suipay-grant <id>] [--sponsor-gas] [--walrus-receipt | --walrus-receipt-queue]
                                                 (SuiPay: --sponsor-gas lets Passki pay the SUI gas of delegate settlements;
                                                  --walrus-receipt stores an ML-DSA-65 signed payment receipt on Walrus:

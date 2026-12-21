@@ -66,7 +66,7 @@ describe('@passki/agent', () => {
     const ok = await PasskiAgent.from(seedFile).claimName('zq-pk-w-over', { api: 'https://passki.test', fetch: f, operatorToken: OPERATOR });
     expect(ok.fullName).toBe('zq-pk-w-over.passki.eth');
     await expect(PasskiAgent.generate().claimName('coinbase', { api: 'https://passki.test', fetch: f, operatorToken: OPERATOR })).rejects.toThrow(/reserved for that brand/);
-  });
+  }, 30_000); // many ML-DSA-65 signatures
 
   test('Sign in with Passki: the real verifier accepts it as post-quantum and rejects tampering', async () => {
     const { f } = harness();

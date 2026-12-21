@@ -52,7 +52,7 @@ describe('agent recourse SDK', () => {
   test('dispute open / status / list / resolve requests', async () => {
     const calls: Call[] = [];
     const receipt = { receipt: {}, receiptHash: 'a', publicKey: 'b', signature: 'c' };
-    const o = await openDispute(agent, { claimantPalias: 'rec-sdk-bot.passki.eth', agentPalias: 'rec-sdk-bot.passki.eth', ownerPalias: 'rec-sdk-owner.passki.eth', reasonCode: 'failed_delivery', disputedAmountUsd: '0.005', txDigest: TX, evidence: { kind: 'receipt', receipt } }, { fetch: mock(201, { disputeId: DISPUTE }, calls) });
+    const o = await openDispute(agent, { claimantPalias: 'rec-sdk-bot.passki.eth', agentPalias: 'rec-sdk-bot.passki.eth', cardId: CARD, reasonCode: 'failed_delivery', disputedAmountUsd: '0.005', txDigest: TX, evidence: { kind: 'receipt', receipt } }, { fetch: mock(201, { disputeId: DISPUTE }, calls) });
     expect(o.status).toBe(201);
     expect(calls[0]).toMatchObject({ method: 'POST', path: '/api/recourse/disputes' });
     expect(calls[0]!.body).toMatchObject({ action: 'open', disputedAmountMicroUsd: 5000, reasonCode: 'failed_delivery' });
@@ -65,7 +65,7 @@ describe('agent recourse SDK', () => {
     expect(calls[3]).toMatchObject({ method: 'POST', path: '/api/recourse/disputes/' + DISPUTE + '/resolve' });
     expect(verifies(RECOURSE_RESOLVE_PREFIX, calls[3]!.body!)).toBe(true);
     expect(isDisputeId(DISPUTE)).toBe(true);
-    expect(() => buildOpenDisputeRequest(agent, { claimantPalias: 'a', agentPalias: 'b', reasonCode: 'nope' as never, disputedAmountUsd: 1, txDigest: TX, evidence: { kind: 'receipt', receipt } })).toThrow();
+    expect(() => buildOpenDisputeRequest(agent, { claimantPalias: 'a', agentPalias: 'b', cardId: CARD, reasonCode: 'nope' as never, disputedAmountUsd: 1, txDigest: TX, evidence: { kind: 'receipt', receipt } })).toThrow();
     expect(() => buildResolveDisputeRequest(owner, 'rd-bad', { ownerPalias: 'x', decision: 'rejected' })).toThrow();
     await expect(listAgentDisputes('../x', { fetch: mock(200, {}) })).rejects.toThrow();
   });
@@ -79,12 +79,12 @@ describe('agent recourse MCP tools', () => {
       const res = await s.handleJsonRpc({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } });
       return res!.result as { isError?: boolean; content: Array<{ text: string }> };
     };
-    const opened = await call('passki_dispute_open', { ownerPalias: 'rec-sdk-owner.passki.eth', reasonCode: 'merchant_overcharge', amountUsd: 0.005, txDigest: TX, receipt: { receipt: {} }, refundWindowDays: 3 });
+    const opened = await call('passki_dispute_open', { cardId: CARD, reasonCode: 'merchant_overcharge', amountUsd: 0.005, txDigest: TX, receipt: { receipt: {} }, refundWindowDays: 3 });
     expect(opened.isError).toBeFalsy();
     expect(JSON.parse(opened.content[0]!.text)).toMatchObject({ disputeId: DISPUTE, httpStatus: 201 });
     expect(calls[0]!.body).toMatchObject({ claimantPalias: 'rec-sdk-bot.passki.eth', disputedAmountMicroUsd: 5000, refundWindowSeconds: 259200 });
     expect(verifies(RECOURSE_DISPUTE_PREFIX, calls[0]!.body!)).toBe(true);
-    const noEvidence = await call('passki_dispute_open', { reasonCode: 'merchant_overcharge', amountUsd: 0.005, txDigest: TX });
+    const noEvidence = await call('passki_dispute_open', { cardId: CARD, reasonCode: 'merchant_overcharge', amountUsd: 0.005, txDigest: TX });
     expect(noEvidence.isError).toBe(true);
     await call('passki_dispute_status', { disputeId: DISPUTE });
     expect(calls[1]).toMatchObject({ method: 'GET', path: '/api/recourse/disputes/' + DISPUTE });
@@ -111,7 +111,7 @@ describe('agent recourse CLI flags', () => {
     expect(d.out + d.err).toContain('dispute open');
     const bad = run(['dispute', 'open', 'zq-rec-cli', '--agent', 'zq-rec-cli', '--reason', 'bogus', '--amount-usd', '0.01', '--tx', TX, '--batch', 'rb-x']);
     expect(bad.out + bad.err).toContain('--reason must be one of');
-    const noEvidence = run(['dispute', 'open', 'zq-rec-cli', '--agent', 'zq-rec-cli', '--reason', 'refund_vault', '--amount-usd', '0.01', '--tx', TX]);
+    const noEvidence = run(['dispute', 'open', 'zq-rec-cli', '--agent', 'zq-rec-cli', '--card', CARD, '--reason', 'refund_vault', '--amount-usd', '0.01', '--tx', TX]);
     expect(noEvidence.out + noEvidence.err).toContain('ML-DSA-65 evidence');
     const limits = run(['card', 'limits']);
     expect(limits.out + limits.err).toContain('card limits <cardId>');
@@ -122,7 +122,7 @@ describe('agent recourse CLI flags', () => {
   test('dispute open reads --receipt file and fails closed when the API is unreachable', () => {
     const f = join(dir, 'receipt.json');
     writeFileSync(f, JSON.stringify({ receipt: {} }));
-    const r = run(['dispute', 'open', 'zq-rec-cli', '--agent', 'zq-rec-cli.whelm.eth', '--owner', 'zq-rec-cli.whelm.eth', '--reason', 'refund_vault', '--amount-usd', '$0.005', '--tx', TX, '--receipt', f]);
+    const r = run(['dispute', 'open', 'zq-rec-cli', '--agent', 'zq-rec-cli.whelm.eth', '--card', CARD, '--reason', 'refund_vault', '--amount-usd', '$0.005', '--tx', TX, '--receipt', f]);
     expect(r.code).not.toBe(0);
   });
 });

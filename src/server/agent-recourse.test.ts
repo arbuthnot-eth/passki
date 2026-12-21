@@ -7,7 +7,7 @@ import {
   authorizeAgentCardSpend, mintAgentCard, fetchAgentCard, usdToMicroUsd, type AgentCardClientOptions,
 } from '../../packages/passki-agent/src/agent-card.js';
 import {
-  configureLossLimits, fetchDispute, fetchLossLimits, listAgentDisputes, openDispute, resolveDispute, unfreezeLossLimits,
+  buildOpenDisputeRequest, configureLossLimits, fetchDispute, fetchLossLimits, listAgentDisputes, openDispute, resolveDispute, unfreezeLossLimits,
   type RecourseClientOptions,
 } from '../../packages/passki-agent/src/agent-recourse.js';
 import {
@@ -18,6 +18,7 @@ import {
   handleRecourseLimitsGet, handleRecourseLimitsPost, sanitizeDisputeId, type RecourseDeps,
 } from './agent-recourse.js';
 import { createMemoryReceiptBatchStore, handleReceiptBatchAnchorPost } from './receipt-batch-anchor.js';
+import type { SuiPayTxFacts } from './suipay-verify.js';
 import { handleKyaJwksGet } from './kya-gate.js';
 
 type A = ReturnType<typeof PasskiAgent.generate>;
@@ -36,13 +37,23 @@ const registry: Record<string, string> = {
   'rec-bot': agent.address.toLowerCase(),
   'rec-stranger': stranger.address.toLowerCase(),
 };
+const SUI_USDC = SUI_USDC_COIN['sui:mainnet'];
+const REFUND_TX = '6xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU';
+/** On-chain facts of a USDC refund: merchant M1 pays the agent address back. */
+const refundFacts = (over: Partial<SuiPayTxFacts> = {}, amount = 5000n, to = agent.address, from = M1): SuiPayTxFacts => ({
+  digest: REFUND_TX, sender: from, success: true, timestampMs: Date.parse('2026-12-21T11:30:00.000Z'), events: [],
+  balanceChanges: [{ owner: from, coinType: SUI_USDC, amount: -amount }, { owner: to, coinType: SUI_USDC, amount }], ...over,
+});
 const lookupPq = async (label: string) => (registry[label] ? { claimed: true, pqAddress: registry[label]! } : { claimed: false, pqAddress: null });
 
-interface Ctx { clock: Date; cards: ReturnType<typeof createMemoryAgentCardStore>; cardDeps: AgentCardDeps; deps: RecourseDeps; batches: ReturnType<typeof createMemoryReceiptBatchStore> }
+interface Ctx { clock: Date; cards: ReturnType<typeof createMemoryAgentCardStore>; cardDeps: AgentCardDeps; deps: RecourseDeps; batches: ReturnType<typeof createMemoryReceiptBatchStore>; chain: Map<string, SuiPayTxFacts> }
 function ctx(): Ctx {
   const cards = createMemoryAgentCardStore();
   const batches = createMemoryReceiptBatchStore();
+  const chain = new Map<string, SuiPayTxFacts>();
+  const nonces = new Set<string>();
   const c: Ctx = {
+    chain,
     clock: new Date('2026-12-21T12:00:00.000Z'),
     cards,
     cardDeps: { store: cards, lookupPq, now: () => c.clock },
@@ -50,6 +61,9 @@ function ctx(): Ctx {
     deps: {
       cards, store: createMemoryRecourseStore(cards), lookupPq, now: () => c.clock,
       getAnchoredBatch: (id) => batches.get(id),
+      hasApprovedSpend: (id, payee, micro) => cards.hasApprovedSpend(id, payee, micro),
+      consumeNonce: async (key) => { if (nonces.has(key)) return false; nonces.add(key); return true; },
+      fetchTxFacts: async (digest) => chain.get(digest) ?? null,
     },
   };
   return c;
@@ -259,7 +273,7 @@ describe('recourse: cryptographic disputes', () => {
 
     const list = await listAgentDisputes('rec-bot', opts(c));
     expect(list.body.count).toBe(1);
-    expect((list.body.coverage as Record<string, unknown>).disputedUsd).toBe(0.005);
+    expect((list.body.totals as Record<string, unknown>).disputedUsd).toBe(0.005);
 
     // agent cannot resolve; only the owner / arbiter
     expect((await resolveDispute(agent, did, { ownerPalias: 'rec-owner.passki.eth', decision: 'refunded', refundTxDigest: TX }, opts(c))).status).toBe(403);
@@ -269,47 +283,52 @@ describe('recourse: cryptographic disputes', () => {
     const review = await resolveDispute(owner, did, { ownerPalias: 'rec-owner.passki.eth', decision: 'under_review' }, opts(c));
     expect(review.status).toBe(200);
     expect(review.body.status).toBe('under_review');
-    const refund = await resolveDispute(owner, did, { ownerPalias: 'rec-owner.passki.eth', decision: 'refunded', refundTxDigest: TX, note: 'refund_vault settled' }, opts(c));
+    c.chain.set(REFUND_TX, refundFacts());
+    const refund = await resolveDispute(owner, did, { ownerPalias: 'rec-owner.passki.eth', decision: 'refunded', refundTxDigest: REFUND_TX, note: 'merchant paid back' }, opts(c));
     expect(refund.status).toBe(200);
     expect(refund.body.status).toBe('refunded');
     const payout = refund.body.payout as Record<string, unknown>;
-    expect(payout.state).toBe('refund_paid');
-    expect(payout.refundTxDigest).toBe(TX);
+    expect(payout.state).toBe('refund_verified_on_chain');
+    expect(payout.refundTxDigest).toBe(REFUND_TX);
     expect(payout.refundedUsd).toBe(0.005);
-    expect(((refund.body.coverage as Record<string, { formatted: string }>).lossCovered)!.formatted).toBe('$0.005');
+    expect(((refund.body.totals as Record<string, { formatted: string }>).refunded)!.formatted).toBe('$0.005');
     // idempotent repeat, conflicting terminal change rejected
-    expect((await resolveDispute(owner, did, { ownerPalias: 'rec-owner.passki.eth', decision: 'refunded', refundTxDigest: TX }, opts(c))).body.idempotent).toBe(true);
+    expect((await resolveDispute(owner, did, { ownerPalias: 'rec-owner.passki.eth', decision: 'refunded', refundTxDigest: REFUND_TX }, opts(c))).body.idempotent).toBe(true);
     expect((await resolveDispute(owner, did, { ownerPalias: 'rec-owner.passki.eth', decision: 'rejected', rejectionReason: 'no' }, opts(c))).status).toBe(409);
   });
 
   test('rejection records the reason; $ coverage accounting separates rejected from covered', async () => {
     const c = ctx();
     const env = await receipt(agent);
+    const id = await mint(c);
+    expect((await spend(c, id, '0.005')).decision).toBe('approved');
     const opened = await openDispute(owner, {
-      claimantPalias: 'rec-owner.passki.eth', agentPalias: 'rec-bot.passki.eth', ownerPalias: 'rec-owner.passki.eth', reasonCode: 'failed_delivery',
+      claimantPalias: 'rec-owner.passki.eth', agentPalias: 'rec-bot.passki.eth', cardId: id, reasonCode: 'failed_delivery',
       disputedAmountUsd: '0.002', txDigest: TX, evidence: { kind: 'receipt', receipt: env },
     }, opts(c));
     expect(opened.status).toBe(201);
     const rej = await resolveDispute(owner, String(opened.body.disputeId), { ownerPalias: 'rec-owner.passki.eth', decision: 'rejected', rejectionReason: 'delivery confirmed on-chain' }, opts(c));
     expect(rej.body.status).toBe('rejected');
     expect((rej.body.payout as Record<string, unknown>).rejectionReason).toBe('delivery confirmed on-chain');
-    const cov = (await listAgentDisputes('rec-bot.passki.eth', opts(c))).body.coverage as { rejected: { formatted: string }; counts: Record<string, number> };
+    const cov = (await listAgentDisputes('rec-bot.passki.eth', opts(c))).body.totals as { rejected: { formatted: string }; counts: Record<string, number> };
     expect(cov.rejected.formatted).toBe('$0.002');
     expect(cov.counts.rejected).toBe(1);
   });
 
-  test('strangers cannot open disputes; missing owner without card is rejected', async () => {
+  test('strangers cannot open disputes; a dispute without a card is rejected', async () => {
     const c = ctx();
     const env = await receipt(agent);
     const r = await openDispute(stranger, {
-      claimantPalias: 'rec-stranger.passki.eth', agentPalias: 'rec-bot.passki.eth', ownerPalias: 'rec-owner.passki.eth', reasonCode: 'unauthorized_spend',
+      claimantPalias: 'rec-stranger.passki.eth', agentPalias: 'rec-bot.passki.eth', cardId: await mint(c), reasonCode: 'unauthorized_spend',
       disputedAmountUsd: '0.001', txDigest: TX, evidence: { kind: 'receipt', receipt: env },
     }, opts(c));
     expect(r.status).toBe(403);
-    const noOwner = await openDispute(agent, {
-      claimantPalias: 'rec-bot.passki.eth', agentPalias: 'rec-bot.passki.eth', reasonCode: 'unauthorized_spend',
+    // The SDK refuses to build one without a card, so send the signed request by hand.
+    const { cardId: _card, ...noCard } = buildOpenDisputeRequest(agent, {
+      claimantPalias: 'rec-bot.passki.eth', agentPalias: 'rec-bot.passki.eth', cardId: 'ac-0000000000000000', reasonCode: 'unauthorized_spend',
       disputedAmountUsd: '0.001', txDigest: TX, evidence: { kind: 'receipt', receipt: env },
     }, opts(c));
+    const noOwner = await router(c)('https://passki.test/api/recourse/disputes', { method: 'POST', body: JSON.stringify(noCard) });
     expect(noOwner.status).toBe(400);
   });
 
@@ -318,12 +337,12 @@ describe('recourse: cryptographic disputes', () => {
     const env = await receipt(agent);
     const tampered = { ...env, receipt: { ...env.receipt, amount: '9000' } };
     const r = await openDispute(agent, {
-      claimantPalias: 'rec-bot.passki.eth', agentPalias: 'rec-bot.passki.eth', ownerPalias: 'rec-owner.passki.eth', reasonCode: 'refund_vault',
+      claimantPalias: 'rec-bot.passki.eth', agentPalias: 'rec-bot.passki.eth', cardId: await mint(c), reasonCode: 'refund_vault',
       disputedAmountUsd: '0.001', txDigest: TX, evidence: { kind: 'receipt', receipt: tampered },
     }, opts(c));
     expect(r.status).toBe(401);
     const wrongTx = await openDispute(agent, {
-      claimantPalias: 'rec-bot.passki.eth', agentPalias: 'rec-bot.passki.eth', ownerPalias: 'rec-owner.passki.eth', reasonCode: 'refund_vault',
+      claimantPalias: 'rec-bot.passki.eth', agentPalias: 'rec-bot.passki.eth', cardId: await mint(c), reasonCode: 'refund_vault',
       disputedAmountUsd: '0.001', txDigest: '8xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU', evidence: { kind: 'receipt', receipt: env },
     }, opts(c));
     expect(wrongTx.status).toBe(409);
@@ -334,7 +353,7 @@ describe('recourse: cryptographic disputes', () => {
     // stranger's stealth key signs a receipt that claims rec-bot.passki.eth
     const forged = await receipt(stealth, { palias: 'rec-bot.passki.eth' });
     const r = await openDispute(agent, {
-      claimantPalias: 'rec-bot.passki.eth', agentPalias: 'rec-bot.passki.eth', ownerPalias: 'rec-owner.passki.eth', reasonCode: 'unauthorized_spend',
+      claimantPalias: 'rec-bot.passki.eth', agentPalias: 'rec-bot.passki.eth', cardId: await mint(c), reasonCode: 'unauthorized_spend',
       disputedAmountUsd: '0.001', txDigest: TX, evidence: { kind: 'receipt', receipt: forged },
     }, opts(c));
     expect(r.status).toBe(403);
@@ -342,7 +361,7 @@ describe('recourse: cryptographic disputes', () => {
     // claiming a different palias is rejected too
     const other = await receipt(stealth, { palias: 'rec-stranger.passki.eth' });
     expect((await openDispute(agent, {
-      claimantPalias: 'rec-bot.passki.eth', agentPalias: 'rec-bot.passki.eth', ownerPalias: 'rec-owner.passki.eth', reasonCode: 'unauthorized_spend',
+      claimantPalias: 'rec-bot.passki.eth', agentPalias: 'rec-bot.passki.eth', cardId: await mint(c), reasonCode: 'unauthorized_spend',
       disputedAmountUsd: '0.001', txDigest: TX, evidence: { kind: 'receipt', receipt: other },
     }, opts(c))).status).toBe(403);
   });
@@ -351,7 +370,7 @@ describe('recourse: cryptographic disputes', () => {
     const c = ctx();
     const env = await receipt(stealth, { palias: '' });
     const r = await openDispute(agent, {
-      claimantPalias: 'rec-bot.passki.eth', agentPalias: 'rec-bot.passki.eth', ownerPalias: 'rec-owner.passki.eth', reasonCode: 'refund_vault',
+      claimantPalias: 'rec-bot.passki.eth', agentPalias: 'rec-bot.passki.eth', cardId: await mint(c), reasonCode: 'refund_vault',
       disputedAmountUsd: '0.005', txDigest: TX, evidence: { kind: 'receipt', receipt: env },
     }, opts(c));
     expect(r.status).toBe(201);
@@ -362,7 +381,7 @@ describe('recourse: cryptographic disputes', () => {
     const c = ctx();
     const env = await receipt(agent);
     const r = await openDispute(agent, {
-      claimantPalias: 'rec-bot.passki.eth', agentPalias: 'rec-bot.passki.eth', ownerPalias: 'rec-owner.passki.eth', reasonCode: 'merchant_overcharge',
+      claimantPalias: 'rec-bot.passki.eth', agentPalias: 'rec-bot.passki.eth', cardId: await mint(c), reasonCode: 'merchant_overcharge',
       disputedAmountUsd: '0.01', txDigest: TX, evidence: { kind: 'receipt', receipt: env },
     }, opts(c));
     expect(r.status).toBe(409);
@@ -372,13 +391,13 @@ describe('recourse: cryptographic disputes', () => {
     const c = ctx();
     const env = await receipt(agent, { timestamp: '2026-12-10T11:00:00.000Z' });
     const r = await openDispute(agent, {
-      claimantPalias: 'rec-bot.passki.eth', agentPalias: 'rec-bot.passki.eth', ownerPalias: 'rec-owner.passki.eth', reasonCode: 'failed_delivery',
+      claimantPalias: 'rec-bot.passki.eth', agentPalias: 'rec-bot.passki.eth', cardId: await mint(c), reasonCode: 'failed_delivery',
       disputedAmountUsd: '0.001', txDigest: TX, evidence: { kind: 'receipt', receipt: env },
     }, opts(c));
     expect(r.status).toBe(409);
     expect(r.body.reason).toBe('refund_window_expired');
     const longer = await openDispute(agent, {
-      claimantPalias: 'rec-bot.passki.eth', agentPalias: 'rec-bot.passki.eth', ownerPalias: 'rec-owner.passki.eth', reasonCode: 'failed_delivery',
+      claimantPalias: 'rec-bot.passki.eth', agentPalias: 'rec-bot.passki.eth', cardId: await mint(c), reasonCode: 'failed_delivery',
       disputedAmountUsd: '0.001', txDigest: TX, evidence: { kind: 'receipt', receipt: env }, refundWindowSeconds: 30 * 86_400,
     }, opts(c));
     expect(longer.status).toBe(201);
@@ -394,13 +413,13 @@ describe('recourse: cryptographic disputes', () => {
     expect(anchor.status).toBeLessThan(300);
     const batchId = ((await anchor.json()) as { batchId: string }).batchId ?? batch.batchId;
     const r = await openDispute(agent, {
-      claimantPalias: 'rec-bot.passki.eth', agentPalias: 'rec-bot.passki.eth', ownerPalias: 'rec-owner.passki.eth', reasonCode: 'refund_vault',
+      claimantPalias: 'rec-bot.passki.eth', agentPalias: 'rec-bot.passki.eth', cardId: await mint(c), reasonCode: 'refund_vault',
       disputedAmountUsd: '0.005', txDigest: TX, evidence: { kind: 'anchored_batch', batchId },
     }, opts(c));
     expect(r.status).toBe(201);
     expect((r.body.evidence as Record<string, unknown>).kind).toBe('anchored_batch');
     const miss = await openDispute(agent, {
-      claimantPalias: 'rec-bot.passki.eth', agentPalias: 'rec-bot.passki.eth', ownerPalias: 'rec-owner.passki.eth', reasonCode: 'refund_vault',
+      claimantPalias: 'rec-bot.passki.eth', agentPalias: 'rec-bot.passki.eth', cardId: await mint(c), reasonCode: 'refund_vault',
       disputedAmountUsd: '0.005', txDigest: '9xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU', evidence: { kind: 'anchored_batch', batchId },
     }, opts(c));
     expect(miss.status).toBe(409);
@@ -410,6 +429,130 @@ describe('recourse: cryptographic disputes', () => {
     const c = ctx();
     expect((await router(c)('https://passki.test/api/recourse/disputes/..%2Fetc')).status).toBe(400);
     expect((await fetchDispute('rd-0000000000000000', opts(c))).status).toBe(404);
+  });
+});
+
+describe('recourse: abuse cases', () => {
+  const TX = '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU';
+  const TX2 = '8xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU';
+  const open = async (c: Ctx, who: A, claimant: string, cardId: string, env: unknown, over: Record<string, unknown> = {}) => openDispute(who, {
+    claimantPalias: claimant + '.passki.eth', agentPalias: 'rec-bot.passki.eth', cardId, reasonCode: 'failed_delivery',
+    disputedAmountUsd: '0.005', txDigest: TX, evidence: { kind: 'receipt', receipt: env }, ...over,
+  } as Parameters<typeof openDispute>[1], opts(c));
+  const mintAs = async (c: Ctx, who: A, name: string) => {
+    const r = await mintAgentCard(who, {
+      ownerPalias: name + '.passki.eth', agentPalias: 'rec-bot.passki.eth', budgetMicroUsd: usdToMicroUsd('100.00'), maxPerTxMicroUsd: usdToMicroUsd('10.00'),
+      stepUpThresholdMicroUsd: usdToMicroUsd('10.00'), allowedOrigins: [ORIGIN], expiresInSeconds: 3600,
+    } as Parameters<typeof mintAgentCard>[1], opts(c));
+    expect(r.status).toBe(201);
+    return String(r.body.cardId);
+  };
+
+  test('an outsider cannot dispute another agent by minting a card that names it', async () => {
+    const c = ctx();
+    const fake = await mintAs(c, stranger, 'rec-stranger');
+    // own stealth receipt, then a genuine (public) receipt of the victim
+    expect((await open(c, stranger, 'rec-stranger', fake, await receipt(stranger, { palias: '' }))).status).toBe(403);
+    const real = await open(c, stranger, 'rec-stranger', fake, await receipt(agent));
+    expect(real.status).toBe(403);
+    expect(real.body.reason).toBe('payment_not_on_card');
+    expect((await listAgentDisputes('rec-bot', opts(c))).body.count).toBe(0);
+  });
+
+  test('an owner dispute needs an agent-signed spend to the same payee for at least the receipt amount', async () => {
+    const c = ctx();
+    const id = await mint(c);
+    const env = await receipt(agent);
+    await spend(c, id, '0.005', M2);
+    await spend(c, id, '0.004', M1);
+    expect((await open(c, owner, 'rec-owner', id, env)).status).toBe(403);
+    await spend(c, id, '0.005', M1);
+    expect((await open(c, owner, 'rec-owner', id, env)).status).toBe(201);
+  });
+
+  test('one dispute per payment', async () => {
+    const c = ctx();
+    const id = await mint(c);
+    const env = await receipt(agent);
+    expect((await open(c, agent, 'rec-bot', id, env)).status).toBe(201);
+    const again = await open(c, agent, 'rec-bot', id, env);
+    expect(again.status).toBe(409);
+    expect(again.body.reason).toBe('payment_already_disputed');
+  });
+
+  test('payments whose $ amount cannot be checked are refused', async () => {
+    const c = ctx();
+    const id = await mint(c);
+    const sui = await open(c, agent, 'rec-bot', id, await receipt(agent, { asset: '0x2::sui::SUI' }), { disputedAmountUsd: '1000' });
+    expect(sui.status).toBe(400);
+    const evm = await open(c, agent, 'rec-bot', id, await receipt(agent, { recipient: '0x' + 'ab'.repeat(20) }));
+    expect(evm.status).toBe(400);
+  });
+
+  test('captured owner-signed requests cannot be replayed', async () => {
+    const c = ctx();
+    const id = await mint(c);
+    await configureLossLimits(owner, id, { ownerPalias: 'rec-owner.passki.eth', hourlyCapUsd: '0.10' }, opts(c));
+    await spend(c, id, '0.08'); await spend(c, id, '0.08');
+    const base = router(c);
+    let captured: { u: string; init: RequestInit } | undefined;
+    const spy = (async (u: string, init: RequestInit) => { captured = { u, init }; return base(u, init); }) as unknown as typeof fetch;
+    expect((await unfreezeLossLimits(owner, id, 'rec-owner.passki.eth', { ...opts(c), fetch: spy })).status).toBe(200);
+    await spend(c, id, '0.08'); await spend(c, id, '0.08');
+    const replay = await base(captured!.u, captured!.init);
+    expect(replay.status).toBe(409);
+    expect(((await replay.json()) as { reason: string }).reason).toBe('nonce_replayed');
+    expect((await fetchLossLimits(id, opts(c))).body.status).toBe('frozen_circuit_breaker');
+  });
+
+  test('signed requests are refused when the nonce store is missing', async () => {
+    const c = ctx();
+    const id = await mint(c);
+    delete c.deps.consumeNonce;
+    expect((await unfreezeLossLimits(owner, id, 'rec-owner.passki.eth', opts(c))).status).toBe(503);
+  });
+
+  test('"refunded" needs a real USDC transfer from the merchant back to the agent or owner', async () => {
+    const c = ctx();
+    const id = await mint(c);
+    const did = String((await open(c, agent, 'rec-bot', id, await receipt(agent))).body.disputeId);
+    const refund = (tx = REFUND_TX) => resolveDispute(owner, did, { ownerPalias: 'rec-owner.passki.eth', decision: 'refunded', refundTxDigest: tx }, opts(c));
+    expect((await refund()).status).toBe(409); // not on chain
+    const bad: Array<[string, SuiPayTxFacts]> = [
+      ['failed tx', refundFacts({ success: false })],
+      ['before the payment', refundFacts({ timestampMs: Date.parse('2026-12-21T10:00:00.000Z') })],
+      ['not finalized', refundFacts({ timestampMs: null })],
+      ['too little', refundFacts({}, 4999n)],
+      ['wrong recipient', refundFacts({}, 5000n, stranger.address)],
+      ['not from the merchant', refundFacts({}, 5000n, agent.address, M2)],
+      ['wrong coin', refundFacts({ balanceChanges: [{ owner: M1, coinType: '0x2::sui::SUI', amount: -5000n }, { owner: agent.address, coinType: '0x2::sui::SUI', amount: 5000n }] })],
+      ['digest mismatch', refundFacts({ digest: TX2 })],
+    ];
+    for (const [why, facts] of bad) { c.chain.set(REFUND_TX, facts); const r = await refund(); expect([why, r.status]).toEqual([why, 409]); }
+    c.chain.set(TX, refundFacts({ digest: TX }));
+    expect((await refund(TX)).status).toBe(409); // the payment itself is not its refund
+    expect((await fetchDispute(did, opts(c))).body.status).toBe('open');
+    c.chain.set(REFUND_TX, refundFacts({}, 5000n, owner.address));
+    expect((await refund()).body.status).toBe('refunded');
+  });
+
+  test('a chain lookup failure is a 503, not a refund', async () => {
+    const c = ctx();
+    const did = String((await open(c, agent, 'rec-bot', await mint(c), await receipt(agent))).body.disputeId);
+    c.deps.fetchTxFacts = async () => { throw new Error('down'); };
+    const r = await resolveDispute(owner, did, { ownerPalias: 'rec-owner.passki.eth', decision: 'refunded', refundTxDigest: REFUND_TX }, opts(c));
+    expect(r.status).toBe(503);
+  });
+
+  test('one refund transaction settles only one dispute', async () => {
+    const c = ctx();
+    const id = await mint(c);
+    const a = String((await open(c, agent, 'rec-bot', id, await receipt(agent))).body.disputeId);
+    const b = String((await open(c, agent, 'rec-bot', id, await receipt(agent, { txDigest: TX2 }), { txDigest: TX2 })).body.disputeId);
+    c.chain.set(REFUND_TX, refundFacts());
+    const res = (d: string) => resolveDispute(owner, d, { ownerPalias: 'rec-owner.passki.eth', decision: 'refunded', refundTxDigest: REFUND_TX }, opts(c));
+    expect((await res(a)).status).toBe(200);
+    expect((await res(b)).status).toBe(409);
   });
 });
 

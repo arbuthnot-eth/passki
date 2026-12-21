@@ -1,19 +1,22 @@
 /**
- * Passki Agent Recourse & Insured Loss-Limit Accounts (passki-agent-recourse/v1).
+ * Passki agent recourse: loss limits and payment disputes (passki-agent-recourse/v1).
  *
  * Hard rolling loss-limit circuit breakers on ephemeral $-capped agent cards (see agent-card.ts):
  *   POST /api/recourse/limits/:cardId   owner ML-DSA-65 signed: action "configure" | "unfreeze" | "freeze"
  *   GET  /api/recourse/limits/:cardId   policy, frozen state, rolling window totals in $
  *
- * Cryptographic dispute & financial recourse:
+ * Payment disputes (a signed record; Passki holds no funds and pays nothing out):
  *   POST /api/recourse/disputes               claimant-signed dispute with ML-DSA-65 receipt evidence
- *   GET  /api/recourse/disputes/:id           dispute status, evidence hash, payout / clawback state
- *   GET  /api/recourse/agent/:name            disputes + loss-coverage accounting in $ for a palias
+ *   GET  /api/recourse/disputes/:id           dispute status, evidence hash, refund state
+ *   GET  /api/recourse/agent/:name            disputes + $ totals for a palias
  *   POST /api/recourse/disputes/:id/resolve   owner-signed resolution (under_review | refunded | rejected)
  *
  * Amounts are integer microUsd (1_000_000 = $1.00). Storage reuses the existing PASSKI_X402_HUB Durable
  * Object binding (SQLite) on the "agent-cards" instance, so circuit-breaker checks run synchronously inside
  * the same DO call as the card budget reservation (atomic), with no new binding or migration.
+ * Every signed request works once (nonce store) and expires after 5 minutes. A dispute needs an agent card: the card
+ * owner decides it, and an owner can only dispute a payment the agent itself signed for on that card. "refunded" is
+ * accepted only when Sui mainnet shows the merchant sending the USDC back to the agent or the owner.
  */
 
 import {
@@ -30,6 +33,9 @@ import {
   type AgentCardStore,
 } from './agent-card.js';
 import { sanitizeAnchorBatchId, verifyReceiptEvidenceForRecourse, type AnchoredBatchRecord } from './receipt-batch-anchor.js';
+import { SUIPAY_USDC } from '../suipay.js';
+import { normalizeStructTag, normalizeSuiAddress } from '@mysten/sui/utils';
+import type { SuiPayTxFacts } from './suipay-verify.js';
 import {
   mlDsa65PublicKeyToSuiAddress,
   parseMlDsa65SerializedSignature,
@@ -251,7 +257,7 @@ export interface RecourseStore {
   getPolicy(cardId: string): Promise<{ policy: LossLimitPolicy | null; events: LossEvent[] }>;
   configurePolicy(cardId: string, cfg: LossLimitConfig, nowMs: number): Promise<LossLimitPolicy>;
   setFrozen(cardId: string, frozen: boolean, reason: string | null, nowMs: number): Promise<LossLimitPolicy>;
-  insertDispute(d: DisputeRecord): Promise<{ inserted: boolean }>;
+  insertDispute(d: DisputeRecord): Promise<{ inserted: boolean; reason?: 'dispute_id_exists' | 'payment_already_disputed' }>;
   getDispute(id: string): Promise<DisputeRecord | null>;
   listDisputesByAgent(label: string, limit: number): Promise<DisputeRecord[]>;
   resolveDispute(id: string, input: { status: DisputeStatus; refundTxDigest: string | null; rejectionReason: string | null; note: string | null; nowMs: number }): Promise<RecourseOutcome<{ dispute: DisputeRecord; idempotent: boolean }>>;
@@ -286,7 +292,12 @@ export function createMemoryRecourseStore(shared?: { lossPolicies: Map<string, L
       policies.set(cardId, p);
       return clone(p);
     },
-    async insertDispute(d) { if (disputes.has(d.disputeId)) return { inserted: false }; disputes.set(d.disputeId, clone(d)); return { inserted: true }; },
+    async insertDispute(d) {
+      if (disputes.has(d.disputeId)) return { inserted: false, reason: 'dispute_id_exists' };
+      if ([...disputes.values()].some((x) => x.agentLabel === d.agentLabel && x.txDigest === d.txDigest)) return { inserted: false, reason: 'payment_already_disputed' };
+      disputes.set(d.disputeId, clone(d));
+      return { inserted: true };
+    },
     async getDispute(id) { const d = disputes.get(id); return d ? clone(d) : null; },
     async listDisputesByAgent(label, limit) {
       return [...disputes.values()].filter((d) => d.agentLabel === label).sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1)).slice(0, limit).map(clone);
@@ -295,10 +306,39 @@ export function createMemoryRecourseStore(shared?: { lossPolicies: Map<string, L
       const d = disputes.get(id);
       if (!d) return { ok: false, status: 404, error: 'dispute not found', reason: 'not_found' };
       const r = applyResolution(d, i);
+      if (r.ok && r.value.dispute.refundTxDigest && [...disputes.values()].some((x) => x.disputeId !== id && x.refundTxDigest === r.value.dispute.refundTxDigest)) return refundAlreadyUsed();
       if (r.ok) disputes.set(id, r.value.dispute);
       return r.ok ? { ok: true, value: { dispute: clone(r.value.dispute), idempotent: r.value.idempotent } } : r;
     },
   };
+}
+
+export function refundAlreadyUsed(): { ok: false; status: number; error: string; reason: string } {
+  return { ok: false, status: 409, error: 'this refund transaction already settled another dispute', reason: 'refund_tx_already_used' };
+}
+
+/**
+ * Check on-chain facts for a claimed refund. Returns null when Sui mainnet shows the merchant losing, and the agent
+ * or owner gaining, at least the disputed USDC in a successful transaction after the payment; otherwise the reason.
+ */
+export function refundProblem(d: DisputeRecord, digest: string, tx: SuiPayTxFacts | null, beneficiaries: readonly string[]): string | null {
+  if (digest === d.txDigest) return 'the disputed payment cannot be its own refund';
+  if (!tx) return 'refund transaction was not found on Sui mainnet';
+  if (tx.digest !== digest) return 'refund transaction digest mismatch';
+  if (!tx.success) return 'refund transaction failed on chain';
+  if (tx.timestampMs == null || !Number.isFinite(tx.timestampMs)) return 'refund transaction is not finalized yet';
+  const paidMs = d.paymentAt ? Date.parse(d.paymentAt) : NaN;
+  if (!Number.isFinite(paidMs) || tx.timestampMs < paidMs) return 'refund transaction is older than the disputed payment';
+  if (!d.merchant || !SUI_ADDRESS_RE.test(d.merchant)) return 'the merchant has no Sui address to check a refund against';
+  const usdc = normalizeStructTag(SUIPAY_USDC['sui:mainnet']);
+  const net = (address: string) => tx.balanceChanges
+    .filter((b) => { try { return !!b.owner && normalizeSuiAddress(b.owner) === address && normalizeStructTag(b.coinType) === usdc; } catch { return false; } })
+    .reduce((sum, b) => sum + b.amount, 0n);
+  const want = BigInt(d.disputedMicroUsd); // USDC has 6 decimals, so 1 microUsd is 1 base unit
+  const merchant = normalizeSuiAddress(d.merchant);
+  if (net(merchant) > -want) return 'refund transaction does not take the disputed USDC from the merchant';
+  if (!beneficiaries.map((a) => normalizeSuiAddress(a)).some((a) => a !== merchant && net(a) >= want)) return 'refund transaction does not pay the disputed USDC to the agent or the owner';
+  return null;
 }
 
 /** Pure resolution state machine shared by memory + SQLite stores. */
@@ -334,10 +374,9 @@ export function disputeView(d: DisputeRecord, origin: string) {
     paymentAt: d.paymentAt,
     refundWindowEndsAt: d.refundWindowEndsAt,
     payout: {
-      state: d.status === 'refunded' ? 'refund_paid' : d.status === 'rejected' ? 'no_payout' : 'pending',
+      state: d.status === 'refunded' ? 'refund_verified_on_chain' : d.status === 'rejected' ? 'no_payout' : 'pending',
       refundTxDigest: d.refundTxDigest,
       refundedUsd: d.status === 'refunded' ? microUsdToUsdNumber(d.disputedMicroUsd) : 0,
-      clawbackUsd: d.status === 'refunded' ? microUsdToUsdNumber(d.disputedMicroUsd) : 0,
       rejectionReason: d.rejectionReason,
     },
     resolutionNote: d.resolutionNote,
@@ -348,19 +387,19 @@ export function disputeView(d: DisputeRecord, origin: string) {
   };
 }
 
-export function coverageAccounting(list: readonly DisputeRecord[]) {
-  let disputed = 0, covered = 0, rejected = 0, pending = 0;
+export function disputeTotals(list: readonly DisputeRecord[]) {
+  let disputed = 0, refunded = 0, rejected = 0, pending = 0;
   const counts = { open: 0, under_review: 0, refunded: 0, rejected: 0 };
   for (const d of list) {
     disputed += d.disputedMicroUsd;
     counts[d.status]++;
-    if (d.status === 'refunded') covered += d.disputedMicroUsd;
+    if (d.status === 'refunded') refunded += d.disputedMicroUsd;
     else if (d.status === 'rejected') rejected += d.disputedMicroUsd;
     else pending += d.disputedMicroUsd;
   }
   return {
-    disputed: usdView(disputed), lossCovered: usdView(covered), rejected: usdView(rejected), pendingRecourse: usdView(pending),
-    disputedUsd: microUsdToUsdNumber(disputed), lossCoveredUsd: microUsdToUsdNumber(covered), counts,
+    disputed: usdView(disputed), refunded: usdView(refunded), rejected: usdView(rejected), pending: usdView(pending),
+    disputedUsd: microUsdToUsdNumber(disputed), refundedUsd: microUsdToUsdNumber(refunded), counts,
   };
 }
 
@@ -436,6 +475,12 @@ export interface RecourseDeps {
   store: RecourseStore | null;
   lookupPq: (label: string) => Promise<{ claimed: boolean; pqAddress: string | null }>;
   getAnchoredBatch: (batchId: string) => Promise<AnchoredBatchRecord | null>;
+  /** Did the agent sign, and the card approve, a spend to this payee of at least this amount? */
+  hasApprovedSpend?: (cardId: string, payee: string, minMicroUsd: number) => Promise<boolean>;
+  /** Atomically consume a signed request's nonce; false when it was already used. Missing store = refuse (503). */
+  consumeNonce?: (key: string, expiresAtMs: number) => Promise<boolean>;
+  /** Sui mainnet transaction facts, or null when the digest does not exist. */
+  fetchTxFacts?: (digest: string) => Promise<SuiPayTxFacts | null>;
   now?: () => Date;
   randomDisputeId?: () => string;
 }
@@ -446,6 +491,15 @@ async function boundTo(deps: RecourseDeps, label: string, signer: string): Promi
   if (!reg.claimed || !reg.pqAddress) return { ok: false, res: json({ ok: false, error: label + '.passki.eth has no registered ML-DSA-65 key' }, 403) };
   if (reg.pqAddress.toLowerCase() !== signer.toLowerCase()) return { ok: false, res: json({ ok: false, error: 'signer is not the ML-DSA-65 key bound to ' + label + '.passki.eth' }, 403) };
   return { ok: true };
+}
+
+/** Each signed request works once. Call after every authorization check, right before the change it authorizes. */
+async function useNonce(deps: RecourseDeps, signer: string, nonce: unknown, nowMs: number): Promise<Response | null> {
+  if (!deps.consumeNonce) return json({ ok: false, error: 'nonce store unavailable' }, 503);
+  let fresh: boolean;
+  // Kept for twice the accepted clock skew, so a nonce outlives the signature it protects.
+  try { fresh = await deps.consumeNonce('recourse:' + signer.toLowerCase() + ':' + String(nonce), nowMs + 2 * RECOURSE_CLOCK_SKEW_MS + 60_000); } catch { return json({ ok: false, error: 'nonce store unavailable' }, 503); }
+  return fresh ? null : json({ ok: false, error: 'this signed request was already used; sign a new one', reason: 'nonce_replayed' }, 409);
 }
 
 // ── limits handlers ─────────────────────────────────────────────────────────
@@ -524,6 +578,8 @@ export async function handleRecourseLimitsPost(req: Request, rawCardId: string, 
   if (card.ownerLabel !== ownerLabel) return json({ ok: false, error: 'only the card owner can change loss limits or unfreeze this card' }, 403);
   const bound = await boundTo(deps, card.ownerLabel, sig.signerAddress);
   if (!bound.ok) return bound.res;
+  const replayed = await useNonce(deps, sig.signerAddress, body.nonce, nowMs);
+  if (replayed) return replayed;
 
   let policy: LossLimitPolicy;
   if (action === 'configure') policy = await deps.store.configurePolicy(cardId, cfg, nowMs);
@@ -535,10 +591,11 @@ export async function handleRecourseLimitsPost(req: Request, rawCardId: string, 
 
 // ── dispute handlers ────────────────────────────────────────────────────────
 
-const DISPUTE_KEYS = new Set(['version', 'action', 'disputeId', 'claimantPalias', 'agentPalias', 'ownerPalias', 'cardId', 'reasonCode',
+const DISPUTE_KEYS = new Set(['version', 'action', 'disputeId', 'claimantPalias', 'agentPalias', 'cardId', 'reasonCode',
   'disputedAmountMicroUsd', 'txDigest', 'evidence', 'refundWindowSeconds', 'issuedAt', 'nonce', 'signatureAlgorithm', 'publicKey', 'signature']);
 
-const TX_DIGEST_RE = /^[1-9A-HJ-NP-Za-km-z]{32,64}$|^0x[0-9a-fA-F]{64}$/;
+const TX_DIGEST_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+const SUI_ADDRESS_RE = /^0x[0-9a-fA-F]{64}$/;
 
 export async function handleDisputeOpen(req: Request, deps: RecourseDeps): Promise<Response> {
   const origin = new URL(req.url).origin;
@@ -557,16 +614,14 @@ export async function handleDisputeOpen(req: Request, deps: RecourseDeps): Promi
   if (!claimant) errors.push('claimantPalias must be a .passki.eth palias');
   const agentLabel = sanitizeAgentCardPaliasLabel(body.agentPalias);
   if (!agentLabel) errors.push('agentPalias must be a .passki.eth palias');
-  let ownerLabel = body.ownerPalias === undefined ? null : sanitizeAgentCardPaliasLabel(body.ownerPalias);
-  if (body.ownerPalias !== undefined && !ownerLabel) errors.push('ownerPalias must be a .passki.eth palias');
-  const cardId = body.cardId === undefined || body.cardId === null ? null : sanitizeAgentCardId(body.cardId);
-  if (body.cardId !== undefined && body.cardId !== null && !cardId) errors.push('cardId must match ac-<16 lowercase alnum>');
+  const cardId = sanitizeAgentCardId(body.cardId);
+  if (!cardId) errors.push('cardId is required and must match ac-<16 lowercase alnum>; the card owner decides the dispute');
   const reasonCode = body.reasonCode as DisputeReasonCode;
   if (!(DISPUTE_REASON_CODES as readonly unknown[]).includes(body.reasonCode)) errors.push('reasonCode must be one of ' + DISPUTE_REASON_CODES.join(', '));
   const amount = parseMicroUsd(body.disputedAmountMicroUsd);
   if (amount === null) errors.push('disputedAmountMicroUsd must be a positive integer microUsd');
   const txDigest = typeof body.txDigest === 'string' && TX_DIGEST_RE.test(body.txDigest) ? body.txDigest : null;
-  if (!txDigest) errors.push('txDigest must be a Sui transaction digest (base58) or 0x + 64 hex');
+  if (!txDigest) errors.push('txDigest must be a Sui transaction digest (base58) ');
   const windowSecs = body.refundWindowSeconds === undefined ? RECOURSE_DEFAULT_REFUND_WINDOW_SECONDS : body.refundWindowSeconds;
   if (typeof windowSecs !== 'number' || !Number.isSafeInteger(windowSecs) || windowSecs < 60 || windowSecs > RECOURSE_MAX_REFUND_WINDOW_SECONDS) errors.push('refundWindowSeconds must be an integer 60-' + RECOURSE_MAX_REFUND_WINDOW_SECONDS);
   if (!body.evidence || typeof body.evidence !== 'object' || Array.isArray(body.evidence)) errors.push('evidence is required');
@@ -581,15 +636,11 @@ export async function handleDisputeOpen(req: Request, deps: RecourseDeps): Promi
   if (!bound.ok) return bound.res;
   if (!deps.store || !deps.cards) return json({ ok: false, error: 'recourse storage unavailable' }, 503);
 
-  if (cardId) {
-    const card = await deps.cards.getCard(cardId);
-    if (!card) return json({ ok: false, error: 'agent card not found', cardId }, 404);
-    if (card.agentLabel !== agentLabel) return json({ ok: false, error: 'agentPalias is not the agent this card was issued to' }, 403);
-    if (ownerLabel && ownerLabel !== card.ownerLabel) return json({ ok: false, error: 'ownerPalias is not the owner of this card' }, 403);
-    ownerLabel = card.ownerLabel;
-  }
-  if (!ownerLabel) return json({ ok: false, error: 'ownerPalias (the arbiter who resolves the dispute) is required when no cardId is given' }, 400);
-  if (claimant !== agentLabel && claimant !== ownerLabel) return json({ ok: false, error: 'only the agent or the owner palias can open a dispute' }, 403);
+  const card = await deps.cards.getCard(cardId!);
+  if (!card) return json({ ok: false, error: 'agent card not found', cardId }, 404);
+  if (card.agentLabel !== agentLabel) return json({ ok: false, error: 'agentPalias is not the agent this card was issued to' }, 403);
+  const ownerLabel = card.ownerLabel;
+  if (claimant !== agentLabel && claimant !== ownerLabel) return json({ ok: false, error: 'only the agent or the card owner can open a dispute' }, 403);
 
   // Evidence: ML-DSA-65 signed receipt envelope, or anchored batch id + tx digest.
   const ev = body.evidence as Record<string, unknown>;
@@ -618,6 +669,10 @@ export async function handleDisputeOpen(req: Request, deps: RecourseDeps): Promi
     const boundSigner = !!agentReg?.pqAddress && agentReg.pqAddress.toLowerCase() === v.signerAddress.toLowerCase();
     if (!boundSigner && v.palias) {
       return json({ ok: false, error: 'receipt claims ' + agentLabel + '.passki.eth but is signed by a key that is not bound to that palias', reason: 'unbound_palias_claim' }, 403);
+    }
+    // Anyone can sign a palias-free receipt with a fresh key, so only the agent itself may present one.
+    if (!boundSigner && claimant !== agentLabel) {
+      return json({ ok: false, error: 'only the agent can use a stealth receipt as evidence', reason: 'stealth_receipt_not_from_agent' }, 403);
     }
     evidenceKind = 'receipt';
     evidenceHash = v.receiptHash;
@@ -650,7 +705,18 @@ export async function handleDisputeOpen(req: Request, deps: RecourseDeps): Promi
     return json({ ok: false, error: 'evidence.kind must be "receipt" or "anchored_batch"' }, 400);
   }
 
-  if (receiptAmountMicroUsd != null && amount! > receiptAmountMicroUsd) {
+  if (receiptAmountMicroUsd == null || !merchant || !SUI_ADDRESS_RE.test(merchant)) {
+    return json({ ok: false, error: 'only USDC payments to a Sui address can be disputed, because other payments cannot be checked for amount and refund', reason: 'unsupported_payment' }, 400);
+  }
+  // Anyone can issue a card that names someone else's agent, and anchored receipts are public. An owner may therefore
+  // only dispute a payment the agent itself signed for on this card.
+  if (claimant !== agentLabel) {
+    if (!deps.hasApprovedSpend) return json({ ok: false, error: 'agent card storage unavailable' }, 503);
+    if (!(await deps.hasApprovedSpend(cardId!, merchant, receiptAmountMicroUsd))) {
+      return json({ ok: false, error: 'the agent never signed for this payment on this card', reason: 'payment_not_on_card' }, 403);
+    }
+  }
+  if (amount! > receiptAmountMicroUsd) {
     return json({ ok: false, error: 'disputed amount exceeds the $ amount of the receipt evidence', receiptAmountUsd: microUsdToUsdNumber(receiptAmountMicroUsd) }, 409);
   }
   const paidMs = paymentAt ? Date.parse(paymentAt) : NaN;
@@ -660,6 +726,8 @@ export async function handleDisputeOpen(req: Request, deps: RecourseDeps): Promi
     return json({ ok: false, error: 'refund window has expired', reason: 'refund_window_expired', refundWindowEndsAt: new Date(windowEnd).toISOString() }, 409);
   }
 
+  const replayed = await useNonce(deps, sig.signerAddress, body.nonce, nowMs);
+  if (replayed) return replayed;
   const id = disputeId ?? (deps.randomDisputeId ?? randomDisputeId)();
   const iso = new Date(nowMs).toISOString();
   const rec: DisputeRecord = {
@@ -669,7 +737,11 @@ export async function handleDisputeOpen(req: Request, deps: RecourseDeps): Promi
     status: 'open', refundTxDigest: null, rejectionReason: null, resolutionNote: null, createdAt: iso, updatedAt: iso, resolvedAt: null,
   };
   const ins = await deps.store.insertDispute(rec);
-  if (!ins.inserted) return json({ ok: false, error: 'disputeId already exists', disputeId: id }, 409);
+  if (!ins.inserted) {
+    return ins.reason === 'payment_already_disputed'
+      ? json({ ok: false, error: 'this payment already has a dispute', reason: ins.reason }, 409)
+      : json({ ok: false, error: 'disputeId already exists', reason: 'dispute_id_exists', disputeId: id }, 409);
+  }
   return json({ ok: true, ...disputeView(rec, origin) }, 201);
 }
 
@@ -691,7 +763,7 @@ export async function handleDisputesByAgent(req: Request, rawName: string, deps:
   if (!label) return json({ ok: false, error: 'invalid palias' }, 400);
   if (!deps.store) return json({ ok: false, error: 'recourse storage unavailable' }, 503);
   const list = await deps.store.listDisputesByAgent(label, RECOURSE_AGENT_LIST_LIMIT);
-  return json({ ok: true, agentPalias: label + '.passki.eth', count: list.length, coverage: coverageAccounting(list), disputes: list.map((d) => disputeView(d, origin)) }, 200);
+  return json({ ok: true, agentPalias: label + '.passki.eth', count: list.length, totals: disputeTotals(list), disputes: list.map((d) => disputeView(d, origin)) }, 200);
 }
 
 const RESOLVE_KEYS = new Set(['version', 'action', 'disputeId', 'ownerPalias', 'decision', 'refundTxDigest', 'rejectionReason', 'note',
@@ -733,11 +805,20 @@ export async function handleDisputeResolve(req: Request, rawId: string, deps: Re
   if (!deps.store) return json({ ok: false, error: 'recourse storage unavailable' }, 503);
   const d = await deps.store.getDispute(id);
   if (!d) return json({ ok: false, error: 'dispute not found', disputeId: id }, 404);
-  if (d.ownerLabel !== ownerLabel) return json({ ok: false, error: 'only the dispute owner / arbiter palias can resolve this dispute' }, 403);
+  if (d.ownerLabel !== ownerLabel) return json({ ok: false, error: 'only the card owner can resolve this dispute' }, 403);
   const bound = await boundTo(deps, d.ownerLabel, sig.signerAddress);
   if (!bound.ok) return bound.res;
+  if (decision === 'refunded') {
+    if (!deps.fetchTxFacts) return json({ ok: false, error: 'Sui transaction lookup unavailable' }, 503);
+    let facts: SuiPayTxFacts | null;
+    try { facts = await deps.fetchTxFacts(refundTx!); } catch { return json({ ok: false, error: 'Sui transaction lookup unavailable; try again' }, 503); }
+    const problem = refundProblem(d, refundTx!, facts, [d.evidenceSignerAddress, sig.signerAddress]);
+    if (problem) return json({ ok: false, error: problem, reason: 'refund_not_verified', disputeId: id }, 409);
+  }
+  const replayed = await useNonce(deps, sig.signerAddress, body.nonce, nowMs);
+  if (replayed) return replayed;
   const r = await deps.store.resolveDispute(id, { status: decision, refundTxDigest: refundTx ?? null, rejectionReason: rejection ?? null, note: typeof body.note === 'string' ? body.note : null, nowMs });
   if (!r.ok) return json({ ok: false, error: r.error, reason: r.reason, disputeId: id }, r.status);
   const list = await deps.store.listDisputesByAgent(r.value.dispute.agentLabel, RECOURSE_AGENT_LIST_LIMIT);
-  return json({ ok: true, idempotent: r.value.idempotent, ...disputeView(r.value.dispute, origin), coverage: coverageAccounting(list) }, 200);
+  return json({ ok: true, idempotent: r.value.idempotent, ...disputeView(r.value.dispute, origin), totals: disputeTotals(list) }, 200);
 }

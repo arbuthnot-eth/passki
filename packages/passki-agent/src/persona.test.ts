@@ -66,7 +66,7 @@ describe('@passki/agent personas (SDK)', () => {
     expect(rv.revokedNames).toBe(2);
     await expect(scout.claimName('zq-sdk-later', { api, fetch: f, grantId: grant.grantId })).rejects.toThrow(/revoked/);
     expect(store.lookup('passki.eth', 'zq-sdk-research')!.ownerSui).toBe(scout.address);
-  });
+  }, 30_000); // many ML-DSA-65 signatures
 
   test('Grok Build operator grants for a fleet address; a wrong token is refused', async () => {
     const { f } = harness();

@@ -1117,12 +1117,14 @@ app.post('/api/agent-cards/:cardId/authorize', async (c) => {
   return m.handleAgentCardAuthorize(c.req.raw, c.req.param('cardId'), await _agentCardDeps(c.env));
 });
 
-// ── Agent Recourse & Insured Loss-Limit Accounts (passki-agent-recourse/v1) ──
+// ── Agent recourse: loss limits and payment disputes (passki-agent-recourse/v1) ──
 // Storage: existing PASSKI_X402_HUB Durable Object binding, the same "agent-cards" instance (atomic circuit breakers).
 async function _recourseDeps(env: Env): Promise<import('./agent-recourse.js').RecourseDeps> {
   const hub = env.PASSKI_X402_HUB;
   const stub = hub ? hub.get(hub.idFromName('agent-cards')) : null;
   const anchor = hub ? hub.get(hub.idFromName('receipt-batch-anchor')) : null;
+  const replay = hub ? hub.get(hub.idFromName('recourse-replay')) : null;
+  const { fetchSuiPayTxFacts } = await import('./suipay-verify.js');
   return {
     cards: stub ? { getCard: (id) => stub.agentCardGet(id) } : null,
     store: stub ? {
@@ -1139,6 +1141,9 @@ async function _recourseDeps(env: Env): Promise<import('./agent-recourse.js').Re
       return { claimed: !!record, pqAddress: pq?.address ?? null };
     },
     getAnchoredBatch: async (id: string) => (anchor ? anchor.receiptAnchorGet(id) : null),
+    ...(stub ? { hasApprovedSpend: (id: string, payee: string, micro: number) => stub.recourseHasApprovedSpend(id, payee, micro) } : {}),
+    ...(replay ? { consumeNonce: (key: string, expiresAtMs: number) => replay.replayConsume(key, { expiresAtMs, network: 'recourse' }) } : {}),
+    fetchTxFacts: (digest: string) => fetchSuiPayTxFacts(digest),
   };
 }
 app.options('/api/recourse/*', async () => (await import('./agent-recourse.js')).recourseOptions());

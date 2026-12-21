@@ -1,5 +1,5 @@
 /**
- * Client SDK for Passki Agent Recourse & Insured Loss-Limit Accounts (passki-agent-recourse/v1,
+ * Client SDK for Passki agent recourse: loss limits and payment disputes (passki-agent-recourse/v1,
  * served by src/server/agent-recourse.ts).
  *
  *   configureLossLimits(owner, cardId, {...})   owner-signed rolling hourly / daily / per-merchant $ caps + velocity spike detector
@@ -7,9 +7,9 @@
  *   unfreezeLossLimits(owner, cardId)           owner-signed unfreeze after a circuit-breaker trip
  *   fetchLossLimits(cardId)                     policy, frozen state, rolling window totals in $
  *   openDispute(claimant, {...})                claimant-signed dispute with ML-DSA-65 receipt evidence
- *   fetchDispute(disputeId)                     status, evidence hash, payout / clawback state
- *   listAgentDisputes(palias)                   disputes + loss-coverage accounting in $ for a palias
- *   resolveDispute(owner, disputeId, {...})     owner / arbiter signed resolution
+ *   fetchDispute(disputeId)                     status, evidence hash, refund state
+ *   listAgentDisputes(palias)                   disputes + $ totals for a palias
+ *   resolveDispute(owner, disputeId, {...})     card-owner signed resolution ("refunded" is checked on Sui mainnet)
  */
 import { parseMlDsa65SerializedSignature } from '../../../src/sui-pq.js';
 import { requireHttpApiBase } from './outbound-safe.js';
@@ -133,8 +133,8 @@ export type DisputeEvidence =
 export interface OpenDisputeInput {
   claimantPalias: string;
   agentPalias: string;
-  ownerPalias?: string;
-  cardId?: string;
+  /** Card the payment was made on; its owner decides the dispute. */
+  cardId: string;
   reasonCode: DisputeReasonCode;
   disputedAmountUsd: string | number;
   txDigest: string;
@@ -152,8 +152,7 @@ export function buildOpenDisputeRequest(claimant: AgentCardSigner, input: OpenDi
     ...(input.disputeId ? { disputeId: disputeId(input.disputeId) } : {}),
     claimantPalias: input.claimantPalias,
     agentPalias: input.agentPalias,
-    ...(input.ownerPalias ? { ownerPalias: input.ownerPalias } : {}),
-    ...(input.cardId ? { cardId: cardId(input.cardId) } : {}),
+    cardId: cardId(input.cardId),
     reasonCode: input.reasonCode,
     disputedAmountMicroUsd: usd(input.disputedAmountUsd),
     txDigest: input.txDigest,
