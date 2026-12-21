@@ -813,7 +813,7 @@ export class PasskiAgent {
     maxPriceUsd?: number;
     /** SUI/USD price lookup override (tests). */
     getSuiUsdPrice?: () => Promise<number | null>;
-  } & StealthFetchOption): Promise<MultiChainX402Result & { suipayPaid?: SuiPayPaidUsd | null; walrusReceipt?: WalrusReceiptRecord; stealth?: StealthPaymentInfo }> {
+  } & StealthFetchOption): Promise<MultiChainX402Result & { suipayPaid?: SuiPayPaidUsd | null; retryAuthorization?: string; walrusReceipt?: WalrusReceiptRecord; stealth?: StealthPaymentInfo }> {
     normalizeMaxPriceUsd(opts.maxPriceUsd);
     const st = resolveStealthScope(opts, url);
     if (st) return this.#fetchStealthSuiPay(url, init, opts, st);
@@ -831,7 +831,7 @@ export class PasskiAgent {
     return { ...r, walrusReceipt: await publishPaidFetchReceipt(receipt, this, rc, { fetch: opts.walrusFetch, queue: queueReceiptHook, log: logReceiptHook }) };
   }
 
-  async #fetchWithSuiPayInner(url: string, init: RequestInit = {}, opts: Parameters<PasskiAgent['fetchWithSuiPay']>[2] = {}, payer: PasskiAgent = this): Promise<MultiChainX402Result & { suipayPaid?: SuiPayPaid | null }> {
+  async #fetchWithSuiPayInner(url: string, init: RequestInit = {}, opts: Parameters<PasskiAgent['fetchWithSuiPay']>[2] = {}, payer: PasskiAgent = this): Promise<MultiChainX402Result & { suipayPaid?: SuiPayPaid | null; retryAuthorization?: string }> {
     const cfg = opts.suipay;
     if (cfg && (cfg.grantId || cfg.allowDirect)) {
       const f = opts.fetch ?? fetch;
@@ -844,7 +844,7 @@ export class PasskiAgent {
           execute: (tx, network: SuiPayNetwork) => payer.executeTransaction(tx, { fullnodeUrl: opts.fullnodeUrl ?? SUI_FULLNODE[network] }),
           executeSponsored: (tx, network: SuiPayNetwork, sponsorApi: string) => payer.executeSponsoredTransaction(tx, { sponsorApi, fullnodeUrl: opts.fullnodeUrl ?? SUI_FULLNODE[network], fetch: opts.fetch }),
         }, first.clone());
-        if (r) return { status: r.status, ok: r.ok, data: r.data, headers: r.headers, paid: null, receipt: (r.receipt as Record<string, unknown> | null) ?? null, suipayPaid: r.paid };
+        if (r) return { status: r.status, ok: r.ok, data: r.data, headers: r.headers, paid: null, receipt: (r.receipt as Record<string, unknown> | null) ?? null, suipayPaid: r.paid, ...(r.retryAuthorization ? { retryAuthorization: r.retryAuthorization } : {}) };
       }
       let used = false;
       const replay = (async (input: any, i?: RequestInit) => {
@@ -863,7 +863,7 @@ export class PasskiAgent {
    * A stealth request never falls back to a payment from the main address: if the 402 is not settled by SuiPay as
    * the stealth delegate, it is returned unpaid.
    */
-  async #fetchStealthSuiPay(url: string, init: RequestInit, opts: Parameters<PasskiAgent['fetchWithSuiPay']>[2] & StealthFetchOption, st: { scope: string; fresh: boolean }): Promise<MultiChainX402Result & { suipayPaid?: SuiPayPaidUsd | null; walrusReceipt?: WalrusReceiptRecord; stealth?: StealthPaymentInfo }> {
+  async #fetchStealthSuiPay(url: string, init: RequestInit, opts: Parameters<PasskiAgent['fetchWithSuiPay']>[2] & StealthFetchOption, st: { scope: string; fresh: boolean }): Promise<MultiChainX402Result & { suipayPaid?: SuiPayPaidUsd | null; retryAuthorization?: string; walrusReceipt?: WalrusReceiptRecord; stealth?: StealthPaymentInfo }> {
     const id = stealthSuiIdentityFor(this, st.scope, st.fresh);
     const signer = id.signer;
     const stealth = stealthPaymentInfo(id, this.fullName, opts.revealPalias === true);
@@ -873,7 +873,7 @@ export class PasskiAgent {
     const rc = resolveWalrusReceiptOption(opts.walrusReceipt);
     const cap = rc ? captureChallengeFetch(opts.fetch ?? fetch) : null;
     const rf = cap ? cap.fetch : f;
-    let result: MultiChainX402Result & { suipayPaid?: SuiPayPaid | null };
+    let result: MultiChainX402Result & { suipayPaid?: SuiPayPaid | null; retryAuthorization?: string };
     const first = await rf(url, init);
     let settled: Awaited<ReturnType<typeof suiPayFetch>> = null;
     if (first.status === 402 && cfg && (cfg.grantId || cfg.allowDirect)) {
@@ -886,14 +886,14 @@ export class PasskiAgent {
       }, first.clone());
     }
     if (settled) {
-      result = { status: settled.status, ok: settled.ok, data: settled.data, headers: settled.headers, paid: null, receipt: (settled.receipt as Record<string, unknown> | null) ?? null, suipayPaid: settled.paid };
+      result = { status: settled.status, ok: settled.ok, data: settled.data, headers: settled.headers, paid: null, receipt: (settled.receipt as Record<string, unknown> | null) ?? null, suipayPaid: settled.paid, ...(settled.retryAuthorization ? { retryAuthorization: settled.retryAuthorization } : {}) };
     } else {
       const hs: Record<string, string> = {};
       first.headers.forEach((v, k) => { hs[k] = v; });
       const data = await first.json().catch(() => ({})) as Record<string, unknown>;
       result = { status: first.status, ok: first.ok, data, headers: hs, paid: null, receipt: null, suipayPaid: null };
     }
-    type StealthResult = MultiChainX402Result & { suipayPaid?: SuiPayPaidUsd | null; walrusReceipt?: WalrusReceiptRecord; stealth?: StealthPaymentInfo };
+    type StealthResult = MultiChainX402Result & { suipayPaid?: SuiPayPaidUsd | null; retryAuthorization?: string; walrusReceipt?: WalrusReceiptRecord; stealth?: StealthPaymentInfo };
     const withUsd = await withUsdAmounts(result as unknown as Parameters<typeof withUsdAmounts>[0], opts.getSuiUsdPrice) as unknown as StealthResult;
     let walrusReceipt: WalrusReceiptRecord | undefined;
     if (rc && cap && withUsd.suipayPaid) {

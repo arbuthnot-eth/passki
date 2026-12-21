@@ -21,7 +21,6 @@ import {
   type SuiPayTxFacts,
 } from './suipay-verify.js';
 import type { NameAddressResolver } from './web4-open-models.js';
-import type { LedgerLookup } from './creator-license.js';
 import type { PasskiLicenseLedger } from './agents/passki-license-ledger.js';
 
 export const OPENROUTER_CHAT_URL = 'https://openrouter.ai/api/v1/chat/completions';
@@ -34,6 +33,43 @@ const MAX_PROMPT_BYTES = 16_000;
 const MAX_OUTPUT_TOKENS = 1024;
 const LEDGER_NAME = 'merchant:openrouter-deepseek-v41-flash';
 
+/** A payment is good for a day: if OpenRouter is down, the payer can come back with it. Each digest still works once. */
+const MAX_PAYMENT_AGE_MS = 24 * 60 * 60_000;
+const UPSTREAM_TIMEOUT_MS = 90_000;
+
+type OpenRouterLedger = Pick<PasskiLicenseLedger, 'begin' | 'finish' | 'giveBack'>;
+
+/** Whether OpenRouter answered lately. Kept per Worker instance. Only the result: a Worker can't wait on another request's fetch. */
+export interface UpstreamHealth { ok: boolean; until: number; checkingUntil?: number }
+const sharedHealth: UpstreamHealth = { ok: false, until: 0 };
+const note = (h: UpstreamHealth, ok: boolean, now: number) => { h.ok = ok; h.until = now + (ok ? 10 * 60_000 : 60_000); return ok; };
+
+async function callOpenRouter(env: OpenRouterSuiPayEnv, f: typeof fetch, messages: ChatMessage[], maxTokens: number, timeoutMs: number): Promise<Response> {
+  return f(OPENROUTER_CHAT_URL, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${env.OPENROUTER_API_KEY}`, 'HTTP-Referer': 'https://passki.xyz', 'X-Title': 'Passki' },
+    body: JSON.stringify({ model: DEEPSEEK_V41_FLASH_MODEL, messages, max_tokens: maxTokens }),
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+}
+
+/** Asks OpenRouter for a few words when it hasn't answered lately, so nobody is asked to pay for a call that can't run. */
+async function upstreamReady(env: OpenRouterSuiPayEnv, deps: Pick<OpenRouterSuiPayDeps, 'fetch' | 'now' | 'health'>): Promise<boolean> {
+  const h = deps.health ?? sharedHealth, now = deps.now ?? Date.now;
+  if (now() < h.until) return h.ok;
+  // One check at a time where there is an earlier answer to go by. A check that never comes back stops counting after 20 seconds.
+  if (h.until && now() < (h.checkingUntil ?? 0)) return h.ok;
+  h.checkingUntil = now() + 20_000;
+  let ok = false;
+  try {
+    const r = await callOpenRouter(env, deps.fetch ?? fetch, [{ role: 'user', content: 'Say OK.' }], 16, 15_000);
+    ok = r.ok || r.status === 429; // busy is not broken
+    await r.body?.cancel();
+  } catch { /* unreachable */ }
+  h.checkingUntil = 0;
+  return note(h, ok, now());
+}
+
 export interface OpenRouterSuiPayEnv {
   OPENROUTER_API_KEY?: string;
   PASSKI_LICENSE_LEDGER?: DurableObjectNamespace<PasskiLicenseLedger>;
@@ -44,10 +80,11 @@ export interface OpenRouterSuiPayDeps {
   fetchSuiPayTx?: (digest: string) => Promise<SuiPayTxFacts | null>;
   fetch?: typeof fetch;
   now?: () => number;
-  getLedger?: LedgerLookup;
+  getLedger?: (ns: DurableObjectNamespace<PasskiLicenseLedger>, name: string) => Promise<OpenRouterLedger>;
+  health?: UpstreamHealth;
 }
 
-const defaultLedgerLookup: LedgerLookup = async (ns, name) => (await import('agents')).getAgentByName(ns, name) as never;
+const defaultLedgerLookup: NonNullable<OpenRouterSuiPayDeps['getLedger']> = async (ns, name) => (await import('agents')).getAgentByName(ns, name) as never;
 
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(body, null, 2), {
@@ -69,11 +106,11 @@ export const OPENROUTER_MODEL_ENTRY = {
   },
 } as const;
 
-export function handleOpenRouterTerms(env: OpenRouterSuiPayEnv, origin: string): Response {
+export async function handleOpenRouterTerms(env: OpenRouterSuiPayEnv, origin: string, deps: Pick<OpenRouterSuiPayDeps, 'fetch' | 'now' | 'health'> = {}): Promise<Response> {
   return json({
     ...OPENROUTER_MODEL_ENTRY,
     url: `${origin}${OPENROUTER_ROUTE_PATH}`,
-    available: Boolean(env.OPENROUTER_API_KEY && env.PASSKI_LICENSE_LEDGER),
+    available: Boolean(env.OPENROUTER_API_KEY && env.PASSKI_LICENSE_LEDGER && await upstreamReady(env, deps)),
     request: { prompt: 'string (or messages: [{role, content}])', maxBytes: MAX_PROMPT_BYTES },
     howToPay: 'POST without payment to get a 402 SuiPay offer, pay it in USDC on Sui mainnet, then retry the identical request with Authorization: Payment <proof>. passki-agent: passki-agent fetch <agent> <url> --method POST --data \'{"prompt":"..."}\' --suipay-grant <id> --stealth --sponsor-gas',
   });
@@ -122,6 +159,11 @@ export async function handleOpenRouterDeepSeek(request: Request, env: OpenRouter
   const parsed = parsePrompt(bodyText);
   if ('error' in parsed) return json({ error: { message: parsed.error, type: 'invalid_request' } }, 400);
 
+  // Before any offer and before any payment is used up.
+  if (!(await upstreamReady(env, deps))) {
+    return json({ error: { message: 'DeepSeek is unavailable right now, so no payment was taken. If you already paid, send the same request again later: your payment is good for 24 hours.', type: 'unavailable' } }, 503, { 'Retry-After': '60' });
+  }
+
   const payTo = await payoutAddress(deps.resolveName);
   if (!payTo) return json({ error: { message: 'Payout address unavailable', type: 'unavailable' } }, 503);
 
@@ -151,7 +193,9 @@ export async function handleOpenRouterDeepSeek(request: Request, env: OpenRouter
   if ('error' in proof) return json({ ...offerBody, error: proof.error }, 402, challengeHeaders);
 
   const ledger = await (deps.getLedger ?? defaultLedgerLookup)(env.PASSKI_LICENSE_LEDGER, LEDGER_NAME);
+  const clock = deps.now ?? Date.now;
   let payer = '';
+  let attempt = null as Awaited<ReturnType<OpenRouterLedger['begin']>> | null;
   const verified = await verifySuiPayPayment(
     authHeader,
     {
@@ -161,58 +205,67 @@ export async function handleOpenRouterDeepSeek(request: Request, env: OpenRouter
       packageId: SUIPAY_MAINNET_PACKAGE,
       network: 'sui:mainnet',
       resource,
+      maxAgeMs: MAX_PAYMENT_AGE_MS,
+      requireOffer: true, // with a day to use a payment, it must be one made for this page
       now: deps.now?.(),
     },
     {
       fetchTx: deps.fetchSuiPayTx,
       consumeDigest: async (digest, check) => {
         payer = check.payer;
-        const claimed = await ledger.claim({
-          id: `or_${digest.slice(0, 16)}`,
-          createdAt: deps.now?.() ?? Date.now(),
-          creator: `${OPENROUTER_PAYOUT_LABEL}.passki.eth`,
-          item: 'deepseek-v4.1-flash-1214',
-          title: 'DeepSeek V4.1 Flash 1214 via OpenRouter',
-          priceMist: String(OPENROUTER_PRICE_USDC_MICROS),
-          paidMist: check.paid.toString(),
-          payer: check.payer,
-          agentName: null,
-          postQuantum: true,
-          digest,
-          network: 'sui:mainnet',
-          explorer: `https://suiscan.xyz/mainnet/tx/${digest}`,
-        });
-        return claimed.ok;
+        attempt = await ledger.begin(digest, clock());
+        return attempt.state === 'go';
       },
     },
   );
-  if (!verified.ok) return json({ ...offerBody, error: verified.error }, verified.status, verified.status === 402 ? challengeHeaders : {});
+  if (!verified.ok) {
+    if (verified.status === 409 && attempt?.state === 'busy') return json({ ...offerBody, error: 'This payment is being used by a request that has not finished. If that request was cut off, try again in 3 minutes.' }, 409, { 'Retry-After': '150' });
+    if (verified.status === 409 && attempt?.state === 'too_many') return json({ ...offerBody, error: 'This payment has been tried too many times. Please contact Passki with the transaction digest.' }, 409);
+    return json({ ...offerBody, error: verified.error }, verified.status, verified.status === 402 ? challengeHeaders : {});
+  }
+  const token = (attempt as { token: string } | null)?.token ?? '';
 
-  let upstream: Response;
-  try {
-    upstream = await (deps.fetch ?? fetch)(OPENROUTER_CHAT_URL, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        authorization: `Bearer ${env.OPENROUTER_API_KEY}`,
-        'HTTP-Referer': 'https://passki.xyz',
-        'X-Title': 'Passki',
-      },
-      body: JSON.stringify({ model: DEEPSEEK_V41_FLASH_MODEL, messages: parsed.messages, max_tokens: MAX_OUTPUT_TOKENS }),
-    });
-  } catch {
-    return json({ error: { message: 'OpenRouter could not be reached', type: 'upstream_error' }, payment: { txDigest: verified.digest } }, 502);
-  }
-  if (!upstream.ok) {
-    return json({ error: { message: `OpenRouter returned HTTP ${upstream.status}`, type: 'upstream_error' }, payment: { txDigest: verified.digest } }, 502);
-  }
-  const data = (await upstream.json().catch(() => null)) as null | {
+  type Completion = {
     id?: string; model?: string; provider?: string;
     choices?: Array<{ message?: { content?: string | null; reasoning?: string | null }; finish_reason?: string }>;
     usage?: unknown;
   };
+  let data: Completion | null = null, problem = 'OpenRouter returned no completion';
+  let account = false; // our key or credit: true for every caller, whatever the prompt
+  try {
+    const upstream = await callOpenRouter(env, deps.fetch ?? fetch, parsed.messages, MAX_OUTPUT_TOKENS, UPSTREAM_TIMEOUT_MS);
+    if (upstream.ok) data = await upstream.json() as Completion | null;
+    else { problem = `OpenRouter returned HTTP ${upstream.status}`; account = upstream.status === 401 || upstream.status === 402; }
+  } catch { problem = 'OpenRouter could not be reached'; }
   const choice = data?.choices?.[0];
-  if (!data || !choice) return json({ error: { message: 'OpenRouter returned no completion', type: 'upstream_error' }, payment: { txDigest: verified.digest } }, 502);
+  if (!data || !choice) {
+    // Anything else may be down to this prompt, so it only makes the next caller check again.
+    const h = deps.health ?? sharedHealth;
+    if (account) note(h, false, clock()); else h.until = Math.min(h.until, clock());
+    // Nothing was delivered, so the payment is handed back for another try.
+    const released = await Promise.resolve(ledger.giveBack(verified.digest, token)).then(() => true, () => false);
+    return json({
+      error: { message: problem + (released ? '. Your payment was not used: send the same request again, with the same Authorization header, within 24 hours of paying.' : ''), type: 'upstream_error' },
+      payment: { txDigest: verified.digest, reusable: released },
+    }, 502, released ? { 'Retry-After': '60' } : {});
+  }
+
+  // If this can't be recorded the payer still gets the answer they paid for.
+  await Promise.resolve(ledger.finish({
+    id: `or_${verified.digest.slice(0, 16)}`,
+    createdAt: clock(),
+    creator: `${OPENROUTER_PAYOUT_LABEL}.passki.eth`,
+    item: 'deepseek-v4.1-flash-1214',
+    title: 'DeepSeek V4.1 Flash 1214 via OpenRouter',
+    priceMist: String(OPENROUTER_PRICE_USDC_MICROS),
+    paidMist: verified.paid.toString(),
+    payer,
+    agentName: null,
+    postQuantum: true,
+    digest: verified.digest,
+    network: 'sui:mainnet',
+    explorer: `https://suiscan.xyz/mainnet/tx/${verified.digest}`,
+  }, token)).catch(() => {});
 
   return json({
     id: data.id ?? null,

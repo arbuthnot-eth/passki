@@ -226,6 +226,8 @@ export interface SuiPayFetchResult {
   headers: Record<string, string>;
   paid: SuiPayPaid | null;
   receipt: unknown;
+  /** Set when the seller failed after payment (5xx): send the same request with this as its Authorization header to try again without paying. */
+  retryAuthorization?: string;
 }
 
 async function bodyOf(res: Response): Promise<unknown> {
@@ -255,12 +257,13 @@ export async function suiPayFetch(url: string, init: RequestInit, cfg: SuiPayAge
     digest = await hooks.execute(tx, network);
   }
   const headers = new Headers(init.headers);
-  headers.set('authorization', encodeSuiPayProof({ offer, payer: normalizeSuiAddress(hooks.address), txDigest: digest }));
+  const proof = encodeSuiPayProof({ offer, payer: normalizeSuiAddress(hooks.address), txDigest: digest });
+  headers.set('authorization', proof);
   const res = await f(url, { ...init, headers });
   const data = await bodyOf(res);
   const hs: Record<string, string> = {};
   res.headers.forEach((v, k) => { hs[k] = v; });
-  return { status: res.status, ok: res.ok, data, headers: hs, paid: { ...paid, digest }, receipt: decodeSuiPayReceipt(res.headers.get('payment-receipt')) };
+  return { status: res.status, ok: res.ok, data, headers: hs, paid: { ...paid, digest }, receipt: decodeSuiPayReceipt(res.headers.get('payment-receipt')), ...(res.status >= 500 ? { retryAuthorization: proof } : {}) };
 }
 
 export { SUI_CLOCK };
