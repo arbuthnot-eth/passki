@@ -769,7 +769,6 @@ export async function flushReceiptBatch(agentName: string, signer: ReceiptSigner
     writePrivate(archivePath, JSON.stringify({
       ...batch,
       anchorUrl: a.anchorUrl,
-      ...(a.walrusBlobId ? { walrusBlobId: a.walrusBlobId } : {}),
       flushedAt: new Date().toISOString(),
     }, null, 2) + '\n');
     const pendingAfter = clearSnapshot(p, snapshot);
