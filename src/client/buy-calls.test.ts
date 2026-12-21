@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { buildPasskiSuiPayChallenge, decodeSuiPayProof } from '../server/suipay-verify.js';
-import { CALLS_PATH, STORE_KEY, balance, buy, getOffer, readSaved, resume, type Net } from './buy-calls.js';
+import { CALLS_PATH, STORE_KEY, balance, buy, getOffer, paymentDetails, readSaved, resume, type Net, type Offered } from './buy-calls.js';
 import { NotConfirmedError } from './sign-once.js';
 
 const ME = '0x' + 'aa'.repeat(32), PAYTO = '0x' + 'c1'.repeat(32), DIGEST = '99nfqzWFNRfGCE3hD6iFHpJ5Pm69GTdvqvDaxvSpwkBS';
@@ -22,24 +22,24 @@ function world(o: { payTo?: string; amount?: number; asset?: string; claims?: Re
   };
   return { n, seen, data };
 }
-const pay = (offer: any, signAndExecute: () => Promise<{ digest: string }>) => ({ from: ME, offer, signAndExecute, build: async () => new Uint8Array([1]), digestOf: () => DIGEST });
+const pay = (offered: Offered, signAndExecute: () => Promise<{ digest: string }>) => ({ ...offered, from: ME, signAndExecute, build: async () => new Uint8Array([1]), digestOf: () => DIGEST });
 
 describe('Buy 100 calls', () => {
   test('the secret is saved before paying, and only its hash is sent', async () => {
     const w = world(), offer = await getOffer(ME, w.n), { secret } = readSaved(w.n.store)!;
     let atSigning: any;
     expect(await buy(pay(offer, async () => { atSigning = readSaved(w.n.store); return { digest: DIGEST }; }), w.n)).toEqual(PASS);
-    expect(atSigning).toMatchObject({ secret, pending: { digest: DIGEST } });
+    expect(atSigning).toMatchObject({ secret, payments: [{ digests: [DIGEST] }] });
     expect(w.seen.urls.join() + w.seen.claims.join()).not.toContain(secret);
-    expect(offer.resource).toBe(`${ORIGIN}${CALLS_PATH}/pass/${new Bun.CryptoHasher('sha256').update(secret).digest('hex')}`);
+    expect(offer.offer.resource).toBe(`${ORIGIN}${CALLS_PATH}/pass/${new Bun.CryptoHasher('sha256').update(secret).digest('hex')}`);
     expect(decodeSuiPayProof(w.seen.claims[0]!)).toMatchObject({ digest: DIGEST });
-    expect(readSaved(w.n.store)).toEqual({ secret });
+    expect(readSaved(w.n.store)).toEqual({ secret, payments: [] });
   });
 
   test('buying again tops up the same secret', async () => {
     const w = world(), a = await getOffer(ME, w.n);
     await buy(pay(a, async () => ({ digest: DIGEST })), w.n);
-    expect((await getOffer(ME, w.n)).resource).toBe(a.resource);
+    expect((await getOffer(ME, w.n)).offer.resource).toBe(a.offer.resource);
   });
 
   test('refuses an offer that is not the price shown, and a wallet paying itself', async () => {
@@ -55,16 +55,67 @@ describe('Buy 100 calls', () => {
     expect(v.data.get(STORE_KEY)).toBe('garbage');
   });
 
-  test('saying no in the wallet leaves nothing to finish', async () => {
-    const w = world({ onSui: 'unknown' }), offer = await getOffer(ME, w.n);
-    await expect(buy(pay(offer, async () => { throw Object.assign(new Error('User rejected'), { code: 4001 }); }), w.n)).rejects.toThrow('rejected');
-    expect(readSaved(w.n.store)!.pending).toBeUndefined();
+  test('saying no does not hold up another try, but if the wallet had sent it anyway the calls still arrive', async () => {
+    const o = { onSui: 'unknown' as 'unknown' | 'success', now: Date.now() }, w = world(o), offer = await getOffer(ME, w.n);
+    const no = async () => { throw Object.assign(new Error('User rejected'), { code: 4001 }); };
+    await expect(buy(pay(offer, no), w.n)).rejects.toThrow('rejected');
+    expect(await resume(w.n)).toBeNull();
+    await expect(buy(pay(await getOffer(ME, w.n), no), w.n)).rejects.toThrow('rejected');
+    o.onSui = 'success';
+    expect(await resume(w.n)).toEqual(PASS);
+    expect(readSaved(w.n.store)!.payments).toEqual([]);
+    o.onSui = 'unknown';
+    const c = await getOffer(ME, w.n);
+    await expect(buy(pay(c, no), w.n)).rejects.toThrow('rejected');
+    o.now = c.offer.expiresAt + 121_000;
+    expect(await resume(w.n)).toBeNull();
+    expect(readSaved(w.n.store)!.payments).toEqual([]);
+  });
+
+  test('no answer except a clear one from Passki makes a paid purchase disappear', async () => {
+    const page = (status: number) => new Response('<html>', { status });
+    const w = world({ claims: [429, 403, 408, 402, 409, 401, 500, 429, 429, 429].map(page) });
+    await expect(buy(pay(await getOffer(ME, w.n), async () => ({ digest: DIGEST })), w.n)).rejects.toThrow('saved in this browser');
+    expect(await resume(w.n)).toEqual(PASS);
+  });
+
+  test('a refused payment stays saved with its details, does not block, and is tried again', async () => {
+    const no = () => Response.json({ price: '$0.50', error: 'Some problem.' }, { status: 402 });
+    const w = world({ claims: [no(), no(), no()] });
+    await expect(buy(pay(await getOffer(ME, w.n), async () => ({ digest: DIGEST })), w.n)).rejects.toThrow('Copy payment details');
+    expect(paymentDetails(w.n.store)).toContain(DIGEST);
+    expect(paymentDetails(w.n.store)).not.toContain(readSaved(w.n.store)!.secret);
+    expect(await resume(w.n)).toBeNull();
+    w.seen.claims.length = 0;
+    await resume(w.n).then((b) => b ?? resume(w.n));
+    expect(readSaved(w.n.store)!.payments).toEqual([]);
+  });
+
+  test('a wrong clock on this device does not let a payment that may still land be forgotten', async () => {
+    const o = { onSui: 'unknown' as 'unknown' | 'success', now: Date.now() + 3_600_000 }, w = world(o), offer = await getOffer(ME, w.n);
+    await buy(pay(offer, async () => { throw new Error('network'); }), w.n).catch(() => {});
+    await expect(resume(w.n)).rejects.toThrow('don\u2019t pay again');
+  });
+
+  test('a digest changed by the wallet is saved as soon as it is known', async () => {
+    const o = { onSui: 'unknown' as const }, w = world(o); let late: any;
+    w.n.lookup = async (d) => { late ??= readSaved(w.n.store)!.payments[0]!.digests; return d === 'other' ? 'success' : 'unknown'; };
+    expect(await buy(pay(await getOffer(ME, w.n), async () => ({ digest: 'other' })), w.n)).toEqual(PASS);
+    expect(late).toEqual(['other', DIGEST]);
+  });
+
+  test('an old price is not signed, and a storage failure after paying never says nothing was bought', async () => {
+    const o = { now: Date.now() }, w = world(o), old = await getOffer(ME, w.n);
+    o.now = old.offer.expiresAt - 30_000;
+    await expect(buy(pay(old, async () => ({ digest: DIGEST })), w.n)).rejects.toThrow('timed out');
+    o.now = Date.now();
+    expect(await buy(pay(await getOffer(ME, w.n), async () => { w.n.store.setItem = () => { throw new Error('full'); }; return { digest: DIGEST }; }), w.n)).toEqual(PASS);
   });
 
   test('a wallet that is short is told so in plain words', async () => {
     const w = world(), offer = await getOffer(ME, w.n), short = async () => { throw new Error('Transaction resolution failed: InsufficientCoinBalance in command 0'); };
     await expect(buy({ ...pay(offer, async () => ({ digest: DIGEST })), build: short }, w.n)).rejects.toThrow('have enough for this. Nothing was bought');
-    expect(readSaved(w.n.store)!.pending).toBeUndefined();
+    expect(readSaved(w.n.store)!.payments).toEqual([]);
   });
 
   test('a lost connection keeps the payment, blocks paying again, then finishes it', async () => {
@@ -76,17 +127,19 @@ describe('Buy 100 calls', () => {
     expect(signed).toBe(0);
     o.onSui = 'success';
     expect(await resume(w.n)).toEqual(PASS);
-    expect(readSaved(w.n.store)!.pending).toBeUndefined();
+    expect(readSaved(w.n.store)!.payments).toEqual([]);
   });
 
-  test('a payment Sui never saw is dropped only after its offer has run out', async () => {
-    const o = { onSui: 'unknown' as const, now: Date.now() }, w = world(o), offer = await getOffer(ME, w.n);
+  test('a payment Sui never saw stops blocking once its offer has run out, but is still kept', async () => {
+    const o = { onSui: 'unknown' as 'unknown' | 'success', now: Date.now() }, w = world(o), offer = await getOffer(ME, w.n);
     await buy(pay(offer, async () => { throw new Error('network'); }), w.n).catch(() => {});
-    o.now = offer.expiresAt;
+    o.now = offer.offer.expiresAt;
     await expect(resume(w.n)).rejects.toThrow('don\u2019t pay again');
-    o.now = offer.expiresAt + 121_000;
+    o.now = offer.offer.expiresAt + 121_000;
     expect(await resume(w.n)).toBeNull();
-    expect(readSaved(w.n.store)!.pending).toBeUndefined();
+    expect(readSaved(w.n.store)!.payments).toHaveLength(1);
+    o.onSui = 'success';
+    expect(await resume(w.n)).toEqual(PASS);
   });
 
   test('waits for Sui and Passki; if Passki stays down the payment is kept for later', async () => {
