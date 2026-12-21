@@ -32,8 +32,8 @@ const CACHE_MIN_MS = 60_000;
 const FAILURE_CACHE_MS = 60_000;
 const CACHE_ENTRIES = 1000;
 /** Limits per host name, so one name cannot push others out of the cache or be flooded with fetches through us. */
-const HOST_CACHE_ENTRIES = 4;
-const HOST_FETCHES_PER_MINUTE = 6;
+const HOST_CACHE_ENTRIES = 16;
+const HOST_FETCHES_PER_MINUTE = 20;
 /** RFC 9421 Appendix B.1.4 example key. Its private half is public, so it proves nothing. */
 const KNOWN_TEST_KEYS = new Set(['poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U']);
 
@@ -277,14 +277,20 @@ export function createDirectoryResolver(opts: { fetch?: typeof fetch; now?: () =
     if (hit && hit.fresh > now()) return hit.keys;
     let p = inflight.get(url);
     if (!p) {
-      const host = new URL(url).host;
-      const minute = now() - 60_000;
-      const times = (recent.get(host) ?? []).filter((x) => x > minute);
-      if (times.length >= HOST_FETCHES_PER_MINUTE) return hit?.keys && now() - hit.fetchedAt < 3_600_000 ? hit.keys : null;
-      times.push(now());
-      recent.delete(host);
-      recent.set(host, times);
-      while (recent.size > CACHE_ENTRIES) recent.delete(recent.keys().next().value!);
+      const u = new URL(url);
+      const host = u.host;
+      // Only new, caller-chosen URLs use the budget. Refreshing a known directory or reading the well-known one is
+      // already limited by the cache, and must go on when someone floods this host with junk.
+      if (!hit?.keys && !(u.pathname === WEB_BOT_AUTH_WELL_KNOWN && !u.search)) {
+        const bucket = host + (u.search ? '?' : '');
+        const minute = now() - 60_000;
+        const times = (recent.get(bucket) ?? []).filter((x) => x > minute);
+        if (times.length >= HOST_FETCHES_PER_MINUTE) return null;
+        times.push(now());
+        recent.delete(bucket);
+        recent.set(bucket, times);
+        while (recent.size > CACHE_ENTRIES) recent.delete(recent.keys().next().value!);
+      }
       p = load(url).then(({ keys, ttl }) => {
         const t = now();
         const old = cache.get(url);
@@ -292,7 +298,9 @@ export function createDirectoryResolver(opts: { fetch?: typeof fetch; now?: () =
         const keep = !keys && old?.keys && t - old.fetchedAt < 3_600_000;
         cache.delete(url);
         cache.set(url, keep ? { ...old, fresh: t + ttl } : { keys, fresh: t + ttl, fetchedAt: t });
-        const same = [...cache.keys()].filter((k) => new URL(k).host === host);
+        // Over the host limit, drop failures first, then URLs with a query, then the oldest.
+        const rank = (k: string) => (!cache.get(k)!.keys ? 0 : k.includes('?') ? 1 : 2);
+        const same = [...cache.keys()].filter((k) => new URL(k).host === host).sort((x, y) => rank(x) - rank(y));
         for (const k of same.slice(0, Math.max(0, same.length - HOST_CACHE_ENTRIES))) cache.delete(k);
         // Drop failures before good entries.
         if (cache.size > CACHE_ENTRIES) for (const [k, v] of cache) if (!v.keys) { cache.delete(k); break; }

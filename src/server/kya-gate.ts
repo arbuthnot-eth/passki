@@ -333,6 +333,16 @@ function clientFingerprint(request: Request, described: Record<string, string>):
   return (ip + '|' + ua).slice(0, 512);
 }
 
+/** An IPv4 address, or the /64 network of an IPv6 one, since a single caller usually holds a whole /64. */
+function callerNetwork(ip: string): string {
+  if (!ip.includes(':')) return ip;
+  const [head = '', tail] = ip.toLowerCase().split('::');
+  const left = head ? head.split(':') : [];
+  const right = tail ? tail.split(':') : [];
+  const all = tail === undefined ? left : [...left, ...Array(Math.max(0, 8 - left.length - right.length)).fill('0'), ...right];
+  return all.slice(0, 4).map((x) => x.replace(/^0+(?=.)/, '')).join(':');
+}
+
 /**
  * POST /api/kya/verify — body is an HTTP request descriptor:
  *   { method, url, headers?, body?, maxAutonomousUsd? }
@@ -406,7 +416,7 @@ async function evaluateDescriptor(
   const velocity = deps.velocity ? deps.velocity(clientFingerprint(request, describedHeaders)) : null;
   // Keyed on the caller's address alone: the described User-Agent is the caller's own text.
   const lookups = deps.velocity && describedHeaders['signature-agent'] != null
-    ? deps.velocity('web-bot-auth|' + (request.headers.get('cf-connecting-ip') ?? '')).count : 0;
+    ? deps.velocity('web-bot-auth|' + callerNetwork(request.headers.get('cf-connecting-ip') ?? '')).count : 0;
   if (lookups > KYA_DIRECTORY_LOOKUPS_PER_MINUTE) return kyaJson({ ok: false, error: 'too many Web Bot Auth checks; try again in a minute' }, 429);
   const result = await evaluateKyaRequest(
     { method, url: d.url as string, headers, body: describedBody },

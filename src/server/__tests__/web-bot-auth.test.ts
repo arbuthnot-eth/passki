@@ -132,12 +132,28 @@ describe('Web Bot Auth: key directory', () => {
     const r = createDirectoryResolver({ now: () => t, fetch: (async (u: string) => { calls.push(u); return Response.json(me.jwks); }) as unknown as typeof fetch });
     await r(AGENT);
     for (let i = 0; i < 300; i++) await r('https://victim.example.org/x?n=' + i);
-    expect(calls.filter((u) => u.includes('victim'))).toHaveLength(6);
+    expect(calls.filter((u) => u.includes('victim'))).toHaveLength(20);
     expect(await r(AGENT)).toHaveLength(1);
     expect(calls.filter((u) => u === AGENT)).toHaveLength(1);
     t += 61_000;
     await r('https://victim.example.org/y');
-    expect(calls.filter((u) => u.includes('victim'))).toHaveLength(7);
+    expect(calls.filter((u) => u.includes('victim'))).toHaveLength(21);
+  });
+
+  test('junk lookups on a host cannot block its real agents or keep a removed key alive', async () => {
+    let t = NOW, keys: unknown = me.jwks;
+    const known = 'https://agent.example.com';
+    const real = (u: string) => new URL(u).pathname === '/jwks.json' || u.endsWith('/.well-known/http-message-signatures-directory');
+    const r = createDirectoryResolver({ now: () => t, fetch: (async (u: string) => (real(u) ? Response.json(keys) : new Response('no', { status: 404 }))) as unknown as typeof fetch });
+    const flood = async () => { for (let i = 0; i < 40; i++) { await r('https://agent.example.com/junk' + i); await r(AGENT + '?n=' + i); } };
+    expect(await r(AGENT)).toHaveLength(1);
+    await flood();
+    expect(await r(AGENT)).toHaveLength(1);
+    expect(await r(known)).toHaveLength(1); // cold, during the flood
+    t += 61_000; keys = { keys: [] };
+    await flood();
+    expect(await r(AGENT)).toEqual([]);
+    expect(await r(known)).toEqual([]);
   });
 
   test('redirects, errors, oversized and malformed answers are failures', async () => {
@@ -193,6 +209,15 @@ describe('KYA gate with Web Bot Auth', () => {
     const post = (i: number) => { const s = sign(); return handleKyaVerifyPost(new Request('https://passki.xyz/api/kya/verify', { method: 'POST', headers: { 'cf-connecting-ip': '203.0.113.9' }, body: JSON.stringify({ ...s, headers: { ...s.headers, 'user-agent': 'ua' + i } }) }), { ...gate, consumeNonce: () => true, velocity }); };
     for (let i = 0; i < 60; i++) expect((await post(i)).status).toBe(200);
     expect((await post(61)).status).toBe(429);
+  });
+
+  test('one IPv6 network shares one budget', async () => {
+    const keys = new Set<string>();
+    const velocity = (k: string) => { if (k.startsWith('web-bot-auth|')) keys.add(k); return { count: 1, windowSeconds: 60 }; };
+    for (const ip of ['2001:db8:1:2::1', '2001:db8:1:2:ffff::9', '2001:0db8:0001:0002:a:b:c:d', '2001:db8:1:3::1']) {
+      await handleKyaVerifyPost(new Request('https://passki.xyz/api/kya/verify', { method: 'POST', headers: { 'cf-connecting-ip': ip }, body: JSON.stringify(sign()) }), { ...gate, consumeNonce: () => true, velocity });
+    }
+    expect(keys.size).toBe(2);
   });
 
   test('forged is denied, unknown is challenged, and it can never stand in for a palias', async () => {
