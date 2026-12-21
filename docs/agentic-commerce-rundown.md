@@ -381,21 +381,22 @@ schemas) and by enforcing agent identity policy at the edge boundary.
   within a window) onto an ephemeral agent card. The check runs atomically inside the card authorize call on the
   existing `PASSKI_X402_HUB` `"agent-cards"` instance. A trip denies the spend and freezes the card as
   `status: "frozen_circuit_breaker"` with the exact reason and window totals in `$`, until the owner unfreezes it
-  (owner-signed `unfreeze`, which resets the rolling windows).
+  (owner-signed `unfreeze`, which resets the rolling windows). The agent declares the payee itself, so the per-merchant
+  cap is a guide; the hourly and daily caps are the hard limits.
 - **Payment disputes** (`/api/recourse/disputes`, `/api/recourse/disputes/:id`, `/api/recourse/agent/:name`,
   `/api/recourse/disputes/:id/resolve`): the agent or the card owner opens an ML-DSA-65 signed dispute over a Sui USDC
   payment, with a signed receipt or an anchored receipt batch as evidence. This is a verifiable record, not insurance:
   Passki holds no funds and pays nothing out.
   - Every dispute names an agent card, and only that card's owner can decide it. An owner can only dispute a payment the
-    agent itself signed for on that card, so nobody can put disputes on another agent's record. Only the agent can use a
-    stealth receipt as evidence.
+    agent itself signed for on that card: same payee, at least the receipt amount, paid within an hour of the approval.
+    Each approved spend backs one owner dispute. Only the agent can use a stealth receipt as evidence.
   - One dispute per payment; the disputed `$` cannot exceed the receipt; default window 7 days after the payment.
   - `refunded` is accepted only when Sui mainnet shows a later, successful transaction in which the merchant address
     loses, and the agent or owner address gains, at least the disputed USDC. One refund transaction settles one dispute.
     Refunds sent from another merchant wallet, or into a refund vault object, cannot be verified and are not accepted.
   - Signed requests (limits, freeze, unfreeze, open, resolve) work once and expire after 5 minutes.
-- **NIST FIPS 204 compliance**: `/api/kya/jwks/:name` advertises `"standard": "NIST FIPS 204"`, `"alg": "ML-DSA-65"`,
-  `"securityLevel": "NIST Level 3"`, and `passki-agent doctor` includes a `fips_204_compliance` check.
+- **FIPS 204 algorithm metadata** (names the algorithm; it is not a certification): `/api/kya/jwks/:name` lists `"standard": "NIST FIPS 204"`, `"alg": "ML-DSA-65"`,
+  `"securityLevel": "NIST Level 3"`, and `passki-agent doctor` includes a `fips_204_algorithm` check.
 - **SDK / CLI / MCP**: SDK `configureLossLimits`, `unfreezeLossLimits`, `fetchLossLimits`, `openDispute`, `fetchDispute`,
   `listAgentDisputes`, `resolveDispute`; CLI `passki-agent card limits ...` and `passki-agent dispute open|status|list`;
   MCP `passki_dispute_open` and `passki_dispute_status`.

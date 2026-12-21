@@ -14,10 +14,15 @@ import {
   applyResolution,
   emptyLossLimitPolicy,
   refundAlreadyUsed,
+  addSpend,
+  merchantKey,
+  SPEND_MATCH_AFTER_MS,
+  SPEND_MATCH_BEFORE_MS,
+  type DisputeInsertRefusal,
+  type MerchantTotal,
+  type WindowTotals,
   evaluateLossLimits,
-  windowTotals,
   type DisputeRecord,
-  type LossEvent,
   type LossLimitConfig,
   type LossLimitPolicy,
   type RecourseOutcome,
@@ -983,11 +988,12 @@ export class PasskiX402Hub extends DurableObject<PasskiHubEnv> {
       'dispute_id TEXT PRIMARY KEY, agent_label TEXT NOT NULL, claimant_label TEXT NOT NULL, owner_label TEXT NOT NULL, card_id TEXT, ' +
       'reason_code TEXT NOT NULL, disputed_micro_usd TEXT NOT NULL, tx_digest TEXT NOT NULL, merchant TEXT, evidence_kind TEXT NOT NULL, ' +
       'evidence_hash TEXT NOT NULL, evidence_ref TEXT NOT NULL, evidence_signer TEXT NOT NULL, payment_at TEXT, refund_window_ends_at TEXT NOT NULL, ' +
-      'status TEXT NOT NULL, refund_tx_digest TEXT, rejection_reason TEXT, resolution_note TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, resolved_at TEXT)',
+      'status TEXT NOT NULL, authorization_id TEXT, refund_tx_digest TEXT, rejection_reason TEXT, resolution_note TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, resolved_at TEXT)',
     );
     sql.exec('CREATE INDEX IF NOT EXISTS idx_recourse_disputes_agent ON recourse_disputes (agent_label, created_at)');
     sql.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_recourse_disputes_payment ON recourse_disputes (agent_label, tx_digest)');
     sql.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_recourse_disputes_refund ON recourse_disputes (refund_tx_digest) WHERE refund_tx_digest IS NOT NULL');
+    sql.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_recourse_disputes_spend ON recourse_disputes (authorization_id) WHERE authorization_id IS NOT NULL');
     this._agentCardSchemaReady = true;
   }
 
@@ -1021,11 +1027,19 @@ export class PasskiX402Hub extends DurableObject<PasskiHubEnv> {
     );
   }
 
-  private lossEventsLoad(cardId: string): LossEvent[] {
-    return this.ctx.storage.sql.exec('SELECT * FROM agent_card_loss_events WHERE card_id = ?', cardId).toArray().map((x) => {
-      const r = x as Record<string, unknown>;
-      return { authorizationId: String(r.authorization_id), cardId: String(r.card_id), merchant: String(r.merchant), amountMicroUsd: Number(r.amount_micro_usd), counted: Number(r.counted) === 1, createdAtMs: Number(r.created_at_ms) };
-    });
+  /** Same rules as windowTotals() and merchantTotals(), summed in SQL so a busy card never loads its events. */
+  private lossTotals(p: LossLimitPolicy, nowMs: number, merchant: string | null): WindowTotals {
+    const amt = 'CAST(amount_micro_usd AS INTEGER)';
+    const hour = nowMs - 3_600_000;
+    const vel = p.velocityWindowSeconds == null ? nowMs : nowMs - p.velocityWindowSeconds * 1000;
+    const r = this.ctx.storage.sql.exec(
+      `SELECT COALESCE(SUM(${amt}), 0) AS d, COALESCE(SUM(CASE WHEN created_at_ms > ? THEN ${amt} END), 0) AS h, ` +
+      `COALESCE(SUM(CASE WHEN merchant = ? THEN ${amt} END), 0) AS m, COALESCE(SUM(CASE WHEN created_at_ms > ? THEN ${amt} END), 0) AS v, ` +
+      'COUNT(CASE WHEN created_at_ms > ? THEN 1 END) AS n FROM agent_card_loss_events ' +
+      'WHERE card_id = ? AND counted = 1 AND created_at_ms > ? AND created_at_ms <= ? AND created_at_ms >= ?',
+      hour, merchant === null ? null : merchantKey(merchant), vel, vel, p.cardId, nowMs - 86_400_000, nowMs, p.resetAtMs ?? 0,
+    ).toArray()[0] as Record<string, unknown>;
+    return { hourlyMicroUsd: Number(r.h), dailyMicroUsd: Number(r.d), merchantMicroUsd: Number(r.m), velocityMicroUsd: Number(r.v), velocityCount: Number(r.n) };
   }
 
   private lossEventRelease(authorizationId: string): void {
@@ -1037,7 +1051,7 @@ export class PasskiX402Hub extends DurableObject<PasskiHubEnv> {
     const p = this.lossPolicyLoad(cardId);
     if (!p) return null;
     if (p.frozen) return frozenOutcome(p);
-    const t = windowTotals(p, this.lossEventsLoad(cardId), nowMs, merchant, { merchant, amountMicroUsd });
+    const t = addSpend(p, this.lossTotals(p, nowMs, merchant), amountMicroUsd);
     const trip = evaluateLossLimits(p, t, merchant);
     if (!trip) return null;
     const iso = new Date(nowMs).toISOString();
@@ -1055,9 +1069,16 @@ export class PasskiX402Hub extends DurableObject<PasskiHubEnv> {
     return !!this.lossPolicyLoad(cardId)?.frozen;
   }
 
-  async recoursePolicyGet(cardId: string): Promise<{ policy: LossLimitPolicy | null; events: LossEvent[] }> {
+  async recoursePolicyGet(cardId: string, nowMs: number): Promise<{ policy: LossLimitPolicy | null; totals: WindowTotals; merchants: MerchantTotal[] }> {
     this.ensureAgentCardSchema();
-    return { policy: this.lossPolicyLoad(cardId), events: this.lossEventsLoad(cardId) };
+    const policy = this.lossPolicyLoad(cardId);
+    const p = policy ?? emptyLossLimitPolicy(cardId, nowMs);
+    const merchants = this.ctx.storage.sql.exec(
+      'SELECT merchant, SUM(CAST(amount_micro_usd AS INTEGER)) AS total FROM agent_card_loss_events ' +
+      'WHERE card_id = ? AND counted = 1 AND created_at_ms > ? AND created_at_ms <= ? AND created_at_ms >= ? GROUP BY merchant ORDER BY total DESC LIMIT 50',
+      cardId, nowMs - 86_400_000, nowMs, p.resetAtMs ?? 0,
+    ).toArray().map((x) => { const r = x as Record<string, unknown>; return { merchant: String(r.merchant), microUsd: Number(r.total) }; });
+    return { policy, totals: this.lossTotals(p, nowMs, null), merchants };
   }
 
   async recoursePolicyConfigure(cardId: string, cfg: LossLimitConfig, nowMs: number): Promise<LossLimitPolicy> {
@@ -1091,7 +1112,7 @@ export class PasskiX402Hub extends DurableObject<PasskiHubEnv> {
     const s = (v: unknown) => (v == null ? null : String(v));
     return {
       disputeId: String(row.dispute_id), agentLabel: String(row.agent_label), claimantLabel: String(row.claimant_label), ownerLabel: String(row.owner_label),
-      cardId: s(row.card_id), reasonCode: String(row.reason_code) as DisputeRecord['reasonCode'], disputedMicroUsd: Number(row.disputed_micro_usd),
+      cardId: s(row.card_id), authorizationId: s(row.authorization_id), reasonCode: String(row.reason_code) as DisputeRecord['reasonCode'], disputedMicroUsd: Number(row.disputed_micro_usd),
       txDigest: String(row.tx_digest), merchant: s(row.merchant), evidenceKind: String(row.evidence_kind) as DisputeRecord['evidenceKind'],
       evidenceHash: String(row.evidence_hash), evidenceRef: String(row.evidence_ref), evidenceSignerAddress: String(row.evidence_signer),
       paymentAt: s(row.payment_at), refundWindowEndsAt: String(row.refund_window_ends_at), status: String(row.status) as DisputeRecord['status'],
@@ -1105,29 +1126,34 @@ export class PasskiX402Hub extends DurableObject<PasskiHubEnv> {
     return rows.length ? this.disputeRow(rows[0] as Record<string, unknown>) : null;
   }
 
-  /** True when the agent signed, and the card approved, a spend to this payee of at least this amount. */
-  async recourseHasApprovedSpend(cardId: string, payee: string, minMicroUsd: number): Promise<boolean> {
+  /** Undisputed approved spends to this payee of at least this amount around paidAtMs, latest first. */
+  async recourseFindApprovedSpend(cardId: string, payee: string, minMicroUsd: number, paidAtMs: number): Promise<string[]> {
     this.ensureAgentCardSchema();
     return this.ctx.storage.sql.exec(
-      'SELECT 1 FROM agent_card_loss_events e JOIN agent_card_authorizations a ON a.authorization_id = e.authorization_id AND a.card_id = e.card_id ' +
+      'SELECT e.authorization_id AS id FROM agent_card_loss_events e JOIN agent_card_authorizations a ON a.authorization_id = e.authorization_id AND a.card_id = e.card_id ' +
       'LEFT JOIN agent_card_step_ups s ON s.step_up_id = a.step_up_id ' +
-      "WHERE e.card_id = ? AND lower(e.merchant) = lower(?) AND CAST(e.amount_micro_usd AS INTEGER) >= ? AND (a.status = 'approved' OR s.status = 'approved') LIMIT 1",
-      cardId, payee, minMicroUsd,
-    ).toArray().length > 0;
+      'WHERE e.card_id = ? AND e.created_at_ms >= ? AND e.created_at_ms <= ? AND e.merchant = ? AND CAST(e.amount_micro_usd AS INTEGER) >= ? ' +
+      "AND (a.status = 'approved' OR s.status = 'approved') " +
+      'AND NOT EXISTS (SELECT 1 FROM recourse_disputes d WHERE d.authorization_id = e.authorization_id) ORDER BY e.created_at_ms DESC LIMIT 1',
+      cardId, paidAtMs - SPEND_MATCH_AFTER_MS, paidAtMs + SPEND_MATCH_BEFORE_MS, merchantKey(payee), minMicroUsd,
+    ).toArray().map((r) => String((r as Record<string, unknown>).id));
   }
 
-  async recourseDisputeInsert(d: DisputeRecord): Promise<{ inserted: boolean; reason?: 'dispute_id_exists' | 'payment_already_disputed' }> {
+  async recourseDisputeInsert(d: DisputeRecord): Promise<{ inserted: boolean; reason?: DisputeInsertRefusal }> {
     this.ensureAgentCardSchema();
     if (this.disputeLoad(d.disputeId)) return { inserted: false, reason: 'dispute_id_exists' };
     if (this.ctx.storage.sql.exec('SELECT 1 FROM recourse_disputes WHERE agent_label = ? AND tx_digest = ?', d.agentLabel, d.txDigest).toArray().length) {
       return { inserted: false, reason: 'payment_already_disputed' };
     }
+    if (d.authorizationId && this.ctx.storage.sql.exec('SELECT 1 FROM recourse_disputes WHERE authorization_id = ?', d.authorizationId).toArray().length) {
+      return { inserted: false, reason: 'spend_already_disputed' };
+    }
     this.ctx.storage.sql.exec(
       'INSERT INTO recourse_disputes (dispute_id, agent_label, claimant_label, owner_label, card_id, reason_code, disputed_micro_usd, tx_digest, merchant, ' +
-      'evidence_kind, evidence_hash, evidence_ref, evidence_signer, payment_at, refund_window_ends_at, status, refund_tx_digest, rejection_reason, resolution_note, created_at, updated_at, resolved_at) ' +
-      'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      'evidence_kind, evidence_hash, evidence_ref, evidence_signer, payment_at, refund_window_ends_at, status, authorization_id, refund_tx_digest, rejection_reason, resolution_note, created_at, updated_at, resolved_at) ' +
+      'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       d.disputeId, d.agentLabel, d.claimantLabel, d.ownerLabel, d.cardId, d.reasonCode, String(d.disputedMicroUsd), d.txDigest, d.merchant,
-      d.evidenceKind, d.evidenceHash, d.evidenceRef, d.evidenceSignerAddress, d.paymentAt, d.refundWindowEndsAt, d.status, d.refundTxDigest,
+      d.evidenceKind, d.evidenceHash, d.evidenceRef, d.evidenceSignerAddress, d.paymentAt, d.refundWindowEndsAt, d.status, d.authorizationId, d.refundTxDigest,
       d.rejectionReason, d.resolutionNote, d.createdAt, d.updatedAt, d.resolvedAt,
     );
     return { inserted: true };
@@ -1327,7 +1353,7 @@ export class PasskiX402Hub extends DurableObject<PasskiHubEnv> {
     );
     sql.exec(
       'INSERT OR REPLACE INTO agent_card_loss_events (authorization_id, card_id, merchant, amount_micro_usd, counted, created_at_ms) VALUES (?, ?, ?, ?, 1, ?)',
-      auth.authorizationId, c.cardId, i.payee, String(i.amountMicroUsd), i.nowMs,
+      auth.authorizationId, c.cardId, merchantKey(i.payee), String(i.amountMicroUsd), i.nowMs,
     );
     return { ok: true, value: { replay: false, authorization: auth, stepUp, card: c } };
   }
@@ -1372,6 +1398,8 @@ export class PasskiX402Hub extends DurableObject<PasskiHubEnv> {
       c.heldMicroUsd -= fresh.amountMicroUsd;
       c.spentMicroUsd += fresh.amountMicroUsd;
       fresh.status = 'approved';
+      // Counts from the approval, even when an unfreeze cleared the windows while it was pending.
+      sql.exec('UPDATE agent_card_loss_events SET counted = 1, created_at_ms = ? WHERE authorization_id = ?', i.nowMs, fresh.authorizationId);
     } else {
       c.heldMicroUsd -= fresh.amountMicroUsd;
       fresh.status = 'rejected';

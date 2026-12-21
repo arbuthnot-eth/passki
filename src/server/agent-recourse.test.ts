@@ -15,7 +15,7 @@ import {
 } from './agent-card.js';
 import {
   createMemoryRecourseStore, handleDisputeGet, handleDisputeOpen, handleDisputeResolve, handleDisputesByAgent,
-  handleRecourseLimitsGet, handleRecourseLimitsPost, sanitizeDisputeId, type RecourseDeps,
+  handleRecourseLimitsGet, handleRecourseLimitsPost, refundProblem, sanitizeDisputeId, type DisputeRecord, type RecourseDeps,
 } from './agent-recourse.js';
 import { createMemoryReceiptBatchStore, handleReceiptBatchAnchorPost } from './receipt-batch-anchor.js';
 import type { SuiPayTxFacts } from './suipay-verify.js';
@@ -49,6 +49,7 @@ const lookupPq = async (label: string) => (registry[label] ? { claimed: true, pq
 interface Ctx { clock: Date; cards: ReturnType<typeof createMemoryAgentCardStore>; cardDeps: AgentCardDeps; deps: RecourseDeps; batches: ReturnType<typeof createMemoryReceiptBatchStore>; chain: Map<string, SuiPayTxFacts> }
 function ctx(): Ctx {
   const cards = createMemoryAgentCardStore();
+  const store = createMemoryRecourseStore(cards);
   const batches = createMemoryReceiptBatchStore();
   const chain = new Map<string, SuiPayTxFacts>();
   const nonces = new Set<string>();
@@ -59,9 +60,10 @@ function ctx(): Ctx {
     cardDeps: { store: cards, lookupPq, now: () => c.clock },
     batches,
     deps: {
-      cards, store: createMemoryRecourseStore(cards), lookupPq, now: () => c.clock,
+      cards, store, lookupPq, now: () => c.clock,
       getAnchoredBatch: (id) => batches.get(id),
-      hasApprovedSpend: (id, payee, micro) => cards.hasApprovedSpend(id, payee, micro),
+      findApprovedSpend: async (id, payee, micro, at) => (await cards.findApprovedSpend(id, payee, micro, at))
+        .filter((a) => ![...store.disputes.values()].some((d) => d.authorizationId === a)),
       consumeNonce: async (key) => { if (nonces.has(key)) return false; nonces.add(key); return true; },
       fetchTxFacts: async (digest) => chain.get(digest) ?? null,
     },
@@ -297,9 +299,9 @@ describe('recourse: cryptographic disputes', () => {
     expect((await resolveDispute(owner, did, { ownerPalias: 'rec-owner.passki.eth', decision: 'rejected', rejectionReason: 'no' }, opts(c))).status).toBe(409);
   });
 
-  test('rejection records the reason; $ coverage accounting separates rejected from covered', async () => {
+  test('rejection records the reason; $ totals separate rejected from refunded', async () => {
     const c = ctx();
-    const env = await receipt(agent);
+    const env = await receipt(agent, { timestamp: '2026-12-21T12:00:00.000Z' });
     const id = await mint(c);
     expect((await spend(c, id, '0.005')).decision).toBe('approved');
     const opened = await openDispute(owner, {
@@ -433,6 +435,7 @@ describe('recourse: cryptographic disputes', () => {
 });
 
 describe('recourse: abuse cases', () => {
+  const PAID = '2026-12-21T12:00:00.000Z';
   const TX = '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU';
   const TX2 = '8xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU';
   const open = async (c: Ctx, who: A, claimant: string, cardId: string, env: unknown, over: Record<string, unknown> = {}) => openDispute(who, {
@@ -462,12 +465,48 @@ describe('recourse: abuse cases', () => {
   test('an owner dispute needs an agent-signed spend to the same payee for at least the receipt amount', async () => {
     const c = ctx();
     const id = await mint(c);
-    const env = await receipt(agent);
+    const env = await receipt(agent, { timestamp: PAID });
     await spend(c, id, '0.005', M2);
     await spend(c, id, '0.004', M1);
     expect((await open(c, owner, 'rec-owner', id, env)).status).toBe(403);
     await spend(c, id, '0.005', M1);
     expect((await open(c, owner, 'rec-owner', id, env)).status).toBe(201);
+  });
+
+  test('one approved spend backs one owner dispute, and only for a payment made around it', async () => {
+    const c = ctx();
+    const id = await mint(c);
+    await spend(c, id, '0.005');
+    const old = await open(c, owner, 'rec-owner', id, await receipt(agent, { timestamp: '2026-12-21T11:00:00.000Z' }));
+    expect(old.body.reason).toBe('payment_not_on_card');
+    expect((await open(c, owner, 'rec-owner', id, await receipt(agent, { timestamp: PAID }))).status).toBe(201);
+    const second = await open(c, owner, 'rec-owner', id, await receipt(agent, { timestamp: PAID, txDigest: TX2 }), { txDigest: TX2 });
+    expect(second.status).toBe(403);
+    await spend(c, id, '0.005');
+    expect((await open(c, owner, 'rec-owner', id, await receipt(agent, { timestamp: PAID, txDigest: TX2 }), { txDigest: TX2 })).status).toBe(201);
+  });
+
+  test('respelling a merchant does not get around the per-merchant cap', async () => {
+    for (const names of [['shop.example', 'SHOP.example', 'shop.example.'], ['0x' + '0a'.repeat(32), '0x' + '0A'.repeat(32), '0x' + ('0a'.repeat(32)).slice(1)]]) {
+      const c = ctx();
+      const id = await mint(c);
+      await configureLossLimits(owner, id, { ownerPalias: 'rec-owner.passki.eth', perMerchantCapUsd: '5.00' }, opts(c));
+      expect((await spend(c, id, '2.00', names[0])).status).toBe(200);
+      expect((await spend(c, id, '2.00', names[1])).status).toBe(200);
+      const third = await spend(c, id, '2.00', names[2]);
+      expect(third.status).toBe(403);
+      expect(third.body.reason).toBe('frozen_circuit_breaker');
+    }
+  });
+
+  test('a refund transaction with a second USDC payer is not proof', () => {
+    const d = { disputedMicroUsd: 5000, txDigest: TX, merchant: M1, paymentAt: PAID } as DisputeRecord;
+    const facts = refundFacts({ timestampMs: Date.parse(PAID) + 1000, balanceChanges: [
+      { owner: M1, coinType: SUI_USDC, amount: -5000n }, { owner: '0x' + 'c1'.repeat(32), coinType: SUI_USDC, amount: 5000n },
+      { owner: M2, coinType: SUI_USDC, amount: -5000n }, { owner: agent.address, coinType: SUI_USDC, amount: 5000n },
+    ] });
+    expect(refundProblem(d, REFUND_TX, facts, [agent.address])).toContain('more than one USDC payer');
+    expect(refundProblem(d, REFUND_TX, refundFacts({ timestampMs: Date.parse(PAID) + 1000 }), [agent.address])).toBeNull();
   });
 
   test('one dispute per payment', async () => {
@@ -556,11 +595,11 @@ describe('recourse: abuse cases', () => {
   });
 });
 
-describe('NIST FIPS 204 compliance metadata', () => {
+describe('NIST FIPS 204 algorithm metadata', () => {
   test('GET /api/kya/jwks/:name advertises NIST FIPS 204 ML-DSA-65 at NIST Level 3', async () => {
     const res = await handleKyaJwksGet('rec-bot', async () => ({ claimed: true, pqAddress: agent.address.toLowerCase() }));
-    const j = (await res.json()) as { compliance: Record<string, string>; keys: Array<Record<string, string>> };
-    expect(j.compliance).toMatchObject({ standard: 'NIST FIPS 204', alg: 'ML-DSA-65', securityLevel: 'NIST Level 3' });
+    const j = (await res.json()) as { algorithmStandard: Record<string, string>; keys: Array<Record<string, string>> };
+    expect(j.algorithmStandard).toMatchObject({ standard: 'NIST FIPS 204', alg: 'ML-DSA-65', securityLevel: 'NIST Level 3' });
     expect(j.keys[0]).toMatchObject({ standard: 'NIST FIPS 204', alg: 'ML-DSA-65', securityLevel: 'NIST Level 3' });
   });
 });

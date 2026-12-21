@@ -25,6 +25,9 @@ import {
 import {
   evaluateLossLimits,
   windowTotals,
+  merchantKey,
+  SPEND_MATCH_AFTER_MS,
+  SPEND_MATCH_BEFORE_MS,
   type LossEvent,
   type LossLimitPolicy,
 } from './agent-recourse.js';
@@ -251,7 +254,7 @@ export function cardStatus(card: AgentCardRecord, nowMs: number): AgentCardStatu
 
 // ── in-memory store (tests / fallback) ──────────────────────────────────────
 
-export function createMemoryAgentCardStore(): AgentCardStore & { lossPolicies: Map<string, LossLimitPolicy>; lossEvents: LossEvent[]; hasApprovedSpend(cardId: string, payee: string, minMicroUsd: number): Promise<boolean> } {
+export function createMemoryAgentCardStore(): AgentCardStore & { lossPolicies: Map<string, LossLimitPolicy>; lossEvents: LossEvent[]; findApprovedSpend(cardId: string, payee: string, minMicroUsd: number, paidAtMs: number): Promise<string[]> } {
   const cards = new Map<string, AgentCardRecord>();
   const stepUps = new Map<string, StepUpRecord>();
   const auths = new Map<string, AuthorizationRecord>(); // key cardId + '\\n' + nonce
@@ -365,6 +368,8 @@ export function createMemoryAgentCardStore(): AgentCardStore & { lossPolicies: M
         c.heldMicroUsd -= s.amountMicroUsd;
         c.spentMicroUsd += s.amountMicroUsd;
         s.status = 'approved';
+        // Counts from the approval, even when an unfreeze cleared the windows while it was pending.
+        for (const e of lossEvents) if (e.authorizationId === s.authorizationId) { e.counted = true; e.createdAtMs = i.nowMs; }
       } else {
         c.heldMicroUsd -= s.amountMicroUsd;
         s.status = 'rejected';
@@ -375,13 +380,14 @@ export function createMemoryAgentCardStore(): AgentCardStore & { lossPolicies: M
     },
     lossPolicies,
     lossEvents,
-    /** True when the agent signed, and the card approved, a spend to this payee of at least this amount. */
-    async hasApprovedSpend(cardId, payee, minMicroUsd) {
-      return lossEvents.some((e) => {
-        if (e.cardId !== cardId || e.merchant.toLowerCase() !== payee.toLowerCase() || e.amountMicroUsd < minMicroUsd) return false;
+    /** Approved spends to this payee of at least this amount around paidAtMs, latest first. The recourse store refuses reuse. */
+    async findApprovedSpend(cardId, payee, minMicroUsd, paidAtMs) {
+      return lossEvents.filter((e) => {
+        if (e.cardId !== cardId || merchantKey(e.merchant) !== merchantKey(payee) || e.amountMicroUsd < minMicroUsd) return false;
+        if (e.createdAtMs < paidAtMs - SPEND_MATCH_AFTER_MS || e.createdAtMs > paidAtMs + SPEND_MATCH_BEFORE_MS) return false;
         const a = [...auths.values()].find((x) => x.authorizationId === e.authorizationId);
         return a?.status === 'approved' || (!!a?.stepUpId && stepUps.get(a.stepUpId)?.status === 'approved');
-      });
+      }).sort((x, y) => y.createdAtMs - x.createdAtMs).map((e) => e.authorizationId);
     },
   };
 }

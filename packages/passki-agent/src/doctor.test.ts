@@ -38,7 +38,7 @@ function mockFetch(o: MockOpts = {}): typeof fetch {
     if (url.startsWith('https://api.coinbase.com/')) return o.price === false ? json({}, 503) : json({ data: { amount: '0.58', base: 'SUI', currency: 'USD' } });
     if (url.includes('/v1/tip-config')) return o.relay === false ? json({}, 503) : json(TIP);
     if (url.includes('/api/pq/name/')) return json({ ok: true, name: 'juno-agent.passki.eth', bound: o.bound !== false, scheme: 'ml-dsa-65', pqAddress: o.bound === false ? null : PQ });
-    if (url.includes('/api/kya/jwks/')) return json({ ok: true, name: 'juno-agent.passki.eth', bound: o.bound !== false, compliance: { standard: 'NIST FIPS 204', alg: 'ML-DSA-65', securityLevel: 'NIST Level 3' }, keys: [{ alg: 'ML-DSA-65' }] });
+    if (url.includes('/api/kya/jwks/')) return json({ ok: true, name: 'juno-agent.passki.eth', bound: o.bound !== false, algorithmStandard: { standard: 'NIST FIPS 204', alg: 'ML-DSA-65', securityLevel: 'NIST Level 3' }, keys: [{ alg: 'ML-DSA-65' }] });
     if (url.includes('/api/license/')) {
       const h: Record<string, string> = {};
       if (o.x402 !== false) h['payment-required'] = X402;
@@ -64,7 +64,7 @@ describe('passki-agent doctor', () => {
     expect(r.ok).toBe(true);
     expect(r.readOnly).toBe(true);
     expect(r.zeroSecret).toBe(true);
-    expect(r.checks.map((c) => c.id)).toEqual(['ml_dsa_65_self_test', 'passki_api_health', 'fips_204_compliance', 'http_402_dual_challenge', 'usd_price_feed', 'walrus_mainnet_relay']);
+    expect(r.checks.map((c) => c.id)).toEqual(['ml_dsa_65_self_test', 'passki_api_health', 'fips_204_algorithm', 'http_402_dual_challenge', 'usd_price_feed', 'walrus_mainnet_relay']);
     expect(r.counts).toEqual({ pass: 6, warn: 0, fail: 0 });
     const ml = byId(r, 'ml_dsa_65_self_test');
     expect(ml.details!.tamperRejected).toBe(true);

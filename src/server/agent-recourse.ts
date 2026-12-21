@@ -113,6 +113,17 @@ export function emptyLossLimitPolicy(cardId: string, nowMs: number): LossLimitPo
   };
 }
 
+/**
+ * One key per merchant, however the agent spells it: case, a trailing dot and address zero-padding do not matter.
+ * The agent still chooses the payee it declares, so the hourly and daily caps are the hard limits.
+ */
+export function merchantKey(payee: string): string {
+  const p = payee.toLowerCase().replace(/\.+$/, '');
+  if (!/^0x[0-9a-f]{1,64}$/.test(p)) return p;
+  const hex = p.slice(2).replace(/^0+/, '');
+  return '0x' + hex.padStart(hex.length <= 40 ? 40 : 64, '0');
+}
+
 export interface WindowTotals {
   hourlyMicroUsd: number;
   dailyMicroUsd: number;
@@ -129,23 +140,29 @@ export function windowTotals(
   const reset = policy.resetAtMs ?? -Infinity;
   const vWin = (policy.velocityWindowSeconds ?? 0) * 1000;
   const t: WindowTotals = { hourlyMicroUsd: 0, dailyMicroUsd: 0, merchantMicroUsd: 0, velocityMicroUsd: 0, velocityCount: 0 };
-  const m = merchant ?? candidate?.merchant ?? null;
+  const m = merchant === null ? (candidate ? merchantKey(candidate.merchant) : null) : merchantKey(merchant);
   for (const e of events) {
     if (!e.counted || e.cardId !== policy.cardId || e.createdAtMs < reset || e.createdAtMs > nowMs) continue;
     if (e.createdAtMs > nowMs - HOUR_MS) t.hourlyMicroUsd += e.amountMicroUsd;
     if (e.createdAtMs > nowMs - DAY_MS) {
       t.dailyMicroUsd += e.amountMicroUsd;
-      if (m !== null && e.merchant === m) t.merchantMicroUsd += e.amountMicroUsd;
+      if (m !== null && merchantKey(e.merchant) === m) t.merchantMicroUsd += e.amountMicroUsd;
     }
     if (vWin > 0 && e.createdAtMs > nowMs - vWin) { t.velocityMicroUsd += e.amountMicroUsd; t.velocityCount++; }
   }
-  if (candidate) {
-    t.hourlyMicroUsd += candidate.amountMicroUsd;
-    t.dailyMicroUsd += candidate.amountMicroUsd;
-    if (m !== null && candidate.merchant === m) t.merchantMicroUsd += candidate.amountMicroUsd;
-    if (vWin > 0) { t.velocityMicroUsd += candidate.amountMicroUsd; t.velocityCount++; }
-  }
-  return t;
+  return candidate ? addSpend(policy, t, candidate.amountMicroUsd) : t;
+}
+
+/** Totals as they would be with one more spend to the same merchant. */
+export function addSpend(policy: LossLimitPolicy, t: WindowTotals, amountMicroUsd: number): WindowTotals {
+  const v = policy.velocityWindowSeconds != null;
+  return {
+    hourlyMicroUsd: t.hourlyMicroUsd + amountMicroUsd,
+    dailyMicroUsd: t.dailyMicroUsd + amountMicroUsd,
+    merchantMicroUsd: t.merchantMicroUsd + amountMicroUsd,
+    velocityMicroUsd: t.velocityMicroUsd + (v ? amountMicroUsd : 0),
+    velocityCount: t.velocityCount + (v ? 1 : 0),
+  };
 }
 
 export type TripReason = 'hourly_cap_exceeded' | 'daily_cap_exceeded' | 'per_merchant_cap_exceeded' | 'velocity_spike';
@@ -175,9 +192,8 @@ function usdView(micro: number) {
   return { microUsd: micro, usd: microUsdToUsdNumber(micro), formatted: microUsdToUsdString(micro) };
 }
 
-export function lossLimitView(card: AgentCardRecord, policy: LossLimitPolicy | null, events: readonly LossEvent[], nowMs: number, origin: string) {
+export function lossLimitView(card: AgentCardRecord, policy: LossLimitPolicy | null, t: WindowTotals, merchants: MerchantTotal[], nowMs: number, origin: string) {
   const p = policy ?? emptyLossLimitPolicy(card.cardId, nowMs);
-  const t = windowTotals(p, events, nowMs, null);
   const cs = cardStatus(card, nowMs);
   const status = cs === 'active' && p.frozen ? 'frozen_circuit_breaker' : cs;
   return {
@@ -203,7 +219,7 @@ export function lossLimitView(card: AgentCardRecord, policy: LossLimitPolicy | n
       rollingHour: usdView(t.hourlyMicroUsd),
       rollingDay: usdView(t.dailyMicroUsd),
       velocity: { ...usdView(t.velocityMicroUsd), count: t.velocityCount },
-      merchantsRollingDay: merchantTotals(p, events, nowMs),
+      merchantsRollingDay: merchants.map((x) => ({ merchant: x.merchant, ...usdView(x.microUsd) })),
     },
     circuitBreaker: p.frozen ? { frozen: true, reason: p.freezeReason, ...(p.freezeDetail ?? {}), frozenAt: p.frozenAt } : { frozen: false },
     resetAt: p.resetAtMs == null ? null : new Date(p.resetAtMs).toISOString(),
@@ -214,14 +230,17 @@ export function lossLimitView(card: AgentCardRecord, policy: LossLimitPolicy | n
   };
 }
 
-function merchantTotals(p: LossLimitPolicy, events: readonly LossEvent[], nowMs: number) {
+export interface MerchantTotal { merchant: string; microUsd: number }
+
+export function merchantTotals(p: LossLimitPolicy, events: readonly LossEvent[], nowMs: number): MerchantTotal[] {
   const reset = p.resetAtMs ?? -Infinity;
   const m = new Map<string, number>();
   for (const e of events) {
     if (!e.counted || e.cardId !== p.cardId || e.createdAtMs < reset || e.createdAtMs > nowMs || !(e.createdAtMs > nowMs - DAY_MS)) continue;
-    m.set(e.merchant, (m.get(e.merchant) ?? 0) + e.amountMicroUsd);
+    const k = merchantKey(e.merchant);
+    m.set(k, (m.get(k) ?? 0) + e.amountMicroUsd);
   }
-  return [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, 50).map(([merchant, v]) => ({ merchant, ...usdView(v) }));
+  return [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, 50).map(([merchant, microUsd]) => ({ merchant, microUsd }));
 }
 
 // ── disputes ────────────────────────────────────────────────────────────────
@@ -232,6 +251,8 @@ export interface DisputeRecord {
   claimantLabel: string;
   ownerLabel: string;
   cardId: string | null;
+  /** The approved card spend an owner's dispute is tied to; one spend backs at most one dispute. */
+  authorizationId: string | null;
   reasonCode: DisputeReasonCode;
   disputedMicroUsd: number;
   txDigest: string;
@@ -253,11 +274,18 @@ export interface DisputeRecord {
 
 export type RecourseOutcome<T> = { ok: true; value: T } | { ok: false; status: number; error: string; reason: string };
 
+export type DisputeInsertRefusal = 'dispute_id_exists' | 'payment_already_disputed' | 'spend_already_disputed';
+
+/** An approved card spend backs a payment made from 5 minutes before the approval to 1 hour after it. */
+export const SPEND_MATCH_BEFORE_MS = 5 * 60 * 1000;
+export const SPEND_MATCH_AFTER_MS = HOUR_MS;
+
 export interface RecourseStore {
-  getPolicy(cardId: string): Promise<{ policy: LossLimitPolicy | null; events: LossEvent[] }>;
+  /** Policy plus rolling totals. Totals, never the events: a busy card has far too many to return. */
+  getPolicy(cardId: string, nowMs: number): Promise<{ policy: LossLimitPolicy | null; totals: WindowTotals; merchants: MerchantTotal[] }>;
   configurePolicy(cardId: string, cfg: LossLimitConfig, nowMs: number): Promise<LossLimitPolicy>;
   setFrozen(cardId: string, frozen: boolean, reason: string | null, nowMs: number): Promise<LossLimitPolicy>;
-  insertDispute(d: DisputeRecord): Promise<{ inserted: boolean; reason?: 'dispute_id_exists' | 'payment_already_disputed' }>;
+  insertDispute(d: DisputeRecord): Promise<{ inserted: boolean; reason?: DisputeInsertRefusal }>;
   getDispute(id: string): Promise<DisputeRecord | null>;
   listDisputesByAgent(label: string, limit: number): Promise<DisputeRecord[]>;
   resolveDispute(id: string, input: { status: DisputeStatus; refundTxDigest: string | null; rejectionReason: string | null; note: string | null; nowMs: number }): Promise<RecourseOutcome<{ dispute: DisputeRecord; idempotent: boolean }>>;
@@ -272,7 +300,11 @@ export function createMemoryRecourseStore(shared?: { lossPolicies: Map<string, L
   const clone = <T>(x: T): T => structuredClone(x);
   return {
     policies, events, disputes,
-    async getPolicy(cardId) { const p = policies.get(cardId); return { policy: p ? clone(p) : null, events: clone(events.filter((e) => e.cardId === cardId)) }; },
+    async getPolicy(cardId, nowMs) {
+      const p = policies.get(cardId);
+      const q = p ?? emptyLossLimitPolicy(cardId, nowMs);
+      return { policy: p ? clone(p) : null, totals: windowTotals(q, events, nowMs, null), merchants: merchantTotals(q, events, nowMs) };
+    },
     async configurePolicy(cardId, cfg, nowMs) {
       const p = policies.get(cardId) ?? emptyLossLimitPolicy(cardId, nowMs);
       for (const k of ['hourlyCapMicroUsd', 'dailyCapMicroUsd', 'perMerchantCapMicroUsd', 'velocityWindowSeconds', 'velocityMaxCount', 'velocityMaxMicroUsd'] as const) {
@@ -295,6 +327,7 @@ export function createMemoryRecourseStore(shared?: { lossPolicies: Map<string, L
     async insertDispute(d) {
       if (disputes.has(d.disputeId)) return { inserted: false, reason: 'dispute_id_exists' };
       if ([...disputes.values()].some((x) => x.agentLabel === d.agentLabel && x.txDigest === d.txDigest)) return { inserted: false, reason: 'payment_already_disputed' };
+      if (d.authorizationId && [...disputes.values()].some((x) => x.authorizationId === d.authorizationId)) return { inserted: false, reason: 'spend_already_disputed' };
       disputes.set(d.disputeId, clone(d));
       return { inserted: true };
     },
@@ -336,6 +369,8 @@ export function refundProblem(d: DisputeRecord, digest: string, tx: SuiPayTxFact
     .reduce((sum, b) => sum + b.amount, 0n);
   const want = BigInt(d.disputedMicroUsd); // USDC has 6 decimals, so 1 microUsd is 1 base unit
   const merchant = normalizeSuiAddress(d.merchant);
+  // With another USDC payer in the same transaction, the money reaching the agent need not be the merchant's.
+  if (tx.balanceChanges.some((b) => b.amount < 0n && b.owner && normalizeSuiAddress(b.owner) !== merchant && net(normalizeSuiAddress(b.owner)) < 0n)) return 'refund transaction has more than one USDC payer';
   if (net(merchant) > -want) return 'refund transaction does not take the disputed USDC from the merchant';
   if (!beneficiaries.map((a) => normalizeSuiAddress(a)).some((a) => a !== merchant && net(a) >= want)) return 'refund transaction does not pay the disputed USDC to the agent or the owner';
   return null;
@@ -475,8 +510,8 @@ export interface RecourseDeps {
   store: RecourseStore | null;
   lookupPq: (label: string) => Promise<{ claimed: boolean; pqAddress: string | null }>;
   getAnchoredBatch: (batchId: string) => Promise<AnchoredBatchRecord | null>;
-  /** Did the agent sign, and the card approve, a spend to this payee of at least this amount? */
-  hasApprovedSpend?: (cardId: string, payee: string, minMicroUsd: number) => Promise<boolean>;
+  /** Undisputed spends to this payee of at least this amount, approved around paidAtMs: the agent signed, the card approved. */
+  findApprovedSpend?: (cardId: string, payee: string, minMicroUsd: number, paidAtMs: number) => Promise<string[]>;
   /** Atomically consume a signed request's nonce; false when it was already used. Missing store = refuse (503). */
   consumeNonce?: (key: string, expiresAtMs: number) => Promise<boolean>;
   /** Sui mainnet transaction facts, or null when the digest does not exist. */
@@ -529,8 +564,9 @@ export async function handleRecourseLimitsGet(req: Request, rawCardId: string, d
   if (!deps.store || !deps.cards) return json({ ok: false, error: 'recourse storage unavailable' }, 503);
   const card = await deps.cards.getCard(cardId);
   if (!card) return json({ ok: false, error: 'agent card not found', cardId }, 404);
-  const { policy, events } = await deps.store.getPolicy(cardId);
-  return json(lossLimitView(card, policy, events, (deps.now?.() ?? new Date()).getTime(), origin), 200);
+  const nowMs = (deps.now?.() ?? new Date()).getTime();
+  const { policy, totals, merchants } = await deps.store.getPolicy(cardId, nowMs);
+  return json(lossLimitView(card, policy, totals, merchants, nowMs, origin), 200);
 }
 
 export async function handleRecourseLimitsPost(req: Request, rawCardId: string, deps: RecourseDeps): Promise<Response> {
@@ -585,8 +621,8 @@ export async function handleRecourseLimitsPost(req: Request, rawCardId: string, 
   if (action === 'configure') policy = await deps.store.configurePolicy(cardId, cfg, nowMs);
   else if (action === 'unfreeze') policy = await deps.store.setFrozen(cardId, false, null, nowMs);
   else policy = await deps.store.setFrozen(cardId, true, typeof body.reason === 'string' && body.reason ? 'owner_freeze: ' + body.reason : 'owner_freeze', nowMs);
-  const { events } = await deps.store.getPolicy(cardId);
-  return json({ ...lossLimitView(card, policy, events, nowMs, origin), action }, 200);
+  const { totals, merchants } = await deps.store.getPolicy(cardId, nowMs);
+  return json({ ...lossLimitView(card, policy, totals, merchants, nowMs, origin), action }, 200);
 }
 
 // ── dispute handlers ────────────────────────────────────────────────────────
@@ -710,10 +746,13 @@ export async function handleDisputeOpen(req: Request, deps: RecourseDeps): Promi
   }
   // Anyone can issue a card that names someone else's agent, and anchored receipts are public. An owner may therefore
   // only dispute a payment the agent itself signed for on this card.
+  let spends: string[] = [];
   if (claimant !== agentLabel) {
-    if (!deps.hasApprovedSpend) return json({ ok: false, error: 'agent card storage unavailable' }, 503);
-    if (!(await deps.hasApprovedSpend(cardId!, merchant, receiptAmountMicroUsd))) {
-      return json({ ok: false, error: 'the agent never signed for this payment on this card', reason: 'payment_not_on_card' }, 403);
+    if (!deps.findApprovedSpend) return json({ ok: false, error: 'agent card storage unavailable' }, 503);
+    const at = paymentAt ? Date.parse(paymentAt) : NaN;
+    spends = Number.isFinite(at) ? await deps.findApprovedSpend(cardId!, merchant, receiptAmountMicroUsd, at) : [];
+    if (!spends.length) {
+      return json({ ok: false, error: 'no undisputed spend the agent signed on this card matches this payment', reason: 'payment_not_on_card' }, 403);
     }
   }
   if (amount! > receiptAmountMicroUsd) {
@@ -731,14 +770,16 @@ export async function handleDisputeOpen(req: Request, deps: RecourseDeps): Promi
   const id = disputeId ?? (deps.randomDisputeId ?? randomDisputeId)();
   const iso = new Date(nowMs).toISOString();
   const rec: DisputeRecord = {
-    disputeId: id, agentLabel: agentLabel!, claimantLabel: claimant!, ownerLabel, cardId, reasonCode, disputedMicroUsd: amount!,
+    disputeId: id, agentLabel: agentLabel!, claimantLabel: claimant!, ownerLabel, cardId, authorizationId: spends[0] ?? null, reasonCode, disputedMicroUsd: amount!,
     txDigest: txDigest!, merchant: merchant ? sanitizeAgentCardPayee(merchant) : null, evidenceKind, evidenceHash, evidenceRef,
     evidenceSignerAddress: evidenceSigner!, paymentAt, refundWindowEndsAt: new Date(windowEnd).toISOString(),
     status: 'open', refundTxDigest: null, rejectionReason: null, resolutionNote: null, createdAt: iso, updatedAt: iso, resolvedAt: null,
   };
   const ins = await deps.store.insertDispute(rec);
   if (!ins.inserted) {
-    return ins.reason === 'payment_already_disputed'
+    return ins.reason === 'spend_already_disputed'
+      ? json({ ok: false, error: 'the card spend behind this payment already has a dispute', reason: ins.reason }, 409)
+      : ins.reason === 'payment_already_disputed'
       ? json({ ok: false, error: 'this payment already has a dispute', reason: ins.reason }, 409)
       : json({ ok: false, error: 'disputeId already exists', reason: 'dispute_id_exists', disputeId: id }, 409);
   }

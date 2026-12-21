@@ -394,7 +394,7 @@ export async function handleKyaJwksGet(
     ok: true,
     name: label + '.passki.eth',
     bound: !!reg.pqAddress,
-    compliance: { standard: 'NIST FIPS 204', alg: 'ML-DSA-65', securityLevel: 'NIST Level 3', signatureFlag: '0x07' },
+    algorithmStandard: { standard: 'NIST FIPS 204', alg: 'ML-DSA-65', securityLevel: 'NIST Level 3', signatureFlag: '0x07' },
     keys: [{
       kid,
       kty: 'AKP',

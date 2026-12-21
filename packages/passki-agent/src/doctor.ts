@@ -48,7 +48,7 @@ export type DoctorCheckId =
   | 'usd_price_feed'
   | 'walrus_mainnet_relay'
   | 'local_agent_audit'
-  | 'fips_204_compliance';
+  | 'fips_204_algorithm';
 
 export interface DoctorCheck {
   id: DoctorCheckId;
@@ -200,22 +200,22 @@ async function checkMlDsa(): Promise<Omit<DoctorCheck, 'id' | 'title' | 'latency
   };
 }
 
-// 1b. NIST FIPS 204 ML-DSA-65 compliance attestation from /api/kya/jwks/:palias
+// 1b. NIST FIPS 204 ML-DSA-65 algorithm metadata from /api/kya/jwks/:palias
 async function checkFips204(api: string, label: string, f: typeof fetch): Promise<Omit<DoctorCheck, 'id' | 'title' | 'latencyMs'>> {
   const res = await f(api + '/api/kya/jwks/' + label, { headers: { accept: 'application/json' }, cache: 'no-store' } as RequestInit);
   const data = (res.ok || res.status === 404 ? await res.json().catch(() => null) : null) as
-    | { bound?: boolean; compliance?: { standard?: string; alg?: string; securityLevel?: string }; keys?: Array<{ alg?: string; standard?: string; securityLevel?: string }> }
+    | { bound?: boolean; algorithmStandard?: { standard?: string; alg?: string; securityLevel?: string }; keys?: Array<{ alg?: string; standard?: string; securityLevel?: string }> }
     | null;
   const key = data?.keys?.[0];
-  const standard = data?.compliance?.standard ?? key?.standard ?? null;
-  const alg = data?.compliance?.alg ?? key?.alg ?? null;
-  const level = data?.compliance?.securityLevel ?? key?.securityLevel ?? null;
+  const standard = data?.algorithmStandard?.standard ?? key?.standard ?? null;
+  const alg = data?.algorithmStandard?.alg ?? key?.alg ?? null;
+  const level = data?.algorithmStandard?.securityLevel ?? key?.securityLevel ?? null;
   const details = { jwksStatus: res.status, palias: label + '.passki.eth', standard, alg, securityLevel: level, bound: data?.bound ?? null };
   if (!data) return { status: 'fail', summary: 'GET /api/kya/jwks/' + label + ' returned HTTP ' + res.status, details };
   if (standard === 'NIST FIPS 204' && alg === 'ML-DSA-65' && level === 'NIST Level 3') {
-    return { status: data.bound === false ? 'warn' : 'pass', summary: 'JWKS attests NIST FIPS 204 ML-DSA-65 (NIST Level 3)' + (data.bound === false ? ', but the palias has no bound PQ key' : ''), details };
+    return { status: data.bound === false ? 'warn' : 'pass', summary: 'JWKS lists ML-DSA-65, the NIST FIPS 204 algorithm (security category 3)' + (data.bound === false ? ', but the palias has no bound PQ key' : ''), details };
   }
-  return { status: 'warn', summary: 'JWKS does not advertise NIST FIPS 204 ML-DSA-65 (NIST Level 3) compliance metadata', details };
+  return { status: 'warn', summary: 'JWKS does not advertise NIST FIPS 204 ML-DSA-65 (NIST Level 3) as its algorithm', details };
 }
 
 // 2. Passki API health + live palias PQ binding
@@ -358,7 +358,7 @@ export async function runAgentDoctor(opts: DoctorOptions = {}): Promise<DoctorRe
   const [ml, health, fips, price] = await Promise.all([
     timed('ml_dsa_65_self_test', 'ML-DSA-65 receipt self-test', checkMlDsa),
     timed('passki_api_health', 'Passki API + palias PQ binding', () => checkApiHealth(api, label, f)),
-    timed('fips_204_compliance', 'NIST FIPS 204 ML-DSA-65 compliance', () => checkFips204(api, label, f)),
+    timed('fips_204_algorithm', 'FIPS 204 algorithm (ML-DSA-65)', () => checkFips204(api, label, f)),
     timed('usd_price_feed', 'SUI/USD price feed', async () => { const r = await checkPriceFeed(f); priceRef.price = r.price; return r.check; }),
   ]);
   const suiUsd = priceRef.price;

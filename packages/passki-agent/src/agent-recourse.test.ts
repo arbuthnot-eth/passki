@@ -127,23 +127,23 @@ describe('agent recourse CLI flags', () => {
   });
 });
 
-describe('doctor FIPS 204 compliance check', () => {
+describe('doctor FIPS 204 algorithm check', () => {
   const API = 'https://passki.example';
-  const f = (compliance: unknown) => (async (input: RequestInfo | URL) => {
+  const f = (algorithmStandard: unknown) => (async (input: RequestInfo | URL) => {
     const url = String(input instanceof Request ? input.url : input);
     const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { 'content-type': 'application/json' } });
-    if (url.includes('/api/kya/jwks/')) return json({ ok: true, bound: true, compliance, keys: [] });
+    if (url.includes('/api/kya/jwks/')) return json({ ok: true, bound: true, algorithmStandard, keys: [] });
     return json({}, 404);
   }) as typeof fetch;
 
   test('warns when JWKS lacks NIST FIPS 204 metadata', async () => {
     const r = await runAgentDoctor({ api: API, fetch: f(undefined) });
-    const c = r.checks.find((x) => x.id === 'fips_204_compliance')!;
+    const c = r.checks.find((x) => x.id === 'fips_204_algorithm')!;
     expect(c.status).toBe('warn');
   });
   test('passes when JWKS attests NIST FIPS 204 ML-DSA-65 NIST Level 3', async () => {
     const r = await runAgentDoctor({ api: API, fetch: f({ standard: 'NIST FIPS 204', alg: 'ML-DSA-65', securityLevel: 'NIST Level 3' }) });
-    const c = r.checks.find((x) => x.id === 'fips_204_compliance')!;
+    const c = r.checks.find((x) => x.id === 'fips_204_algorithm')!;
     expect(c.status).toBe('pass');
   });
 });

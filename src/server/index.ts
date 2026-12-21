@@ -1130,7 +1130,7 @@ async function _recourseDeps(env: Env): Promise<import('./agent-recourse.js').Re
   return {
     cards: stub ? { getCard: (id) => stub.agentCardGet(id) } : null,
     store: stub ? {
-      getPolicy: (id) => stub.recoursePolicyGet(id),
+      getPolicy: (id, nowMs) => stub.recoursePolicyGet(id, nowMs),
       configurePolicy: (id, cfg, nowMs) => stub.recoursePolicyConfigure(id, cfg, nowMs),
       setFrozen: (id, frozen, reason, nowMs) => stub.recoursePolicySetFrozen(id, frozen, reason, nowMs),
       insertDispute: (d) => stub.recourseDisputeInsert(d),
@@ -1143,7 +1143,7 @@ async function _recourseDeps(env: Env): Promise<import('./agent-recourse.js').Re
       return { claimed: !!record, pqAddress: pq?.address ?? null };
     },
     getAnchoredBatch: async (id: string) => (anchor ? anchor.receiptAnchorGet(id) : null),
-    ...(stub ? { hasApprovedSpend: (id: string, payee: string, micro: number) => stub.recourseHasApprovedSpend(id, payee, micro) } : {}),
+    ...(stub ? { findApprovedSpend: (id: string, payee: string, micro: number, paidAtMs: number) => stub.recourseFindApprovedSpend(id, payee, micro, paidAtMs) } : {}),
     ...(replay ? { consumeNonce: (key: string, expiresAtMs: number) => replay.replayConsume(key, { expiresAtMs, network: 'recourse' }) } : {}),
     fetchTxFacts: (digest: string) => fetchSuiPayTxFacts(digest),
   };
