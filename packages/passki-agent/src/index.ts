@@ -74,10 +74,17 @@ import {
   type AgentReceiptEnvelope, type WalrusReceiptConfig, type WalrusReceiptOption, type WalrusReceiptRecord,
 } from './walrus-receipts.js';
 import { enqueueAgentReceipt } from './receipt-batch.js';
+import {
+  resolveStealthScope, stealthSuiIdentityFor, stealthPaymentInfo, redactMainIdentity,
+  type StealthSuiPayOption, type StealthSuiIdentity, type StealthPaymentInfo,
+} from './stealth-suipay.js';
+import { buildCreatePolicyAndGrantTx, buildCreateOpenRecipientGrantTx, findSuiPayGrants, type PolicyTargetInput } from '../../../src/suipay.js';
+import { usdToUsdcBaseUnits, formatUsdcAmount } from './usd.js';
 
 export * from './x402.js';
 export * from './suipay.js';
 export * from './stealth.js';
+export * from './stealth-suipay.js';
 export * from './sign-in.js';
 export * from './init.js';
 export { createAgentMcpServer, AGENT_MCP_TOOLS } from './mcp.js';
@@ -269,6 +276,55 @@ async function postJson<T>(f: typeof fetch, url: string, body: unknown, operator
 
 const enc = new TextEncoder();
 const toBytes = (m: string | Uint8Array) => (typeof m === 'string' ? enc.encode(m) : m);
+
+/** Stealth options for fetchWithSuiPay (see stealth-suipay.ts). */
+export interface StealthFetchOption extends StealthSuiPayOption {
+  /**
+   * Stealth receipts only: also record this agent's main palias in the signed receipt. Default false. A revealed
+   * receipt links the stealth address to the palias, so it is marked localOnly and should not be published.
+   */
+  revealPalias?: boolean;
+}
+
+export interface CreateSuiPayGrantOptions extends Pick<StealthSuiPayOption, 'stealth' | 'stealthScope' | 'freshScope'> {
+  accountId: string;
+  /** Explicit delegate address. Omit to delegate to this agent (or its stealth identity when stealth is set). */
+  delegate?: string;
+  /** Stealth scope for the delegate (host, URL or id). */
+  stealthFor?: string;
+  stealthFresh?: boolean;
+  totalBudget?: bigint | string;
+  maxPerPayment?: bigint | string;
+  /** Budget in US dollars ($) of USDC. */
+  budgetUsd?: number | string;
+  /** Per-payment cap in US dollars ($) of USDC. */
+  maxPerPaymentUsd?: number | string;
+  expiresAtMs?: bigint | string | number;
+  /** Expiry from now in days (default 7). */
+  expiresInDays?: number;
+  /** Bind the grant to a new spend policy covering these targets. */
+  targets?: PolicyTargetInput[];
+  policyTotalCap?: bigint | string;
+  dryRun?: boolean;
+  fullnodeUrl?: string;
+  fetch?: typeof fetch;
+}
+
+export interface CreateSuiPayGrantResult {
+  delegate: string;
+  stealth: StealthPaymentInfo | null;
+  accountId: string;
+  totalBudget: string | null;
+  totalBudgetUsd: string | null;
+  maxPerPayment: string | null;
+  maxPerPaymentUsd: string | null;
+  expiresAtMs: string;
+  expiresAt: string;
+  policyBound: boolean;
+  dryRun: boolean;
+  digest: string | null;
+  grantId: string | null;
+}
 
 export class PasskiAgent {
   readonly address: string;
@@ -578,6 +634,16 @@ export class PasskiAgent {
     try { return new PasskiAgent(seed, null); } finally { seed.fill(0); }
   }
 
+  /**
+   * This agent's stealth Sui identity for SuiPay / Sui Agent Payments at one merchant: the app-scoped ML-DSA-65
+   * key of forApp(scope). `scope` defaults to nothing here; pass a host such as suipay-gateway.sui.io (URLs are
+   * reduced to their host). fresh: true makes a one-time identity; keep the returned scope to re-derive it.
+   */
+  stealthSuiIdentity(scope: string, opts: { fresh?: boolean; freshScope?: string } = {}): StealthSuiIdentity {
+    const r = resolveStealthScope({ stealthScope: scope, fresh: opts.fresh, freshScope: opts.freshScope })!;
+    return stealthSuiIdentityFor(this, r.scope, r.fresh);
+  }
+
   /** This agent's public ERC-5564 stealth meta-address (st:eth:0x…): senders derive one-time EVM addresses from it. */
   stealthMetaAddress(): string {
     const k = deriveAgentStealthKeys(this.#seed);
@@ -722,8 +788,10 @@ export class PasskiAgent {
     maxPriceUsd?: number;
     /** SUI/USD price lookup override (tests). */
     getSuiUsdPrice?: () => Promise<number | null>;
-  } = {}): Promise<MultiChainX402Result & { suipayPaid?: SuiPayPaidUsd | null; walrusReceipt?: WalrusReceiptRecord }> {
+  } & StealthFetchOption): Promise<MultiChainX402Result & { suipayPaid?: SuiPayPaidUsd | null; walrusReceipt?: WalrusReceiptRecord; stealth?: StealthPaymentInfo }> {
     normalizeMaxPriceUsd(opts.maxPriceUsd);
+    const st = resolveStealthScope(opts, url);
+    if (st) return this.#fetchStealthSuiPay(url, init, opts, st);
     const rc = resolveWalrusReceiptOption(opts.walrusReceipt);
     const cap = rc ? captureChallengeFetch(opts.fetch ?? fetch) : null;
     const inner = cap ? { ...opts, fetch: cap.fetch, walrusReceipt: false as WalrusReceiptOption } : opts;
@@ -738,7 +806,7 @@ export class PasskiAgent {
     return { ...r, walrusReceipt: await publishPaidFetchReceipt(receipt, this, rc, { fetch: opts.walrusFetch, queue: queueReceiptHook }) };
   }
 
-  async #fetchWithSuiPayInner(url: string, init: RequestInit = {}, opts: Parameters<PasskiAgent['fetchWithSuiPay']>[2] = {}): Promise<MultiChainX402Result & { suipayPaid?: SuiPayPaid | null }> {
+  async #fetchWithSuiPayInner(url: string, init: RequestInit = {}, opts: Parameters<PasskiAgent['fetchWithSuiPay']>[2] = {}, payer: PasskiAgent = this): Promise<MultiChainX402Result & { suipayPaid?: SuiPayPaid | null }> {
     const cfg = opts.suipay;
     if (cfg && (cfg.grantId || cfg.allowDirect)) {
       const f = opts.fetch ?? fetch;
@@ -746,10 +814,10 @@ export class PasskiAgent {
       if (first.status === 402) {
         const r = await suiPayFetch(url, init, opts.maxPriceUsd != null && cfg.maxPriceUsd == null ? { ...cfg, maxPriceUsd: opts.maxPriceUsd } : cfg, {
           getSuiUsdPrice: opts.getSuiUsdPrice,
-          address: this.address,
+          address: payer.address,
           fetch: opts.fetch,
-          execute: (tx, network: SuiPayNetwork) => this.executeTransaction(tx, { fullnodeUrl: opts.fullnodeUrl ?? SUI_FULLNODE[network] }),
-          executeSponsored: (tx, network: SuiPayNetwork, sponsorApi: string) => this.executeSponsoredTransaction(tx, { sponsorApi, fullnodeUrl: opts.fullnodeUrl ?? SUI_FULLNODE[network], fetch: opts.fetch }),
+          execute: (tx, network: SuiPayNetwork) => payer.executeTransaction(tx, { fullnodeUrl: opts.fullnodeUrl ?? SUI_FULLNODE[network] }),
+          executeSponsored: (tx, network: SuiPayNetwork, sponsorApi: string) => payer.executeSponsoredTransaction(tx, { sponsorApi, fullnodeUrl: opts.fullnodeUrl ?? SUI_FULLNODE[network], fetch: opts.fetch }),
         }, first.clone());
         if (r) return { status: r.status, ok: r.ok, data: r.data, headers: r.headers, paid: null, receipt: (r.receipt as Record<string, unknown> | null) ?? null, suipayPaid: r.paid };
       }
@@ -761,6 +829,110 @@ export class PasskiAgent {
       return this.fetch(url, init, { ...opts, fetch: replay });
     }
     return this.fetch(url, init, opts);
+  }
+
+  /**
+   * Stealth SuiPay fetch: the app-scoped stealth ML-DSA-65 identity (scope = stealthScope, else the URL host) signs
+   * and sends the settlement, so the merchant's payment proof and the chain only see the stealth address. Receipts
+   * are signed by the stealth key with palias '' unless revealPalias is set (then they are marked localOnly).
+   * A stealth request never falls back to a payment from the main address: if the 402 is not settled by SuiPay as
+   * the stealth delegate, it is returned unpaid.
+   */
+  async #fetchStealthSuiPay(url: string, init: RequestInit, opts: Parameters<PasskiAgent['fetchWithSuiPay']>[2] & StealthFetchOption, st: { scope: string; fresh: boolean }): Promise<MultiChainX402Result & { suipayPaid?: SuiPayPaidUsd | null; walrusReceipt?: WalrusReceiptRecord; stealth?: StealthPaymentInfo }> {
+    const id = stealthSuiIdentityFor(this, st.scope, st.fresh);
+    const signer = id.signer;
+    const stealth = stealthPaymentInfo(id, this.fullName, opts.revealPalias === true);
+    const main = { palias: this.fullName, address: this.address };
+    const cfg = opts.suipay;
+    const f = opts.fetch ?? fetch;
+    const rc = resolveWalrusReceiptOption(opts.walrusReceipt);
+    const cap = rc ? captureChallengeFetch(opts.fetch ?? fetch) : null;
+    const rf = cap ? cap.fetch : f;
+    let result: MultiChainX402Result & { suipayPaid?: SuiPayPaid | null };
+    const first = await rf(url, init);
+    let settled: Awaited<ReturnType<typeof suiPayFetch>> = null;
+    if (first.status === 402 && cfg && (cfg.grantId || cfg.allowDirect)) {
+      settled = await suiPayFetch(url, init, opts.maxPriceUsd != null && cfg.maxPriceUsd == null ? { ...cfg, maxPriceUsd: opts.maxPriceUsd } : cfg, {
+        getSuiUsdPrice: opts.getSuiUsdPrice,
+        address: signer.address,
+        fetch: rf,
+        execute: (tx, network: SuiPayNetwork) => signer.executeTransaction(tx, { fullnodeUrl: opts.fullnodeUrl ?? SUI_FULLNODE[network] }),
+        executeSponsored: (tx, network: SuiPayNetwork, sponsorApi: string) => signer.executeSponsoredTransaction(tx, { sponsorApi, fullnodeUrl: opts.fullnodeUrl ?? SUI_FULLNODE[network], fetch: rf }),
+      }, first.clone());
+    }
+    if (settled) {
+      result = { status: settled.status, ok: settled.ok, data: settled.data, headers: settled.headers, paid: null, receipt: (settled.receipt as Record<string, unknown> | null) ?? null, suipayPaid: settled.paid };
+    } else {
+      const hs: Record<string, string> = {};
+      first.headers.forEach((v, k) => { hs[k] = v; });
+      const data = await first.json().catch(() => ({})) as Record<string, unknown>;
+      result = { status: first.status, ok: first.ok, data, headers: hs, paid: null, receipt: null, suipayPaid: null };
+    }
+    type StealthResult = MultiChainX402Result & { suipayPaid?: SuiPayPaidUsd | null; walrusReceipt?: WalrusReceiptRecord; stealth?: StealthPaymentInfo };
+    const withUsd = await withUsdAmounts(result as unknown as Parameters<typeof withUsdAmounts>[0], opts.getSuiUsdPrice) as unknown as StealthResult;
+    let walrusReceipt: WalrusReceiptRecord | undefined;
+    if (rc && cap && withUsd.suipayPaid) {
+      const receipt = receiptFromPaidFetch({
+        protocol: 'suipay', palias: opts.revealPalias === true ? this.fullName : '', agentAddress: signer.address, url,
+        method: init.method ?? 'GET', challenge: cap.challenge(), result: withUsd as Parameters<typeof receiptFromPaidFetch>[0]['result'],
+      });
+      walrusReceipt = await publishPaidFetchReceipt(receipt, signer, rc, { fetch: opts.walrusFetch, queue: queueReceiptHook });
+      if (opts.revealPalias === true) (walrusReceipt as WalrusReceiptRecord & { localOnly?: boolean }).localOnly = true;
+    }
+    const clean = redactMainIdentity(withUsd, main, signer.address);
+    return { ...clean, stealth, ...(walrusReceipt ? { walrusReceipt: opts.revealPalias === true ? walrusReceipt : redactMainIdentity(walrusReceipt, main, signer.address) } : {}) };
+  }
+
+  /**
+   * Create a SuiPay grant on a spend account this agent owns, delegated to `delegate`, to this agent's stealth
+   * identity for `stealthScope` (or `stealthFor` host), or to this agent itself. With `targets` the grant is bound to
+   * a new spend policy for those targets (e.g. one Sui Agent Payments service); otherwise it is an open-recipient
+   * grant (needs totalBudget, maxPerPayment and a future expiry). Amounts are USDC base units, or pass *Usd in $.
+   */
+  async createSuiPayGrant(opts: CreateSuiPayGrantOptions): Promise<CreateSuiPayGrantResult> {
+    let delegate = opts.delegate ? opts.delegate.toLowerCase() : this.address;
+    let stealth: StealthPaymentInfo | undefined;
+    const st = opts.delegate ? null : resolveStealthScope({ stealth: opts.stealth, stealthScope: opts.stealthScope ?? opts.stealthFor, fresh: opts.stealthFresh, freshScope: opts.freshScope });
+    if (opts.delegate && (opts.stealth || opts.stealthScope || opts.stealthFor)) throw new Error('Pass either delegate or a stealth scope, not both');
+    if (!opts.delegate && (opts.stealth || opts.stealthScope || opts.stealthFor || opts.stealthFresh || opts.freshScope)) {
+      if (!st) throw new Error('stealth grant needs stealthScope (e.g. suipay-gateway.sui.io)');
+      const id = stealthSuiIdentityFor(this, st.scope, st.fresh);
+      delegate = id.address;
+      stealth = stealthPaymentInfo(id, this.fullName, true);
+    }
+    const micro = (units: bigint | string | undefined, usd: number | string | undefined, what: string): bigint | null => {
+      if (units != null) return BigInt(units);
+      if (usd != null) return usdToUsdcBaseUnits(usd);
+      void what;
+      return null;
+    };
+    const totalBudget = micro(opts.totalBudget, opts.budgetUsd, 'budget');
+    const maxPerPayment = micro(opts.maxPerPayment, opts.maxPerPaymentUsd, 'cap');
+    const expiresAtMs = opts.expiresAtMs != null ? BigInt(opts.expiresAtMs) : BigInt(Date.now() + Math.round((opts.expiresInDays ?? 7) * 86_400_000));
+    const grant = { delegate, totalBudget, maxPerPayment, expiresAtMs };
+    const tx = opts.targets?.length
+      ? buildCreatePolicyAndGrantTx({
+          sender: this.address, accountId: opts.accountId, grant,
+          policy: { targets: opts.targets, totalCap: opts.policyTotalCap ?? totalBudget ?? 0n, maxPerPayment: maxPerPayment ?? 0n, expiresAtMs },
+        })
+      : buildCreateOpenRecipientGrantTx({ sender: this.address, accountId: opts.accountId, grant });
+    const base = {
+      delegate, stealth: stealth ?? null, accountId: opts.accountId.toLowerCase(),
+      totalBudget: totalBudget?.toString() ?? null, totalBudgetUsd: totalBudget == null ? null : formatUsdcAmount(totalBudget),
+      maxPerPayment: maxPerPayment?.toString() ?? null, maxPerPaymentUsd: maxPerPayment == null ? null : formatUsdcAmount(maxPerPayment),
+      expiresAtMs: expiresAtMs.toString(), expiresAt: new Date(Number(expiresAtMs)).toISOString(),
+      policyBound: !!opts.targets?.length,
+    };
+    if (opts.dryRun) return { ...base, dryRun: true, digest: null, grantId: null };
+    const digest = await this.executeTransaction(tx, { fullnodeUrl: opts.fullnodeUrl });
+    let grantId: string | null = null;
+    for (let i = 0; i < 10 && !grantId; i++) {
+      const grants = await findSuiPayGrants({ accountId: opts.accountId, delegate }, { fetch: opts.fetch }).catch(() => []);
+      const mine = grants.filter((g) => g.delegate === delegate).sort((a, b) => Number(b.expiresAtMs - a.expiresAtMs));
+      grantId = mine.find((g) => g.expiresAtMs === expiresAtMs)?.id ?? null;
+      if (!grantId) await new Promise((r) => setTimeout(r, 1500));
+    }
+    return { ...base, dryRun: false, digest, grantId };
   }
 
   /** SuiPay grant status (grant, account, policies, remaining budget) and whether this agent is its delegate. */
