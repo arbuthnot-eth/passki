@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { PasskiAgent } from '../passki-agent/src/index.js';
 import { signHttpRequestRfc9421 } from '../passki-agent/src/rfc9421.js';
 import { handleKyaVerifyPost } from '../../src/server/kya-gate.js';
-import { expressAgent, requireAgent, verifyAgent } from './index.mjs';
+import { expressAgent, honoAgent, requireAgent, verifyAgent } from './index.mjs';
 
 const origin = 'https://shop.example';
 const agent = PasskiAgent.generate();
@@ -136,5 +136,26 @@ describe('@passki/verify', () => {
     expect(await run(post(), { rawBody: Buffer.from('{"id":1}') })).toMatchObject({ next: true });
     expect(await run(post(), { body: { id: 1 } })).toMatchObject({ status: 401, body: { reason: 'raw_body_needed' } });
     expect(await run(post(), { rawBody: Buffer.from('{"id":9}') })).toMatchObject({ status: 403 });
+  });
+
+  test('hono', async () => {
+    expect(() => honoAgent({ origin: '' })).toThrow('own address');
+    const run = async (r: Request, extra: object = {}) => {
+      const store = new Map<string, unknown>();
+      let res: Response | null = null;
+      const c: any = {
+        req: { raw: r },
+        set: (k: string, v: unknown) => store.set(k, v),
+        get: (k: string) => store.get(k),
+        json: (b: unknown, status = 200, headers: Record<string, string> = {}) => { res = Response.json(b, { status, headers }); return res; },
+      };
+      const out = await honoAgent({ ...passki().opts, ...extra })(c, async () => { res = Response.json({ ok: true, agent: store.get('agent') }); });
+      return out ?? res;
+    };
+    const ok = await run(signed());
+    expect(ok?.status).toBe(200);
+    expect(await ok?.json()).toMatchObject({ ok: true, agent: { name: 'scout.passki.eth' } });
+    expect((await run(new Request(origin)))?.status).toBe(401);
+    expect((await run(new Request(origin), { unsigned: 'allow' }))?.status).toBe(200);
   });
 });

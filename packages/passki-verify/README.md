@@ -37,6 +37,17 @@ approved the agent (`null`: could not be checked). It does not show who that per
 could use it again until it expires. Many Web Bot Auth agents sign that way. Pass `strict: true` to refuse them. Passki signatures
 are always single-use.
 
+## Hono (Cloudflare Workers / Bun / Node)
+
+```js
+import { Hono } from 'hono';
+import { honoAgent } from '@passki/verify';
+
+const app = new Hono();
+app.use('/agents/*', honoAgent({ origin: 'https://shop.example', human: true }));
+app.get('/agents/me', (c) => c.json(c.get('agent')));
+```
+
 ## Express
 
 ```js

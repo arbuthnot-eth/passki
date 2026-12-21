@@ -8,7 +8,9 @@
   "exports": { ".": { "types": "./index.d.mts", "default": "./index.mjs" } },
   "files": ["index.mjs", "index.d.mts", "README.md"],
   "engines": { "node": ">=20" },
-  "keywords": ["ai-agents", "know-your-agent", "kya", "web-bot-auth", "rfc-9421", "http-signatures", "passki", "post-quantum"],
+  "scripts": { "test": "bun test" },
+  "publishConfig": { "access": "public" },
+  "keywords": ["ai-agents", "know-your-agent", "kya", "web-bot-auth", "rfc-9421", "http-signatures", "passki", "post-quantum", "hono", "cloudflare-workers"],
   "license": "MIT",
   "repository": { "type": "git", "url": "https://github.com/arbuthnot-eth/passki.git", "directory": "packages/passki-verify" },
   "homepage": "https://passki.xyz/developers"

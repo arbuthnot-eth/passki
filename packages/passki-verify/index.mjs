@@ -152,3 +152,15 @@ export function expressAgent(options = {}) {
     } catch (e) { next(e); }
   };
 }
+
+/** Hono middleware (Cloudflare Workers / Bun / Node). Sets c.set('agent', agent). */
+export function honoAgent(options = {}) {
+  siteOrigin(options.origin);
+  return async (c, next) => {
+    const agent = await verifyAgent(c.req.raw, options);
+    const no = refusal(agent, options);
+    if (no) return c.json(no.body, no.status, { 'cache-control': 'no-store' });
+    c.set('agent', agent);
+    return next();
+  };
+}

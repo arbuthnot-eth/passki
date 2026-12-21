@@ -9,9 +9,12 @@
   "files": ["dist", "README.md"],
   "engines": { "node": ">=20" },
   "scripts": {
-    "build": "bun build src/index.ts --target=node --format=esm --outfile=dist/index.mjs && bun build src/cli.ts --target=node --format=esm --outfile=dist/cli.mjs && chmod +x dist/cli.mjs"
+    "build": "bun build src/index.ts --target=node --format=esm --outfile=dist/index.mjs && bun build src/cli.ts --target=node --format=esm --outfile=dist/cli.mjs && chmod +x dist/cli.mjs",
+    "test": "bun test",
+    "prepublishOnly": "bun run build"
   },
-  "keywords": ["passki", "ai-agents", "post-quantum", "ml-dsa", "sui", "ens", "identity", "login"],
+  "publishConfig": { "access": "public" },
+  "keywords": ["passki", "ai-agents", "post-quantum", "ml-dsa", "sui", "suipay", "x402", "rfc-9421", "mcp", "ens", "identity", "login"],
   "license": "MIT",
   "repository": { "type": "git", "url": "https://github.com/arbuthnot-eth/passki.git", "directory": "packages/passki-agent" },
   "homepage": "https://passki.xyz/developers"
