@@ -306,6 +306,35 @@ separate, opt-in audit trail.
   metadata (IP, timing) unless traffic goes through a privacy relay. Closing the funder link needs a SpendAccount
   created and funded from a separate stealth or shielded pool.
 
+## 5b. Agent Recourse, Rolling Loss-Limit Circuit Breakers, and NIST FIPS 204 Compliance
+
+Inspired by recent calls for FDIC-style, loss-limited accounts for AI agents, enforceable spend limits before agents run
+procurement, billing and payroll, and enterprise reviewers asking for ML-DSA-65 (NIST FIPS 204) by name.
+
+- **Rolling loss-limit circuit breakers** (`/api/recourse/limits/:cardId`): the owner palias signs (ML-DSA-65) rolling
+  **hourly `$`**, **daily `$`** and **per-merchant `$`** caps plus a **velocity-spike** detector (max spend count or `$`
+  within a window) onto an ephemeral agent card. The check runs atomically inside the card authorize call on the
+  existing `PASSKI_X402_HUB` `"agent-cards"` instance. A trip denies the spend and freezes the card as
+  `status: "frozen_circuit_breaker"` with the exact reason and window totals in `$`, until the owner unfreezes it
+  (owner-signed `unfreeze`, which resets the rolling windows).
+- **Cryptographic disputes & financial recourse** (`/api/recourse/disputes`, `/api/recourse/disputes/:id`,
+  `/api/recourse/agent/:name`, `/api/recourse/disputes/:id/resolve`): the agent or owner opens an ML-DSA-65 signed
+  dispute (`refund_vault`, `merchant_overcharge`, `failed_delivery`, `unauthorized_spend`) with a `$` disputed amount
+  and tamper-evident evidence: a signed ML-DSA-65 receipt, or an anchored receipt batch id + tx digest. The server
+  verifies the evidence, checks that the disputed `$` does not exceed the receipt, and enforces the refund window
+  (7 days by default). Receipt evidence must be signed by the key registered to the agent palias, or be a stealth
+  receipt (empty palias) whose `agentAddress` matches its signer; a receipt claiming a palias but signed by an unbound
+  key is rejected, so nobody can forge a receipt under someone else's palias. Lifecycle: `open` -> `under_review` ->
+  `refunded` | `rejected`, resolved only by the owner / arbiter palias, recording the refund tx digest or rejection
+  reason and `$` loss-coverage accounting.
+- **NIST FIPS 204 compliance**: `/api/kya/jwks/:name` advertises `"standard": "NIST FIPS 204"`, `"alg": "ML-DSA-65"`,
+  `"securityLevel": "NIST Level 3"`, and `passki-agent doctor` includes a `fips_204_compliance` check.
+- **SDK / CLI / MCP**: SDK `configureLossLimits`, `unfreezeLossLimits`, `fetchLossLimits`, `openDispute`, `fetchDispute`,
+  `listAgentDisputes`, `resolveDispute`; CLI `passki-agent card limits ...` and `passki-agent dispute open|status|list`;
+  MCP `passki_dispute_open` and `passki_dispute_status`.
+- **Storage**: new SQLite tables are created with `CREATE TABLE IF NOT EXISTS` inside the existing `PASSKI_X402_HUB`
+  Durable Object; no new Wrangler bindings or migrations.
+
 ## 6. Security, testing and CI posture
 
 - **Tests:** 1,313 passing, 0 failing (`bun test`, 147 files) on `master` `8de3bc7`.

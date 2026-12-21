@@ -1052,6 +1052,7 @@ async function _agentCardDeps(env: Env): Promise<import('./agent-card.js').Agent
       authorize: (i) => stub.agentCardAuthorize(i),
       getStepUp: (id, nowMs) => stub.agentCardStepUpGet(id, nowMs),
       decideStepUp: (i) => stub.agentCardStepUpDecide(i),
+      isFrozen: (id) => stub.agentCardIsFrozen(id),
     } : null,
     lookupPq: async (label: string) => {
       const { record, pq } = await _pqLookupName(env, label);
@@ -1086,7 +1087,57 @@ app.post('/api/agent-cards/:cardId/authorize', async (c) => {
   return m.handleAgentCardAuthorize(c.req.raw, c.req.param('cardId'), await _agentCardDeps(c.env));
 });
 
-// ── Live NIST FIPS 204 ML-DSA-65 (Sui signature flag 0x07) verifier ──
+// ── Agent Recourse & Insured Loss-Limit Accounts (passki-agent-recourse/v1) ──
+// Storage: existing PASSKI_X402_HUB Durable Object binding, the same "agent-cards" instance (atomic circuit breakers).
+async function _recourseDeps(env: Env): Promise<import('./agent-recourse.js').RecourseDeps> {
+  const hub = env.PASSKI_X402_HUB;
+  const stub = hub ? hub.get(hub.idFromName('agent-cards')) : null;
+  const anchor = hub ? hub.get(hub.idFromName('receipt-batch-anchor')) : null;
+  return {
+    cards: stub ? { getCard: (id) => stub.agentCardGet(id) } : null,
+    store: stub ? {
+      getPolicy: (id) => stub.recoursePolicyGet(id),
+      configurePolicy: (id, cfg, nowMs) => stub.recoursePolicyConfigure(id, cfg, nowMs),
+      setFrozen: (id, frozen, reason, nowMs) => stub.recoursePolicySetFrozen(id, frozen, reason, nowMs),
+      insertDispute: (d) => stub.recourseDisputeInsert(d),
+      getDispute: (id) => stub.recourseDisputeGet(id),
+      listDisputesByAgent: (label, limit) => stub.recourseDisputeListByAgent(label, limit),
+      resolveDispute: (id, i) => stub.recourseDisputeResolve(id, i),
+    } : null,
+    lookupPq: async (label: string) => {
+      const { record, pq } = await _pqLookupName(env, label);
+      return { claimed: !!record, pqAddress: pq?.address ?? null };
+    },
+    getAnchoredBatch: async (id: string) => (anchor ? anchor.receiptAnchorGet(id) : null),
+  };
+}
+app.options('/api/recourse/*', async () => (await import('./agent-recourse.js')).recourseOptions());
+app.post('/api/recourse/disputes', async (c) => {
+  const m = await import('./agent-recourse.js');
+  return m.handleDisputeOpen(c.req.raw, await _recourseDeps(c.env));
+});
+app.get('/api/recourse/disputes/:id', async (c) => {
+  const m = await import('./agent-recourse.js');
+  return m.handleDisputeGet(c.req.raw, c.req.param('id'), await _recourseDeps(c.env));
+});
+app.post('/api/recourse/disputes/:id/resolve', async (c) => {
+  const m = await import('./agent-recourse.js');
+  return m.handleDisputeResolve(c.req.raw, c.req.param('id'), await _recourseDeps(c.env));
+});
+app.get('/api/recourse/agent/:name', async (c) => {
+  const m = await import('./agent-recourse.js');
+  return m.handleDisputesByAgent(c.req.raw, c.req.param('name'), await _recourseDeps(c.env));
+});
+app.get('/api/recourse/limits/:cardId', async (c) => {
+  const m = await import('./agent-recourse.js');
+  return m.handleRecourseLimitsGet(c.req.raw, c.req.param('cardId'), await _recourseDeps(c.env));
+});
+app.post('/api/recourse/limits/:cardId', async (c) => {
+  const m = await import('./agent-recourse.js');
+  return m.handleRecourseLimitsPost(c.req.raw, c.req.param('cardId'), await _recourseDeps(c.env));
+});
+
+
 app.post('/api/pq/verify', async (c) => {
   const { verifySuiPersonalMessageMlDsa65, MLDSA65_PUBLIC_KEY_SIZE, MLDSA65_SIGNATURE_SIZE, MLDSA65_SERIALIZED_SIGNATURE_SIZE } = await import('../sui-pq.js');
   const body = await c.req.json().catch(() => ({})) as {

@@ -38,6 +38,7 @@ function mockFetch(o: MockOpts = {}): typeof fetch {
     if (url.startsWith('https://api.coinbase.com/')) return o.price === false ? json({}, 503) : json({ data: { amount: '0.58', base: 'SUI', currency: 'USD' } });
     if (url.includes('/v1/tip-config')) return o.relay === false ? json({}, 503) : json(TIP);
     if (url.includes('/api/pq/name/')) return json({ ok: true, name: 'juno-agent.passki.eth', bound: o.bound !== false, scheme: 'ml-dsa-65', pqAddress: o.bound === false ? null : PQ });
+    if (url.includes('/api/kya/jwks/')) return json({ ok: true, name: 'juno-agent.passki.eth', bound: o.bound !== false, compliance: { standard: 'NIST FIPS 204', alg: 'ML-DSA-65', securityLevel: 'NIST Level 3' }, keys: [{ alg: 'ML-DSA-65' }] });
     if (url.includes('/api/license/')) {
       const h: Record<string, string> = {};
       if (o.x402 !== false) h['payment-required'] = X402;
@@ -63,8 +64,8 @@ describe('passki-agent doctor', () => {
     expect(r.ok).toBe(true);
     expect(r.readOnly).toBe(true);
     expect(r.zeroSecret).toBe(true);
-    expect(r.checks.map((c) => c.id)).toEqual(['ml_dsa_65_self_test', 'passki_api_health', 'http_402_dual_challenge', 'usd_price_feed', 'walrus_mainnet_relay']);
-    expect(r.counts).toEqual({ pass: 5, warn: 0, fail: 0 });
+    expect(r.checks.map((c) => c.id)).toEqual(['ml_dsa_65_self_test', 'passki_api_health', 'fips_204_compliance', 'http_402_dual_challenge', 'usd_price_feed', 'walrus_mainnet_relay']);
+    expect(r.counts).toEqual({ pass: 6, warn: 0, fail: 0 });
     const ml = byId(r, 'ml_dsa_65_self_test');
     expect(ml.details!.tamperRejected).toBe(true);
     expect(byId(r, 'passki_api_health').details!.pqAddress).toBe(PQ);
@@ -149,7 +150,7 @@ describe('passki-agent doctor', () => {
     expect(a.details!.keyFileMode).toBe('0600');
     expect(a.details!.pendingReceipts).toBe(0);
     expect(a.summary).toContain('$0.00');
-    expect(r.checks.length).toBe(6);
+    expect(r.checks.length).toBe(7);
 
     // Queue one signed receipt locally ($0) and see it reported.
     const receipt: AgentPaymentReceipt = {
@@ -185,14 +186,14 @@ describe('passki-agent doctor', () => {
     expect(text).toContain('passki-agent doctor');
     expect(text).toContain('[PASS] ml_dsa_65_self_test');
     expect(text).toContain('ms');
-    expect(text).toContain('5 passed, 0 warned, 0 failed');
+    expect(text).toContain('6 passed, 0 warned, 0 failed');
     const warn = formatDoctorReport(await runAgentDoctor({ api: API, fetch: mockFetch({ relay: false }) }));
     expect(warn).toContain('[WARN] walrus_mainnet_relay');
     const fail = formatDoctorReport(await runAgentDoctor({ api: API, fetch: mockFetch({ mpp: false }) }));
     expect(fail).toContain('[FAIL] http_402_dual_challenge');
     const parsed = JSON.parse(JSON.stringify(r));
     expect(parsed.tool).toBe('passki-agent doctor');
-    expect(parsed.checks.length).toBe(5);
+    expect(parsed.checks.length).toBe(6);
   });
 
   test('MCP passki_doctor returns the structured report and is listed', async () => {
@@ -206,11 +207,11 @@ describe('passki-agent doctor', () => {
     const report = JSON.parse(result.content[0].text) as DoctorReport;
     expect(report.tool).toBe('passki-agent doctor');
     expect(report.status).toBe('pass');
-    expect(report.checks.length).toBe(5);
+    expect(report.checks.length).toBe(6);
     const bad = await s.handleJsonRpc({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'passki_doctor', arguments: { api: 'file:///etc/passwd' } } });
     expect((bad!.result as { isError?: boolean }).isError).toBe(true);
     const audit = await s.handleJsonRpc({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'passki_doctor', arguments: { localAudit: true, queueDir: tmp() } } });
     const ar = JSON.parse((audit!.result as { content: Array<{ text: string }> }).content[0].text) as DoctorReport;
-    expect(ar.checks.length).toBe(6);
+    expect(ar.checks.length).toBe(7);
   });
 });

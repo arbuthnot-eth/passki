@@ -24,6 +24,7 @@ import { closeSync, fstatSync, openSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { authorizeAgentCardSpend, fetchAgentCard, fetchStepUp, usdToMicroUsd as cardUsdToMicroUsd } from './agent-card.js';
+import { DISPUTE_REASON_CODES, fetchDispute, fetchLossLimits, listAgentDisputes, openDispute, type DisputeReasonCode } from './agent-recourse.js';
 
 /** walrusReceipt tool argument: true/false, or { publisherUrl?, publisherToken?, uploadRelayUrl?, maxTipUsd?, aggregatorUrl?, epochs? }. Absent = env PASSKI_WALRUS_RECEIPTS. */
 function walrusArg(v: unknown): WalrusReceiptOption | undefined {
@@ -299,6 +300,39 @@ export const AGENT_MCP_TOOLS = [
     },
   },
   {
+    name: 'passki_dispute_open',
+    description: 'Open a cryptographic financial-recourse dispute (signed by this agent with its NIST FIPS 204 ML-DSA-65 key) against a payment: SuiPay refund_vault settlement, merchant_overcharge, failed_delivery or unauthorized_spend. Evidence is a signed ML-DSA-65 receipt envelope (receipt) or an anchored receipt batch id (batchId) plus the tx digest; the server verifies the evidence, the $ disputed amount and the refund window. Returns the rd-... dispute id and status "open".',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        agentPalias: { type: 'string', description: 'Agent palias whose payment is disputed (default: this agent)' },
+        ownerPalias: { type: 'string', description: 'Owner / arbiter palias that resolves the dispute (required without cardId)' },
+        cardId: { type: 'string', description: 'Optional agent card id (ac-...) the payment was made on' },
+        reasonCode: { type: 'string', enum: ['refund_vault', 'merchant_overcharge', 'failed_delivery', 'unauthorized_spend'] },
+        amountUsd: { type: ['number', 'string'], description: 'Disputed $ amount, e.g. 0.005' },
+        txDigest: { type: 'string', description: 'Sui transaction digest of the disputed payment' },
+        receipt: { type: 'object', description: 'Signed ML-DSA-65 agent payment receipt envelope ({ receipt, receiptHash, publicKey, signature })' },
+        batchId: { type: 'string', description: 'Anchored receipt batch id (rb-...) containing the tx digest' },
+        refundWindowDays: { type: 'number', description: 'Refund window in days after the payment (default 7)' },
+        api: { type: 'string', description: 'Passki API base (default https://passki.xyz)' },
+      },
+      required: ['reasonCode', 'amountUsd', 'txDigest'],
+    },
+  },
+  {
+    name: 'passki_dispute_status',
+    description: 'Inspect recourse disputes: with disputeId, returns status (open|under_review|refunded|rejected), evidence hash, $ disputed amount and payout / clawback state; with agentPalias (default: this agent), lists that palias disputes and loss-coverage accounting in $; with cardId, returns the rolling loss-limit circuit breakers (hourly / daily / per-merchant $ caps, velocity spike detector), frozen state and rolling window totals in $.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        disputeId: { type: 'string', description: 'Dispute id (rd-...)' },
+        agentPalias: { type: 'string', description: 'List disputes for this palias' },
+        cardId: { type: 'string', description: 'Show loss-limit circuit breakers for this card (ac-...)' },
+        api: { type: 'string', description: 'Passki API base (default https://passki.xyz)' },
+      },
+    },
+  },
+  {
     name: 'passki_stealth_address',
     description: "Unlinkable per-app addresses: the agent's own app-scoped Sui address + ERC-5564 EVM stealth address for an app/domain, or (with metaAddress) a one-time stealth address for someone else's st:eth: meta-address.",
     inputSchema: {
@@ -565,6 +599,44 @@ export function createAgentMcpServer(agent: PasskiAgent, opts: AgentMcpOptions =
           return { httpStatus: r.status, decision: r.decision, ...r.body };
         }
         const r = await fetchAgentCard(cardId, o);
+        return { httpStatus: r.status, ...r.body };
+      }
+      case 'passki_dispute_open': {
+        const rapi = typeof args.api === 'string' && args.api ? args.api : opts.api;
+        const o = { ...(rapi ? { api: rapi } : {}), ...(opts.fetch ? { fetch: opts.fetch } : {}) };
+        const kf = agent.toKeyFile();
+        const self = kf.fullName ?? agent.name ?? agent.address;
+        const reason = str(args.reasonCode, 'reasonCode') as DisputeReasonCode;
+        if (!(DISPUTE_REASON_CODES as readonly string[]).includes(reason)) throw new Error('reasonCode must be one of ' + DISPUTE_REASON_CODES.join(', '));
+        if (args.receipt == null && !(typeof args.batchId === 'string' && args.batchId)) throw new Error('receipt (signed envelope) or batchId is required as evidence');
+        const r = await openDispute(agent, {
+          claimantPalias: self,
+          agentPalias: typeof args.agentPalias === 'string' && args.agentPalias ? args.agentPalias : self,
+          ...(typeof args.ownerPalias === 'string' && args.ownerPalias ? { ownerPalias: args.ownerPalias } : {}),
+          ...(typeof args.cardId === 'string' && args.cardId ? { cardId: args.cardId } : {}),
+          reasonCode: reason,
+          disputedAmountUsd: args.amountUsd as string | number,
+          txDigest: str(args.txDigest, 'txDigest'),
+          evidence: args.receipt != null ? { kind: 'receipt', receipt: args.receipt } : { kind: 'anchored_batch', batchId: String(args.batchId) },
+          ...(typeof args.refundWindowDays === 'number' ? { refundWindowSeconds: Math.round(args.refundWindowDays * 86_400) } : {}),
+        }, o);
+        return { httpStatus: r.status, ...r.body };
+      }
+      case 'passki_dispute_status': {
+        const rapi = typeof args.api === 'string' && args.api ? args.api : opts.api;
+        const o = { ...(rapi ? { api: rapi } : {}), ...(opts.fetch ? { fetch: opts.fetch } : {}) };
+        if (typeof args.cardId === 'string' && args.cardId) {
+          const r = await fetchLossLimits(args.cardId, o);
+          return { httpStatus: r.status, ...r.body };
+        }
+        if (typeof args.disputeId === 'string' && args.disputeId) {
+          const r = await fetchDispute(args.disputeId, o);
+          return { httpStatus: r.status, ...r.body };
+        }
+        const kf = agent.toKeyFile();
+        const name = typeof args.agentPalias === 'string' && args.agentPalias ? args.agentPalias : (kf.fullName ?? agent.name ?? '');
+        if (!name) throw new Error('disputeId, cardId or agentPalias is required');
+        const r = await listAgentDisputes(name, o);
         return { httpStatus: r.status, ...r.body };
       }
       case 'passki_stealth_address': {
