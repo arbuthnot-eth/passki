@@ -20,6 +20,15 @@ node passki-agent.mjs sign-in scout --domain example.com --nonce 8f3k2m9q1z
 
 # sign any message with the agent's post-quantum key
 node passki-agent.mjs sign scout "hello"`;
+  const verifyAgents = `// curl -fsSLO https://passki.xyz/passki-verify.mjs   (one file, no dependencies, no API key)
+import { requireAgent } from './passki-verify.mjs';
+
+export default {
+  fetch: requireAgent((request, agent) => new Response('Hello ' + (agent.name ?? agent.agentUrl)), {
+    origin: 'https://yourapp.com',  // your own address
+    human: true,                    // only agents that a passkey approved
+  }),
+};`;
   const server = `// your server — check the nonce you issued, then:
 const r = await fetch('https://passki.xyz/api/auth/verify', {
   method: 'POST',
@@ -80,6 +89,10 @@ footer{margin-top:60px;color:#64748b;font-size:.85rem}
 <p class="lede" style="font-size:1rem">One command gives an agent a post-quantum Sui wallet (ML-DSA-65), a free <code>name.passki.eth</code>, and Sign in with Passki logins. The key is made and kept on the agent's machine; passki.xyz only sees signatures. Needs Node 20+.</p>
 <pre>${code(agentCli)}</pre>
 <p class="lede" style="font-size:1rem">Free names are limited to 3 new names per wallet and 10 per network per day. Brand names (Brave, Coinbase, Sui and others) are reserved for the brand's own X account. Source: <a href="https://github.com/arbuthnot-eth/passki/tree/master/packages/passki-agent">packages/passki-agent</a>.</p>
+<h2>4 · Know which agents call your site</h2>
+<p class="lede" style="font-size:1rem">Checks signed requests from Passki agents and from any agent using the open Web Bot Auth standard. Ordinary visitors are answered on your own server and nothing about them is sent to Passki. For a signed request, Passki receives the method, URL, body and signed headers, never cookies or authorization headers. A valid signature tells you which agent it is, not that you should trust it.</p>
+<pre>${code(verifyAgents)}</pre>
+<p class="lede" style="font-size:1rem">Works in Cloudflare Workers, Next.js, Hono, Bun and Express. Guide: <a href="https://github.com/arbuthnot-eth/passki/tree/master/packages/passki-verify">packages/passki-verify</a>.</p>
 <h2>What gets checked</h2>
 <p class="lede" style="font-size:1rem">The message names your domain and nonce and expires after 10 minutes. The signature has to be valid for the address, either from the address's own key or from a key on its Sui alias list. The name must currently belong to that address: the SuiNS owner wins, otherwise the .passki.eth record. The popup only sends the result to the site that opened it.</p>
 <footer>passki.xyz · <a href="/api/pq/name/brando">PQ name lookup API</a> · <a href="/">Get a name</a></footer>

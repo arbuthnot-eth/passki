@@ -40,4 +40,5 @@ public/embed.js
 .claude/worktrees/
 # agent kit build output (built by `bun run build`)
 public/passki-agent.mjs
+public/passki-verify.mjs
 packages/passki-agent/dist/

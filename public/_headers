@@ -9,6 +9,11 @@
   Cache-Control: public, max-age=300
   Access-Control-Allow-Origin: *
 
+/passki-verify.mjs
+  Content-Type: text/javascript; charset=utf-8
+  Cache-Control: public, max-age=300
+  Access-Control-Allow-Origin: *
+
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
 
