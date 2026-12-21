@@ -24,7 +24,8 @@ export function swapAmount(from: string, usd: number, f: SwapFunds): bigint {
   return sellsSui ? BigInt(Math.floor((spend / f.suiPrice) * 1e9)) : BigInt(Math.floor(spend * 1e6 + 1e-3));
 }
 
-const show = (v: bigint, coinType: string) => (Number(v) / (coinType === SUI_TYPE ? 1e9 : 1e6)).toFixed(coinType === SUI_TYPE ? 4 : 2);
+/** Rounded down, so "at least" is never more than the real floor. */
+const show = (v: bigint, coinType: string) => (coinType === SUI_TYPE ? (Number(v / 100_000n) / 1e4).toFixed(4) : (Number(v / 10_000n) / 100).toFixed(2));
 const symbol = (coinType: string) => (coinType === SUI_TYPE ? 'SUI' : 'USDC');
 
 /** Returns the message to show, or null when the person said no before signing. */

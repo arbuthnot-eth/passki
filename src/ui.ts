@@ -3253,6 +3253,10 @@ function _getSwapInCoinType(): string {
   const wc = walletCoins.find(c => c.symbol === sym);
   return wc?.coinType ?? SWAP_OUT_OPTIONS[1].coinType;
 }
+/** The coin SWAP sells: exactly the one shown, or '' for anything but SUI and USDC. _getSwapInCoinType guesses SUI for a coin it can't find. */
+function _swapButtonSells(): string {
+  return ['SUI', 'USD', 'USDC'].includes(selectedCoinSymbol ?? 'SUI') ? _getSwapInCoinType() : '';
+}
 function _getSwapInDecimals(): number {
   const ct = _getSwapInCoinType();
   return coinDecimals(ct);
@@ -8622,7 +8626,7 @@ function renderSkiMenu() {
       const selChip = _coinChipsCache.find(c => c.key === selKey) ?? _coinChipsCache[0];
       const selVal = selChip?.val ?? 0;
       const swapOver = Number(val) > 0 && selVal > 0 && Number(val) > selVal * 1.01;
-      if (!canSwap(_getSwapInCoinType(), outOpt?.coinType ?? '')) {
+      if (!canSwap(_swapButtonSells(), outOpt?.coinType ?? '')) {
         btn.title = 'Passki can only convert between SUI and USDC here';
         btn.disabled = true;
       } else if (swapOver) {
@@ -9111,7 +9115,7 @@ function renderSkiMenu() {
       const amountInput = document.getElementById('wk-send-amount') as HTMLInputElement | null;
       if (!ws2.address || !amountInput) return;
       if (!_balancesLive()) { showToast('Balance still loading \u2014 one moment'); return; }
-      const from = _getSwapInCoinType();
+      const from = _swapButtonSells();
       const to = SWAP_OUT_OPTIONS.find(o => o.key === swapOutputKey)?.coinType ?? '';
       const address = ws2.address;
       btn.disabled = true;
@@ -9125,7 +9129,9 @@ function renderSkiMenu() {
         });
         if (done) { showToast(done); _afterMoneyMoved(address, amountInput); }
       } catch (err) {
-        const { isCancelled } = await import('./client/sign-once.js');
+        const { isCancelled, NotConfirmedError } = await import('./client/sign-once.js');
+        // It may still go through: clear the amount and reload, so a second press can't sell twice.
+        if (err instanceof NotConfirmedError) _afterMoneyMoved(address, amountInput);
         if (!isCancelled(err)) showToast(err instanceof Error ? err.message : String(err));
       } finally {
         _updateSendBtnMode();

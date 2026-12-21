@@ -26,8 +26,8 @@ describe('SWAP button', () => {
   const go = (over: Record<string, unknown> = {}) => {
     const seen = { built: [] as bigint[], asked: '', signed: 0 };
     const done = runSwap({
-      from: SUI_TYPE, to: USDC_TYPE, usd: 5.6, funds,
-      build: async (a) => { seen.built.push(a); return { txBytes: new Uint8Array([1]), minOut: 5_460_000n }; },
+      from: SUI_TYPE, to: USDC_TYPE, usd: 5.61, funds,
+      build: async (a) => { seen.built.push(a); return { txBytes: new Uint8Array([1]), minOut: 5_469_999n }; },
       confirm: (q) => { seen.asked = q; return true; },
       signAndExecute: async () => { seen.signed++; return { digest: 'D' }; },
       lookup: async () => 'success', ...over,
@@ -36,8 +36,8 @@ describe('SWAP button', () => {
   };
   test('asks with the real numbers, signs once', async () => {
     const r = go();
-    expect(await r.done).toBe('Converted 10.0000 SUI to USDC \u2713');
-    expect(r.seen.asked).toContain('Convert up to 10.0000 SUI?');
+    expect(await r.done).toBe('Converted 10.0178 SUI to USDC \u2713');
+    expect(r.seen.asked).toContain('Convert up to 10.0178 SUI?');
     expect(r.seen.asked).toContain('at least 5.46 USDC');
     expect(r.seen.signed).toBe(1);
   });
