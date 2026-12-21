@@ -30,6 +30,19 @@ import { formatUsd } from './usd.js';
 
 export const STEALTH_REVEAL_DOMAIN = 'passki/stealth-receipt-reveal/v1:';
 export const STEALTH_DISCLOSURE_VERSION = 'passki-stealth-disclosure/v1' as const;
+const DISCLOSURE_PALIAS_ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789-.@';
+const DISCLOSURE_SALT_ALPHABET = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-';
+const DISCLOSURE_BATCH_ALPHABET = 'abcdefghijklmnopqrstuvwxyzTZ0123456789-';
+/** Rebuild s character by character from a constant alphabet; throws if any character is outside it. */
+function rebuildFromAlphabet(s: string, alphabet: string, what: string): string {
+  let out = '';
+  for (let i = 0; i < s.length; i++) {
+    const idx = alphabet.indexOf(s.charAt(i));
+    if (idx < 0) throw new Error('disclosure ' + what + ' contains unsupported characters');
+    out += alphabet.charAt(idx);
+  }
+  return out;
+}
 const API_BASE_ALPHABET = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789:/.-_[]%';
 const SALT_RE = /^[A-Za-z0-9_-]{16,256}$/;
 const HEX64 = /^[0-9a-f]{64}$/;
@@ -276,8 +289,15 @@ export async function verifyStealthDisclosureOnline(
     safeBase += API_BASE_ALPHABET.charAt(idx);
   }
   const f = opts.fetch ?? fetch;
+  // Rebuild every field from constant allowlists before it is placed in the outbound request body.
+  const body: Record<string, string> = {
+    palias: rebuildFromAlphabet(String(input.palias ?? '').trim().toLowerCase(), DISCLOSURE_PALIAS_ALPHABET, 'palias'),
+    salt: rebuildFromAlphabet(String(input.salt ?? ''), DISCLOSURE_SALT_ALPHABET, 'salt'),
+  };
+  if (input.batchId !== undefined) body.batchId = rebuildFromAlphabet(String(input.batchId), DISCLOSURE_BATCH_ALPHABET, 'batchId');
+  if (input.paliasCommitment !== undefined) body.paliasCommitment = rebuildFromAlphabet(String(input.paliasCommitment).toLowerCase(), '0123456789abcdef', 'paliasCommitment');
   const res = await f(safeBase + '/api/receipts/verify-disclosure', {
-    method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify(input),
+    method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify(body),
   });
   const j = await res.json().catch(() => null) as Record<string, unknown> | null;
   return {
