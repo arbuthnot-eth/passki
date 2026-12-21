@@ -29,6 +29,7 @@ import { closeSync, fstatSync, openSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { authorizeAgentCardSpend, fetchAgentCard, fetchStepUp, usdToMicroUsd as cardUsdToMicroUsd } from './agent-card.js';
+import { CODE_MODE_MCP_TOOLS, callCodeModeTool } from '../../../src/server/capabilities.js';
 
 /** walrusReceipt tool argument: true/false, or { publisherUrl?, publisherToken?, uploadRelayUrl?, maxTipUsd?, aggregatorUrl?, epochs? }. Absent = env PASSKI_WALRUS_RECEIPTS. */
 function walrusArg(v: unknown): WalrusReceiptOption | undefined {
@@ -59,7 +60,8 @@ export interface AgentSuiPayDefaults extends SuiPayAgentConfig {}
 const PROTOCOL_VERSION = '2024-11-05';
 const SERVER_INFO = { name: '@passki/agent', version: '0.2.0' };
 
-export const AGENT_MCP_TOOLS = [
+
+const AGENT_BASE_MCP_TOOLS = [
   {
     name: 'passki_agent_whoami',
     description: "This agent's Passki identity: name (e.g. scout.passki.eth), post-quantum Sui address and ERC-5564 stealth meta-address.",
@@ -364,6 +366,9 @@ export const AGENT_MCP_TOOLS = [
   },
 ] as const;
 
+/** Agent tools + Cloudflare Code-Mode search/execute tools (shared with the hosted /mcp server). */
+export const AGENT_MCP_TOOLS = [...AGENT_BASE_MCP_TOOLS, ...CODE_MODE_MCP_TOOLS];
+
 export interface AgentMcpOptions {
   api?: string;
   fetch?: typeof fetch;
@@ -624,6 +629,9 @@ export function createAgentMcpServer(agent: PasskiAgent, opts: AgentMcpOptions =
         const r = await fetchAgentCard(cardId, o);
         return { httpStatus: r.status, ...r.body };
       }
+      case 'passki_search_capabilities':
+      case 'passki_execute_capability':
+        return callCodeModeTool(name, args, opts.fetch ? { fetchFn: opts.fetch } : {});
       case 'passki_stealth_address': {
         if (typeof args.metaAddress === 'string' && args.metaAddress) return generateStealthAddress(args.metaAddress);
         return agent.appAddresses(str(args.app, 'app (or metaAddress)'), { fresh: args.fresh === true });

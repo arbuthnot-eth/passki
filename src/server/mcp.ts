@@ -14,6 +14,7 @@
  */
 
 import { Hono } from 'hono';
+import { CODE_MODE_MCP_TOOLS, callCodeModeTool, isCodeModeTool } from './capabilities.js';
 import {
   BRAVE_SEARCH_X402_BASE_URL,
   BRAVE_SEARCH_X402_MCP_TOOL,
@@ -189,6 +190,9 @@ export const PASSKI_MCP_TOOLS = [
   },
 ] as const;
 
+/** Hosted tool list = existing tools + Cloudflare Code-Mode search/execute tools. */
+export const PASSKI_MCP_ALL_TOOLS = [...PASSKI_MCP_TOOLS, ...CODE_MODE_MCP_TOOLS];
+
 interface JsonRpcRequest {
   jsonrpc?: string;
   id?: string | number | null;
@@ -275,7 +279,7 @@ export async function handleMcpJsonRpc(
       body: {
         jsonrpc: '2.0',
         id,
-        result: { tools: PASSKI_MCP_TOOLS },
+        result: { tools: PASSKI_MCP_ALL_TOOLS },
       },
     };
   }
@@ -287,6 +291,16 @@ export async function handleMcpJsonRpc(
       params.arguments && typeof params.arguments === 'object'
         ? (params.arguments as Record<string, unknown>)
         : {};
+
+    if (isCodeModeTool(toolName)) {
+      try {
+        const data = await callCodeModeTool(toolName, args, deps.fetchFn ? { fetchFn: deps.fetchFn } : {});
+        const failed = !!data && typeof data === 'object' && (data as { ok?: unknown }).ok === false;
+        return { status: 200, body: { jsonrpc: '2.0', id, result: mcpTextResult(data, failed) } };
+      } catch (err) {
+        return { status: 200, body: { jsonrpc: '2.0', id, result: mcpTextResult(err instanceof Error ? err.message : String(err), true) } };
+      }
+    }
 
     if (toolName === BRAVE_SEARCH_X402_MCP_TOOL.name) {
       if (deps.braveSearchClient) {
@@ -624,7 +638,7 @@ export function createPasskiMcpApp(deps: PasskiMcpDependencies = {}) {
       protocolVersion: PASSKI_MCP_PROTOCOL_VERSION,
       transport: 'streamable-http-jsonrpc',
       endpoint: `${new URL(c.req.url).origin}/mcp`,
-      tools: PASSKI_MCP_TOOLS.map((t) => ({ name: t.name, description: t.description })),
+      tools: PASSKI_MCP_ALL_TOOLS.map((t) => ({ name: t.name, description: t.description })),
     });
   });
 

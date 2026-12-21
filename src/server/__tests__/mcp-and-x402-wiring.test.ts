@@ -58,8 +58,10 @@ describe('Passki Streamable HTTP MCP (/mcp)', () => {
     });
     expect(listRes.status).toBe(200);
     const listJson = (await listRes.json()) as { result: { tools: Array<{ name: string }> } };
-    expect(listJson.result.tools.length).toBe(7);
+    expect(listJson.result.tools.length).toBe(9);
     expect(listJson.result.tools.map((t) => t.name)).toContain('passki_mvr_resolve');
+    expect(listJson.result.tools.map((t) => t.name)).toContain('passki_search_capabilities');
+    expect(listJson.result.tools.map((t) => t.name)).toContain('passki_execute_capability');
     expect(listJson.result.tools.map((t) => t.name)).not.toContain('passki_dwallet_quote');
   });
 

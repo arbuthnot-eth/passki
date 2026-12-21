@@ -347,6 +347,33 @@ MCP: `passki_anchor_stealth_receipts`, `passki_stealth_receipt_reveal`, `passki_
 **Privacy note:** the commitment hides the palias only while the salt stays secret. The anchored batch still shows the
 stealth address, and the SpendAccount owner link described in 5a still applies on chain.
 
+## 5c. Cloudflare Code-Mode MCP and Workers AI boundary KYA
+
+Inspired by Cloudflare's Code-Mode MCP pattern (search + execute over a whole API catalog instead of dozens of tool
+schemas) and by enforcing agent identity policy at the edge boundary.
+
+- **Capability index:** `GET /api/capabilities.json` (`passki-capabilities/v1`) is a compact machine-readable catalog of
+  SuiPay and stealth SuiPay, post-quantum ML-DSA-65 identity and SuiNS/ENS palias resolution, Ika 2PC-MPC dWallets,
+  ephemeral `$`-capped agent cards with passkey step-up, the RFC 9421 KYA Risk Gate, server-verified receipt anchoring,
+  x402, and Cloudflare Workers AI (`/api/ai/v1`), each with endpoints, CLI/MCP surface, `$` price, auth and KYA requirements.
+- **Code-Mode tools** on the hosted `/mcp` server and the `passki-agent mcp` stdio server:
+  - `passki_search_capabilities { query?, category?, limit? }` returns matching capabilities with exact endpoints,
+    methods, `$` pricing and auth/KYA requirements in a few hundred tokens.
+  - `passki_execute_capability { id | url, endpoint?, params?, mode? }`: `plan` (default) returns the exact request
+    without sending it; `execute` performs only allowlisted, read-only public `GET` endpoints. SSRF guard: only relative
+    `/...` paths or `https://passki.xyz` / `https://www.passki.xyz` URLs that match a catalog endpoint; other hosts,
+    `http`, credentials, ports, protocol-relative URLs, traversal and redirects are refused. Path params are rebuilt
+    from strict allowlists. POST, payment and admin endpoints are plan-only or unavailable.
+- **Workers AI model catalog:** `GET /api/ai/v1/models` now also lists `$` per-call pricing (`$0.00`, free within a daily
+  token quota), SuiPay / x402 payment requirements (none on `/api/ai/v1`; paid Sui Agent Payments inference lives at
+  merchants such as `suipay-gateway.sui.io`) and the supported RFC 9421 KYA headers.
+- **Boundary KYA on `/api/ai/v1`:** every request is classified by `kya-gate.ts` at the Cloudflare edge and every response
+  carries `X-Passki-KYA-Decision`, `X-Passki-KYA-Agent`, `X-Passki-KYA-Risk-Score` and `X-Passki-KYA-Posture`. Unsigned
+  callers are served exactly as before. `X-Passki-Require-KYA: strict` requires a declared, verified ML-DSA-65 identity
+  (RFC 9421 `Signature` + `Signature-Input`, tag `passki-kya-v1`, or the gateway's native `X-Passki-*` ML-DSA-65 request
+  signature); otherwise the boundary answers `401` with a KYA challenge, and a declared-but-invalid attestation gets `403`.
+  No new Wrangler bindings: nonce replay reuses the existing `PASSKI_X402_HUB` KYA replay store.
+
 ## 6. Security, testing and CI posture
 
 - **Tests:** 1,313 passing, 0 failing (`bun test`, 147 files) on `master` `8de3bc7`.

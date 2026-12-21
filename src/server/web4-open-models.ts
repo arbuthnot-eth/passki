@@ -802,8 +802,20 @@ async function callerScope(request: Request, auth: Web4AuthResult, env: Web4Gate
   return { key: `ip:${ipHash}`, scope: 'ip' as const, cap: caps.anonTokensPerDay, caps };
 }
 
+/** Boundary KYA policy advertised by the model catalog. */
+export const AI_BOUNDARY_KYA = {
+  policy: 'Every /api/ai/v1 response carries X-Passki-KYA-Decision, X-Passki-KYA-Agent, X-Passki-KYA-Risk-Score and X-Passki-KYA-Posture from the RFC 9421 KYA Risk Gate at the Cloudflare edge.',
+  supportedRequestHeaders: ['Signature-Input', 'Signature', 'X-Passki-Agent', 'X-Passki-Name', 'X-Passki-Address', 'X-Passki-Timestamp', 'X-Passki-Signature'],
+  responseHeaders: ['X-Passki-KYA-Decision', 'X-Passki-KYA-Agent', 'X-Passki-KYA-Risk-Score', 'X-Passki-KYA-Posture'],
+  strict: { header: 'X-Passki-Require-KYA', value: 'strict', effect: 'Requires a declared, verified ML-DSA-65 identity (RFC 9421 tag passki-kya-v1 or the X-Passki ML-DSA-65 request signature); otherwise HTTP 401 with a KYA challenge.' },
+  default: 'Unsigned callers are served as before (identity enrichment only).',
+  verify: 'https://passki.xyz/api/kya/verify',
+  jwks: 'https://passki.xyz/api/kya/jwks/<palias>',
+} as const;
+
 /** GET /api/ai/v1/models */
 export function handleModelsRequest(): Response {
+  const caps = resolveAiCaps({});
   return jsonResponse({
     object: 'list',
     data: OPEN_MODELS.map((m) => ({
@@ -811,8 +823,27 @@ export function handleModelsRequest(): Response {
       object: 'model',
       created: 0,
       owned_by: m.family,
-      passki: { provider: 'cloudflare-workers-ai', upstreamModel: m.cfModel, license: m.license, contextWindow: m.contextWindow, tools: m.supportsTools },
+      passki: {
+        provider: 'cloudflare-workers-ai', upstreamModel: m.cfModel, license: m.license, contextWindow: m.contextWindow, tools: m.supportsTools,
+        pricing: { priceUsd: 0, priceUsdFormatted: '$0.00', unit: 'per call', note: 'Free within a daily token quota; no payment is required.' },
+      },
     })),
+    passki: {
+      gateway: 'https://passki.xyz/api/ai/v1',
+      pricing: {
+        priceUsd: 0,
+        priceUsdFormatted: '$0.00',
+        unit: 'per call',
+        quota: { anonymousTokensPerDay: caps.anonTokensPerDay, signedAgentTokensPerDay: caps.namedTokensPerDay },
+      },
+      payment: {
+        required: false,
+        suipay: { required: false, note: 'Passki /api/ai/v1 does not charge. Paid open-weight inference over Sui Agent Payments (SuiPay, USDC on Sui mainnet) is offered by merchants such as https://suipay-gateway.sui.io; agents pay there with passki-agent fetch --suipay-grant, optionally --stealth.' },
+        x402: { required: false, note: 'No HTTP 402 challenge is issued by /api/ai/v1.' },
+      },
+      kya: AI_BOUNDARY_KYA,
+      capabilities: 'https://passki.xyz/api/capabilities.json',
+    },
   });
 }
 
