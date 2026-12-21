@@ -1000,6 +1000,53 @@ app.get('/api/receipts/agent/:name', async (c) => {
   return m.handleReceiptBatchAgentList(c.req.raw, c.req.param('name'), await _receiptBatchAnchorDeps(c.env));
 });
 
+// ── Passkey step-up + ephemeral $-capped agent cards (passki-agent-card/v1) ──
+// Storage: existing PASSKI_X402_HUB Durable Object binding, dedicated "agent-cards" instance.
+async function _agentCardDeps(env: Env): Promise<import('./agent-card.js').AgentCardDeps> {
+  const hub = env.PASSKI_X402_HUB;
+  const stub = hub ? hub.get(hub.idFromName('agent-cards')) : null;
+  return {
+    store: stub ? {
+      getCard: (id) => stub.agentCardGet(id),
+      insertCard: (r) => stub.agentCardInsert(r),
+      revokeCard: (id, nowIso) => stub.agentCardRevoke(id, nowIso),
+      authorize: (i) => stub.agentCardAuthorize(i),
+      getStepUp: (id, nowMs) => stub.agentCardStepUpGet(id, nowMs),
+      decideStepUp: (i) => stub.agentCardStepUpDecide(i),
+    } : null,
+    lookupPq: async (label: string) => {
+      const { record, pq } = await _pqLookupName(env, label);
+      return { claimed: !!record, pqAddress: pq?.address ?? null };
+    },
+  };
+}
+app.options('/api/agent-cards', async () => (await import('./agent-card.js')).agentCardOptions());
+app.options('/api/agent-cards/*', async () => (await import('./agent-card.js')).agentCardOptions());
+app.post('/api/agent-cards', async (c) => {
+  const m = await import('./agent-card.js');
+  return m.handleAgentCardMint(c.req.raw, await _agentCardDeps(c.env));
+});
+app.get('/api/agent-cards/step-up/:stepUpId', async (c) => {
+  const m = await import('./agent-card.js');
+  return m.handleStepUpGet(c.req.raw, c.req.param('stepUpId'), await _agentCardDeps(c.env));
+});
+app.post('/api/agent-cards/step-up/:stepUpId/approve', async (c) => {
+  const m = await import('./agent-card.js');
+  return m.handleStepUpApprove(c.req.raw, c.req.param('stepUpId'), await _agentCardDeps(c.env));
+});
+app.get('/api/agent-cards/:cardId', async (c) => {
+  const m = await import('./agent-card.js');
+  return m.handleAgentCardGet(c.req.raw, c.req.param('cardId'), await _agentCardDeps(c.env));
+});
+app.post('/api/agent-cards/:cardId/revoke', async (c) => {
+  const m = await import('./agent-card.js');
+  return m.handleAgentCardRevoke(c.req.raw, c.req.param('cardId'), await _agentCardDeps(c.env));
+});
+app.post('/api/agent-cards/:cardId/authorize', async (c) => {
+  const m = await import('./agent-card.js');
+  return m.handleAgentCardAuthorize(c.req.raw, c.req.param('cardId'), await _agentCardDeps(c.env));
+});
+
 // ── Live NIST FIPS 204 ML-DSA-65 (Sui signature flag 0x07) verifier ──
 app.post('/api/pq/verify', async (c) => {
   const { verifySuiPersonalMessageMlDsa65, MLDSA65_PUBLIC_KEY_SIZE, MLDSA65_SIGNATURE_SIZE, MLDSA65_SERIALIZED_SIGNATURE_SIZE } = await import('../sui-pq.js');

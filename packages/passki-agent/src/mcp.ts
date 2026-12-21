@@ -15,6 +15,7 @@ import { fetchAnchoredReceiptBatch, flushReceiptBatch, isReceiptBatchId, receipt
 import { inspectAgentVault } from './agent-vault.js';
 import { normalizeMaxPriceUsd } from './usd.js';
 import { runAgentDoctor } from './doctor.js';
+import { authorizeAgentCardSpend, fetchAgentCard, fetchStepUp, usdToMicroUsd } from './agent-card.js';
 
 /** walrusReceipt tool argument: true/false, or { publisherUrl?, publisherToken?, uploadRelayUrl?, maxTipUsd?, aggregatorUrl?, epochs? }. Absent = env PASSKI_WALRUS_RECEIPTS. */
 function walrusArg(v: unknown): WalrusReceiptOption | undefined {
@@ -200,6 +201,23 @@ export const AGENT_MCP_TOOLS = [
     },
   },
   {
+    name: 'passki_agent_card_status',
+    description: 'Check an ephemeral $-capped agent card (ac-...): status (active|revoked|expired), $ budget, $ spent, $ remaining, per-transaction $ cap, passkey step-up $ threshold, allowed origins and expiry. With amountUsd + payee + origin, asks the card to authorize a spend as this agent: returns decision "approved" (budget charged atomically) or "step_up_required" (HTTP 202 with stepUpId + approveUrl; the owner must co-sign with their passkey, poll stepUpId) or "denied" with a fail-closed reason. With stepUpId, returns that passkey step-up request status.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        cardId: { type: 'string', description: 'Agent card id (ac-...)' },
+        stepUpId: { type: 'string', description: 'Passkey step-up id (su-...) to check instead' },
+        amountUsd: { type: ['number', 'string'], description: 'Optional: $ amount to authorize on the card (e.g. 0.05)' },
+        payee: { type: 'string', description: 'Payee for an authorization' },
+        origin: { type: 'string', description: 'x402 origin for an authorization, e.g. https://search.agent.s.brave.app' },
+        requestHash: { type: 'string', description: 'Optional 64 hex SHA-256 of the exact request being paid for' },
+        nonce: { type: 'string', description: 'Optional nonce to retry the same authorization idempotently' },
+        api: { type: 'string', description: 'Passki API base (default https://passki.xyz)' },
+      },
+    },
+  },
+  {
     name: 'passki_stealth_address',
     description: "Unlinkable per-app addresses: the agent's own app-scoped Sui address + ERC-5564 EVM stealth address for an app/domain, or (with metaAddress) a one-time stealth address for someone else's st:eth: meta-address.",
     inputSchema: {
@@ -351,6 +369,30 @@ export function createAgentMcpServer(agent: PasskiAgent, opts: AgentMcpOptions =
           ...queueOpts(args),
           ...(opts.fetch ? { fetch: opts.fetch } : {}),
         });
+      }
+      case 'passki_agent_card_status': {
+        const capi = typeof args.api === 'string' && args.api ? args.api : opts.api;
+        const o = { ...(capi ? { api: capi } : {}), ...(opts.fetch ? { fetch: opts.fetch } : {}) };
+        if (typeof args.stepUpId === 'string' && args.stepUpId) {
+          const r = await fetchStepUp(args.stepUpId, o);
+          return { httpStatus: r.status, ...r.body };
+        }
+        const cardId = str(args.cardId, 'cardId');
+        if (args.amountUsd != null && args.amountUsd !== '') {
+          const kf = agent.toKeyFile();
+          const r = await authorizeAgentCardSpend(agent, {
+            cardId,
+            agentPalias: kf.fullName ?? agent.name ?? agent.address,
+            amountMicroUsd: usdToMicroUsd(args.amountUsd as string | number),
+            payee: str(args.payee, 'payee'),
+            origin: str(args.origin, 'origin'),
+            ...(typeof args.requestHash === 'string' && args.requestHash ? { requestHash: args.requestHash } : {}),
+            ...(typeof args.nonce === 'string' && args.nonce ? { nonce: args.nonce } : {}),
+          }, o);
+          return { httpStatus: r.status, decision: r.decision, ...r.body };
+        }
+        const r = await fetchAgentCard(cardId, o);
+        return { httpStatus: r.status, ...r.body };
       }
       case 'passki_stealth_address': {
         if (typeof args.metaAddress === 'string' && args.metaAddress) return generateStealthAddress(args.metaAddress);
