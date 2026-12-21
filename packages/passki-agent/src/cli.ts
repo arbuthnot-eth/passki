@@ -79,7 +79,12 @@ import {
   quoteWalrusUploadRelayTip,
   verifyAnyReceiptEnvelope,
   flushReceiptBatch,
+  anchorStealthReceiptBatch,
+  verifyStealthDisclosureProof,
+  verifyStealthDisclosureOnline,
+  receiptQueuePaths,
   fetchAnchoredReceiptBatch,
+  verifyAnchoredReceiptBatch,
   isReceiptBatchId,
   receiptQueueStatus,
   type WalrusReceiptOption,
@@ -142,7 +147,7 @@ const flag = (name: string) => {
   return i >= 0 ? args[i + 1] : undefined;
 };
 /** Flags that take no value (so the next argument stays positional). */
-const BOOL_FLAGS = new Set(['--unfreeze', '--freeze', '--dwallet', '--generate', '--suipay-direct', '--sponsor-gas', '--no-tools', '--json', '--stealth', '--dev', '--no-claim', '--check-funds', '--local', '--allow-pseudonymous', '--fresh', '--standard', '--cascade', '--walrus-receipt', '--walrus-receipt-queue', '--dry-run', '--stealth-fresh', '--reveal-palias', '--passki-anchor', '--online', '--testnet', '--wait']);
+const BOOL_FLAGS = new Set(['--unfreeze', '--freeze', '--dwallet', '--generate', '--suipay-direct', '--sponsor-gas', '--no-tools', '--json', '--stealth', '--dev', '--no-claim', '--check-funds', '--local', '--allow-pseudonymous', '--fresh', '--standard', '--cascade', '--walrus-receipt', '--walrus-receipt-queue', '--dry-run', '--stealth-fresh', '--reveal-palias', '--passki-anchor', '--online', '--testnet', '--wait', '--commit-palias', '--no-anchor']);
 const positional = args.filter((a, i) => !a.startsWith('--') && !(i > 0 && args[i - 1].startsWith('--') && !BOOL_FLAGS.has(args[i - 1])));
 /** All values of a repeatable flag (e.g. --header). */
 const flagAll = (name: string) => args.flatMap((a, i) => (a === `--${name}` && args[i + 1] != null ? [args[i + 1]] : []));
@@ -436,6 +441,84 @@ async function persona() {
   }
 }
 
+
+/**
+ * receipt reveal / verify-disclosure (also receipts reveal / receipts verify-disclosure).
+ *   reveal: print the locally saved disclosure proof { palias, salt } for an anchored stealth batch.
+ *   verify-disclosure: check a proof against a commitment (offline), or against the anchored batch via
+ *     POST /api/receipts/verify-disclosure (--online; the server does not store the revealed palias).
+ */
+async function receiptDisclosureCommand(sub: string, name: string | undefined, qopts: { queueDir?: string } = {}): Promise<void> {
+  const batchRaw = flag('batch') ?? flag('batch-id');
+  const batchId = batchRaw ? batchRaw.trim() : undefined;
+  if (batchId && !isReceiptBatchId(batchId)) die('--batch must be a receipt batch id (rb-...)');
+  if (sub === 'reveal') {
+    if (!name || !batchId) die('usage: passki-agent receipt reveal <name> --batch <rb-id> [--stealth-scope <scope> [--fresh-scope S] | --stealth-address 0x..] [--queue-dir D]');
+    let queueAgent = flag('stealth-address')?.toLowerCase();
+    if (!queueAgent) {
+      const scope = flag('stealth-scope') ?? flag('scope');
+      const freshScope = flag('fresh-scope');
+      if (!scope && !freshScope) die('receipt reveal needs --stealth-scope <scope> (or --stealth-address <0x..>) to find the stealth receipt queue');
+      const agent = load(name);
+      queueAgent = agent.stealthSuiIdentity(scope ?? freshScope!, { ...(freshScope ? { freshScope } : {}) }).address.toLowerCase();
+    }
+    if (!/^0x[0-9a-f]{64}$/.test(queueAgent)) die('--stealth-address must be a 0x + 64 hex Sui address');
+    const path = join(receiptQueuePaths(queueAgent, qopts).flushedDir, batchId + '.disclosure.json');
+    if (!existsSync(path)) die('no saved disclosure for ' + batchId + ' in the stealth queue of ' + queueAgent);
+    const proof = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
+    out({ ...proof, path, note: 'Share only with an auditor you choose; anyone holding this proof can link the stealth batch to the palias.' });
+    return;
+  }
+  let proof: unknown;
+  const proofPath = flag('proof');
+  if (proofPath) {
+    try { proof = proofPath === '-' ? JSON.parse(readFileSync(0, 'utf8')) : JSON.parse(readFileSync(proofPath, 'utf8')); } catch { die('cannot read disclosure proof ' + proofPath); }
+  } else if (flag('palias') && flag('salt')) {
+    proof = { palias: flag('palias'), salt: flag('salt') };
+  } else if (name && batchId) {
+    // Look up the locally saved proof for this agent's stealth queue.
+    const queueAgent = flag('stealth-address')?.toLowerCase() ?? (() => {
+      const scope = flag('stealth-scope') ?? flag('scope');
+      const freshScope = flag('fresh-scope');
+      if (!scope && !freshScope) return undefined;
+      return load(name).stealthSuiIdentity(scope ?? freshScope!, { ...(freshScope ? { freshScope } : {}) }).address.toLowerCase();
+    })();
+    if (queueAgent) {
+      const path = join(receiptQueuePaths(queueAgent, qopts).flushedDir, batchId + '.disclosure.json');
+      if (existsSync(path)) proof = JSON.parse(readFileSync(path, 'utf8'));
+    }
+  }
+  if (proof == null) die('usage: passki-agent receipt verify-disclosure [<name>] (--commitment <hex> | --batch <rb-id>) [--proof <file> | --palias P --salt S] [--online]');
+  const commitmentFlag = flag('commitment')?.trim().toLowerCase();
+  if (args.includes('--online')) {
+    const pp = proof as { palias?: unknown; salt?: unknown };
+    const r = await verifyStealthDisclosureOnline({
+      ...(batchId ? { batchId } : {}),
+      ...(commitmentFlag ? { paliasCommitment: commitmentFlag } : {}),
+      palias: String(pp.palias ?? ''), salt: String(pp.salt ?? ''),
+    }, { api });
+    out({ ...r, online: true });
+    if (!r.valid) process.exit(1);
+    return;
+  }
+  let commitment = commitmentFlag;
+  if (!commitment && batchId) {
+    const a = await fetchAnchoredReceiptBatch(batchId, { api });
+    if (a.mode !== 'stealth' || !a.paliasCommitment) die('anchored batch ' + batchId + ' is not a stealth batch with a paliasCommitment');
+    commitment = a.paliasCommitment;
+    const b = a.batch as { paliasCommitment?: unknown };
+    if (b?.paliasCommitment !== commitment) die('anchor paliasCommitment differs from the signed batch');
+  }
+  if (!commitment) die('verify-disclosure needs --commitment <hex> or --batch <rb-id>');
+  const v = await verifyStealthDisclosureProof(commitment!, proof);
+  if (batchId && (proof as { batchId?: unknown }).batchId !== undefined && (proof as { batchId?: unknown }).batchId !== batchId) {
+    out({ ...v, valid: false, batchId, error: 'proof batchId differs from --batch' });
+    process.exit(1);
+  }
+  out({ ...v, ...(batchId ? { batchId } : {}) });
+  if (!v.valid) process.exit(1);
+}
+
 async function main() {
   switch (cmd) {
     case 'create': {
@@ -723,13 +806,15 @@ async function main() {
       if (!ref) die('usage: passki-agent verify-receipt <blobId-or-file> [--online] [--walrus-aggregator URL]');
       let envelope: unknown;
       let blobId: string | undefined;
+      let anchored: Awaited<ReturnType<typeof fetchAnchoredReceiptBatch>> | undefined;
       try {
         if (ref === '-') {
           envelope = JSON.parse(readFileSync(0, 'utf8'));
         } else if (existsSync(ref)) {
           envelope = JSON.parse(readFileSync(ref, 'utf8'));
         } else if (isReceiptBatchId(ref!)) {
-          envelope = (await fetchAnchoredReceiptBatch(ref!, { api })).batch;
+          anchored = await fetchAnchoredReceiptBatch(ref!, { api });
+          envelope = anchored.batch;
         } else if (isWalrusBlobId(ref!)) {
           blobId = ref;
           envelope = (await fetchWalrusBlobJson(ref!, { aggregatorUrl: flag('walrus-aggregator') })).json;
@@ -739,7 +824,9 @@ async function main() {
       } catch (e) {
         die(e instanceof Error ? e.message : String(e));
       }
-      const v = await verifyAnyReceiptEnvelope(envelope, { online: args.includes('--online'), api });
+      const v = anchored
+        ? await verifyAnchoredReceiptBatch(anchored, { online: args.includes('--online'), api })
+        : await verifyAnyReceiptEnvelope(envelope, { online: args.includes('--online'), api });
       out({ ...v, ...(blobId ? { blobId } : {}) });
       if (!v.ok) process.exit(1);
       return;
@@ -774,14 +861,39 @@ async function main() {
     case 'receipts': {
       const sub = positional[1];
       const name = positional[2];
-      if ((sub !== 'status' && sub !== 'flush') || !name) die('usage: passki-agent receipts status <agent> | receipts flush <agent> [--publisher URL] [--walrus-publisher-token TOKEN] [--walrus-upload-relay [URL]] [--walrus-max-tip-usd <$>] [--epochs N] [--dry-run] [--passki-anchor] [--api URL]');
+      if ((sub !== 'status' && sub !== 'flush' && sub !== 'reveal' && sub !== 'verify-disclosure') || !name) die('usage: passki-agent receipts status <agent> | receipts reveal <agent> --batch <rb-id> [--palias P] | receipts verify-disclosure ... | receipts flush <agent> [--stealth --stealth-scope <scope> [--stealth-fresh | --fresh-scope S] [--commit-palias [P]] [--dry-run] [--no-anchor]] [--publisher URL] [--walrus-publisher-token TOKEN] [--walrus-upload-relay [URL]] [--walrus-max-tip-usd <$>] [--epochs N] [--dry-run] [--passki-anchor] [--api URL]');
       const queueDir = flag('queue-dir');
       const qopts = queueDir ? { queueDir } : {};
       if (sub === 'status') {
         out(await receiptQueueStatus(name!, qopts));
         return;
       }
+      if (sub === 'reveal' || sub === 'verify-disclosure') { await receiptDisclosureCommand(sub, name, qopts); return; }
       const agent = load(name);
+      if (args.includes('--stealth')) {
+        const scope = flag('stealth-scope') ?? flag('scope');
+        const freshScope = flag('fresh-scope');
+        if (!scope && !freshScope) die('--stealth needs --stealth-scope <scope|url> (or --fresh-scope <scope>) to re-derive the stealth key');
+        const id = agent.stealthSuiIdentity(scope ?? freshScope!, { ...(freshScope ? { freshScope } : {}) });
+        if (args.includes('--stealth-fresh')) die('--stealth-fresh makes a new one-time identity; pass the saved --fresh-scope <scope> instead');
+        const commit = args.includes('--commit-palias');
+        const commitValue = flag('commit-palias');
+        const commitPalias = commit ? (commitValue && !commitValue.startsWith('--') ? commitValue : agent.fullName ?? undefined) : undefined;
+        if (commit && !commitPalias) die('--commit-palias needs a palias (this agent has no name)');
+        const r = await anchorStealthReceiptBatch(id.address, id.signer, {
+          ...qopts,
+          dryRun: args.includes('--dry-run'),
+          anchor: !args.includes('--no-anchor'),
+          passkiApi: api,
+          ...(commitPalias ? { commitPalias } : {}),
+          ...(flag('salt') ? { salt: flag('salt')! } : {}),
+        });
+        // Output names only the stealth identity; the disclosure (palias + salt) is kept in disclosurePath.
+        const { batch: _b, disclosure: _d, ...summary } = r;
+        out({ ...summary, scope: id.scope, fresh: id.fresh, ...(r.disclosure ? { disclosureNote: 'disclosure proof saved locally (palias + salt); share it only with an auditor you choose' } : {}) });
+        if (!r.ok) process.exit(1);
+        return;
+      }
       const epochsRaw = flag('epochs') ?? flag('walrus-epochs');
       if (epochsRaw && !/^\d+$/.test(epochsRaw)) die('--epochs must be a positive integer');
       const maxTipUsdRaw = flag('walrus-max-tip-usd');
@@ -808,6 +920,16 @@ async function main() {
       out(summary);
       if (!r.ok) process.exit(1);
       return;
+    }
+    case 'receipt': {
+      const sub = positional[1];
+      const name = positional[2];
+      if (sub === 'reveal' || sub === 'verify-disclosure') {
+        const queueDir = flag('queue-dir');
+        await receiptDisclosureCommand(sub, name, queueDir ? { queueDir } : {});
+        return;
+      }
+      die('usage: passki-agent receipt reveal <name> --batch <rb-id> [--stealth-scope S | --stealth-address 0x..] [--palias P] | passki-agent receipt verify-disclosure [<name>] (--commitment <hex> | --batch <rb-id>) [--proof <file> | --palias P --salt S] [--online]');
     }
     case 'card': {
       const sub = positional[1];
@@ -1184,6 +1306,18 @@ async function main() {
                                                 (POST /api/receipts/batch: server re-verifies every ML-DSA-65 signature)
                                                 sign all pending receipts into ONE passki-receipt-batch/v1 bundle and
                                                 publish it as ONE Walrus blob (--dry-run: sign + archive locally only)
+  receipts flush <agent> --stealth --stealth-scope <scope> [--fresh-scope S]
+                         [--commit-palias [palias]] [--dry-run] [--no-anchor] [--api URL]
+                                                anchor queued stealth SuiPay receipts (palias "") as ONE stealth batch
+                                                signed by the app-scoped stealth ML-DSA-65 key; passki.xyz verifies it
+                                                without storing the main palias. --commit-palias adds a salted
+                                                commitment to the palias and saves the disclosure (palias + salt)
+                                                locally as <batchId>.disclosure.json (0600)
+  receipt reveal <name> --batch <rb-id> (--stealth-scope <scope> | --stealth-address 0x..)
+                                                print the locally saved disclosure proof for a stealth batch
+  receipt verify-disclosure (--commitment <hex> | --batch <rb-id>) [--proof <file> | --palias P --salt S] [--online]
+                                                check a disclosure proof against the commitment (offline), or via
+                                                POST /api/receipts/verify-disclosure with --online (not stored)
   suipay-grant <name> <grantId>                 inspect a SuiPay (Sui Agent Payments) grant: budget, caps, policies
   vault-status <vaultId> [--as <agent>] [--package 0x..] [--testnet]
                                                 inspect an AgentVault (passki_alias): status, limits, lease, balances

@@ -292,7 +292,36 @@ function fromBase64(s: string): Uint8Array | null {
 }
 
 const BATCH_KEYS = new Set(['version', 'batchId', 'createdAt', 'agentPalias', 'receiptCount', 'totalAmountUsd', 'merkleRoot', 'receipts',
-  'batchHash', 'signerPublicKey', 'signature', 'signatureAlgorithm']);
+  'batchHash', 'signerPublicKey', 'signature', 'signatureAlgorithm', 'stealth', 'paliasCommitment']);
+
+/** Domain prefix of the salted palias commitment used for selective disclosure of stealth batches. */
+export const STEALTH_REVEAL_DOMAIN = 'passki/stealth-receipt-reveal/v1:';
+/**
+ * Marker prefix stored in the existing agent_label column for stealth batches ("stealth:0x…"). It contains ':' which
+ * no palias label can contain, so stealth batches are never listed by GET /api/receipts/agent/:name, and the table
+ * schema is unchanged (no migration).
+ */
+export const STEALTH_LABEL_PREFIX = 'stealth:';
+
+/** Canonical palias for commitments: lowercase, no leading @, <label>.passki.eth. */
+export function canonicalCommitmentPalias(input: unknown): string | null {
+  const label = sanitizeAnchorPaliasLabel(input);
+  return label ? label + '.passki.eth' : null;
+}
+
+/** Hex SHA-256 of "passki/stealth-receipt-reveal/v1:" + palias + ":" + salt (palias canonicalized). */
+export async function computeStealthPaliasCommitment(palias: string, salt: string): Promise<string> {
+  const p = canonicalCommitmentPalias(palias);
+  if (!p) throw new Error('invalid palias');
+  return sha256HexBytes(STEALTH_REVEAL_DOMAIN + p + ':' + salt);
+}
+
+function timingSafeEqualHex(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
 
 export interface VerifiedReceiptBatch {
   ok: true;
@@ -305,6 +334,9 @@ export interface VerifiedReceiptBatch {
   totalAmountUsd: number;
   signerAddress: string;
   batch: Record<string, unknown>;
+  /** True for stealth batches (stealth: true, no agentPalias): verified against signerPublicKey only. */
+  stealth: boolean;
+  paliasCommitment?: string;
 }
 export interface RejectedReceiptBatch { ok: false; status: 400 | 401 | 403; error: string; details?: string[] }
 
@@ -336,8 +368,17 @@ export async function verifyReceiptBatchForAnchor(input: unknown): Promise<Verif
   const batchId = sanitizeAnchorBatchId(b.batchId);
   if (!batchId) schema.push('batchId must match rb-<16 chars of 0-9TZ>-<16 lowercase hex>');
   if (typeof b.createdAt !== 'string' || b.createdAt.length > 40 || Number.isNaN(Date.parse(b.createdAt))) schema.push('createdAt must be an ISO 8601 string');
-  const agentLabel = sanitizeAnchorPaliasLabel(b.agentPalias);
-  if (!agentLabel) schema.push('agentPalias must be a .passki.eth palias (label or <label>.passki.eth)');
+  const stealth = b.stealth === true;
+  if (b.stealth !== undefined && b.stealth !== true) schema.push('stealth must be true when present');
+  let agentLabel: string | null = null;
+  if (stealth) {
+    if (b.agentPalias !== undefined && b.agentPalias !== '') schema.push('stealth batches must omit agentPalias (or leave it empty)');
+    if (b.paliasCommitment !== undefined && !isHex64(b.paliasCommitment)) schema.push('paliasCommitment must be 64 lowercase hex characters');
+  } else {
+    if (b.paliasCommitment !== undefined) schema.push('paliasCommitment is only allowed on stealth batches');
+    agentLabel = sanitizeAnchorPaliasLabel(b.agentPalias);
+    if (!agentLabel) schema.push('agentPalias must be a .passki.eth palias (label or <label>.passki.eth)');
+  }
   if (typeof b.totalAmountUsd !== 'number' || !Number.isFinite(b.totalAmountUsd) || b.totalAmountUsd < 0) schema.push('totalAmountUsd must be a non-negative number');
   if (!isHex64(b.merkleRoot)) schema.push('merkleRoot must be 64 lowercase hex characters');
   if (!isHex64(b.batchHash)) schema.push('batchHash must be 64 lowercase hex characters');
@@ -358,6 +399,8 @@ export async function verifyReceiptBatchForAnchor(input: unknown): Promise<Verif
       batchId: b.batchId,
       createdAt: b.createdAt,
       ...(b.agentPalias !== undefined ? { agentPalias: b.agentPalias } : {}),
+      ...(b.stealth !== undefined ? { stealth: b.stealth } : {}),
+      ...(b.paliasCommitment !== undefined ? { paliasCommitment: b.paliasCommitment } : {}),
       receiptCount: b.receiptCount,
       totalAmountUsd: b.totalAmountUsd,
       merkleRoot: b.merkleRoot,
@@ -399,6 +442,16 @@ export async function verifyReceiptBatchForAnchor(input: unknown): Promise<Verif
     const r = await verifyAgentReceipt(receipts[i]);
     const errs = [...r.errors];
     if (r.signerAddress && r.signerAddress !== parsed.address) errs.push('receipt signer differs from the batch signer');
+    if (stealth) {
+      const rc = receipts[i] && typeof receipts[i] === 'object' ? receipts[i].receipt : undefined;
+      if (!rc || typeof rc !== 'object') errs.push('receipt missing');
+      else {
+        // A stealth batch must never carry the main palias, and every receipt must name the stealth address
+        // derived from the batch signerPublicKey (nobody can anchor receipts under someone else's address).
+        if (rc.palias !== '') errs.push('stealth receipts must have an empty palias');
+        if (rc.agentAddress !== parsed.address) errs.push('receipt.agentAddress is not the stealth address derived from signerPublicKey');
+      }
+    }
     if (errs.length) innerErrors.push('receipt[' + i + ']: ' + errs.join('; '));
   }
   if (innerErrors.length) return { ok: false, status: 401, error: 'one or more inner receipts failed verification', details: innerErrors.slice(0, 20) };
@@ -406,8 +459,10 @@ export async function verifyReceiptBatchForAnchor(input: unknown): Promise<Verif
   return {
     ok: true,
     batchId: batchId!,
-    agentLabel: agentLabel!,
-    agentPalias: agentLabel! + '.passki.eth',
+    agentLabel: stealth ? '' : agentLabel!,
+    agentPalias: stealth ? '' : agentLabel! + '.passki.eth',
+    stealth,
+    ...(stealth && typeof b.paliasCommitment === 'string' ? { paliasCommitment: b.paliasCommitment } : {}),
     batchHash: computedBatchHash,
     merkleRoot: root,
     receiptCount: receipts.length,
@@ -430,6 +485,12 @@ export interface AnchoredBatchRecord {
   anchoredAt: string;
   walrusBlobId: string | null;
   batch: Record<string, unknown>;
+  /** 'stealth' for stealth batches; absent/'bound' for palias-bound batches. */
+  mode?: 'bound' | 'stealth';
+  /** Stealth batches only: the stealth ML-DSA-65 address that signed the batch. */
+  stealthAddress?: string | null;
+  /** Stealth batches only: salted commitment to the owning palias, if the agent chose to attach one. */
+  paliasCommitment?: string | null;
 }
 
 export interface ReceiptBatchAnchorStore {
@@ -475,6 +536,21 @@ function json(body: unknown, status: number, extra: Record<string, string> = {})
 
 function verifyUrl(origin: string, batchId: string): string {
   return origin + '/api/receipts/batch/' + batchId;
+}
+
+function isStealthRecord(r: AnchoredBatchRecord): boolean {
+  return r.mode === 'stealth';
+}
+
+/** Public stealth metadata (never contains a palias). */
+function stealthMeta(r: AnchoredBatchRecord) {
+  return {
+    mode: 'stealth' as const,
+    bound: false,
+    verified: true,
+    stealthAddress: r.stealthAddress ?? String((r.batch as { receipts?: Array<{ receipt?: { agentAddress?: unknown } }> }).receipts?.[0]?.receipt?.agentAddress ?? ''),
+    ...(r.paliasCommitment ? { paliasCommitment: r.paliasCommitment } : {}),
+  };
 }
 
 function summary(r: AnchoredBatchRecord, origin: string) {
@@ -543,21 +619,26 @@ export async function handleReceiptBatchAnchorPost(req: Request, deps: ReceiptBa
   const v = await verifyReceiptBatchForAnchor(body);
   if (!v.ok) return json({ ok: false, error: v.error, ...(v.details ? { details: v.details } : {}) }, v.status);
 
-  let reg: { claimed: boolean; pqAddress: string | null };
-  try { reg = await deps.lookupPq(v.agentLabel); } catch { return json({ ok: false, error: 'PQ name registry unavailable' }, 503); }
-  if (!reg.claimed || !reg.pqAddress) return json({ ok: false, error: 'agentPalias has no registered ML-DSA-65 key' }, 403);
-  if (reg.pqAddress.toLowerCase() !== v.signerAddress.toLowerCase()) return json({ ok: false, error: 'batch signer is not the ML-DSA-65 key bound to agentPalias' }, 403);
+  if (!v.stealth) {
+    let reg: { claimed: boolean; pqAddress: string | null };
+    try { reg = await deps.lookupPq(v.agentLabel); } catch { return json({ ok: false, error: 'PQ name registry unavailable' }, 503); }
+    if (!reg.claimed || !reg.pqAddress) return json({ ok: false, error: 'agentPalias has no registered ML-DSA-65 key' }, 403);
+    if (reg.pqAddress.toLowerCase() !== v.signerAddress.toLowerCase()) return json({ ok: false, error: 'batch signer is not the ML-DSA-65 key bound to agentPalias' }, 403);
+  }
 
   if (!deps.store) return json({ ok: false, error: 'receipt batch anchor storage unavailable' }, 503);
   const store = deps.store;
 
   const existing = await store.get(v.batchId);
-  const respond = (r: AnchoredBatchRecord, status: number, idempotent: boolean) => json({
-    ok: true, ...summary(r, origin), agentPalias: r.agentPalias, idempotent,
-  }, status);
+  const respond = (r: AnchoredBatchRecord, status: number, idempotent: boolean) => isStealthRecord(r)
+    ? json({ ok: true, ...summary(r, origin), ...stealthMeta(r), idempotent }, status)
+    : json({ ok: true, ...summary(r, origin), agentPalias: r.agentPalias, idempotent }, status);
+
+  // A batchId can never switch modes or commitments on an idempotent re-post.
+  const sameAnchor = (r: AnchoredBatchRecord) => r.batchHash === v.batchHash && isStealthRecord(r) === v.stealth;
 
   if (existing) {
-    if (existing.batchHash === v.batchHash) return respond(existing, 200, true);
+    if (sameAnchor(existing)) return respond(existing, 200, true);
     return json({ ok: false, error: 'batchId already anchored with a different batchHash', batchId: v.batchId }, 409);
   }
 
@@ -565,11 +646,12 @@ export async function handleReceiptBatchAnchorPost(req: Request, deps: ReceiptBa
     batchId: v.batchId, agentLabel: v.agentLabel, agentPalias: v.agentPalias, batchHash: v.batchHash, merkleRoot: v.merkleRoot,
     receiptCount: v.receiptCount, totalAmountUsd: v.totalAmountUsd, anchoredAt: (deps.now?.() ?? new Date()).toISOString(),
     walrusBlobId: null, batch: v.batch,
+    ...(v.stealth ? { mode: 'stealth' as const, stealthAddress: v.signerAddress.toLowerCase(), paliasCommitment: v.paliasCommitment ?? null } : {}),
   };
   const ins = await store.insert(record);
   if (!ins.inserted) {
     const ex = ins.existing;
-    if (ex && ex.batchHash === v.batchHash) return respond(ex, 200, true);
+    if (ex && sameAnchor(ex)) return respond(ex, 200, true);
     return json({ ok: false, error: 'batchId already anchored with a different batchHash', batchId: v.batchId }, 409);
   }
 
@@ -589,6 +671,16 @@ export async function handleReceiptBatchAnchorGet(req: Request, rawBatchId: stri
   if (!deps.store) return json({ ok: false, error: 'receipt batch anchor storage unavailable' }, 503);
   const r = await deps.store.get(batchId);
   if (!r) return json({ ok: false, error: 'receipt batch not found', batchId }, 404);
+  if (isStealthRecord(r)) {
+    return json({
+      ok: true,
+      batch: r.batch,
+      ...stealthMeta(r),
+      anchoredAt: r.anchoredAt,
+      ...(r.walrusBlobId ? { walrusBlobId: r.walrusBlobId } : {}),
+      verifyUrl: verifyUrl(origin, batchId),
+    }, 200, { 'cache-control': 'public, max-age=30' });
+  }
   return json({
     ok: true,
     batch: r.batch,
@@ -613,6 +705,49 @@ export async function handleReceiptBatchAgentList(req: Request, rawName: string,
     count: rows.length,
     batches: rows.map((r) => summary(r, origin)),
   }, 200, { 'cache-control': 'public, max-age=15' });
+}
+
+export const STEALTH_DISCLOSURE_MAX_BODY_BYTES = 8 * 1024;
+const SALT_RE = /^[A-Za-z0-9_-]{16,256}$/;
+
+/**
+ * POST /api/receipts/verify-disclosure  { batchId?, paliasCommitment?, palias, salt } -> { ok, valid }
+ *
+ * Stateless selective disclosure check: recomputes the salted commitment and compares it with the commitment stored
+ * for the stealth batch (or the supplied paliasCommitment). The revealed palias and salt are never stored or echoed.
+ */
+export async function handleStealthDisclosureVerify(req: Request, deps: Pick<ReceiptBatchAnchorDeps, 'store'>): Promise<Response> {
+  const bytes = await readCappedBody(req, STEALTH_DISCLOSURE_MAX_BODY_BYTES);
+  if (bytes === null) return json({ ok: false, error: 'disclosure request too large' }, 413);
+  let body: unknown;
+  try { body = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)); } catch { return json({ ok: false, error: 'body must be valid JSON' }, 400); }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return json({ ok: false, error: 'body must be a JSON object' }, 400);
+  const b = body as Record<string, unknown>;
+  const palias = canonicalCommitmentPalias(b.palias);
+  if (!palias) return json({ ok: false, error: 'palias must be a .passki.eth palias' }, 400);
+  if (typeof b.salt !== 'string' || !SALT_RE.test(b.salt)) return json({ ok: false, error: 'salt must be 16-256 chars of [A-Za-z0-9_-]' }, 400);
+  let expected: string | null = null;
+  let batchId: string | null = null;
+  if (b.batchId !== undefined) {
+    batchId = sanitizeAnchorBatchId(b.batchId);
+    if (!batchId) return json({ ok: false, error: 'invalid batchId' }, 400);
+    if (!deps.store) return json({ ok: false, error: 'receipt batch anchor storage unavailable' }, 503);
+    const r = await deps.store.get(batchId);
+    if (!r) return json({ ok: false, error: 'receipt batch not found', batchId }, 404);
+    if (!isStealthRecord(r)) return json({ ok: true, valid: false, batchId, reason: 'batch is not a stealth batch' }, 200);
+    expected = r.paliasCommitment ?? null;
+    if (!expected) return json({ ok: true, valid: false, batchId, reason: 'stealth batch has no paliasCommitment' }, 200);
+    if (b.paliasCommitment !== undefined && b.paliasCommitment !== expected) {
+      return json({ ok: true, valid: false, batchId, reason: 'paliasCommitment does not match the anchored batch' }, 200);
+    }
+  } else if (typeof b.paliasCommitment === 'string' && isHex64(b.paliasCommitment)) {
+    expected = b.paliasCommitment;
+  } else {
+    return json({ ok: false, error: 'batchId or paliasCommitment is required' }, 400);
+  }
+  const computed = await computeStealthPaliasCommitment(palias, b.salt);
+  const valid = timingSafeEqualHex(computed, expected);
+  return json({ ok: true, valid, ...(batchId ? { batchId } : {}), mode: 'stealth', stored: false }, 200);
 }
 
 export function receiptBatchAnchorOptions(): Response {

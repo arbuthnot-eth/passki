@@ -876,10 +876,13 @@ export class PasskiX402Hub extends DurableObject<PasskiHubEnv> {
   }
 
   private receiptAnchorRow(row: Record<string, unknown>): AnchoredBatchRecord {
+    const label = String(row.agent_label);
+    const stealth = label.startsWith('stealth:');
+    const storedPalias = String(row.agent_palias);
     return {
       batchId: String(row.batch_id),
-      agentLabel: String(row.agent_label),
-      agentPalias: String(row.agent_palias),
+      agentLabel: stealth ? '' : label,
+      agentPalias: stealth ? '' : storedPalias,
       batchHash: String(row.batch_hash),
       merkleRoot: String(row.merkle_root),
       receiptCount: Number(row.receipt_count),
@@ -887,6 +890,13 @@ export class PasskiX402Hub extends DurableObject<PasskiHubEnv> {
       anchoredAt: String(row.anchored_at),
       walrusBlobId: row.walrus_blob_id == null ? null : String(row.walrus_blob_id),
       batch: JSON.parse(String(row.batch_json)) as Record<string, unknown>,
+      // Stealth batches reuse the existing columns: agent_label = "stealth:<stealth address>",
+      // agent_palias = paliasCommitment (or ''). No schema change.
+      ...(stealth ? {
+        mode: 'stealth' as const,
+        stealthAddress: label.slice('stealth:'.length),
+        paliasCommitment: /^[0-9a-f]{64}$/.test(storedPalias) ? storedPalias : null,
+      } : {}),
     };
   }
 
@@ -903,7 +913,10 @@ export class PasskiX402Hub extends DurableObject<PasskiHubEnv> {
     this.ctx.storage.sql.exec(
       'INSERT INTO receipt_batch_anchors (batch_id, agent_label, agent_palias, batch_hash, merkle_root, receipt_count, total_amount_usd, anchored_at, walrus_blob_id, batch_json) ' +
       'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-      record.batchId, record.agentLabel, record.agentPalias, record.batchHash, record.merkleRoot, record.receiptCount,
+      record.batchId,
+      record.mode === 'stealth' ? 'stealth:' + String(record.stealthAddress ?? '') : record.agentLabel,
+      record.mode === 'stealth' ? (record.paliasCommitment ?? '') : record.agentPalias,
+      record.batchHash, record.merkleRoot, record.receiptCount,
       record.totalAmountUsd, record.anchoredAt, record.walrusBlobId, JSON.stringify(record.batch),
     );
     return { inserted: true, existing: null };

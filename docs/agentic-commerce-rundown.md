@@ -268,6 +268,9 @@ public, independently verifiable home.
 | `passki_flush_receipt_batch` | Flush queued receipts as one batch blob; `passkiAnchor: true` anchors it on Passki |
 | `passki_doctor` | Read-only live stack scorecard (`localAudit: true` adds the local key-file and queue audit) |
 | `passki_stealth_address` | Per-app unlinkable addresses |
+| `passki_anchor_stealth_receipts` | Anchor queued stealth SuiPay receipts as one stealth batch on Passki (optional salted palias commitment) |
+| `passki_stealth_receipt_reveal` | Return the locally saved disclosure proof for a stealth batch |
+| `passki_verify_stealth_disclosure` | Check a disclosure proof against a commitment, offline or via `POST /api/receipts/verify-disclosure` |
 | `passki_suipay_stealth_address`, `passki_suipay_create_grant` | Stealth SuiPay address for a merchant scope; create a grant delegated to it (`stealth` / `stealthScope` on `passki_suipay_fetch`) |
 
 ## 5a. Stealth SuiPay (Sui Agent Payments)
@@ -306,7 +309,72 @@ separate, opt-in audit trail.
   metadata (IP, timing) unless traffic goes through a privacy relay. Closing the funder link needs a SpendAccount
   created and funded from a separate stealth or shielded pool.
 
-## 5b. Agent Recourse, Rolling Loss-Limit Circuit Breakers, and NIST FIPS 204 Compliance
+## 5b. Selective-disclosure stealth receipt anchoring
+
+Stealth SuiPay receipts (`palias: ""`, signed by the app-scoped stealth ML-DSA-65 key) can now be anchored publicly on
+passki.xyz without revealing the agent's main palias, and optionally disclosed later to a chosen auditor.
+
+- **Stealth batch:** `stealth: true`, no `agentPalias`, every inner receipt has `palias: ""`. `stealth` and the optional
+  `paliasCommitment` are part of the signed batch body, so they are covered by the ML-DSA-65 batch signature.
+- **Server verification (`POST /api/receipts/batch`):** verifies the batch and every inner receipt against
+  `signerPublicKey` (no palias registry lookup). It rejects a stealth batch that names an `agentPalias`, any receipt
+  with a non-empty palias, and any receipt whose `agentAddress` is not the Sui ML-DSA-65 address derived from
+  `signerPublicKey`, so nobody can anchor receipts under someone else's address.
+- **Public read (`GET /api/receipts/batch/:id`):** returns `mode: "stealth"`, `bound: false`, `verified: true`,
+  `stealthAddress` and `paliasCommitment` (if present). No palias is stored or returned. Stealth batches are never
+  listed by `GET /api/receipts/agent/:name`.
+- **Storage:** reuses the existing `PASSKI_X402_HUB` SQLite table with no new bindings or migration. Stealth rows store
+  `stealth:<stealth address>` in `agent_label` (':' cannot occur in a palias label) and the commitment in `agent_palias`.
+- **Selective disclosure:** `paliasCommitment = hex SHA-256("passki/stealth-receipt-reveal/v1:" + <label>.passki.eth + ":" + salt)`
+  with a 128-bit random salt. The proof `{ palias, salt }` is kept locally (`<batchId>.disclosure.json`, `0600`) and is
+  checked offline, or by the stateless `POST /api/receipts/verify-disclosure` `{ batchId | paliasCommitment, palias, salt }`
+  which returns `{ ok, valid }` and never stores or echoes the revealed palias or salt.
+- **Backwards compatible:** palias-bound batches (`--passki-anchor`) and `GET /api/receipts/agent/:name` are unchanged.
+  `verify-receipt <rb-...> --online` verifies both kinds: palias-bound batches still check the palias binding, stealth
+  batches are checked against the stealth key and the anchor's `mode: "stealth"` metadata.
+
+CLI:
+```
+passki-agent receipts flush juno-agent --stealth --stealth-scope suipay-gateway.sui.io --commit-palias
+passki-agent verify-receipt <rb-batchId> --online
+passki-agent receipt reveal juno-agent --batch <rb-batchId> --stealth-scope suipay-gateway.sui.io
+passki-agent receipt verify-disclosure --batch <rb-batchId> --proof <batchId>.disclosure.json [--online]
+```
+Queue stealth receipts first with `fetch ... --stealth --walrus-receipt-queue`; they are queued under the stealth address.
+
+MCP: `passki_anchor_stealth_receipts`, `passki_stealth_receipt_reveal`, `passki_verify_stealth_disclosure`.
+
+**Privacy note:** the commitment hides the palias only while the salt stays secret. The anchored batch still shows the
+stealth address, and the SpendAccount owner link described in 5a still applies on chain.
+
+## 5c. Cloudflare Code-Mode MCP and Workers AI boundary KYA
+
+Inspired by Cloudflare's Code-Mode MCP pattern (search + execute over a whole API catalog instead of dozens of tool
+schemas) and by enforcing agent identity policy at the edge boundary.
+
+- **Capability index:** `GET /api/capabilities.json` (`passki-capabilities/v1`) is a compact machine-readable catalog of
+  SuiPay and stealth SuiPay, post-quantum ML-DSA-65 identity and SuiNS/ENS palias resolution, Ika 2PC-MPC dWallets,
+  ephemeral `$`-capped agent cards with passkey step-up, the RFC 9421 KYA Risk Gate, server-verified receipt anchoring,
+  x402, and Cloudflare Workers AI (`/api/ai/v1`), each with endpoints, CLI/MCP surface, `$` price, auth and KYA requirements.
+- **Code-Mode tools** on the hosted `/mcp` server and the `passki-agent mcp` stdio server:
+  - `passki_search_capabilities { query?, category?, limit? }` returns matching capabilities with exact endpoints,
+    methods, `$` pricing and auth/KYA requirements in a few hundred tokens.
+  - `passki_execute_capability { id | url, endpoint?, params?, mode? }`: `plan` (default) returns the exact request
+    without sending it; `execute` performs only allowlisted, read-only public `GET` endpoints. SSRF guard: only relative
+    `/...` paths or `https://passki.xyz` / `https://www.passki.xyz` URLs that match a catalog endpoint; other hosts,
+    `http`, credentials, ports, protocol-relative URLs, traversal and redirects are refused. Path params are rebuilt
+    from strict allowlists. POST, payment and admin endpoints are plan-only or unavailable.
+- **Workers AI model catalog:** `GET /api/ai/v1/models` now also lists `$` per-call pricing (`$0.00`, free within a daily
+  token quota), SuiPay / x402 payment requirements (none on `/api/ai/v1`; paid Sui Agent Payments inference lives at
+  merchants such as `suipay-gateway.sui.io`) and the supported RFC 9421 KYA headers.
+- **Boundary KYA on `/api/ai/v1`:** every request is classified by `kya-gate.ts` at the Cloudflare edge and every response
+  carries `X-Passki-KYA-Decision`, `X-Passki-KYA-Agent`, `X-Passki-KYA-Risk-Score` and `X-Passki-KYA-Posture`. Unsigned
+  callers are served exactly as before. `X-Passki-Require-KYA: strict` requires a declared, verified ML-DSA-65 identity
+  (RFC 9421 `Signature` + `Signature-Input`, tag `passki-kya-v1`, or the gateway's native `X-Passki-*` ML-DSA-65 request
+  signature); otherwise the boundary answers `401` with a KYA challenge, and a declared-but-invalid attestation gets `403`.
+  No new Wrangler bindings: nonce replay reuses the existing `PASSKI_X402_HUB` KYA replay store.
+
+## 5d. Agent Recourse, Rolling Loss-Limit Circuit Breakers, and NIST FIPS 204 Compliance
 
 Inspired by recent calls for FDIC-style, loss-limited accounts for AI agents, enforceable spend limits before agents run
 procurement, billing and payroll, and enterprise reviewers asking for ML-DSA-65 (NIST FIPS 204) by name.
