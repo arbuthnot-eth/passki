@@ -1038,6 +1038,7 @@ app.get('/api/kya/jwks/:name', async (c) => {
     const { record, pq } = await _pqLookupName(c.env, label);
     return { claimed: !!record, pqAddress: pq?.address ?? null };
   });
+});
 // ── Passkey step-up + ephemeral $-capped agent cards (passki-agent-card/v1) ──
 // Storage: existing PASSKI_X402_HUB Durable Object binding, dedicated "agent-cards" instance.
 async function _agentCardDeps(env: Env): Promise<import('./agent-card.js').AgentCardDeps> {
