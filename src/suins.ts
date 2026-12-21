@@ -2391,6 +2391,8 @@ export interface ConsolidateResult {
 }
 
 export interface SelfSwapResult {
+  /** The swap is cancelled if it would pay less than this. */
+  minOut: bigint;
   txBytes: Uint8Array;
   fromSymbol: 'SUI' | 'USDC';
   toSymbol: 'SUI' | 'USDC';
@@ -2533,6 +2535,7 @@ export async function buildSelfSwapTx(
       txBytes: await buildWithTx(tx, transport),
       fromSymbol: 'SUI',
       toSymbol: 'USDC',
+      minOut: quote.minOut,
     };
   }
 
@@ -2555,6 +2558,7 @@ export async function buildSelfSwapTx(
       txBytes: await buildWithTx(tx, transport),
       fromSymbol: 'USDC',
       toSymbol: 'SUI',
+      minOut: quote.minOut,
     };
   }
 
