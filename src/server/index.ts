@@ -897,7 +897,7 @@ app.post('/api/auth/verify', async (c) => {
 const AI_CORS = {
   'access-control-allow-origin': '*',
   'access-control-allow-methods': 'GET, POST, OPTIONS',
-  'access-control-allow-headers': 'content-type, authorization, x-passki-name, x-passki-address, x-passki-timestamp, x-passki-signature, signature, signature-input, content-digest, x-passki-agent, x-passki-amount-usd, x-passki-require-kya',
+  'access-control-allow-headers': 'content-type, authorization, x-passki-name, x-passki-address, x-passki-timestamp, x-passki-signature, signature, signature-input, content-digest, x-passki-agent, x-passki-amount-usd, x-passki-require-kya, x-passki-pass',
   'access-control-expose-headers': 'x-passki-tokens-remaining, x-passki-kya-decision, x-passki-kya-agent, x-passki-kya-risk-score, x-passki-kya-posture, www-authenticate',
 };
 const withAiCors = (res: Response) => {
@@ -947,6 +947,14 @@ app.get('/api/ai/v1/openrouter/deepseek-v4.1-flash-1214', async (c) => {
 app.post('/api/ai/v1/openrouter/deepseek-v4.1-flash-1214', async (c) => {
   const { handleOpenRouterDeepSeek } = await import('./openrouter-suipay.js');
   return _aiBoundary(c, () => handleOpenRouterDeepSeek(c.req.raw, c.env, { resolveName: (label) => _loginNameAddresses(c.env, label) }));
+});
+app.get('/api/ai/v1/openrouter/deepseek-v4.1-flash-1214/pass', async (c) => {
+  const { handlePassBalance } = await import('./openrouter-suipay.js');
+  return _aiBoundary(c, () => handlePassBalance(c.req.raw, c.env));
+});
+app.post('/api/ai/v1/openrouter/deepseek-v4.1-flash-1214/pass/:hash', async (c) => {
+  const { handleBuyPass } = await import('./openrouter-suipay.js');
+  return _aiBoundary(c, () => handleBuyPass(c.req.raw, c.env, { resolveName: (label) => _loginNameAddresses(c.env, label) }));
 });
 app.get('/api/ai/v1/usage', async (c) => {
   const { handleUsageRequest } = await import('./web4-open-models.js');
