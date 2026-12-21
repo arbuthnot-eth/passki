@@ -5,7 +5,7 @@
  *   posted/    windows Passki holds
  * Nothing here is ever sent except the checkpoints.
  */
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { requireHttpApiBase } from './outbound-safe.js';
@@ -31,7 +31,7 @@ function paths(palias: string, signerAddress: string, o: ReceiptLogOptions) {
   if (!label) throw new Error('the receipt log needs an agent with a .passki.eth name');
   if (!/^0x[0-9a-f]{64}$/.test(address)) throw new Error('invalid agent address');
   const dir = join(o.dir ?? process.env.PASSKI_RECEIPT_LOG_DIR ?? join(homedir(), '.passki', 'receipt-log'), label + '-' + address.slice(2, 18));
-  const p = { palias, dir, waiting: join(dir, 'waiting'), signed: join(dir, 'signed'), posted: join(dir, 'posted'), base: join(dir, 'base.json'), move: join(dir, 'move.json'), lock: join(dir, '.lock') };
+  const p = { palias, dir, waiting: join(dir, 'waiting'), signed: join(dir, 'signed'), posted: join(dir, 'posted'), base: join(dir, 'base.json'), move: join(dir, 'move.json') };
   for (const d of [p.waiting, p.signed, p.posted]) mkdirSync(d, { recursive: true, mode: 0o700 });
   return p;
 }
@@ -40,33 +40,40 @@ type Paths = ReturnType<typeof paths>;
 const random = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, '0')).join('');
 const readJson = <T>(path: string) => JSON.parse(readFileSync(path, 'utf8')) as T;
 /** On disk before it counts, and never half-written. */
-function writeWhole(path: string, value: unknown): void {
+function writeWhole(path: string, value: unknown, replace = true): void {
   const tmp = path + '.' + random() + '.tmp';
   const fd = openSync(tmp, 'wx', 0o600);
   try { writeFileSync(fd, JSON.stringify(value)); fsyncSync(fd); } finally { closeSync(fd); }
-  renameSync(tmp, path);
+  if (replace) renameSync(tmp, path);
+  else try { linkSync(tmp, path); } finally { rmSync(tmp, { force: true }); } // fails if the file exists
 }
 
 // ── lock: only for signing and posting. Recording a payment never waits for it. ──
 
-function tryLock(p: Paths): (() => void) | null {
-  const mine = random();
-  for (let i = 0; i < 2; i++) {
-    try { writeFileSync(p.lock, mine, { flag: 'wx', mode: 0o600 }); return () => { try { if (readFileSync(p.lock, 'utf8') === mine) rmSync(p.lock); } catch { /* already gone */ } }; } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
-    }
-    try {
-      if (Date.now() - statSync(p.lock).mtimeMs < STALE_LOCK_MS) return null;
-      renameSync(p.lock, p.lock + '.' + mine); // left by a crash; only one process can win this rename
-      rmSync(p.lock + '.' + mine, { force: true });
-    } catch { /* another process cleared it */ }
-  }
-  return null;
+interface Lock { /** Shows the lock is still in use. Throws if another process has taken over. */ keep(): void; release(): void }
+const lockNumbers = (p: Paths) => readdirSync(p.dir).map((f) => /^lock-(\d+)$/.exec(f)).filter((m) => m !== null).map((m) => Number(m[1])).sort((a, b) => b - a);
+/**
+ * The highest-numbered lock file is the lock. Taking over means creating the next number, which only one process can do,
+ * and the highest is never deleted, so a takeover can't remove a lock someone else has just taken.
+ */
+function tryLock(p: Paths): Lock | null {
+  const file = (n: number) => join(p.dir, 'lock-' + n);
+  const last = lockNumbers(p)[0] ?? 0;
+  try { if (last && Math.abs(Date.now() - statSync(file(last)).mtimeMs) < STALE_LOCK_MS) return null; } catch { return null; /* replaced just now */ }
+  const mine = last + 1;
+  try { closeSync(openSync(file(mine), 'wx', 0o600)); } catch (e) { if ((e as NodeJS.ErrnoException).code === 'EEXIST') return null; throw e; }
+  const older = lockNumbers(p);
+  if (older[0] !== mine) { rmSync(file(mine), { force: true }); return null; }
+  for (const n of older.slice(1)) rmSync(file(n), { force: true });
+  return {
+    keep() { if (lockNumbers(p)[0] !== mine) throw new Error('another process took over the receipt log'); utimesSync(file(mine), new Date(), new Date()); },
+    release() { try { utimesSync(file(mine), 0, 0); } catch { /* taken over */ } }, // an old file is a free lock
+  };
 }
-async function locked<T>(p: Paths, fn: () => T): Promise<T> {
+async function locked<T>(p: Paths, fn: (lock: Lock) => T): Promise<T> {
   for (let i = 0; i < 200; i++) {
-    const release = tryLock(p);
-    if (release) try { recover(p); return fn(); } finally { release(); }
+    const lock = tryLock(p);
+    if (lock) try { recover(p, lock); return fn(lock); } finally { lock.release(); }
     await new Promise((r) => setTimeout(r, 25));
   }
   throw new Error('the receipt log is in use by another process');
@@ -85,11 +92,11 @@ function head(p: Paths): Head {
 }
 
 /** Finishes whatever a crash interrupted. Every step can be repeated safely. */
-function recover(p: Paths): void {
+function recover(p: Paths, lock: Lock): void {
   if (existsSync(p.move)) {
     const m = readJson<{ base: Head; windows: Window[] }>(p.move);
     for (const seq of signedSeqs(p)) rmSync(signedFile(p, seq), { force: true });
-    for (const w of m.windows) writeWhole(signedFile(p, w.checkpoint.seq), w);
+    for (const w of m.windows) { lock.keep(); writeWhole(signedFile(p, w.checkpoint.seq), w); }
     writeWhole(p.base, m.base);
     rmSync(p.move, { force: true });
   }
@@ -112,7 +119,7 @@ function limits(o: ReceiptLogOptions) {
 }
 
 /** Signs every window that is full or whose time is up, or everything waiting when all is set. Call with the lock held. */
-function signDue(p: Paths, signer: ReceiptSigner, o: ReceiptLogOptions, all = false): number {
+function signDue(p: Paths, lock: Lock, signer: ReceiptSigner, o: ReceiptLogOptions, all = false, most = Infinity): number {
   const { seconds, max } = limits(o), now = (o.now?.() ?? new Date()).getTime();
   // A time ahead of the clock can only be a clock that was wrong.
   const at = (id: string) => Math.min(Number(id.slice(0, 13)), now);
@@ -123,10 +130,13 @@ function signDue(p: Paths, signer: ReceiptSigner, o: ReceiptLogOptions, all = fa
   }
   let h = head(p), done = 0;
   for (const [i, ids] of groups.entries()) {
+    if (done >= most) break;
     if (!all && i === groups.length - 1 && ids.length < max && now - at(ids[0]!) <= seconds * 1000) break;
     const receipts = ids.map((id) => readJson<AgentPaymentReceipt>(join(p.waiting, id)));
     const checkpoint = sign(p, receipts, at(ids[0]!), at(ids.at(-1)!), seconds, h, signer);
-    writeWhole(signedFile(p, checkpoint.seq), { checkpoint, receipts, ids } satisfies Window);
+    lock.keep();
+    // Never replaces a window: its receipts exist nowhere else.
+    writeWhole(signedFile(p, checkpoint.seq), { checkpoint, receipts, ids } satisfies Window, false);
     for (const id of ids) rmSync(join(p.waiting, id), { force: true });
     h = headOf(checkpoint);
     done++;
@@ -146,8 +156,9 @@ export function appendToReceiptLog(receipt: AgentPaymentReceipt, signer: Receipt
   try {
     const { seconds, max } = limits(o), ids = waitingIds(p);
     if (ids.length >= max || now - Number(ids[0]?.slice(0, 13) ?? now) > seconds * 1000) {
-      const release = tryLock(p); // busy means another process is signing right now
-      if (release) try { recover(p); signed = signDue(p, signer, o); } finally { release(); }
+      const lock = tryLock(p); // busy means another process is signing right now
+      // Two windows at most, so a payment is never held up by a backlog. Later payments and sync do the rest.
+      if (lock) try { recover(p, lock); signed = signDue(p, lock, signer, o, false, 2); } finally { lock.release(); }
     }
   } catch (e) { error = e instanceof Error ? e.message : String(e); }
   return { receiptHash, waiting: waitingIds(p).length, signed, ...(error ? { error } : {}) };
@@ -176,7 +187,7 @@ export async function syncReceiptLog(agentPalias: string, signer: ReceiptSigner,
   limits(o);
   let posted = 0, moves = 0;
   const done = (error?: string) => ({ ok: !error, posted, notPosted: signedSeqs(p).length, waiting: waitingIds(p).length, ...(error ? { error } : {}) });
-  await locked(p, () => signDue(p, signer, o, o.sealNow));
+  await locked(p, (lock) => signDue(p, lock, signer, o, o.sealNow));
   for (;;) {
     const w = await locked(p, () => { const seq = signedSeqs(p)[0]; return seq === undefined ? null : readJson<Window>(signedFile(p, seq)); });
     if (!w) return done();
@@ -203,16 +214,17 @@ export async function syncReceiptLog(agentPalias: string, signer: ReceiptSigner,
     const v = raw ? verifyCheckpoint(checkpoint) : null;
     if (v && (!v.ok || v.checkpoint.agentPalias !== agentPalias)) return done('the public log returned a window that is not valid');
     const last: Head = v?.ok ? headOf(v.checkpoint) : { seq: 0, hash: '', total: 0 };
-    await locked(p, () => {
+    await locked(p, (lock) => {
       if (!unchanged()) return;
       let h = last;
       const windows = signedSeqs(p).map((s) => readJson<Window>(signedFile(p, s))).map((x) => {
         const c = x.checkpoint, next = sign(p, x.receipts, Date.parse(c.openedAt), Date.parse(c.closedAt), c.maxWindowSeconds, h, signer);
         h = headOf(next);
+        lock.keep();
         return { ...x, checkpoint: next };
       });
       writeWhole(p.move, { base: last, windows }); // one file, so a crash leaves either the old numbering or the new one
-      recover(p);
+      recover(p, lock);
     });
   }
 }

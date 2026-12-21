@@ -67,7 +67,7 @@ export async function handleReceiptLogPost(req: Request, deps: ReceiptLogDeps): 
   if (!label || label + '.passki.eth' !== v.checkpoint.agentPalias) return bad('agentPalias must be <name>.passki.eth');
   const now = deps.now?.() ?? new Date();
   if (Date.parse(v.checkpoint.closedAt) > now.getTime() && !checkIssuedAt(v.checkpoint.closedAt, now.getTime())) return bad('closedAt is in the future');
-  // The name's own key first, so a stranger cannot make Passki do the slow signature check.
+  // Turns random keys away before the slow signature check. A name's key is public, so the rate limit is still needed.
   const bound = await boundTo(deps, label, v.signerAddress);
   if (!bound.ok) return bound.res;
   const signed = verifyCheckpoint(b.body);

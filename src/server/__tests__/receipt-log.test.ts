@@ -129,7 +129,7 @@ describe('receipt log', () => {
     s.add(1, o); s.add(2, o);
     const dir = receiptLogStatus(NAME, s.agent.address, o).folder, waiting = join(dir, 'waiting');
     writeFileSync(join(waiting, 'cut-short.tmp'), '{"ver');
-    writeFileSync(join(dir, '.lock'), 'dead'); utimesSync(join(dir, '.lock'), 0, 0); // left by a crashed process
+    writeFileSync(join(dir, 'lock-7'), ''); utimesSync(join(dir, 'lock-7'), 0, 0); // left by a crashed process
     const copy = new Map(readdirSync(waiting).map((f) => [f, readFileSync(join(waiting, f), 'utf8')]));
     s.net.down = true;
     await expect(syncReceiptLog(NAME, s.signer, { ...o, sealNow: true })).rejects.toThrow('offline');
@@ -177,16 +177,30 @@ describe('receipt log', () => {
   test('recording a payment never waits and never loses the receipt', async () => {
     const s = setup(), o = { ...s.o(), maxReceipts: 2 };
     const dir = (s.add(1, o), receiptLogStatus(NAME, s.agent.address, o).folder);
-    writeFileSync(join(dir, '.lock'), 'someone else');
+    for (const f of readdirSync(dir)) if (f.startsWith('lock-')) rmSync(join(dir, f));
+    writeFileSync(join(dir, 'lock-1'), '');
     const t = performance.now();
     expect(s.add(2, o)).toMatchObject({ waiting: 2, signed: 0 });
     expect(performance.now() - t).toBeLessThan(500);
     expect(s.add(3, { ...o, windowSeconds: NaN })).toMatchObject({ waiting: 3, error: expect.stringContaining('window') });
-    rmSync(join(dir, '.lock'));
+    utimesSync(join(dir, 'lock-1'), 0, 0);
     expect(s.add(4, o)).toMatchObject({ waiting: 0, signed: 2 });
     const failed = await publishPaidFetchReceipt(s.receipt(5), s.signer, { mode: 'log' }, { log: async () => { throw new Error('disk full'); } });
     expect(failed).toMatchObject({ ok: false, error: expect.stringContaining('disk full') });
     expect((await verifyAgentReceipt(failed.envelope!)).ok).toBe(true);
+  });
+
+  test('a payment signs two windows at most, and a signed window is never overwritten', async () => {
+    const s = setup(), slow = { ...s.o(), maxReceipts: 9 }, o = { ...slow, maxReceipts: 1 };
+    for (let i = 0; i < 6; i++) s.add(i, slow);
+    expect(s.add(6, o)).toMatchObject({ signed: 2, waiting: 5 });
+    // Another process signs window 3 while this one is busy signing its own.
+    const file = join(receiptLogStatus(NAME, s.agent.address, o).folder, 'signed', '3.json');
+    const racing = { address: s.agent.address, signPersonalMessage: (m: string | Uint8Array) => { writeFileSync(file, 'theirs'); return s.agent.signPersonalMessage(m); } };
+    expect(appendToReceiptLog(s.receipt(7), racing, o)).toMatchObject({ signed: 0, waiting: 6, error: expect.stringContaining('EEXIST') });
+    expect(readFileSync(file, 'utf8')).toBe('theirs');
+    rmSync(file);
+    expect(await syncReceiptLog(NAME, s.signer, o)).toMatchObject({ ok: true, posted: 8, waiting: 0 });
   });
 
   test('a public log that lies is refused', async () => {
