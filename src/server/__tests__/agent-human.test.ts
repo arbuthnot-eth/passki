@@ -213,7 +213,9 @@ describe('linking an agent to a human', () => {
   });
 
   test('the page script parses', () => {
-    const script = /<script>([\s\S]*)<\/script>/.exec(renderAgentHumanPageHtml('scout'))![1]!;
+    const html = renderAgentHumanPageHtml('scout');
+    const script = html.slice(html.indexOf('<script>') + 8, html.lastIndexOf('</script>'));
+    expect(script).toContain('navigator.credentials.get');
     expect(() => new Function(script)).not.toThrow();
   });
 });
