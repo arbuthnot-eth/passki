@@ -966,6 +966,40 @@ app.get('/api/pq/name/:name', async (c) => {
   }, 200, h);
 });
 
+// ── Server-verified ML-DSA-65 receipt batch anchor (passki-receipt-batch/v1) ──
+// Storage: existing PASSKI_X402_HUB Durable Object binding, dedicated "receipt-batch-anchor" instance.
+async function _receiptBatchAnchorDeps(env: Env) {
+  const hub = env.PASSKI_X402_HUB;
+  const stub = hub ? hub.get(hub.idFromName('receipt-batch-anchor')) : null;
+  return {
+    store: stub ? {
+      get: (id: string) => stub.receiptAnchorGet(id),
+      insert: (r: import('./receipt-batch-anchor.js').AnchoredBatchRecord) => stub.receiptAnchorInsert(r),
+      setWalrusBlobId: (id: string, blobId: string) => stub.receiptAnchorSetWalrusBlobId(id, blobId),
+      listByAgent: (label: string, limit: number) => stub.receiptAnchorListByAgent(label, limit),
+    } : null,
+    lookupPq: async (label: string) => {
+      const { record, pq } = await _pqLookupName(env, label);
+      return { claimed: !!record, pqAddress: pq?.address ?? null };
+    },
+    walrusPublisherUrl: env.WALRUS_PUBLISHER_URL,
+    walrusPublisherToken: env.WALRUS_PUBLISHER_TOKEN,
+  };
+}
+app.options('/api/receipts/*', async () => (await import('./receipt-batch-anchor.js')).receiptBatchAnchorOptions());
+app.post('/api/receipts/batch', async (c) => {
+  const m = await import('./receipt-batch-anchor.js');
+  return m.handleReceiptBatchAnchorPost(c.req.raw, await _receiptBatchAnchorDeps(c.env));
+});
+app.get('/api/receipts/batch/:batchId', async (c) => {
+  const m = await import('./receipt-batch-anchor.js');
+  return m.handleReceiptBatchAnchorGet(c.req.raw, c.req.param('batchId'), await _receiptBatchAnchorDeps(c.env));
+});
+app.get('/api/receipts/agent/:name', async (c) => {
+  const m = await import('./receipt-batch-anchor.js');
+  return m.handleReceiptBatchAgentList(c.req.raw, c.req.param('name'), await _receiptBatchAnchorDeps(c.env));
+});
+
 // ── Live NIST FIPS 204 ML-DSA-65 (Sui signature flag 0x07) verifier ──
 app.post('/api/pq/verify', async (c) => {
   const { verifySuiPersonalMessageMlDsa65, MLDSA65_PUBLIC_KEY_SIZE, MLDSA65_SIGNATURE_SIZE, MLDSA65_SERIALIZED_SIGNATURE_SIZE } = await import('../sui-pq.js');

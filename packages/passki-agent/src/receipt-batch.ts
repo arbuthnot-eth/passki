@@ -95,6 +95,14 @@ export interface FlushReceiptBatchOptions extends WalrusReceiptConfig, ReceiptQu
   suiUsdPrice?: number | null;
   now?: Date;
   fetch?: typeof fetch;
+  /**
+   * Anchor the signed batch on the Passki Worker (POST <passkiApi>/api/receipts/batch), which re-verifies the batch,
+   * every inner ML-DSA-65 receipt, and the agentPalias PQ binding before storing it. When enabled, the Passki anchor
+   * replaces the direct Walrus publish (the Worker may mirror to Walrus itself).
+   */
+  passkiAnchor?: boolean;
+  /** Passki API base for passkiAnchor (default PASSKI_API or https://passki.xyz). */
+  passkiApi?: string;
 }
 
 export interface FlushReceiptBatchResult {
@@ -122,6 +130,11 @@ export interface FlushReceiptBatchResult {
   relayTipUsdFormatted?: string;
   amortizedTipUsd?: number | null;
   amortizedTipUsdFormatted?: string;
+  /** True when the batch was anchored by the Passki Worker. */
+  anchored?: boolean;
+  anchorUrl?: string;
+  anchoredAt?: string;
+  walrusBlobId?: string;
   batch?: SignedReceiptBatchEnvelope;
   error?: string;
 }
@@ -391,6 +404,98 @@ export async function verifyAnyReceiptEnvelope(input: unknown, opts: VerifyAgent
   return { ...(await verifyAgentReceipt(input, opts)), kind: 'receipt' };
 }
 
+// ── Passki Worker receipt batch anchor ──────────────────────────────────────
+
+const BATCH_ID_EXACT_RE = /^rb-[0-9TZ]{16}-[0-9a-f]{16}$/;
+
+/** True when ref is a passki receipt batch id (rb-<stamp>-<hex>). */
+export function isReceiptBatchId(ref: unknown): boolean {
+  return typeof ref === 'string' && BATCH_ID_EXACT_RE.test(ref);
+}
+
+function anchorApiBase(api: string | undefined): string {
+  const env = typeof process !== 'undefined' ? process.env?.PASSKI_API?.trim() : undefined;
+  const raw = (api ?? env ?? 'https://passki.xyz').trim();
+  let u: URL;
+  try { u = new URL(raw); } catch { throw new Error('Passki API URL must be a valid http(s) URL'); }
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') throw new Error('Passki API URL must use http:// or https://');
+  let base = u.origin + u.pathname;
+  while (base.endsWith('/')) base = base.slice(0, -1);
+  return base;
+}
+
+/** Public verification URL of an anchored batch: <api>/api/receipts/batch/<batchId>. */
+export function receiptBatchAnchorUrl(batchId: string, api?: string): string {
+  return anchorApiBase(api) + '/api/receipts/batch/' + sanitizeReceiptBatchId(batchId);
+}
+
+class AnchorHttpError extends Error {
+  constructor(readonly status: number) { super('Passki receipt batch anchor failed: HTTP ' + status); }
+}
+
+export interface ReceiptBatchAnchorResponse {
+  anchorUrl: string;
+  anchoredAt?: string;
+  walrusBlobId?: string;
+  idempotent: boolean;
+  httpStatus: number;
+}
+
+/** POST a signed batch to the Passki Worker anchor. Throws AnchorHttpError (status only) on rejection. */
+export async function anchorReceiptBatchOnPasski(
+  batch: SignedReceiptBatchEnvelope,
+  opts: { passkiApi?: string; fetch?: typeof fetch } = {},
+): Promise<ReceiptBatchAnchorResponse> {
+  const batchId = sanitizeReceiptBatchId(batch.batchId);
+  const url = anchorApiBase(opts.passkiApi) + '/api/receipts/batch';
+  const f = opts.fetch ?? fetch;
+  const res = await f(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json' },
+    body: JSON.stringify(batch),
+  });
+  if (res.status !== 200 && res.status !== 201) throw new AnchorHttpError(res.status);
+  const j = await res.json().catch(() => null) as Record<string, unknown> | null;
+  if (!j || j.ok !== true || j.batchId !== batchId || (typeof j.batchHash === 'string' && j.batchHash !== batch.batchHash)) {
+    throw new Error('Passki receipt batch anchor returned an unexpected response');
+  }
+  const blob = sanitizeArchiveBlobId(j.walrusBlobId);
+  const anchoredAt = typeof j.anchoredAt === 'string' && j.anchoredAt.length <= 40 && !Number.isNaN(Date.parse(j.anchoredAt))
+    ? new Date(j.anchoredAt).toISOString() : undefined;
+  return {
+    anchorUrl: receiptBatchAnchorUrl(batchId, opts.passkiApi),
+    ...(anchoredAt ? { anchoredAt } : {}),
+    ...(blob ? { walrusBlobId: blob } : {}),
+    idempotent: res.status === 200,
+    httpStatus: res.status,
+  };
+}
+
+/** Fetch an anchored batch bundle from the Passki Worker by batch id. */
+export async function fetchAnchoredReceiptBatch(
+  batchId: string,
+  opts: { api?: string; fetch?: typeof fetch } = {},
+): Promise<{ batch: unknown; anchoredAt?: string; walrusBlobId?: string; anchorUrl: string }> {
+  const safeId = sanitizeReceiptBatchId(String(batchId ?? ''));
+  const anchorUrl = receiptBatchAnchorUrl(safeId, opts.api);
+  const f = opts.fetch ?? fetch;
+  const res = await f(anchorUrl, { headers: { accept: 'application/json' } });
+  if (!res.ok) throw new Error('Passki receipt batch lookup failed: HTTP ' + res.status);
+  const text = await res.text();
+  if (text.length > 4 * 1024 * 1024) throw new Error('anchored receipt batch response is too large');
+  const j = JSON.parse(text) as Record<string, unknown>;
+  if (!j || j.ok !== true || !j.batch || typeof j.batch !== 'object') throw new Error('anchored receipt batch response is malformed');
+  const b = j.batch as Record<string, unknown>;
+  if (b.batchId !== safeId) throw new Error('anchored receipt batch id does not match the requested batch id');
+  const blob = sanitizeArchiveBlobId(j.walrusBlobId);
+  return {
+    batch: b,
+    ...(typeof j.anchoredAt === 'string' ? { anchoredAt: j.anchoredAt } : {}),
+    ...(blob ? { walrusBlobId: blob } : {}),
+    anchorUrl,
+  };
+}
+
 // ── local $0 queue ──────────────────────────────────────────────────────────
 
 const AGENT_DIR_ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789_-';
@@ -473,6 +578,7 @@ export function describePublishFailure(e: unknown): { category: string; httpStat
   else if (/upload relay/i.test(msg)) category = 'upload_relay_failed';
   else if (/USD ceiling|price could not be fetched/.test(msg)) category = 'relay_tip_cap';
   else if (/epochs must be/.test(msg)) category = 'invalid_epochs';
+  else if (/receipt batch anchor/.test(msg)) category = 'passki_anchor_failed';
   return { category, ...(httpStatus !== undefined ? { httpStatus } : {}) };
 }
 
@@ -567,6 +673,20 @@ export async function receiptQueueStatus(agentName: string, opts: ReceiptQueueOp
   };
 }
 
+/** Remove exactly the snapshot lines from pending.jsonl; receipts appended meanwhile stay pending. */
+function clearSnapshot(p: ReturnType<typeof receiptQueuePaths>, snapshot: string[]): number {
+  return withQueueLock(p.lock, () => {
+    const current = readPendingLines(p.pending);
+    const remaining = current.slice(0, snapshot.length).join('\n') === snapshot.join('\n')
+      ? current.slice(snapshot.length)
+      : current.filter((l) => !snapshot.includes(l));
+    const tmp = p.pending + '.tmp';
+    writePrivate(tmp, remaining.length ? remaining.join('\n') + '\n' : '');
+    renameSync(tmp, p.pending);
+    return parsePending(remaining.join('\n')).length;
+  });
+}
+
 /**
  * Flush the pending queue into ONE signed passki-receipt-batch/v1 bundle and publish it as ONE Walrus blob
  * (authenticated publisher, custom publisher, or upload relay via publishWalrusJson). On success the batch is
@@ -633,6 +753,35 @@ export async function flushReceiptBatch(agentName: string, signer: ReceiptSigner
     return { ...common, ok: true, published: false, archivePath, pendingAfter: receipts.length };
   }
 
+  if (opts.passkiAnchor) {
+    let a: ReceiptBatchAnchorResponse;
+    try {
+      a = await anchorReceiptBatchOnPasski(batch, { passkiApi: opts.passkiApi, fetch: opts.fetch });
+    } catch (e) {
+      // Only a locally generated category + numeric HTTP status is archived; never raw HTTP error bodies.
+      const error = e instanceof Error ? e.message : String(e);
+      const status = e instanceof AnchorHttpError ? e.status : undefined;
+      const archivePath = join(p.flushedDir, sanitizeReceiptBatchId(batch.batchId) + '.unpublished.json');
+      writePrivate(archivePath, JSON.stringify({ ...batch, publishFailure: { category: 'passki_anchor_failed', ...(status !== undefined ? { httpStatus: status } : {}) } }, null, 2) + '\n');
+      return { ...common, ok: false, published: false, anchored: false, archivePath, pendingAfter: readPendingReceipts(agentName, opts).length, error };
+    }
+    const archivePath = join(p.flushedDir, sanitizeReceiptBatchId(batch.batchId) + '.json');
+    writePrivate(archivePath, JSON.stringify({
+      ...batch,
+      anchorUrl: a.anchorUrl,
+      ...(a.anchoredAt ? { anchoredAt: a.anchoredAt } : {}),
+      ...(a.walrusBlobId ? { walrusBlobId: a.walrusBlobId } : {}),
+      flushedAt: new Date().toISOString(),
+    }, null, 2) + '\n');
+    const pendingAfter = clearSnapshot(p, snapshot);
+    return {
+      ...common, ok: true, published: false, anchored: true, anchorUrl: a.anchorUrl,
+      ...(a.anchoredAt ? { anchoredAt: a.anchoredAt } : {}),
+      ...(a.walrusBlobId ? { walrusBlobId: a.walrusBlobId, blobId: a.walrusBlobId } : {}),
+      archivePath, pendingAfter,
+    };
+  }
+
   let up: Awaited<ReturnType<typeof publishWalrusJson>>;
   try {
     up = await publishWalrusJson(batch, opts);
@@ -650,16 +799,7 @@ export async function flushReceiptBatch(agentName: string, signer: ReceiptSigner
   writePrivate(archivePath, JSON.stringify({ ...batch, ...(archivedBlobId ? { blobId: archivedBlobId } : {}), flushedAt: new Date().toISOString() }, null, 2) + '\n');
 
   // Remove exactly the snapshot lines; receipts appended while publishing stay pending.
-  const pendingAfter = withQueueLock(p.lock, () => {
-    const current = readPendingLines(p.pending);
-    const remaining = current.slice(0, snapshot.length).join('\n') === snapshot.join('\n')
-      ? current.slice(snapshot.length)
-      : current.filter((l) => !snapshot.includes(l));
-    const tmp = p.pending + '.tmp';
-    writePrivate(tmp, remaining.length ? remaining.join('\n') + '\n' : '');
-    renameSync(tmp, p.pending);
-    return parsePending(remaining.join('\n')).length;
-  });
+  const pendingAfter = clearSnapshot(p, snapshot);
 
   return { ...common, ok: true, published: true, blobId: up.blobId, url: up.url, publisher: up.publisher, archivePath, pendingAfter };
 }

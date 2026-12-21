@@ -74,6 +74,8 @@ import {
   quoteWalrusUploadRelayTip,
   verifyAnyReceiptEnvelope,
   flushReceiptBatch,
+  fetchAnchoredReceiptBatch,
+  isReceiptBatchId,
   receiptQueueStatus,
   type WalrusReceiptOption,
   inspectAgentVault,
@@ -113,7 +115,7 @@ const flag = (name: string) => {
   return i >= 0 ? args[i + 1] : undefined;
 };
 /** Flags that take no value (so the next argument stays positional). */
-const BOOL_FLAGS = new Set(['--generate', '--suipay-direct', '--sponsor-gas', '--no-tools', '--json', '--stealth', '--dev', '--no-claim', '--check-funds', '--local', '--allow-pseudonymous', '--fresh', '--standard', '--cascade', '--walrus-receipt', '--walrus-receipt-queue', '--dry-run', '--online', '--testnet']);
+const BOOL_FLAGS = new Set(['--generate', '--suipay-direct', '--sponsor-gas', '--no-tools', '--json', '--stealth', '--dev', '--no-claim', '--check-funds', '--local', '--allow-pseudonymous', '--fresh', '--standard', '--cascade', '--walrus-receipt', '--walrus-receipt-queue', '--dry-run', '--passki-anchor', '--online', '--testnet']);
 const positional = args.filter((a, i) => !a.startsWith('--') && !(i > 0 && args[i - 1].startsWith('--') && !BOOL_FLAGS.has(args[i - 1])));
 /** All values of a repeatable flag (e.g. --header). */
 const flagAll = (name: string) => args.flatMap((a, i) => (a === `--${name}` && args[i + 1] != null ? [args[i + 1]] : []));
@@ -549,11 +551,13 @@ async function main() {
           envelope = JSON.parse(readFileSync(0, 'utf8'));
         } else if (existsSync(ref)) {
           envelope = JSON.parse(readFileSync(ref, 'utf8'));
+        } else if (isReceiptBatchId(ref!)) {
+          envelope = (await fetchAnchoredReceiptBatch(ref!, { api })).batch;
         } else if (isWalrusBlobId(ref!)) {
           blobId = ref;
           envelope = (await fetchWalrusBlobJson(ref!, { aggregatorUrl: flag('walrus-aggregator') })).json;
         } else {
-          die('not a Walrus blob id or an existing file: ' + ref);
+          die('not a receipt batch id (rb-...), a Walrus blob id, or an existing file: ' + ref);
         }
       } catch (e) {
         die(e instanceof Error ? e.message : String(e));
@@ -593,7 +597,7 @@ async function main() {
     case 'receipts': {
       const sub = positional[1];
       const name = positional[2];
-      if ((sub !== 'status' && sub !== 'flush') || !name) die('usage: passki-agent receipts status <agent> | receipts flush <agent> [--publisher URL] [--walrus-publisher-token TOKEN] [--walrus-upload-relay [URL]] [--walrus-max-tip-usd <$>] [--epochs N] [--dry-run]');
+      if ((sub !== 'status' && sub !== 'flush') || !name) die('usage: passki-agent receipts status <agent> | receipts flush <agent> [--publisher URL] [--walrus-publisher-token TOKEN] [--walrus-upload-relay [URL]] [--walrus-max-tip-usd <$>] [--epochs N] [--dry-run] [--passki-anchor] [--api URL]');
       const queueDir = flag('queue-dir');
       const qopts = queueDir ? { queueDir } : {};
       if (sub === 'status') {
@@ -621,6 +625,7 @@ async function main() {
         ...(epochsRaw ? { epochs: Number(epochsRaw) } : {}),
         ...(uploadRelayUrl && !publisherUrl ? { uploadRelayUrl } : {}),
         ...(maxTipUsd !== undefined ? { maxTipUsd } : {}),
+        ...(args.includes('--passki-anchor') ? { passkiAnchor: true, passkiApi: api } : {}),
       });
       const { batch: _batch, ...summary } = r;
       out(summary);
@@ -741,7 +746,8 @@ async function main() {
                                                 HTTP 402 dual challenge (x402 + SuiPay), SUI/USD price, Walrus relay $ tip
                                                 (+ local key-file mode and $0 receipt queue when <agent> is given);
                                                 exit 1 if any check FAILs
-  verify-receipt <blobId|file|-> [--online]     check a Walrus agent payment receipt OR a passki-receipt-batch/v1 bundle
+  verify-receipt <blobId|rb-batchId|file|-> [--online] [--api URL]
+                                                check a Walrus agent payment receipt OR a passki-receipt-batch/v1 bundle
                                                 (hash + ML-DSA-65 signature, batch Merkle root + every inner receipt;
                                                 --online also checks the palias binding on passki.xyz)
   walrus-relay [URL] [--bytes N] [--receipts N]  inspect Walrus mainnet upload-relay tip-config & quote tip in $ USD
@@ -749,6 +755,9 @@ async function main() {
   receipts status <agent> [--queue-dir D]       pending batched receipts: count, $ spend queued, estimated batch size
   receipts flush <agent> [--dry-run] [--publisher URL] [--walrus-publisher-token TOKEN] [--epochs N]
                          [--walrus-upload-relay [URL]] [--walrus-max-tip-usd <$>] [--queue-dir D]
+                         [--passki-anchor [--api URL]]
+                                                --passki-anchor stores the batch on the Passki Worker anchor instead
+                                                (POST /api/receipts/batch: server re-verifies every ML-DSA-65 signature)
                                                 sign all pending receipts into ONE passki-receipt-batch/v1 bundle and
                                                 publish it as ONE Walrus blob (--dry-run: sign + archive locally only)
   suipay-grant <name> <grantId>                 inspect a SuiPay (Sui Agent Payments) grant: budget, caps, policies

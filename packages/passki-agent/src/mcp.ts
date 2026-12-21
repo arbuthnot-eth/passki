@@ -11,7 +11,7 @@ import type { X402AssetKind, X402Choice } from './x402.js';
 import type { X402NetworkPreference } from './x402-evm.js';
 import type { SuiPayAgentConfig } from './suipay.js';
 import { fetchWalrusBlobJson, isWalrusBlobId, type WalrusReceiptOption } from './walrus-receipts.js';
-import { flushReceiptBatch, receiptQueueStatus, verifyAnyReceiptEnvelope } from './receipt-batch.js';
+import { fetchAnchoredReceiptBatch, flushReceiptBatch, isReceiptBatchId, receiptQueueStatus, verifyAnyReceiptEnvelope } from './receipt-batch.js';
 import { inspectAgentVault } from './agent-vault.js';
 import { normalizeMaxPriceUsd } from './usd.js';
 import { runAgentDoctor } from './doctor.js';
@@ -145,7 +145,7 @@ export const AGENT_MCP_TOOLS = [
   },
   {
     name: 'passki_verify_receipt',
-    description: 'Verify a Walrus agent payment receipt or a passki-receipt-batch/v1 batch bundle (auto-detected; batches also check the batch hash, ML-DSA-65 batch signature, Merkle root and every inner receipt): pass a Walrus blobId or the envelope JSON ({ receipt, receiptHash, publicKey, signature }). Checks the canonical SHA-256 hash and the ML-DSA-65 signature; online=true also checks the signer is the key bound to the receipt palias via passki.xyz /api/pq/name/:handle.',
+    description: 'Verify a Walrus agent payment receipt or a passki-receipt-batch/v1 batch bundle (auto-detected; batches also check the batch hash, ML-DSA-65 batch signature, Merkle root and every inner receipt): pass a Walrus blobId, an anchored Passki batch id (rb-...), or the envelope JSON ({ receipt, receiptHash, publicKey, signature }). Checks the canonical SHA-256 hash and the ML-DSA-65 signature; online=true also checks the signer is the key bound to the receipt palias via passki.xyz /api/pq/name/:handle.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -153,6 +153,7 @@ export const AGENT_MCP_TOOLS = [
         envelope: { description: 'The envelope object (or its JSON string) instead of a blobId' },
         online: { type: 'boolean', description: 'Also check the palias binding on passki.xyz' },
         aggregatorUrl: { type: 'string', description: 'Walrus aggregator override (or PASSKI_WALRUS_AGGREGATOR)' },
+        batchId: { type: 'string', description: 'Anchored receipt batch id (rb-...) to fetch from the Passki Worker anchor (GET /api/receipts/batch/:batchId)' },
       },
     },
   },
@@ -179,6 +180,8 @@ export const AGENT_MCP_TOOLS = [
         maxTipUsd: { type: 'number', description: 'Max relay tip in US dollars ($); fails closed if exceeded' },
         epochs: { type: 'number', description: 'Walrus storage epochs (default 5)' },
         queueDir: { type: 'string', description: 'Queue root override' },
+        passkiAnchor: { type: 'boolean', description: 'Anchor the signed batch on the Passki Worker (POST /api/receipts/batch) instead of publishing directly to Walrus; the Worker re-verifies the batch and the palias PQ binding' },
+        api: { type: 'string', description: 'Passki API base for passkiAnchor (default https://passki.xyz)' },
       },
     },
   },
@@ -303,7 +306,13 @@ export function createAgentMcpServer(agent: PasskiAgent, opts: AgentMcpOptions =
         let envelope: unknown = args.envelope;
         let blobId: string | undefined;
         const agg = typeof args.aggregatorUrl === 'string' ? args.aggregatorUrl : undefined;
-        if (typeof args.blobId === 'string' && args.blobId.trim()) {
+        if (typeof args.batchId === 'string' && args.batchId.trim()) {
+          envelope = (await fetchAnchoredReceiptBatch(args.batchId.trim(), { api: opts.api, fetch: opts.fetch })).batch;
+        } else if (typeof args.blobId === 'string' && isReceiptBatchId(args.blobId.trim())) {
+          envelope = (await fetchAnchoredReceiptBatch(args.blobId.trim(), { api: opts.api, fetch: opts.fetch })).batch;
+        } else if (typeof args.envelope === 'string' && isReceiptBatchId(args.envelope.trim())) {
+          envelope = (await fetchAnchoredReceiptBatch(args.envelope.trim(), { api: opts.api, fetch: opts.fetch })).batch;
+        } else if (typeof args.blobId === 'string' && args.blobId.trim()) {
           blobId = args.blobId.trim();
           envelope = (await fetchWalrusBlobJson(blobId, { aggregatorUrl: agg, fetch: opts.fetch })).json;
         } else if (typeof envelope === 'string' && isWalrusBlobId(envelope.trim())) {
@@ -327,6 +336,7 @@ export function createAgentMcpServer(agent: PasskiAgent, opts: AgentMcpOptions =
           ...(typeof args.uploadRelayUrl === 'string' && typeof args.publisherUrl !== 'string' ? { uploadRelayUrl: args.uploadRelayUrl } : {}),
           ...(args.maxTipUsd !== undefined ? { maxTipUsd: normalizeMaxPriceUsd(args.maxTipUsd) } : {}),
           ...(typeof args.epochs === 'number' ? { epochs: args.epochs } : {}),
+          ...(args.passkiAnchor === true ? { passkiAnchor: true, passkiApi: typeof args.api === 'string' && args.api ? args.api : opts.api } : {}),
           fetch: opts.fetch,
         });
         const { batch: _batch, ...summary } = r;
