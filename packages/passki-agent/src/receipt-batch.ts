@@ -53,6 +53,13 @@ export interface ReceiptBatchBody {
   /** Hex SHA-256 Merkle root over the ordered receiptHash values. */
   merkleRoot: string;
   receipts: AgentReceiptEnvelope[];
+  /**
+   * Stealth batch: signed by an app-scoped stealth ML-DSA-65 key, no agentPalias, every receipt has palias ''.
+   * The anchor verifies it against signerPublicKey instead of a palias PQ binding.
+   */
+  stealth?: true;
+  /** Optional salted commitment to the owning palias (hex SHA-256 of "passki/stealth-receipt-reveal/v1:" + palias + ":" + salt). */
+  paliasCommitment?: string;
 }
 
 export interface SignedReceiptBatchEnvelope extends ReceiptBatchBody {
@@ -183,6 +190,8 @@ function batchBody(b: ReceiptBatchBody): ReceiptBatchBody {
     batchId: b.batchId,
     createdAt: b.createdAt,
     ...(b.agentPalias !== undefined ? { agentPalias: b.agentPalias } : {}),
+    ...(b.stealth !== undefined ? { stealth: b.stealth } : {}),
+    ...(b.paliasCommitment !== undefined ? { paliasCommitment: b.paliasCommitment } : {}),
     receiptCount: b.receiptCount,
     totalAmountUsd: b.totalAmountUsd,
     merkleRoot: b.merkleRoot,
@@ -236,12 +245,27 @@ const BATCH_ID_RE = /^rb-[0-9TZ]{16}-[0-9a-f]{16}$/;
 export async function signReceiptBatch(
   receipts: readonly AgentReceiptEnvelope[],
   signer: ReceiptSigner,
-  opts: { batchId?: string; createdAt?: string; agentPalias?: string; suiUsdPrice?: number | null; now?: Date } = {},
+  opts: {
+    batchId?: string; createdAt?: string; agentPalias?: string; suiUsdPrice?: number | null; now?: Date;
+    /** Build a stealth batch (no agentPalias) signed by the stealth key. */
+    stealth?: boolean;
+    /** Stealth batches only: salted palias commitment to embed (signed with the batch). */
+    paliasCommitment?: string;
+  } = {},
 ): Promise<SignedReceiptBatchEnvelope> {
   if (receipts.length === 0) throw new Error('cannot build an empty receipt batch');
+  if (opts.stealth) {
+    if (opts.agentPalias) throw new Error('stealth batches cannot carry an agentPalias');
+    if (opts.paliasCommitment !== undefined && !HEX64.test(opts.paliasCommitment)) throw new Error('paliasCommitment must be 64 lowercase hex characters');
+    for (const e of receipts) {
+      if (e?.receipt?.palias) throw new Error('stealth batches cannot include receipts that record a palias (localOnly / revealed receipts)');
+    }
+  } else if (opts.paliasCommitment !== undefined) {
+    throw new Error('paliasCommitment is only allowed on stealth batches');
+  }
   const now = opts.now ?? new Date();
   const sums = await sumUsd(receipts, opts.suiUsdPrice);
-  const palias = opts.agentPalias ?? receipts.find((e) => e.receipt?.palias)?.receipt.palias;
+  const palias = opts.stealth ? undefined : (opts.agentPalias ?? receipts.find((e) => e.receipt?.palias)?.receipt.palias);
   const body: ReceiptBatchBody = {
     version: RECEIPT_BATCH_VERSION,
     batchId: opts.batchId ?? newBatchId(now),
@@ -251,6 +275,8 @@ export async function signReceiptBatch(
     totalAmountUsd: sums.total,
     merkleRoot: await receiptBatchMerkleRoot(receipts.map((e) => e.receiptHash)),
     receipts: [...receipts],
+    ...(opts.stealth ? { stealth: true as const } : {}),
+    ...(opts.stealth && opts.paliasCommitment !== undefined ? { paliasCommitment: opts.paliasCommitment } : {}),
   };
   const canonical = canonicalReceiptBatch(body);
   const { signature } = signer.signPersonalMessage(RECEIPT_BATCH_SIGNING_PREFIX + canonical);
@@ -283,13 +309,18 @@ export interface VerifyReceiptBatchResult {
   totalAmountUsdFormatted?: string;
   signerAddress?: string;
   agentPalias?: string;
+  /** True when the bundle is a stealth batch (stealth: true). */
+  stealth?: boolean;
+  /** Stealth address derived from signerPublicKey (stealth batches). */
+  stealthAddress?: string;
+  paliasCommitment?: string;
   /** Per-receipt verification (index-aligned with batch.receipts). */
   receipts: Array<{ index: number; ok: boolean; receiptHash?: string; txDigest?: string; errors: string[] }>;
   binding?: PaliasBindingCheck;
 }
 
 const BATCH_KEYS = new Set(['version', 'batchId', 'createdAt', 'agentPalias', 'receiptCount', 'totalAmountUsd', 'merkleRoot', 'receipts',
-  'batchHash', 'signerPublicKey', 'signature', 'signatureAlgorithm']);
+  'batchHash', 'signerPublicKey', 'signature', 'signatureAlgorithm', 'stealth', 'paliasCommitment']);
 
 /**
  * Verify a passki-receipt-batch/v1 bundle: schema, batchHash, ML-DSA-65 batch signature, merkleRoot, receiptCount,
@@ -307,6 +338,14 @@ export async function verifyReceiptBatchEnvelope(input: unknown, opts: VerifyAge
   if (typeof b.batchId !== 'string' || !BATCH_ID_RE.test(b.batchId)) errors.push('batchId has an invalid format');
   if (typeof b.createdAt !== 'string' || Number.isNaN(Date.parse(b.createdAt))) errors.push('createdAt must be an ISO 8601 string');
   if (b.agentPalias !== undefined && typeof b.agentPalias !== 'string') errors.push('agentPalias must be a string');
+  const stealth = b.stealth === true;
+  if (b.stealth !== undefined && b.stealth !== true) errors.push('stealth must be true when present');
+  if (stealth) {
+    if (b.agentPalias !== undefined && b.agentPalias !== '') errors.push('stealth batches must omit agentPalias (or leave it empty)');
+    if (b.paliasCommitment !== undefined && (typeof b.paliasCommitment !== 'string' || !HEX64.test(b.paliasCommitment))) errors.push('paliasCommitment must be 64 lowercase hex characters');
+  } else if (b.paliasCommitment !== undefined) {
+    errors.push('paliasCommitment is only allowed on stealth batches');
+  }
   if (typeof b.totalAmountUsd !== 'number' || !Number.isFinite(b.totalAmountUsd) || b.totalAmountUsd < 0) errors.push('totalAmountUsd must be a non-negative number');
   if (typeof b.merkleRoot !== 'string' || !HEX64.test(b.merkleRoot)) errors.push('merkleRoot must be 64 lowercase hex characters');
   if (typeof b.batchHash !== 'string' || !HEX64.test(b.batchHash)) errors.push('batchHash must be 64 lowercase hex characters');
@@ -366,12 +405,17 @@ export async function verifyReceiptBatchEnvelope(input: unknown, opts: VerifyAge
     const r = await verifyAgentReceipt(receipts[i], { online: false });
     const errs = [...r.errors];
     if (signerAddress && r.signerAddress && r.signerAddress !== signerAddress) errs.push('receipt signer differs from the batch signer');
+    if (stealth) {
+      const rc = receipts[i]?.receipt;
+      if (!rc || rc.palias !== '') errs.push('stealth receipts must have an empty palias');
+      if (signerAddress && rc && rc.agentAddress !== signerAddress) errs.push('receipt.agentAddress is not the stealth address derived from signerPublicKey');
+    }
     if (errs.length) errors.push('receipt[' + i + ']: ' + errs.join('; '));
     perReceipt.push({ index: i, ok: errs.length === 0, ...(r.receiptHash ? { receiptHash: r.receiptHash } : {}), ...(r.txDigest ? { txDigest: r.txDigest } : {}), errors: errs });
   }
 
   let binding: PaliasBindingCheck | undefined;
-  if (opts.online && errors.length === 0) {
+  if (opts.online && errors.length === 0 && !stealth) {
     const palias = typeof b.agentPalias === 'string' ? b.agentPalias : (receipts[0]?.receipt?.palias ?? '');
     binding = await checkPaliasBinding(palias, signerAddress!, opts);
     if (!binding.bound) errors.push('palias binding: ' + (binding.error ?? 'signer is not bound to ' + palias));
@@ -388,7 +432,8 @@ export async function verifyReceiptBatchEnvelope(input: unknown, opts: VerifyAge
     totalAmountUsd: b.totalAmountUsd as number,
     totalAmountUsdFormatted: formatUsd(b.totalAmountUsd as number),
     ...(signerAddress ? { signerAddress } : {}),
-    ...(typeof b.agentPalias === 'string' ? { agentPalias: b.agentPalias } : {}),
+    ...(typeof b.agentPalias === 'string' && !stealth ? { agentPalias: b.agentPalias } : {}),
+    ...(stealth ? { stealth: true, ...(signerAddress ? { stealthAddress: signerAddress } : {}), ...(typeof b.paliasCommitment === 'string' ? { paliasCommitment: b.paliasCommitment } : {}) } : {}),
     receipts: perReceipt,
     ...(binding ? { binding } : {}),
   };
@@ -472,10 +517,24 @@ export async function anchorReceiptBatchOnPasski(
 }
 
 /** Fetch an anchored batch bundle from the Passki Worker by batch id. */
+export interface AnchoredBatchLookup {
+  batch: unknown;
+  anchoredAt?: string;
+  walrusBlobId?: string;
+  anchorUrl: string;
+  /** 'stealth' when the anchor stored the batch as a stealth batch. */
+  mode?: 'stealth';
+  bound?: boolean;
+  verified?: boolean;
+  stealthAddress?: string;
+  paliasCommitment?: string;
+  agentPalias?: string;
+}
+
 export async function fetchAnchoredReceiptBatch(
   batchId: string,
   opts: { api?: string; fetch?: typeof fetch } = {},
-): Promise<{ batch: unknown; anchoredAt?: string; walrusBlobId?: string; anchorUrl: string }> {
+): Promise<AnchoredBatchLookup> {
   const safeId = sanitizeReceiptBatchId(String(batchId ?? ''));
   const anchorUrl = receiptBatchAnchorUrl(safeId, opts.api);
   const f = opts.fetch ?? fetch;
@@ -493,6 +552,50 @@ export async function fetchAnchoredReceiptBatch(
     ...(typeof j.anchoredAt === 'string' ? { anchoredAt: j.anchoredAt } : {}),
     ...(blob ? { walrusBlobId: blob } : {}),
     anchorUrl,
+    ...(j.mode === 'stealth' ? { mode: 'stealth' as const } : {}),
+    ...(typeof j.bound === 'boolean' ? { bound: j.bound } : {}),
+    ...(typeof j.verified === 'boolean' ? { verified: j.verified } : {}),
+    ...(typeof j.stealthAddress === 'string' && /^0x[0-9a-f]{64}$/.test(j.stealthAddress) ? { stealthAddress: j.stealthAddress } : {}),
+    ...(typeof j.paliasCommitment === 'string' && HEX64.test(j.paliasCommitment) ? { paliasCommitment: j.paliasCommitment } : {}),
+    ...(typeof j.agentPalias === 'string' && j.mode !== 'stealth' ? { agentPalias: j.agentPalias } : {}),
+  };
+}
+
+/**
+ * Verify a batch fetched from the Passki anchor, for both palias-bound and stealth batches.
+ *   - palias-bound: same as verifyReceiptBatchEnvelope (online also checks the palias PQ binding), plus the anchor's
+ *     agentPalias must equal the batch agentPalias.
+ *   - stealth: verifies the batch + every inner receipt against signerPublicKey, requires the anchor to report
+ *     mode "stealth" with stealthAddress == the batch signer, and never performs a palias lookup.
+ */
+export async function verifyAnchoredReceiptBatch(
+  lookup: AnchoredBatchLookup,
+  opts: VerifyAgentReceiptOptions = {},
+): Promise<VerifyReceiptBatchResult & { anchor?: { mode: 'stealth' | 'bound'; bound: boolean; stealthAddress?: string; paliasCommitment?: string; anchorUrl: string } }> {
+  const v = await verifyReceiptBatchEnvelope(lookup.batch, { ...opts, online: opts.online === true && lookup.mode !== 'stealth' && !(lookup.batch as { stealth?: unknown })?.stealth });
+  const errors = [...v.errors];
+  const isStealth = v.stealth === true || lookup.mode === 'stealth';
+  if (isStealth) {
+    if (v.stealth !== true) errors.push('anchor reports a stealth batch but the bundle is not marked stealth');
+    if (lookup.mode !== 'stealth') errors.push('bundle is a stealth batch but the anchor did not report mode "stealth"');
+    if (lookup.stealthAddress && v.signerAddress && lookup.stealthAddress !== v.signerAddress) errors.push('anchor stealthAddress differs from the batch signer');
+    if ((lookup.paliasCommitment ?? undefined) !== (v.paliasCommitment ?? undefined)) errors.push('anchor paliasCommitment differs from the signed batch');
+    if (lookup.agentPalias) errors.push('anchor leaked a palias for a stealth batch');
+  } else if (lookup.agentPalias && v.agentPalias && lookup.agentPalias !== v.agentPalias) {
+    errors.push('anchor agentPalias differs from the batch agentPalias');
+  }
+  const bound = !isStealth && !!v.binding?.bound;
+  return {
+    ...v,
+    ok: errors.length === 0,
+    errors,
+    anchor: {
+      mode: isStealth ? 'stealth' : 'bound',
+      bound,
+      ...(isStealth && v.signerAddress ? { stealthAddress: v.signerAddress } : {}),
+      ...(isStealth && v.paliasCommitment ? { paliasCommitment: v.paliasCommitment } : {}),
+      anchorUrl: lookup.anchorUrl,
+    },
   };
 }
 
