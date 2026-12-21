@@ -3,9 +3,10 @@
  *   waiting/   one file per receipt that has no signature yet
  *   signed/    windows signed but not posted, by number
  *   posted/    windows Passki holds
+ *   replaced/  windows whose receipts were signed again under another number
  * Nothing here is ever sent except the checkpoints.
  */
-import { closeSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { requireHttpApiBase } from './outbound-safe.js';
@@ -31,8 +32,8 @@ function paths(palias: string, signerAddress: string, o: ReceiptLogOptions) {
   if (!label) throw new Error('the receipt log needs an agent with a .passki.eth name');
   if (!/^0x[0-9a-f]{64}$/.test(address)) throw new Error('invalid agent address');
   const dir = join(o.dir ?? process.env.PASSKI_RECEIPT_LOG_DIR ?? join(homedir(), '.passki', 'receipt-log'), label + '-' + address.slice(2, 18));
-  const p = { palias, dir, waiting: join(dir, 'waiting'), signed: join(dir, 'signed'), posted: join(dir, 'posted'), base: join(dir, 'base.json'), move: join(dir, 'move.json') };
-  for (const d of [p.waiting, p.signed, p.posted]) mkdirSync(d, { recursive: true, mode: 0o700 });
+  const p = { palias, dir, waiting: join(dir, 'waiting'), signed: join(dir, 'signed'), posted: join(dir, 'posted'), replaced: join(dir, 'replaced'), base: join(dir, 'base.json') };
+  for (const d of [p.waiting, p.signed, p.posted, p.replaced]) mkdirSync(d, { recursive: true, mode: 0o700 });
   return p;
 }
 type Paths = ReturnType<typeof paths>;
@@ -40,12 +41,11 @@ type Paths = ReturnType<typeof paths>;
 const random = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, '0')).join('');
 const readJson = <T>(path: string) => JSON.parse(readFileSync(path, 'utf8')) as T;
 /** On disk before it counts, and never half-written. */
-function writeWhole(path: string, value: unknown, replace = true): void {
+function writeWhole(path: string, value: unknown): void {
   const tmp = path + '.' + random() + '.tmp';
   const fd = openSync(tmp, 'wx', 0o600);
   try { writeFileSync(fd, JSON.stringify(value)); fsyncSync(fd); } finally { closeSync(fd); }
-  if (replace) renameSync(tmp, path);
-  else try { linkSync(tmp, path); } finally { rmSync(tmp, { force: true }); } // fails if the file exists
+  renameSync(tmp, path);
 }
 
 // ── lock: only for signing and posting. Recording a payment never waits for it. ──
@@ -73,7 +73,7 @@ function tryLock(p: Paths): Lock | null {
 async function locked<T>(p: Paths, fn: (lock: Lock) => T): Promise<T> {
   for (let i = 0; i < 200; i++) {
     const lock = tryLock(p);
-    if (lock) try { recover(p, lock); return fn(lock); } finally { lock.release(); }
+    if (lock) try { recover(p); return fn(lock); } finally { lock.release(); }
     await new Promise((r) => setTimeout(r, 25));
   }
   throw new Error('the receipt log is in use by another process');
@@ -81,27 +81,50 @@ async function locked<T>(p: Paths, fn: (lock: Lock) => T): Promise<T> {
 
 // ── state ──
 
-const signedFile = (p: Paths, seq: number) => join(p.signed, seq + '.json');
-const signedSeqs = (p: Paths) => readdirSync(p.signed).map((f) => /^(\d+)\.json$/.exec(f)).filter((m) => m !== null).map((m) => Number(m[1])).sort((a, b) => a - b);
-const waitingIds = (p: Paths) => readdirSync(p.waiting).filter((f) => /^\d{13}-[0-9a-f]{16}\.json$/.test(f)).sort();
+// Named by number and content, so deleting one can never delete another window that took its number.
+const windowName = (c: SignedCheckpoint) => String(c.seq).padStart(15, '0') + '-' + checkpointHash(c).slice(0, 16) + '.json';
+const windowNames = (dir: string) => readdirSync(dir).filter((f) => /^\d{15}-[0-9a-f]{16}\.json$/.test(f)).sort();
+const windowSeq = (name: string) => Number(name.slice(0, 15));
+const removeWaiting = (p: Paths, ids: string[]) => { for (const id of ids) rmSync(join(p.waiting, id), { force: true }); };
+const waitingIds = (p: Paths) => readdirSync(p.waiting).filter((f) => /^\d{13}-[0-9a-f]{16}(-[0-9a-f]{16})?\.json$/.test(f)).sort();
+/** The part of a waiting file's name that stays with the receipt for good. */
+const receiptKey = (id: string) => id.slice(0, 30);
+/** Its name when put back from a window. New, so a process that was paused while clearing the old name can't remove it. */
+const restoredId = (id: string, window: string) => receiptKey(id) + '-' + window.slice(16, 32) + '.json';
 const headOf = (c: SignedCheckpoint): Head => ({ seq: c.seq, hash: checkpointHash(c), total: c.totalReceipts });
 const base = (p: Paths): Head => (existsSync(p.base) ? readJson<Head>(p.base) : { seq: 0, hash: '', total: 0 });
 function head(p: Paths): Head {
-  const last = signedSeqs(p).at(-1);
-  return last === undefined ? base(p) : headOf(readJson<Window>(signedFile(p, last)).checkpoint);
+  const last = windowNames(p.signed).at(-1);
+  return last === undefined ? base(p) : headOf(readJson<Window>(join(p.signed, last)).checkpoint);
 }
 
-/** Finishes whatever a crash interrupted. Every step can be repeated safely. */
-function recover(p: Paths, lock: Lock): void {
-  if (existsSync(p.move)) {
-    const m = readJson<{ base: Head; windows: Window[] }>(p.move);
-    for (const seq of signedSeqs(p)) rmSync(signedFile(p, seq), { force: true });
-    for (const w of m.windows) { lock.keep(); writeWhole(signedFile(p, w.checkpoint.seq), w); }
-    writeWhole(p.base, m.base);
-    rmSync(p.move, { force: true });
+/**
+ * Finishes what a crash interrupted: receipts in both waiting/ and a signed window are cleared from waiting/. Only the
+ * newest window can be in that state, because signing goes up in number and renumber() takes windows back from the top.
+ */
+function recover(p: Paths): void {
+  const names = windowNames(p.signed), last = names.at(-1);
+  if (!last) return;
+  for (const f of names.filter((x) => windowSeq(x) === windowSeq(last))) {
+    const { ids } = readJson<Window>(join(p.signed, f));
+    removeWaiting(p, [...ids, ...ids.map((id) => restoredId(id, f))]);
   }
-  const waiting = new Set(waitingIds(p));
-  if (waiting.size) for (const seq of signedSeqs(p)) for (const id of readJson<Window>(signedFile(p, seq)).ids) if (waiting.has(id)) rmSync(join(p.waiting, id), { force: true });
+}
+
+/** Puts receipts whose windows are not posted back in waiting/, to be signed again after `last`. A receipt is always in one place or both. */
+function renumber(p: Paths, lock: Lock, last: Head): void {
+  lock.keep();
+  writeWhole(p.base, last);
+  const names = windowNames(p.signed);
+  const from = names[0] ? windowSeq(names[0]) : 0;
+  const alreadyPosted = new Set(windowNames(p.posted).filter((f) => windowSeq(f) >= from).flatMap((f) => readJson<Window>(join(p.posted, f)).ids.map(receiptKey)));
+  for (const f of names.reverse()) {
+    lock.keep();
+    const w = readJson<Window>(join(p.signed, f));
+    w.ids.forEach((id, i) => { if (!alreadyPosted.has(receiptKey(id))) writeWhole(join(p.waiting, restoredId(id, f)), w.receipts[i]); });
+    lock.keep();
+    renameSync(join(p.signed, f), join(p.replaced, f));
+  }
 }
 
 function sign(p: Paths, receipts: AgentPaymentReceipt[], from: number, to: number, windowSeconds: number, h: Head, signer: ReceiptSigner): SignedCheckpoint {
@@ -123,21 +146,23 @@ function signDue(p: Paths, lock: Lock, signer: ReceiptSigner, o: ReceiptLogOptio
   const { seconds, max } = limits(o), now = (o.now?.() ?? new Date()).getTime();
   // A time ahead of the clock can only be a clock that was wrong.
   const at = (id: string) => Math.min(Number(id.slice(0, 13)), now);
+  // This order matters if two processes ever sign at once. A window the other one signed before this line is cleared from
+  // waiting/ here; one signed after it takes the same number, so Passki refuses the second and its receipts are sorted out.
+  let h = head(p), done = 0;
+  recover(p);
   const groups: string[][] = [];
   for (const id of waitingIds(p)) {
     const g = groups.at(-1);
     if (g && g.length < max && at(id) - at(g[0]!) <= seconds * 1000) g.push(id); else groups.push([id]);
   }
-  let h = head(p), done = 0;
   for (const [i, ids] of groups.entries()) {
     if (done >= most) break;
     if (!all && i === groups.length - 1 && ids.length < max && now - at(ids[0]!) <= seconds * 1000) break;
     const receipts = ids.map((id) => readJson<AgentPaymentReceipt>(join(p.waiting, id)));
     const checkpoint = sign(p, receipts, at(ids[0]!), at(ids.at(-1)!), seconds, h, signer);
     lock.keep();
-    // Never replaces a window: its receipts exist nowhere else.
-    writeWhole(signedFile(p, checkpoint.seq), { checkpoint, receipts, ids } satisfies Window, false);
-    for (const id of ids) rmSync(join(p.waiting, id), { force: true });
+    writeWhole(join(p.signed, windowName(checkpoint)), { checkpoint, receipts, ids } satisfies Window);
+    removeWaiting(p, ids);
     h = headOf(checkpoint);
     done++;
   }
@@ -158,7 +183,7 @@ export function appendToReceiptLog(receipt: AgentPaymentReceipt, signer: Receipt
     if (ids.length >= max || now - Number(ids[0]?.slice(0, 13) ?? now) > seconds * 1000) {
       const lock = tryLock(p); // busy means another process is signing right now
       // Two windows at most, so a payment is never held up by a backlog. Later payments and sync do the rest.
-      if (lock) try { recover(p, lock); signed = signDue(p, lock, signer, o, false, 2); } finally { lock.release(); }
+      if (lock) try { recover(p); signed = signDue(p, lock, signer, o, false, 2); } finally { lock.release(); }
     }
   } catch (e) { error = e instanceof Error ? e.message : String(e); }
   return { receiptHash, waiting: waitingIds(p).length, signed, ...(error ? { error } : {}) };
@@ -166,7 +191,7 @@ export function appendToReceiptLog(receipt: AgentPaymentReceipt, signer: Receipt
 
 export function receiptLogStatus(agentPalias: string, address: string, o: ReceiptLogOptions = {}) {
   const p = paths(agentPalias, address, o), ids = waitingIds(p), h = head(p);
-  return { waiting: ids.length, ...(ids[0] ? { waitingSince: new Date(Number(ids[0].slice(0, 13))).toISOString() } : {}), lastWindow: h.seq, totalReceipts: h.total, notPosted: signedSeqs(p).length, folder: p.dir };
+  return { waiting: ids.length, ...(ids[0] ? { waitingSince: new Date(Number(ids[0].slice(0, 13))).toISOString() } : {}), lastWindow: h.seq, totalReceipts: h.total, notPosted: windowNames(p.signed).length, folder: p.dir };
 }
 
 async function api(o: ReceiptLogOptions, path: string, body?: unknown): Promise<{ status: number; body: Record<string, any> }> {
@@ -180,27 +205,28 @@ async function api(o: ReceiptLogOptions, path: string, body?: unknown): Promise<
 
 /**
  * Signs what is due (or everything waiting, with sealNow) and posts each signed window. If another computer has posted for
- * this agent since, the windows not posted yet are renumbered to follow it.
+ * this agent since, the receipts not posted yet are signed again in new windows that follow it.
  */
 export async function syncReceiptLog(agentPalias: string, signer: ReceiptSigner, o: ReceiptLogOptions & { sealNow?: boolean } = {}): Promise<{ ok: boolean; posted: number; notPosted: number; waiting: number; error?: string }> {
   const p = paths(agentPalias, signer.address, o), label = encodeURIComponent(agentPalias);
   limits(o);
   let posted = 0, moves = 0;
-  const done = (error?: string) => ({ ok: !error, posted, notPosted: signedSeqs(p).length, waiting: waitingIds(p).length, ...(error ? { error } : {}) });
+  const done = (error?: string) => ({ ok: !error, posted, notPosted: windowNames(p.signed).length, waiting: waitingIds(p).length, ...(error ? { error } : {}) });
   await locked(p, (lock) => signDue(p, lock, signer, o, o.sealNow));
   for (;;) {
-    const w = await locked(p, () => { const seq = signedSeqs(p)[0]; return seq === undefined ? null : readJson<Window>(signedFile(p, seq)); });
-    if (!w) return done();
-    const seq = w.checkpoint.seq, hash = checkpointHash(w.checkpoint);
-    // Another process may have posted or renumbered it while we were on the network.
-    const unchanged = () => existsSync(signedFile(p, seq)) && checkpointHash(readJson<Window>(signedFile(p, seq)).checkpoint) === hash;
+    const name = await locked(p, () => windowNames(p.signed)[0]);
+    if (!name) return done();
+    const file = join(p.signed, name);
+    let w: Window;
+    try { w = readJson<Window>(file); } catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') continue; throw e; /* another process just dealt with it */ }
     const r = await api(o, '', w.checkpoint);
     if (r.status === 200 || r.status === 201) {
-      await locked(p, () => {
-        if (!unchanged()) return;
-        writeWhole(join(p.posted, String(seq).padStart(15, '0') + '-' + hash.slice(0, 16) + '.json'), { ...w, anchoredAt: String(r.body.anchoredAt) } satisfies Window);
+      await locked(p, (lock) => {
+        if (!existsSync(file)) return; // another process posted it too
+        lock.keep();
+        writeWhole(join(p.posted, name), { ...w, anchoredAt: String(r.body.anchoredAt) } satisfies Window);
         writeWhole(p.base, headOf(w.checkpoint));
-        rmSync(signedFile(p, seq), { force: true });
+        rmSync(file, { force: true });
       });
       posted++;
       continue;
@@ -215,16 +241,9 @@ export async function syncReceiptLog(agentPalias: string, signer: ReceiptSigner,
     if (v && (!v.ok || v.checkpoint.agentPalias !== agentPalias)) return done('the public log returned a window that is not valid');
     const last: Head = v?.ok ? headOf(v.checkpoint) : { seq: 0, hash: '', total: 0 };
     await locked(p, (lock) => {
-      if (!unchanged()) return;
-      let h = last;
-      const windows = signedSeqs(p).map((s) => readJson<Window>(signedFile(p, s))).map((x) => {
-        const c = x.checkpoint, next = sign(p, x.receipts, Date.parse(c.openedAt), Date.parse(c.closedAt), c.maxWindowSeconds, h, signer);
-        h = headOf(next);
-        lock.keep();
-        return { ...x, checkpoint: next };
-      });
-      writeWhole(p.move, { base: last, windows }); // one file, so a crash leaves either the old numbering or the new one
-      recover(p, lock);
+      if (!existsSync(file)) return;
+      renumber(p, lock, last);
+      signDue(p, lock, signer, o, true);
     });
   }
 }
@@ -232,7 +251,7 @@ export async function syncReceiptLog(agentPalias: string, signer: ReceiptSigner,
 /** Proof that one receipt is in a signed window, plus that receipt signed on its own, which disputes accept. */
 export async function proveReceipt(agentPalias: string, txDigest: string, signer: ReceiptSigner, o: ReceiptLogOptions = {}): Promise<ReceiptProof & { envelope: AgentReceiptEnvelope }> {
   const p = paths(agentPalias, signer.address, o);
-  const files = [...signedSeqs(p).reverse().map((s) => signedFile(p, s)), ...readdirSync(p.posted).filter((f) => f.endsWith('.json')).sort().reverse().map((f) => join(p.posted, f))];
+  const files = [p.signed, p.posted].flatMap((d) => windowNames(d).reverse().map((f) => join(d, f)));
   for (const f of files) {
     const w = readJson<Window>(f), index = w.receipts.findIndex((r) => r.txDigest === txDigest);
     if (index < 0) continue;

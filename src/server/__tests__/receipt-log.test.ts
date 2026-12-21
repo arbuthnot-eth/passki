@@ -153,25 +153,41 @@ describe('receipt log', () => {
     for (let n = 1; n <= i; n++) expect(await checkReceiptProof(await proveReceipt(NAME, 'tx' + n, s.signer, n % 3 === 1 ? a : b).catch(() => proveReceipt(NAME, 'tx' + n, s.signer, n % 3 === 1 ? b : a)), a)).toMatchObject({ ok: true });
   });
 
-  test('a crash while renumbering leaves one numbering or the other', async () => {
-    const s = setup(), a = { ...s.o(), maxReceipts: 1 }, b = { ...s.o(), maxReceipts: 1 };
-    s.add(1, a); s.add(2, a); s.add(3, a); await syncReceiptLog(NAME, s.signer, a);
-    for (let i = 4; i < 9; i++) s.add(i, b);
-    const dir = receiptLogStatus(NAME, s.agent.address, b).folder, signed = join(dir, 'signed');
-    // Keep the plan from a real renumbering, then replay it over half-finished work.
-    let plan = '';
-    const spy = { ...b, fetch: (async (u: string, init?: RequestInit) => { if (existsSync(join(dir, 'move.json'))) plan = readFileSync(join(dir, 'move.json'), 'utf8'); return s.f(u, init); }) as unknown as typeof fetch };
+  test('a crash at any step of renumbering loses and doubles nothing', async () => {
+    for (let step = 0; step < 14; step++) {
+      const s = setup(), a = { ...s.o(), maxReceipts: 1 }, b = { ...s.o(), maxReceipts: 2 };
+      s.add(1, a); s.add(2, a); await syncReceiptLog(NAME, s.signer, a);
+      for (let i = 3; i < 9; i++) s.add(i, b);
+      const dir = receiptLogStatus(NAME, s.agent.address, b).folder, signed = readdirSync(join(dir, 'signed')).sort().reverse();
+      // Repeat by hand what renumbering does, stopping after `step` file operations.
+      let left = step;
+      out: for (const f of signed) {
+        const w = JSON.parse(readFileSync(join(dir, 'signed', f), 'utf8'));
+        for (const [i, id] of w.ids.entries()) { if (left-- <= 0) break out; writeFileSync(join(dir, 'waiting', id.slice(0, 30) + '-' + f.slice(16, 32) + '.json'), JSON.stringify(w.receipts[i])); }
+        if (left-- <= 0) break;
+        rmSync(join(dir, 'signed', f));
+      }
+      s.add(9, b);
+      expect(await syncReceiptLog(NAME, s.signer, { ...b, sealNow: true })).toMatchObject({ ok: true, notPosted: 0, waiting: 0 });
+      expect(s.store.list('scout', 99)[0]!.checkpoint.totalReceipts).toBe(9);
+      for (let i = 3; i < 10; i++) expect(await checkReceiptProof(await proveReceipt(NAME, 'tx' + i, s.signer, b), b)).toMatchObject({ ok: true });
+    }
+  }, 30_000);
+
+  test('two processes that both signed the same window number keep every receipt, once', async () => {
+    const s = setup(), a = s.o(), b = s.o();
+    s.add(1, a); s.add(2, a);
+    const at = (o: ReceiptLogOptions, d: string) => join(receiptLogStatus(NAME, s.agent.address, o).folder, d);
+    const copy = (d: string) => { for (const f of readdirSync(at(a, d))) writeFileSync(join(at(b, d), f), readFileSync(join(at(a, d), f))); };
+    copy('waiting'); s.add(3, b); // b signs receipts 1, 2 and 3; a signs 1 and 2
+    s.net.down = true;
+    for (const o of [a, b]) await expect(syncReceiptLog(NAME, s.signer, { ...o, sealNow: true })).rejects.toThrow('offline');
     s.net.down = false;
-    const olds = readdirSync(signed).map((f) => [f, readFileSync(join(signed, f), 'utf8')] as const);
-    expect((await syncReceiptLog(NAME, s.signer, spy)).ok).toBe(true);
-    expect(plan).toBe(''); // never visible outside the lock
-    expect(s.store.list('scout', 99)[0]!.checkpoint).toMatchObject({ seq: 8, totalReceipts: 8 });
-    // The old numbering comes back (a restored backup): everything is offered again and nothing breaks.
-    for (const [f, text] of olds) writeFileSync(join(signed, f), text);
-    const windows = olds.slice(0, 2).map(([, t]) => JSON.parse(t));
-    writeFileSync(join(dir, 'move.json'), JSON.stringify({ base: { seq: 0, hash: '', total: 0 }, windows }));
-    expect(await syncReceiptLog(NAME, s.signer, b)).toMatchObject({ ok: true, posted: 2, notPosted: 0 });
-    expect(existsSync(join(dir, 'move.json'))).toBe(false);
+    copy('signed');
+    expect(readdirSync(at(b, 'signed'))).toHaveLength(2);
+    expect(await syncReceiptLog(NAME, s.signer, b)).toMatchObject({ ok: true, notPosted: 0, waiting: 0 });
+    expect(s.store.list('scout', 99)[0]!.checkpoint.totalReceipts).toBe(3);
+    for (const i of [1, 2, 3]) expect(await checkReceiptProof(await proveReceipt(NAME, 'tx' + i, s.signer, b), b)).toMatchObject({ ok: true });
   });
 
   test('recording a payment never waits and never loses the receipt', async () => {
@@ -190,17 +206,20 @@ describe('receipt log', () => {
     expect((await verifyAgentReceipt(failed.envelope!)).ok).toBe(true);
   });
 
-  test('a payment signs two windows at most, and a signed window is never overwritten', async () => {
+  test('a payment signs two windows at most, and stops if another process took over', async () => {
     const s = setup(), slow = { ...s.o(), maxReceipts: 9 }, o = { ...slow, maxReceipts: 1 };
     for (let i = 0; i < 6; i++) s.add(i, slow);
     expect(s.add(6, o)).toMatchObject({ signed: 2, waiting: 5 });
-    // Another process signs window 3 while this one is busy signing its own.
-    const file = join(receiptLogStatus(NAME, s.agent.address, o).folder, 'signed', '3.json');
-    const racing = { address: s.agent.address, signPersonalMessage: (m: string | Uint8Array) => { writeFileSync(file, 'theirs'); return s.agent.signPersonalMessage(m); } };
-    expect(appendToReceiptLog(s.receipt(7), racing, o)).toMatchObject({ signed: 0, waiting: 6, error: expect.stringContaining('EEXIST') });
-    expect(readFileSync(file, 'utf8')).toBe('theirs');
-    rmSync(file);
-    expect(await syncReceiptLog(NAME, s.signer, o)).toMatchObject({ ok: true, posted: 8, waiting: 0 });
+    // While this process is busy signing, it is paused so long that another one takes over and signs instead.
+    const dir = receiptLogStatus(NAME, s.agent.address, o).folder;
+    const paused = { address: s.agent.address, signPersonalMessage: (m: string | Uint8Array) => {
+      for (const f of readdirSync(dir)) if (f.startsWith('lock-')) utimesSync(join(dir, f), 0, 0);
+      expect(s.add(8, o)).toMatchObject({ signed: 2 });
+      return s.agent.signPersonalMessage(m);
+    } };
+    expect(appendToReceiptLog(s.receipt(7), paused, o)).toMatchObject({ signed: 0, waiting: 5, error: expect.stringContaining('took over') });
+    expect(await syncReceiptLog(NAME, s.signer, o)).toMatchObject({ ok: true, posted: 9, waiting: 0 });
+    expect(s.store.list('scout', 99)[0]!.checkpoint.totalReceipts).toBe(9);
   });
 
   test('a public log that lies is refused', async () => {
