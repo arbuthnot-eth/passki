@@ -128,7 +128,11 @@ export function sanitizeDoctorPalias(palias: unknown): string {
 }
 
 function apiBase(api: unknown): string {
-  const base = requireHttpApiBase(api, 'API base').replace(/\/+$/, '');
+  let base = requireHttpApiBase(api, 'API base');
+  // Linear trailing-slash trim (no regex backtracking; CodeQL js/polynomial-redos).
+  let end = base.length;
+  while (end > 0 && base.charAt(end - 1) === '/') end--;
+  base = base.slice(0, end);
   const u = new URL(base);
   if (u.username || u.password || u.search || u.hash) throw new Error('API base must not contain credentials, a query or a fragment');
   return base;
