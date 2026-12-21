@@ -55,15 +55,15 @@ type Completion = {
 };
 type Provider = 'cloudflare' | 'openrouter';
 
-/** Cloudflare first, then OpenRouter if there is a key. Throws when neither gives a completion that `good` accepts. */
-async function askDeepSeek(env: OpenRouterSuiPayEnv, f: typeof fetch, messages: ChatMessage[], maxTokens: number, timeoutMs: number, good: (c: Completion) => boolean): Promise<{ data: Completion; provider: Provider }> {
+/** Cloudflare first, then OpenRouter if there is a key and Cloudflare gave no completion at all. Throws when neither did. */
+async function askDeepSeek(env: OpenRouterSuiPayEnv, f: typeof fetch, messages: ChatMessage[], maxTokens: number, timeoutMs: number): Promise<{ data: Completion; provider: Provider }> {
   let problem = 'DeepSeek returned no answer';
   if (env.AI) {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const late = new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error('timeout')), timeoutMs); });
       const data = await Promise.race([env.AI.run(CLOUDFLARE_DEEPSEEK_MODEL, { messages, max_tokens: maxTokens }), late]) as Completion;
-      if (data && good(data)) return { data, provider: 'cloudflare' };
+      if (data?.choices?.[0]) return { data, provider: 'cloudflare' };
     } catch { problem = 'DeepSeek could not be reached'; } finally { clearTimeout(timer); }
   }
   if (env.OPENROUTER_API_KEY) {
@@ -74,7 +74,7 @@ async function askDeepSeek(env: OpenRouterSuiPayEnv, f: typeof fetch, messages: 
       signal: AbortSignal.timeout(timeoutMs),
     }).catch(() => null);
     const data = r?.ok ? await r.json().catch(() => null) as Completion | null : null;
-    if (data && good(data)) return { data, provider: 'openrouter' };
+    if (data?.choices?.[0]) return { data, provider: 'openrouter' };
     if (r && !r.ok) await r.body?.cancel();
   }
   throw new Error(problem);
@@ -90,7 +90,7 @@ async function upstreamReady(env: OpenRouterSuiPayEnv, deps: Pick<OpenRouterSuiP
   let ok = false;
   try {
     // It may still be thinking after 16 tokens, so any reply at all counts.
-    await askDeepSeek(env, deps.fetch ?? fetch, [{ role: 'user', content: 'Say OK.' }], 16, 9_000, (c) => !!c.choices?.length);
+    await askDeepSeek(env, deps.fetch ?? fetch, [{ role: 'user', content: 'Say OK.' }], 16, 9_000);
     ok = true;
   } catch { /* neither answered */ }
   h.checkingUntil = 0;
@@ -251,12 +251,14 @@ export async function handleOpenRouterDeepSeek(request: Request, env: OpenRouter
     if (verified.status === 409 && attempt?.state === 'too_many') return json({ ...offerBody, error: 'This payment has been tried too many times. Please contact Passki with the transaction digest.' }, 409);
     return json({ ...offerBody, error: verified.error }, verified.status, verified.status === 402 ? challengeHeaders : {});
   }
-  const token = (attempt as { token: string } | null)?.token ?? '';
+  const { token = '', count = 1 } = (attempt as { token?: string; count?: number } | null) ?? {};
 
   let answer: Awaited<ReturnType<typeof askDeepSeek>> | null = null, problem = '';
   try {
-    // A blank answer (all thinking, no words) is not a delivery.
-    answer = await askDeepSeek(env, deps.fetch ?? fetch, parsed.messages, MAX_OUTPUT_TOKENS, UPSTREAM_TIMEOUT_MS, (c) => !!c.choices?.[0]?.message?.content?.trim());
+    answer = await askDeepSeek(env, deps.fetch ?? fetch, parsed.messages, MAX_OUTPUT_TOKENS, UPSTREAM_TIMEOUT_MS);
+    // All thinking, no words: one more try is free. A blank costs Passki as much as an answer, so after that it is delivered as it is.
+    const text: unknown = answer.data.choices![0]!.message?.content;
+    if (count < 2 && !(typeof text === 'string' && text.trim())) { answer = null; problem = 'DeepSeek used its whole limit thinking and gave no answer. A shorter question may help. You have one more try'; }
   } catch (err) { problem = (err as Error).message; }
   if (!answer) {
     // It may be down to this prompt, so it only makes the next caller check again.

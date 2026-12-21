@@ -11,7 +11,7 @@ export const TRY_MS = 150_000;
 export const MAX_TRIES = 20;
 
 type Sql = <T = Record<string, unknown>>(q: TemplateStringsArray, ...values: (string | number)[]) => T[];
-export type TryResult = { state: 'go'; token: string } | { state: 'used' | 'busy' | 'too_many' };
+export type TryResult = { state: 'go'; token: string; count: number } | { state: 'used' | 'busy' | 'too_many' };
 
 export class PaymentTries {
   constructor(private readonly sql: Sql) {
@@ -24,9 +24,9 @@ export class PaymentTries {
     const t = this.sql<{ busy_until: number; count: number }>`SELECT busy_until, count FROM tries WHERE digest = ${digest}`[0];
     if (t && t.busy_until > now) return { state: 'busy' };
     if (t && t.count >= MAX_TRIES) return { state: 'too_many' };
-    const token = crypto.randomUUID();
-    this.sql`INSERT OR REPLACE INTO tries (digest, token, busy_until, count) VALUES (${digest}, ${token}, ${now + TRY_MS}, ${(t?.count ?? 0) + 1})`;
-    return { state: 'go', token };
+    const token = crypto.randomUUID(), count = (t?.count ?? 0) + 1;
+    this.sql`INSERT OR REPLACE INTO tries (digest, token, busy_until, count) VALUES (${digest}, ${token}, ${now + TRY_MS}, ${count})`;
+    return { state: 'go', token, count };
   }
 
   /** Delivered: the payment is used up. False if a later try has replaced this one. */

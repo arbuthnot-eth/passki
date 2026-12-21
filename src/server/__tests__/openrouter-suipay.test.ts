@@ -224,10 +224,19 @@ describe('OpenRouter DeepSeek V4.1 Flash SuiPay route', () => {
       const r = await buy(async () => { throw new Error('capacity'); }, () => Response.json(reply('from backup')));
       expect([r.status, r.body.completion, r.body.provider, r.sold]).toEqual([200, 'from backup', 'openrouter', 1]);
     });
-    test('a blank answer is not charged for', async () => {
-      for (const blank of ['', '  \n', null]) {
-        const r = await buy(async () => reply(blank as string));
-        expect([r.status, r.body.payment.reusable, r.sold]).toEqual([502, true, 0]);
+    test('a blank answer hands the payment back once, asks nobody else, and is delivered the second time', async () => {
+      for (const blank of ['', '  \n', null, ['x']]) {
+        const { header, challengeId } = await paidHeader(), l = ledger();
+        let runs = 0, backup = 0;
+        const e = { ...env, AI: { run: async () => { runs++; return reply(blank as string); } } };
+        const go = () => handleOpenRouterDeepSeek(post({ prompt: 'hi' }, { authorization: header }), e, baseDeps({ ...l, health: { ok: true, until: Infinity }, fetchSuiPayTx: async () => makeTx(challengeId), fetch: (async () => { backup++; return new Response(''); }) as any }));
+        const first = await go();
+        expect([first.status, ((await first.json()) as any).payment.reusable, l.sold()]).toEqual([502, true, 0]);
+        const before = runs, second = await go();
+        expect([second.status, ((await second.json()) as any).reasoning, l.sold()]).toEqual([200, 'thinking', 1]);
+        for (let i = 0; i < 5; i++) expect((await go()).status).toBe(409);
+        expect(runs - before).toBeLessThanOrEqual(2); // the answer, and at most one check
+        expect(backup).toBe(0);
       }
     });
   });
