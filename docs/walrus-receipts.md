@@ -194,6 +194,51 @@ SDK: `agent.fetch(url, init, { walrusReceipt: { mode: 'queue' } })` (same for `f
   saved as `flushed/<batchId>.unpublished.json` and the queue is kept for retry. The flush result reports
   `totalAmountUsdFormatted`, `relayTipUsdFormatted` and `amortizedTipUsdFormatted` in `$`.
 
+### Passki server-verified receipt batch anchor
+
+Instead of publishing directly to Walrus, an agent can anchor its signed batch on the Passki Worker. The Worker
+re-verifies everything before storing it, so anyone can later fetch the batch by its `batchId` from `passki.xyz`
+without needing a Walrus publisher or blob id.
+
+- `POST /api/receipts/batch`: body is the signed `passki-receipt-batch/v1` bundle (max **256 KiB**, `413` if larger).
+  The Worker checks the strict schema and `batchId` format, recomputes `batchHash` and the SHA-256 `merkleRoot`,
+  verifies the ML-DSA-65 batch signature and every inner receipt (hash + ML-DSA-65 signature, same signer), and
+  checks that the signer is the ML-DSA-65 key bound to `agentPalias` in the post-quantum name registry. It fails
+  closed: `400` for schema/hash/Merkle problems, `401` for bad signatures, `403` for unregistered or mismatched
+  paliases. Returns `201` when anchored, `200` when the identical batch is re-posted, and `409` if the `batchId`
+  is already anchored with a different `batchHash`. Response:
+  `{ ok, batchId, agentPalias, receiptCount, totalAmountUsd, merkleRoot, anchoredAt, walrusBlobId?, verifyUrl }`.
+  If `WALRUS_PUBLISHER_URL` is configured, the Worker also mirrors the batch to Walrus best-effort.
+- `GET /api/receipts/batch/:batchId`: `{ ok, batch, agentPalias, anchoredAt, walrusBlobId?, verifyUrl }`, or `404`.
+- `GET /api/receipts/agent/:name`: latest 50 anchored batch summaries for a palias (label or `<label>.passki.eth`),
+  newest first, each with `batchId`, `receiptCount`, `totalAmountUsd`, `merkleRoot`, `anchoredAt` and `verifyUrl`.
+
+Anchored batches are stored in Passki's existing `PASSKI_X402_HUB` Durable Object (SQLite), so no new Cloudflare
+binding is needed.
+
+Because each ML-DSA-65 receipt envelope is about 7 KB (a 3,309-byte signature plus a 1,952-byte public key, both
+base64), the 256 KiB limit fits roughly **30 ML-DSA-65 receipts per anchored batch**. Larger batches get `413`;
+publish those to Walrus directly, or flush more often.
+
+```bash
+passki-agent receipts flush juno-agent --passki-anchor [--api https://passki.xyz]   # anchor on the Passki Worker
+passki-agent verify-receipt rb-20261221T083000Z-0123456789abcdef --online          # fetch + verify an anchored batch
+```
+
+```bash
+curl https://passki.xyz/api/receipts/batch/<batchId>
+curl https://passki.xyz/api/receipts/agent/juno-agent
+```
+
+`--passki-anchor` replaces the direct Walrus publish. On success the batch is archived to
+`flushed/<batchId>.json` with its `anchorUrl` (plus `anchoredAt` and `walrusBlobId` when present) and the flushed
+receipts leave the queue. If the anchor rejects the batch, the queue is kept and
+`flushed/<batchId>.unpublished.json` records only `passki_anchor_failed` and the HTTP status. SDK:
+`flushReceiptBatch('juno-agent', agent, { passkiAnchor: true })`. MCP: `passki_flush_receipt_batch` with
+`{ "passkiAnchor": true }`, and `passki_verify_receipt` with `{ "batchId": "rb-..." }`.
+`verify-receipt <rb-...>` fetches `GET <api>/api/receipts/batch/<batchId>`, checks that the returned `batchId`
+matches, and verifies the batch and every inner receipt (`--online` also checks the palias binding).
+
 ### Real $ economics (live mainnet, SUI ≈ $0.595)
 
 The relay tip for any blob up to the 64 MiB encoded floor is ~2,621,440 MIST ≈ **~$0.0016**. Batched with storage

@@ -1,3 +1,4 @@
+import type { AnchoredBatchRecord } from '../receipt-batch-anchor.js';
 /**
  * PasskiX402Hub — Cloudflare Durable Object (SQLite-backed).
  *
@@ -832,6 +833,72 @@ export class PasskiX402Hub extends DurableObject<PasskiHubEnv> {
       Date.now(),
       params.domain.trim().toLowerCase(),
     );
+  }
+
+  // ── Receipt batch anchor (POST /api/receipts/batch) ─────────────────
+  // Reuses this DO's SQLite storage on the dedicated "receipt-batch-anchor" instance.
+
+  private _receiptAnchorSchemaReady = false;
+
+  private ensureReceiptAnchorSchema(): void {
+    if (this._receiptAnchorSchemaReady) return;
+    this.ctx.storage.sql.exec(
+      'CREATE TABLE IF NOT EXISTS receipt_batch_anchors (' +
+      'batch_id TEXT PRIMARY KEY, agent_label TEXT NOT NULL, agent_palias TEXT NOT NULL, batch_hash TEXT NOT NULL, ' +
+      'merkle_root TEXT NOT NULL, receipt_count INTEGER NOT NULL, total_amount_usd REAL NOT NULL, anchored_at TEXT NOT NULL, ' +
+      'walrus_blob_id TEXT, batch_json TEXT NOT NULL)',
+    );
+    this.ctx.storage.sql.exec('CREATE INDEX IF NOT EXISTS idx_receipt_batch_anchors_agent ON receipt_batch_anchors (agent_label, anchored_at DESC)');
+    this._receiptAnchorSchemaReady = true;
+  }
+
+  private receiptAnchorRow(row: Record<string, unknown>): AnchoredBatchRecord {
+    return {
+      batchId: String(row.batch_id),
+      agentLabel: String(row.agent_label),
+      agentPalias: String(row.agent_palias),
+      batchHash: String(row.batch_hash),
+      merkleRoot: String(row.merkle_root),
+      receiptCount: Number(row.receipt_count),
+      totalAmountUsd: Number(row.total_amount_usd),
+      anchoredAt: String(row.anchored_at),
+      walrusBlobId: row.walrus_blob_id == null ? null : String(row.walrus_blob_id),
+      batch: JSON.parse(String(row.batch_json)) as Record<string, unknown>,
+    };
+  }
+
+  async receiptAnchorGet(batchId: string): Promise<AnchoredBatchRecord | null> {
+    this.ensureReceiptAnchorSchema();
+    const rows = this.ctx.storage.sql.exec('SELECT * FROM receipt_batch_anchors WHERE batch_id = ?', batchId).toArray();
+    return rows.length ? this.receiptAnchorRow(rows[0] as Record<string, unknown>) : null;
+  }
+
+  async receiptAnchorInsert(record: AnchoredBatchRecord): Promise<{ inserted: boolean; existing: AnchoredBatchRecord | null }> {
+    this.ensureReceiptAnchorSchema();
+    const existing = await this.receiptAnchorGet(record.batchId);
+    if (existing) return { inserted: false, existing };
+    this.ctx.storage.sql.exec(
+      'INSERT INTO receipt_batch_anchors (batch_id, agent_label, agent_palias, batch_hash, merkle_root, receipt_count, total_amount_usd, anchored_at, walrus_blob_id, batch_json) ' +
+      'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      record.batchId, record.agentLabel, record.agentPalias, record.batchHash, record.merkleRoot, record.receiptCount,
+      record.totalAmountUsd, record.anchoredAt, record.walrusBlobId, JSON.stringify(record.batch),
+    );
+    return { inserted: true, existing: null };
+  }
+
+  async receiptAnchorSetWalrusBlobId(batchId: string, blobId: string): Promise<void> {
+    this.ensureReceiptAnchorSchema();
+    this.ctx.storage.sql.exec('UPDATE receipt_batch_anchors SET walrus_blob_id = ? WHERE batch_id = ?', blobId, batchId);
+  }
+
+  async receiptAnchorListByAgent(agentLabel: string, limit: number): Promise<AnchoredBatchRecord[]> {
+    this.ensureReceiptAnchorSchema();
+    const n = Math.min(Math.max(Math.floor(limit) || 1, 1), 50);
+    const rows = this.ctx.storage.sql.exec(
+      'SELECT * FROM receipt_batch_anchors WHERE agent_label = ? ORDER BY anchored_at DESC, batch_id DESC LIMIT ?',
+      agentLabel, n,
+    ).toArray();
+    return rows.map((r) => this.receiptAnchorRow(r as Record<string, unknown>));
   }
 }
 

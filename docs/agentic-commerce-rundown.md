@@ -1,6 +1,6 @@
 # Passki Agentic Commerce — Project Rundown
 
-> **Living document.** Last updated: 2026-12-21, after [PR #257](https://github.com/arbuthnot-eth/passki/pull/257) merged into `master` (`df7a552`); `passki-agent doctor` is added by the PR that updates this file.
+> **Living document.** Last updated: 2026-12-21, after [PR #258](https://github.com/arbuthnot-eth/passki/pull/258) merged into `master` (`0b8176a`); the server-verified ML-DSA-65 receipt batch anchor is added by the PR that updates this file.
 > Update this file whenever an agentic-commerce PR merges. All costs are in US dollars (`$`).
 
 ## Verify Live in 3 Seconds
@@ -178,7 +178,8 @@ micropayment receipts and publishes high-value receipts immediately.
 | [#255](https://github.com/arbuthnot-eth/passki/pull/255) | feat(passki-agent): batched ML-DSA-65 Walrus receipts (passki-receipt-batch/v1) + 64 MiB RedStuff floor estimator | Two-tier batched receipts, accurate floor estimator, CodeQL #171 fixed | Merged (`e66f457`) |
 | [#256](https://github.com/arbuthnot-eth/passki/pull/256) | docs: add Passki agentic commerce rundown | This living rundown, linked from `README.md` | Merged (`290f9b0`) |
 | [#257](https://github.com/arbuthnot-eth/passki/pull/257) | fix(passki-agent): resolve CodeQL #149 and #151 in `cli.ts` | `whoami` lookup URLs and `ai-usage` signed headers rebuilt from constant allowlists; http(s) API base check | Merged (`df7a552`) |
-| `passki-agent doctor` (this PR) | feat(passki-agent): `passki-agent doctor` read-only live stack scorecard | CLI `doctor`, SDK `runAgentDoctor`, MCP `passki_doctor` | Open |
+| [#258](https://github.com/arbuthnot-eth/passki/pull/258) | feat(passki-agent): `passki-agent doctor` read-only live stack scorecard | CLI `doctor`, SDK `runAgentDoctor`, MCP `passki_doctor` | Merged (`0b8176a`) |
+| Receipt batch anchor (this PR) | feat: server-verified ML-DSA-65 receipt batch anchor | `POST /api/receipts/batch`, `GET /api/receipts/batch/:batchId`, `GET /api/receipts/agent/:name`, `receipts flush --passki-anchor`, `verify-receipt <rb-...>` | Open |
 
 ## 5. CLI and MCP surface
 
@@ -238,6 +239,7 @@ micropayment receipts and publishes high-value receipts immediately.
 2. Add an on-chain Walrus blob registration adapter (`uploadRelay.registerBlob`) so agents can use Mysten's mainnet
    upload relay end to end without an authenticated publisher.
 3. Sponsored receipt batch flushing, so agent paliases can publish batches without holding SUI.
+   The Passki Worker anchor (`--passki-anchor`) lets paliases publish server-verified batches without holding SUI or a Walrus publisher token.
 4. Keep `passki-agent doctor` in CI or a scheduled monitor so regressions in the live stack are caught automatically.
 5. Live mainnet checks still open per [docs/suipay-integration.md](./suipay-integration.md): whether an ML-DSA-65
    address can act as a SuiPay grant delegate, and sponsored ML-DSA-65 settlement.
