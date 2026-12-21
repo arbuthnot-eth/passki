@@ -1,6 +1,6 @@
 # Passki Agentic Commerce — Project Rundown
 
-> **Living document.** Last updated: 2026-12-20, after [PR #255](https://github.com/arbuthnot-eth/passki/pull/255) merged into `master` (`e66f457`).
+> **Living document.** Last updated: 2026-12-20, after [PR #256](https://github.com/arbuthnot-eth/passki/pull/256) merged into `master` (`290f9b0`).
 > Update this file whenever an agentic-commerce PR merges. All costs are in US dollars (`$`).
 
 ## 1. Overview
@@ -153,6 +153,8 @@ micropayment receipts and publishes high-value receipts immediately.
 | [#253](https://github.com/arbuthnot-eth/passki/pull/253) | feat(agent): USD ($) micropayment display and --max-price-usd ceilings | `$` formatting and dollar caps | Merged (`904fdef`) |
 | [#254](https://github.com/arbuthnot-eth/passki/pull/254) | fix(passki-agent): resolve CodeQL #166 and add Walrus upload-relay support | CodeQL #166 fixed, `walrus-relay` client | Merged (`baef691`) |
 | [#255](https://github.com/arbuthnot-eth/passki/pull/255) | feat(passki-agent): batched ML-DSA-65 Walrus receipts (passki-receipt-batch/v1) + 64 MiB RedStuff floor estimator | Two-tier batched receipts, accurate floor estimator, CodeQL #171 fixed | Merged (`e66f457`) |
+| [#256](https://github.com/arbuthnot-eth/passki/pull/256) | docs: add Passki agentic commerce rundown | This living rundown, linked from `README.md` | Merged (`290f9b0`) |
+| [#257](https://github.com/arbuthnot-eth/passki/pull/257) (this PR) | fix(passki-agent): resolve CodeQL #149 and #151 in `cli.ts` | `whoami` lookup URLs and `ai-usage` signed headers rebuilt from constant allowlists; http(s) API base check | Open, not merged yet |
 
 ## 5. CLI and MCP surface
 
@@ -198,8 +200,11 @@ micropayment receipts and publishes high-value receipts immediately.
   sponsor policy are strict and replay-protected.
 - **Sanitized inputs:** online receipt verification validates and rebuilds paliases from a strict allowlist and skips
   outbound lookups when local checks fail (CodeQL #166); receipt batch archive paths sanitize `batchId` and `blobId`
-  (CodeQL #171).
-- **Open CodeQL alerts:** #149 and #151 (`js/file-access-to-http`, `packages/passki-agent/src/cli.ts`), among others.
+  (CodeQL #171). The `whoami` live-record lookup rebuilds the key-file name label and parent from strict allowlists
+  before building the URL, and `ai-usage` rebuilds its signed `x-passki-*` headers (name, address, timestamp,
+  ML-DSA-65 signature) from allowlists; both refuse a non-http(s) API base (CodeQL #151 and #149, in this PR).
+- **Open CodeQL alerts:** #149 and #151 (`js/file-access-to-http`, `packages/passki-agent/src/cli.ts`) are addressed
+  by this PR (not merged yet). Other open alerts are outside `packages/passki-agent/`.
 
 ## 7. Roadmap / next up
 
@@ -208,6 +213,6 @@ micropayment receipts and publishes high-value receipts immediately.
 2. Add an on-chain Walrus blob registration adapter (`uploadRelay.registerBlob`) so agents can use Mysten's mainnet
    upload relay end to end without an authenticated publisher.
 3. Sponsored receipt batch flushing, so agent paliases can publish batches without holding SUI.
-4. Resolve CodeQL alerts #149 and #151 in `packages/passki-agent/src/cli.ts`.
+4. Merge the CodeQL #149 / #151 cleanup PR for `packages/passki-agent/src/cli.ts` once reviewed and green.
 5. Live mainnet checks still open per [docs/suipay-integration.md](./suipay-integration.md): whether an ML-DSA-65
    address can act as a SuiPay grant delegate, and sponsored ML-DSA-65 settlement.
