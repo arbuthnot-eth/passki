@@ -294,7 +294,7 @@ export class AggronBatcher extends Agent<Env, AggronBatcherState> {
       await initWalrusWasm({ module_or_path: walrusWasmModule as unknown as WebAssembly.Module });
       // Use JSON-RPC, not GraphQL — Walrus SDK's internal queries
       // exceed GraphQL's 5000B cap.
-      const sui = new SuiJsonRpcClient({ url: 'https://sui-rpc.publicnode.com' });
+      const sui = new SuiJsonRpcClient({ url: 'https://sui-rpc.publicnode.com', network: 'mainnet' });
       const walrus = new WalrusClient({
         network: 'mainnet',
         // eslint-disable-next-line @typescript-eslint/no-explicit-any

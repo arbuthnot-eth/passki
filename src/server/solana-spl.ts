@@ -131,7 +131,7 @@ function compactU16(n: number): Uint8Array {
 
 // SHA-256
 async function sha256(data: Uint8Array): Promise<Uint8Array> {
-  return new Uint8Array(await crypto.subtle.digest('SHA-256', data));
+  return new Uint8Array(await crypto.subtle.digest('SHA-256', data as BufferSource));
 }
 
 // ── PDA derivation ────────────────────────────────────────────────────

@@ -46,7 +46,10 @@ jobs:
       - name: Build
         run: bun run build
 
-      # Non-blocking for now: the codebase has a backlog of type errors.
+      - name: Server typecheck
+        run: bun run typecheck:server
+
+      # Non-blocking for now: client/test files still have a backlog of type errors.
       # Reported so the count is visible and can be ratcheted down.
       - name: Typecheck (report only)
         continue-on-error: true

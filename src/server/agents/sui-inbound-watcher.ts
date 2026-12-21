@@ -158,7 +158,7 @@ export function serializeIntent(intent: DecodedIntent): RoutingDecision['intent'
     ...intent,
     amountMist: intent.rawAmount.toString(),
     baseAmount: intent.baseAmount.toString(),
-  };
+  } as unknown as RoutingDecision['intent'];
 }
 
 /** Walk a `queryTransactionBlocks` response into normalized inbound
@@ -427,7 +427,7 @@ export class SuiInboundWatcher extends Agent<Env, SuiInboundWatcherState> {
     if (this._queryFn) return this._queryFn;
     const { SuiJsonRpcClient } = await import('@mysten/sui/jsonRpc');
     const url = this.env.SUI_FULLNODE_URL || DEFAULT_FULLNODE_URL;
-    const sui = new SuiJsonRpcClient({ url });
+    const sui = new SuiJsonRpcClient({ url, network: 'mainnet' });
     const bound: QueryTransactionBlocksFn = (params) =>
       sui.queryTransactionBlocks(
         params as unknown as Parameters<typeof sui.queryTransactionBlocks>[0],

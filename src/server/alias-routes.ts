@@ -70,7 +70,7 @@ const SIG_MAX_AGE_MS = 5 * 60 * 1000;
 
 function getAliasHub(env: AliasRoutesEnv): AliasHubStub | null {
   if (!env.PASSKI_X402_HUB) return null;
-  return env.PASSKI_X402_HUB.get(env.PASSKI_X402_HUB.idFromName('alias-registry'));
+  return env.PASSKI_X402_HUB.get(env.PASSKI_X402_HUB.idFromName('alias-registry')) as unknown as AliasHubStub;
 }
 
 /** Verify a fresh alias-action signature from `actor` (PQ ML-DSA-65, Sui address aliases, or classical). */

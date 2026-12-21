@@ -173,8 +173,8 @@ export function computePaymasterDataHash(args: {
       op.maxFeePerGas,
       op.maxPriorityFeePerGas,
       paymaster,
-      validAfter,
-      validUntil,
+      Number(validAfter),
+      Number(validUntil),
       chainId,
     ],
   );

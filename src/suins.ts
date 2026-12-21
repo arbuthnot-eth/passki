@@ -847,7 +847,7 @@ async function listCoinsOfType(
     const result = await client.listCoins({ owner, coinType, ...(cursor ? { cursor } : {}) });
     all.push(...result.objects.map((c) => ({
       objectId: c.objectId, version: c.version, digest: c.digest,
-      balance: BigInt((c as Record<string, unknown>).balance ?? '0'),
+      balance: BigInt(String((c as unknown as Record<string, unknown>).balance ?? '0')),
     })));
     if (!result.hasNextPage) break;
     cursor = result.cursor;
@@ -3009,8 +3009,8 @@ async function raceNsQuotes(usdcAmount: bigint): Promise<NsQuoteResult> {
     if (route && route.coinOut?.amount && BigInt(route.coinOut.amount) > 0n) {
       return {
         source: 'aftermath',
-        compose: (tx, usdcCoin, walletAddress) => {
-          const { coinOutId } = router.addTransactionForCompleteTradeRoute({
+        compose: async (tx, usdcCoin, walletAddress) => {
+          const { coinOutId } = await router.addTransactionForCompleteTradeRoute({
             tx,
             walletAddress,
             completeRoute: route,

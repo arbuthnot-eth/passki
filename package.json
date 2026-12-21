@@ -64,6 +64,7 @@
     "check:move": "bun scripts/check-move-targets.ts",
     "test": "bun test",
     "typecheck": "tsc --noEmit",
+    "typecheck:server": "tsc --noEmit -p tsconfig.server.json",
     "prepublishOnly": "bun run build"
   },
   "devDependencies": {

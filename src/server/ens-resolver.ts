@@ -562,7 +562,7 @@ export interface EphemeralKeySource {
 
 const defaultEphemeralSource: EphemeralKeySource = {
   freshEd25519Seed(): Uint8Array {
-    return ed25519.utils.randomPrivateKey();
+    return ed25519.utils.randomSecretKey();
   },
 };
 
@@ -1001,7 +1001,7 @@ export async function handleEnsCcipRead(c: Context): Promise<Response> {
           dwallet_caps: [],
           walrus_blob_id: '',
           updated_ms: 0,
-        }
+        } as RosterRecord
       : null;
 
   // v6: intersect chain exposure with PublicChains whitelist when set.
