@@ -38,6 +38,12 @@ export class PasskiLicenseLedger extends Agent<Record<string, unknown>> {
     return { ok: true };
   }
 
+  /** Undo a claim whose service was never delivered, so the payer can use the payment again. Only the request that claimed it may call this. */
+  async release(digest: string): Promise<void> {
+    this.#init();
+    this.sql`DELETE FROM licenses WHERE digest = ${digest}`;
+  }
+
   async list(limit = 50): Promise<{ count: number; totalPaidMist: string; receipts: LicenseReceipt[] }> {
     this.#init();
     const n = Math.min(Math.max(Math.floor(limit), 1), 200);
