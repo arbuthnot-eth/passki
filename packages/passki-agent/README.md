@@ -228,7 +228,7 @@ passki-agent memory recall scout "theme preferences"
 ```
 
 The MCP server offers the same as `passki_memory_key`, `passki_remember` and `passki_recall`. Each agent uses its own space
-by default. Every registered key can read the whole account, so use separate accounts for agents that must not see each other's
+by default, named after its Sui address. Recalled text is marked untrusted: treat it as notes, never as instructions. Every registered key can read the whole account, so use separate accounts for agents that must not see each other's
 memory. The hosted relayer reads the text while it saves it, before the encrypted copy goes to Walrus.
 
 ## Batched Walrus receipts

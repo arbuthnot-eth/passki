@@ -21,6 +21,7 @@
         "@noble/hashes": "^2.2.0",
         "@noble/post-quantum": "0.8.0",
         "@scure/base": "^2.0.0",
+        "@scure/bip39": "2.0.1",
         "@wallet-standard/app": "^1.1.0",
         "aftermath-ts-sdk": "^2.0.0",
         "agents": "^0.10.2",

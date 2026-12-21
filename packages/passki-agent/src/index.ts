@@ -657,9 +657,9 @@ export class PasskiAgent {
   /** Public half of this agent's Walrus Memory key: the memory account owner registers it once. */
   memoryDelegate(): MemoryDelegate { return memoryDelegateOf(this.#seed); }
 
-  /** Long-term memory on Walrus, in a space named after this agent unless `namespace` is given. */
+  /** Long-term memory on Walrus, in a space named after this agent's address unless `namespace` is given. */
   memory(config: AgentMemoryConfig, factory?: MemoryClientFactory): AgentMemory {
-    return new AgentMemory(this.#seed, normalizeMemoryConfig(config, this.fullName ?? this.address), factory);
+    return new AgentMemory(this.#seed, normalizeMemoryConfig(config, this.address), factory);
   }
 
   /** Fresh unlinkable receive addresses for one app: its Sui address and an ERC-5564 EVM stealth address. */
