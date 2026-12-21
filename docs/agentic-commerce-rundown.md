@@ -371,7 +371,8 @@ schemas) and by enforcing agent identity policy at the edge boundary.
   outside agents and crawlers sign with (Ed25519, tag `web-bot-auth`, keys published at the `Signature-Agent` URL). A verified one gets
   the posture `declared_web_bot_auth` and an `agentUrl`. That proves who controls the URL, not that they are trusted, so plain reads
   are allowed and anything that changes state or carries a `$` amount needs a human. Unreadable key directories give
-  `challenge`; forged or expired signatures give `deny`. It never satisfies strict mode, which still needs a Passki ML-DSA-65 identity.
+  `challenge`; forged or expired signatures give `deny`. Checks are limited per caller, and each named host is
+  fetched only a few times a minute. Not supported: RSA keys and the `@query-param` component. It never satisfies strict mode, which still needs a Passki ML-DSA-65 identity.
 - **Boundary KYA on `/api/ai/v1`:** every request is classified by `kya-gate.ts` at the Cloudflare edge and every response
   carries `X-Passki-KYA-Decision`, `X-Passki-KYA-Agent`, `X-Passki-KYA-Risk-Score` and `X-Passki-KYA-Posture`. Unsigned
   callers are served exactly as before. `X-Passki-Require-KYA: strict` requires a declared, verified ML-DSA-65 identity

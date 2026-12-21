@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import { ed25519 } from '@noble/curves/ed25519.js';
 import { computeContentDigest } from '../../../packages/passki-agent/src/rfc9421.js';
-import { evaluateKyaRequest } from '../kya-gate.js';
+import { evaluateKyaRequest, handleKyaVerifyPost } from '../kya-gate.js';
 import {
-  claimsWebBotAuth, createDirectoryResolver, ed25519Thumbprint, parseDirectory, resolveAgentUrl, verifyWebBotAuth, type WebBotAuthDeps,
+  onlyWebBotAuth, createDirectoryResolver, ed25519Thumbprint, parseDirectory, resolveAgentUrl, verifyWebBotAuth, type WebBotAuthDeps,
 } from '../web-bot-auth.js';
 
 const b64url = (b: Uint8Array) => Buffer.from(b).toString('base64url');
@@ -107,7 +107,7 @@ describe('Web Bot Auth: verifier', () => {
 
   test('malformed headers never throw', async () => {
     for (const bad of ['sig1', 'sig1=(', 'sig1=("@authority);created=1', 'sig1=();created=1.5', ',', 'sig1=("a" "b")x', '"', 'a=();a=1;a=2']) {
-      expect(claimsWebBotAuth({ 'signature-input': bad })).toBe(false);
+      expect(onlyWebBotAuth({ 'signature-input': bad })).toBe(false);
       expect((await verifyWebBotAuth({ ...sign(), headers: { ...sign().headers, 'signature-input': bad } }, deps())).outcome).toBe('invalid');
     }
   });
@@ -118,6 +118,26 @@ describe('Web Bot Auth: key directory', () => {
     for (const u of ['http://a.example.com/', 'https://127.0.0.1/', 'https://[::1]/', 'https://2130706433/', 'https://0x7f.1/', 'https://localhost/', 'https://x.internal/', 'https://db.local/k', 'https://a.example.com:8443/', 'https://u:p@a.example.com/', 'ftp://a.example.com', 'nope']) expect(resolveAgentUrl(u)).toBeNull();
     expect(resolveAgentUrl('https://ChatGPT.com')).toEqual({ fetchUrl: 'https://chatgpt.com/.well-known/http-message-signatures-directory', id: 'https://chatgpt.com/.well-known/http-message-signatures-directory' });
     expect(resolveAgentUrl('https://a.example.com/k.json?v=2')).toEqual({ fetchUrl: 'https://a.example.com/k.json?v=2', id: 'https://a.example.com/k.json' });
+  });
+
+  test('one path has one identity, however it is escaped', () => {
+    const ids = ['k%7e.json', 'k%7E.json', 'k~.json', '%6b~.json'].map((p) => resolveAgentUrl('https://a.example.com/' + p)!.id);
+    expect(new Set(ids).size).toBe(1);
+    expect(resolveAgentUrl('https://a.example.com/a%2fb')!.id).toBe('https://a.example.com/a%2Fb');
+  });
+
+  test('one host cannot be flooded, or push another out of the cache', async () => {
+    let t = NOW;
+    const calls: string[] = [];
+    const r = createDirectoryResolver({ now: () => t, fetch: (async (u: string) => { calls.push(u); return Response.json(me.jwks); }) as unknown as typeof fetch });
+    await r(AGENT);
+    for (let i = 0; i < 300; i++) await r('https://victim.example.org/x?n=' + i);
+    expect(calls.filter((u) => u.includes('victim'))).toHaveLength(6);
+    expect(await r(AGENT)).toHaveLength(1);
+    expect(calls.filter((u) => u === AGENT)).toHaveLength(1);
+    t += 61_000;
+    await r('https://victim.example.org/y');
+    expect(calls.filter((u) => u.includes('victim'))).toHaveLength(7);
   });
 
   test('redirects, errors, oversized and malformed answers are failures', async () => {
@@ -154,6 +174,25 @@ describe('KYA gate with Web Bot Auth', () => {
     const paid = sign();
     paid.headers['x-passki-amount-usd'] = '0.01';
     expect((await evaluateKyaRequest(paid, {}, gate)).decision).toBe('step_up');
+  });
+
+  test('adding a Web Bot Auth signature never hides a failed Passki one', async () => {
+    const r = sign();
+    r.headers['signature-input'] += `, passki=("@method" "@authority" "@path");created=${S};expires=${S + 60};nonce="AAAAAAAAAAAAAAAAAAAAAA";keyid="https://passki.xyz/api/pq/name/juno-agent.passki.eth";alg="ml-dsa-65";tag="passki-kya-v1"`;
+    r.headers.signature += ', passki=:AAAA:';
+    expect(await evaluateKyaRequest(r, {}, gate)).toMatchObject({ posture: 'declared_unverified', decision: 'deny' });
+  });
+
+  test('a signed flood is still challenged', async () => {
+    expect(await evaluateKyaRequest(sign(), {}, { ...gate, velocity: { count: 80, windowSeconds: 60 } })).toMatchObject({ posture: 'declared_web_bot_auth', decision: 'challenge', reason: 'web_bot_auth_too_many_requests' });
+  });
+
+  test('the public endpoint limits checks per caller address', async () => {
+    const seen = new Map<string, number>();
+    const velocity = (k: string) => { seen.set(k, (seen.get(k) ?? 0) + 1); return { count: seen.get(k)!, windowSeconds: 60 }; };
+    const post = (i: number) => { const s = sign(); return handleKyaVerifyPost(new Request('https://passki.xyz/api/kya/verify', { method: 'POST', headers: { 'cf-connecting-ip': '203.0.113.9' }, body: JSON.stringify({ ...s, headers: { ...s.headers, 'user-agent': 'ua' + i } }) }), { ...gate, consumeNonce: () => true, velocity }); };
+    for (let i = 0; i < 60; i++) expect((await post(i)).status).toBe(200);
+    expect((await post(61)).status).toBe(429);
   });
 
   test('forged is denied, unknown is challenged, and it can never stand in for a palias', async () => {

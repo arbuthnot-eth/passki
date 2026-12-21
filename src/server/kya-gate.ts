@@ -27,7 +27,7 @@ import {
   type KyaNonceConsumer,
   type Rfc9421FailureReason,
 } from '../../packages/passki-agent/src/rfc9421.js';
-import { claimsWebBotAuth, verifyWebBotAuth, type DirectoryResolver } from './web-bot-auth.js';
+import { onlyWebBotAuth, verifyWebBotAuth, type DirectoryResolver } from './web-bot-auth.js';
 
 export type KyaPosture = 'declared_verified' | 'declared_web_bot_auth' | 'declared_unverified' | 'undeclared_agent' | 'human_browser';
 export type KyaDecision = 'allow' | 'step_up' | 'challenge' | 'deny';
@@ -193,11 +193,18 @@ export async function evaluateKyaRequest(
   const base = { palias: null, keyid: null, cardId: null, amountUsd, maxAutonomousUsd, replayChecked: false };
 
   const declares = h['signature'] != null || h['signature-input'] != null || h['x-passki-agent'] != null;
-  // X-Passki-Agent claims a palias, which only a passki-kya-v1 signature can prove.
-  if (h['x-passki-agent'] == null && h['signature'] != null && claimsWebBotAuth(req.headers)) {
+  // X-Passki-Agent claims a palias, which only a passki-kya-v1 signature can prove. A request that also carries another
+  // signature goes through the Passki check below, so adding a Web Bot Auth signature never hides a failed one.
+  if (h['x-passki-agent'] == null && h['signature'] != null && onlyWebBotAuth(req.headers)) {
+    if (!deps.resolveDirectory) {
+      return {
+        ...base, posture: 'declared_unverified', decision: 'challenge', riskScore: 50, reason: 'web_bot_auth_not_checked_here',
+        signals: [{ code: 'web_bot_auth_not_checked_here', weight: 50, detail: 'this endpoint does not verify Web Bot Auth signatures' }],
+      };
+    }
     const w = await verifyWebBotAuth(
       { method, url: req.url, headers: req.headers, body: req.body },
-      { resolveDirectory: deps.resolveDirectory ?? (async () => null), ...(deps.consumeNonce ? { consumeNonce: deps.consumeNonce } : {}), ...(deps.now != null ? { now: deps.now } : {}) },
+      { resolveDirectory: deps.resolveDirectory, ...(deps.consumeNonce ? { consumeNonce: deps.consumeNonce } : {}), ...(deps.now != null ? { now: deps.now } : {}) },
     );
     const seen = { ...base, keyid: w.keyid, replayChecked: w.replayChecked };
     if (w.outcome !== 'verified') {
@@ -212,10 +219,15 @@ export async function evaluateKyaRequest(
     if (!w.replayChecked) signals.push({ code: 'replay_not_checked', weight: 0, detail: 'the signature carries no nonce, or no replay store is configured' });
     if (!w.requestBound) signals.push({ code: 'signature_covers_host_only', weight: 0, detail: 'the signature could be reused for another path on this host until it expires' });
     if (!w.bodyBound) signals.push({ code: 'body_not_signed', weight: 0, detail: 'the signature does not cover the request body' });
+    // Anyone can publish a key, so signing does not excuse a flood. A tool User-Agent and missing browser headers are
+    // expected from a declared agent and do not count against it.
+    signals.push(...scoreUndeclaredSignals(method, pathname, h, deps.velocity).filter((s) => s.code === 'robotic_burst' || s.code === 'high_velocity'));
     const read = (method === 'GET' || method === 'HEAD') && amountRaw == null;
+    const riskScore = Math.min(100, (read ? 10 : 30) + riskOf(signals));
+    const burst = riskScore >= (policy.undeclaredRiskScore ?? 40) && read;
     return {
-      ...seen, posture: 'declared_web_bot_auth', decision: read ? 'allow' : 'step_up', riskScore: read ? 10 : 30, agentUrl: w.agentUrl!, signals,
-      reason: read ? 'web_bot_auth_verified' : 'web_bot_auth_needs_human_approval',
+      ...seen, posture: 'declared_web_bot_auth', decision: !read ? 'step_up' : burst ? 'challenge' : 'allow', riskScore, agentUrl: w.agentUrl!, signals,
+      reason: !read ? 'web_bot_auth_needs_human_approval' : burst ? 'web_bot_auth_too_many_requests' : 'web_bot_auth_verified',
     };
   }
   if (declares) {
@@ -303,6 +315,8 @@ const KYA_CORS = {
   'cache-control': 'no-store',
 };
 const MAX_VERIFY_BODY = 128 * 1024;
+/** Web Bot Auth checks can fetch a caller-named URL, so each caller gets a small budget. */
+const KYA_DIRECTORY_LOOKUPS_PER_MINUTE = 60;
 const MAX_DESCRIBED_BODY = 64 * 1024;
 
 export function kyaOptions(): Response {
@@ -390,6 +404,10 @@ async function evaluateDescriptor(
   const declares = describedHeaders['signature'] != null || describedHeaders['signature-input'] != null;
   if (declares && !deps.consumeNonce) return kyaJson({ ok: false, error: 'KYA nonce replay store unavailable' }, 503);
   const velocity = deps.velocity ? deps.velocity(clientFingerprint(request, describedHeaders)) : null;
+  // Keyed on the caller's address alone: the described User-Agent is the caller's own text.
+  const lookups = deps.velocity && describedHeaders['signature-agent'] != null
+    ? deps.velocity('web-bot-auth|' + (request.headers.get('cf-connecting-ip') ?? '')).count : 0;
+  if (lookups > KYA_DIRECTORY_LOOKUPS_PER_MINUTE) return kyaJson({ ok: false, error: 'too many Web Bot Auth checks; try again in a minute' }, 429);
   const result = await evaluateKyaRequest(
     { method, url: d.url as string, headers, body: describedBody },
     { ...(maxAutonomousUsd !== undefined ? { maxAutonomousUsd } : {}) },

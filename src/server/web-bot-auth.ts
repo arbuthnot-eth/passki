@@ -30,7 +30,10 @@ const FETCH_TIMEOUT_MS = 3_000;
 const CACHE_MAX_MS = 10 * 60_000;
 const CACHE_MIN_MS = 60_000;
 const FAILURE_CACHE_MS = 60_000;
-const CACHE_ENTRIES = 200;
+const CACHE_ENTRIES = 1000;
+/** Limits per host name, so one name cannot push others out of the cache or be flooded with fetches through us. */
+const HOST_CACHE_ENTRIES = 4;
+const HOST_FETCHES_PER_MINUTE = 6;
 /** RFC 9421 Appendix B.1.4 example key. Its private half is public, so it proves nothing. */
 const KNOWN_TEST_KEYS = new Set(['poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U']);
 
@@ -197,6 +200,8 @@ export function resolveAgentUrl(value: string): { fetchUrl: string; id: string }
   if (!/^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])$/.test(host)) return null;
   if (/\.(?:local|localhost|internal|intranet|lan|home|corp|arpa|onion)$/.test(host)) return null;
   u.hostname = host;
+  // One spelling per path (RFC 3986 6.2.2), or an agent could mint a new identity with every escape.
+  u.pathname = u.pathname.replace(/%([0-9a-f]{2})/gi, (_m, x: string) => { const c = String.fromCharCode(parseInt(x, 16)); return /[A-Za-z0-9._~-]/.test(c) ? c : '%' + x.toUpperCase(); });
   if (u.pathname === '/' && !u.search) u.pathname = WEB_BOT_AUTH_WELL_KNOWN;
   return { fetchUrl: u.href, id: u.origin + u.pathname };
 }
@@ -244,12 +249,13 @@ async function readCapped(res: Response, max: number): Promise<string | null> {
 
 /**
  * Fetch key directories with the draft's limits: https only, no redirects, 200 only, bounded size, keys and time.
- * Results are cached per URL, concurrent fetches are shared, and a failed refresh keeps the last good copy for a while.
+ * A host is fetched at most a few times a minute per Worker instance. Results are cached per URL, concurrent fetches are shared, and a failed refresh keeps the last good copy for a while.
  */
 export function createDirectoryResolver(opts: { fetch?: typeof fetch; now?: () => number } = {}): DirectoryResolver {
   const f = opts.fetch ?? ((i: RequestInfo | URL, init?: RequestInit) => fetch(i, init));
   const now = opts.now ?? Date.now;
   const cache = new Map<string, { keys: DirectoryKey[] | null; fresh: number; fetchedAt: number }>();
+  const recent = new Map<string, number[]>();
   const inflight = new Map<string, Promise<DirectoryKey[] | null>>();
 
   const load = async (url: string): Promise<{ keys: DirectoryKey[] | null; ttl: number }> => {
@@ -271,6 +277,14 @@ export function createDirectoryResolver(opts: { fetch?: typeof fetch; now?: () =
     if (hit && hit.fresh > now()) return hit.keys;
     let p = inflight.get(url);
     if (!p) {
+      const host = new URL(url).host;
+      const minute = now() - 60_000;
+      const times = (recent.get(host) ?? []).filter((x) => x > minute);
+      if (times.length >= HOST_FETCHES_PER_MINUTE) return hit?.keys && now() - hit.fetchedAt < 3_600_000 ? hit.keys : null;
+      times.push(now());
+      recent.delete(host);
+      recent.set(host, times);
+      while (recent.size > CACHE_ENTRIES) recent.delete(recent.keys().next().value!);
       p = load(url).then(({ keys, ttl }) => {
         const t = now();
         const old = cache.get(url);
@@ -278,6 +292,10 @@ export function createDirectoryResolver(opts: { fetch?: typeof fetch; now?: () =
         const keep = !keys && old?.keys && t - old.fetchedAt < 3_600_000;
         cache.delete(url);
         cache.set(url, keep ? { ...old, fresh: t + ttl } : { keys, fresh: t + ttl, fetchedAt: t });
+        const same = [...cache.keys()].filter((k) => new URL(k).host === host);
+        for (const k of same.slice(0, Math.max(0, same.length - HOST_CACHE_ENTRIES))) cache.delete(k);
+        // Drop failures before good entries.
+        if (cache.size > CACHE_ENTRIES) for (const [k, v] of cache) if (!v.keys) { cache.delete(k); break; }
         while (cache.size > CACHE_ENTRIES) cache.delete(cache.keys().next().value!);
         return keep ? old.keys : keys;
       }).finally(() => { inflight.delete(url); });
@@ -289,11 +307,11 @@ export function createDirectoryResolver(opts: { fetch?: typeof fetch; now?: () =
 
 // ── verification ────────────────────────────────────────────────────────────
 
-/** Does the request carry a signature that claims to be Web Bot Auth? Malformed headers count as no. */
-export function claimsWebBotAuth(headers: HeaderSource | undefined): boolean {
+/** Is every signature on the request Web Bot Auth? Any other or malformed signature means no, so it gets the stricter check. */
+export function onlyWebBotAuth(headers: HeaderSource | undefined): boolean {
   const input = headersToObject(headers)['signature-input'];
   if (!input || input.length > MAX_HEADER) return false;
-  try { return parseSignatureInputs(input).some((s) => s.params.get('tag') === WEB_BOT_AUTH_TAG); } catch { return false; }
+  try { return parseSignatureInputs(input).every((s) => s.params.get('tag') === WEB_BOT_AUTH_TAG); } catch { return false; }
 }
 
 const paramText = (c: Component, key: string) => { const v = c.params.find((p) => p.key === key)?.value; return typeof v === 'string' ? v : null; };
