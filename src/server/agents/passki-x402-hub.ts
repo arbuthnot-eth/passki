@@ -1,4 +1,13 @@
 import type { AnchoredBatchRecord } from '../receipt-batch-anchor.js';
+import {
+  AGENT_CARD_MAX_PER_AGENT,
+  AGENT_CARD_STEP_UP_TTL_MS,
+  cardStatus,
+  type AgentCardRecord,
+  type AuthorizationRecord,
+  type StepUpRecord,
+  type StoreOutcome,
+} from '../agent-card.js';
 /**
  * PasskiX402Hub — Cloudflare Durable Object (SQLite-backed).
  *
@@ -899,6 +908,248 @@ export class PasskiX402Hub extends DurableObject<PasskiHubEnv> {
       agentLabel, n,
     ).toArray();
     return rows.map((r) => this.receiptAnchorRow(r as Record<string, unknown>));
+  }
+
+  // ── Ephemeral $-capped agent cards + passkey step-up (src/server/agent-card.ts) ──
+  // Reuses this DO's SQLite storage on the dedicated "agent-cards" instance.
+  // Every mutating method is fully synchronous, so each transition is atomic within the DO.
+
+  private _agentCardSchemaReady = false;
+
+  private ensureAgentCardSchema(): void {
+    if (this._agentCardSchemaReady) return;
+    const sql = this.ctx.storage.sql;
+    sql.exec(
+      'CREATE TABLE IF NOT EXISTS agent_cards (' +
+      'card_id TEXT PRIMARY KEY, owner_label TEXT NOT NULL, agent_label TEXT NOT NULL, max_per_tx_micro_usd TEXT NOT NULL, ' +
+      'budget_micro_usd TEXT NOT NULL, step_up_threshold_micro_usd TEXT NOT NULL, spent_micro_usd TEXT NOT NULL, held_micro_usd TEXT NOT NULL, ' +
+      'allowed_origins_json TEXT NOT NULL, expires_at TEXT NOT NULL, created_at TEXT NOT NULL, revoked_at TEXT, mint_json TEXT NOT NULL)',
+    );
+    sql.exec('CREATE INDEX IF NOT EXISTS idx_agent_cards_agent ON agent_cards (agent_label)');
+    sql.exec(
+      'CREATE TABLE IF NOT EXISTS agent_card_step_ups (' +
+      'step_up_id TEXT PRIMARY KEY, card_id TEXT NOT NULL, authorization_id TEXT NOT NULL, amount_micro_usd TEXT NOT NULL, ' +
+      'payee TEXT NOT NULL, origin TEXT NOT NULL, request_hash TEXT NOT NULL, status TEXT NOT NULL, expires_at TEXT NOT NULL, ' +
+      'created_at TEXT NOT NULL, decided_at TEXT)',
+    );
+    sql.exec('CREATE INDEX IF NOT EXISTS idx_agent_card_step_ups_card ON agent_card_step_ups (card_id, status)');
+    sql.exec(
+      'CREATE TABLE IF NOT EXISTS agent_card_authorizations (' +
+      'card_id TEXT NOT NULL, nonce TEXT NOT NULL, authorization_id TEXT NOT NULL, request_digest TEXT NOT NULL, amount_micro_usd TEXT NOT NULL, ' +
+      'status TEXT NOT NULL, step_up_id TEXT, created_at TEXT NOT NULL, PRIMARY KEY (card_id, nonce))',
+    );
+    this._agentCardSchemaReady = true;
+  }
+
+  private agentCardRow(row: Record<string, unknown>): AgentCardRecord {
+    return {
+      cardId: String(row.card_id),
+      ownerLabel: String(row.owner_label),
+      agentLabel: String(row.agent_label),
+      maxPerTxMicroUsd: Number(row.max_per_tx_micro_usd),
+      budgetMicroUsd: Number(row.budget_micro_usd),
+      stepUpThresholdMicroUsd: Number(row.step_up_threshold_micro_usd),
+      spentMicroUsd: Number(row.spent_micro_usd),
+      heldMicroUsd: Number(row.held_micro_usd),
+      allowedOrigins: JSON.parse(String(row.allowed_origins_json)) as string[],
+      expiresAt: String(row.expires_at),
+      createdAt: String(row.created_at),
+      revokedAt: row.revoked_at == null ? null : String(row.revoked_at),
+      mintJson: String(row.mint_json),
+    };
+  }
+
+  private stepUpRow(row: Record<string, unknown>): StepUpRecord {
+    return {
+      stepUpId: String(row.step_up_id),
+      cardId: String(row.card_id),
+      authorizationId: String(row.authorization_id),
+      amountMicroUsd: Number(row.amount_micro_usd),
+      payee: String(row.payee),
+      origin: String(row.origin),
+      requestHash: String(row.request_hash),
+      status: String(row.status) as StepUpRecord['status'],
+      expiresAt: String(row.expires_at),
+      createdAt: String(row.created_at),
+      decidedAt: row.decided_at == null ? null : String(row.decided_at),
+    };
+  }
+
+  private authRow(row: Record<string, unknown>): AuthorizationRecord {
+    return {
+      authorizationId: String(row.authorization_id),
+      cardId: String(row.card_id),
+      nonce: String(row.nonce),
+      requestDigest: String(row.request_digest),
+      amountMicroUsd: Number(row.amount_micro_usd),
+      status: String(row.status) as AuthorizationRecord['status'],
+      stepUpId: row.step_up_id == null ? null : String(row.step_up_id),
+      createdAt: String(row.created_at),
+    };
+  }
+
+  private agentCardLoad(cardId: string): AgentCardRecord | null {
+    const rows = this.ctx.storage.sql.exec('SELECT * FROM agent_cards WHERE card_id = ?', cardId).toArray();
+    return rows.length ? this.agentCardRow(rows[0] as Record<string, unknown>) : null;
+  }
+
+  private agentCardSaveMoney(card: AgentCardRecord): void {
+    this.ctx.storage.sql.exec('UPDATE agent_cards SET spent_micro_usd = ?, held_micro_usd = ? WHERE card_id = ?',
+      String(card.spentMicroUsd), String(card.heldMicroUsd), card.cardId);
+  }
+
+  /** Lazily expire pending step-ups past their TTL, releasing their held budget. */
+  private agentCardExpireStepUps(card: AgentCardRecord, nowMs: number): void {
+    const nowIso = new Date(nowMs).toISOString();
+    const rows = this.ctx.storage.sql.exec(
+      "SELECT * FROM agent_card_step_ups WHERE card_id = ? AND status = 'pending' AND expires_at <= ?", card.cardId, nowIso,
+    ).toArray();
+    for (const r of rows) {
+      const s = this.stepUpRow(r as Record<string, unknown>);
+      this.ctx.storage.sql.exec("UPDATE agent_card_step_ups SET status = 'expired', decided_at = ? WHERE step_up_id = ? AND status = 'pending'", nowIso, s.stepUpId);
+      card.heldMicroUsd -= s.amountMicroUsd;
+    }
+    if (rows.length) this.agentCardSaveMoney(card);
+  }
+
+  async agentCardGet(cardId: string): Promise<AgentCardRecord | null> {
+    this.ensureAgentCardSchema();
+    return this.agentCardLoad(cardId);
+  }
+
+  async agentCardInsert(record: AgentCardRecord): Promise<{ inserted: boolean }> {
+    this.ensureAgentCardSchema();
+    const sql = this.ctx.storage.sql;
+    if (this.agentCardLoad(record.cardId)) return { inserted: false };
+    const live = sql.exec(
+      'SELECT COUNT(*) AS n FROM agent_cards WHERE agent_label = ? AND revoked_at IS NULL AND expires_at > ?', record.agentLabel, record.createdAt,
+    ).toArray();
+    if (Number((live[0] as Record<string, unknown> | undefined)?.n ?? 0) >= AGENT_CARD_MAX_PER_AGENT) return { inserted: false };
+    sql.exec(
+      'INSERT INTO agent_cards (card_id, owner_label, agent_label, max_per_tx_micro_usd, budget_micro_usd, step_up_threshold_micro_usd, spent_micro_usd, held_micro_usd, allowed_origins_json, expires_at, created_at, revoked_at, mint_json) ' +
+      'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      record.cardId, record.ownerLabel, record.agentLabel, String(record.maxPerTxMicroUsd), String(record.budgetMicroUsd),
+      String(record.stepUpThresholdMicroUsd), String(record.spentMicroUsd), String(record.heldMicroUsd), JSON.stringify(record.allowedOrigins),
+      record.expiresAt, record.createdAt, record.revokedAt, record.mintJson,
+    );
+    return { inserted: true };
+  }
+
+  async agentCardRevoke(cardId: string, nowIso: string): Promise<StoreOutcome<AgentCardRecord>> {
+    this.ensureAgentCardSchema();
+    const sql = this.ctx.storage.sql;
+    const card = this.agentCardLoad(cardId);
+    if (!card) return { ok: false, status: 404, error: 'agent card not found', reason: 'not_found' };
+    if (!card.revokedAt) {
+      sql.exec('UPDATE agent_cards SET revoked_at = ? WHERE card_id = ? AND revoked_at IS NULL', nowIso, cardId);
+      const pending = sql.exec("SELECT * FROM agent_card_step_ups WHERE card_id = ? AND status = 'pending'", cardId).toArray();
+      for (const r of pending) {
+        const s = this.stepUpRow(r as Record<string, unknown>);
+        sql.exec("UPDATE agent_card_step_ups SET status = 'rejected', decided_at = ? WHERE step_up_id = ? AND status = 'pending'", nowIso, s.stepUpId);
+        card.heldMicroUsd -= s.amountMicroUsd;
+      }
+      if (pending.length) this.agentCardSaveMoney(card);
+      card.revokedAt = nowIso;
+    }
+    return { ok: true, value: card };
+  }
+
+  async agentCardAuthorize(i: {
+    cardId: string; agentLabel: string; nonce: string; requestDigest: string; amountMicroUsd: number;
+    payee: string; origin: string; requestHash: string; nowMs: number; authorizationId: string; stepUpId: string;
+  }): Promise<StoreOutcome<{ replay: boolean; authorization: AuthorizationRecord; stepUp: StepUpRecord | null; card: AgentCardRecord }>> {
+    this.ensureAgentCardSchema();
+    const sql = this.ctx.storage.sql;
+    const c = this.agentCardLoad(i.cardId);
+    if (!c) return { ok: false, status: 404, error: 'agent card not found', reason: 'not_found' };
+    this.agentCardExpireStepUps(c, i.nowMs);
+    const priorRows = sql.exec('SELECT * FROM agent_card_authorizations WHERE card_id = ? AND nonce = ?', i.cardId, i.nonce).toArray();
+    if (priorRows.length) {
+      const prior = this.authRow(priorRows[0] as Record<string, unknown>);
+      if (prior.requestDigest !== i.requestDigest) return { ok: false, status: 409, error: 'nonce already used with a different request', reason: 'nonce_reuse' };
+      let su: StepUpRecord | null = null;
+      if (prior.stepUpId) {
+        const sr = sql.exec('SELECT * FROM agent_card_step_ups WHERE step_up_id = ?', prior.stepUpId).toArray();
+        su = sr.length ? this.stepUpRow(sr[0] as Record<string, unknown>) : null;
+      }
+      return { ok: true, value: { replay: true, authorization: prior, stepUp: su, card: c } };
+    }
+    if (c.agentLabel !== i.agentLabel) return { ok: false, status: 403, error: 'agentPalias is not the agent this card was issued to', reason: 'agent_mismatch' };
+    const st = cardStatus(c, i.nowMs);
+    if (st !== 'active') return { ok: false, status: 403, error: 'agent card is ' + st, reason: 'card_' + st };
+    if (!c.allowedOrigins.includes(i.origin)) return { ok: false, status: 403, error: 'origin is not allowed by this card', reason: 'origin_not_allowed' };
+    if (i.amountMicroUsd > c.maxPerTxMicroUsd) return { ok: false, status: 403, error: 'amount exceeds the per-transaction cap', reason: 'per_tx_cap_exceeded' };
+    if (c.spentMicroUsd + c.heldMicroUsd + i.amountMicroUsd > c.budgetMicroUsd) return { ok: false, status: 403, error: 'amount exceeds the remaining card budget', reason: 'budget_exceeded' };
+    const nowIso = new Date(i.nowMs).toISOString();
+    let stepUp: StepUpRecord | null = null;
+    let auth: AuthorizationRecord;
+    if (i.amountMicroUsd <= c.stepUpThresholdMicroUsd) {
+      c.spentMicroUsd += i.amountMicroUsd;
+      auth = { authorizationId: i.authorizationId, cardId: c.cardId, nonce: i.nonce, requestDigest: i.requestDigest, amountMicroUsd: i.amountMicroUsd, status: 'approved', stepUpId: null, createdAt: nowIso };
+    } else {
+      const ttlEnd = Math.min(i.nowMs + AGENT_CARD_STEP_UP_TTL_MS, Date.parse(c.expiresAt));
+      c.heldMicroUsd += i.amountMicroUsd;
+      stepUp = { stepUpId: i.stepUpId, cardId: c.cardId, authorizationId: i.authorizationId, amountMicroUsd: i.amountMicroUsd, payee: i.payee, origin: i.origin, requestHash: i.requestHash, status: 'pending', expiresAt: new Date(ttlEnd).toISOString(), createdAt: nowIso, decidedAt: null };
+      sql.exec(
+        'INSERT INTO agent_card_step_ups (step_up_id, card_id, authorization_id, amount_micro_usd, payee, origin, request_hash, status, expires_at, created_at, decided_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        stepUp.stepUpId, stepUp.cardId, stepUp.authorizationId, String(stepUp.amountMicroUsd), stepUp.payee, stepUp.origin, stepUp.requestHash, stepUp.status, stepUp.expiresAt, stepUp.createdAt, null,
+      );
+      auth = { authorizationId: i.authorizationId, cardId: c.cardId, nonce: i.nonce, requestDigest: i.requestDigest, amountMicroUsd: i.amountMicroUsd, status: 'step_up_pending', stepUpId: stepUp.stepUpId, createdAt: nowIso };
+    }
+    this.agentCardSaveMoney(c);
+    sql.exec(
+      'INSERT INTO agent_card_authorizations (card_id, nonce, authorization_id, request_digest, amount_micro_usd, status, step_up_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      auth.cardId, auth.nonce, auth.authorizationId, auth.requestDigest, String(auth.amountMicroUsd), auth.status, auth.stepUpId, auth.createdAt,
+    );
+    return { ok: true, value: { replay: false, authorization: auth, stepUp, card: c } };
+  }
+
+  async agentCardStepUpGet(stepUpId: string, nowMs: number): Promise<{ stepUp: StepUpRecord; card: AgentCardRecord } | null> {
+    this.ensureAgentCardSchema();
+    const sr = this.ctx.storage.sql.exec('SELECT * FROM agent_card_step_ups WHERE step_up_id = ?', stepUpId).toArray();
+    if (!sr.length) return null;
+    let s = this.stepUpRow(sr[0] as Record<string, unknown>);
+    const c = this.agentCardLoad(s.cardId);
+    if (!c) return null;
+    this.agentCardExpireStepUps(c, nowMs);
+    const again = this.ctx.storage.sql.exec('SELECT * FROM agent_card_step_ups WHERE step_up_id = ?', stepUpId).toArray();
+    s = this.stepUpRow(again[0] as Record<string, unknown>);
+    return { stepUp: s, card: c };
+  }
+
+  async agentCardStepUpDecide(i: {
+    stepUpId: string; decision: 'approve' | 'reject'; amountMicroUsd: number; payee: string; origin: string; requestHash: string; cardId: string; nowMs: number;
+  }): Promise<StoreOutcome<{ stepUp: StepUpRecord; card: AgentCardRecord; idempotent: boolean }>> {
+    this.ensureAgentCardSchema();
+    const sql = this.ctx.storage.sql;
+    const sr = sql.exec('SELECT * FROM agent_card_step_ups WHERE step_up_id = ?', i.stepUpId).toArray();
+    if (!sr.length) return { ok: false, status: 404, error: 'step-up request not found', reason: 'not_found' };
+    const s = this.stepUpRow(sr[0] as Record<string, unknown>);
+    const c = this.agentCardLoad(s.cardId);
+    if (!c) return { ok: false, status: 404, error: 'agent card not found', reason: 'not_found' };
+    this.agentCardExpireStepUps(c, i.nowMs);
+    const fresh = this.stepUpRow(sql.exec('SELECT * FROM agent_card_step_ups WHERE step_up_id = ?', i.stepUpId).toArray()[0] as Record<string, unknown>);
+    if (fresh.cardId !== i.cardId || fresh.amountMicroUsd !== i.amountMicroUsd || fresh.payee !== i.payee || fresh.origin !== i.origin || fresh.requestHash !== i.requestHash) {
+      return { ok: false, status: 409, error: 'signed step-up fields do not match the pending request', reason: 'step_up_mismatch' };
+    }
+    const want = i.decision === 'approve' ? 'approved' : 'rejected';
+    if (fresh.status === want) return { ok: true, value: { stepUp: fresh, card: c, idempotent: true } };
+    if (fresh.status !== 'pending') return { ok: false, status: 409, error: 'step-up request is already ' + fresh.status, reason: 'step_up_' + fresh.status };
+    const nowIso = new Date(i.nowMs).toISOString();
+    if (i.decision === 'approve') {
+      const st = cardStatus(c, i.nowMs);
+      if (st !== 'active') return { ok: false, status: 403, error: 'agent card is ' + st, reason: 'card_' + st };
+      c.heldMicroUsd -= fresh.amountMicroUsd;
+      c.spentMicroUsd += fresh.amountMicroUsd;
+      fresh.status = 'approved';
+    } else {
+      c.heldMicroUsd -= fresh.amountMicroUsd;
+      fresh.status = 'rejected';
+    }
+    fresh.decidedAt = nowIso;
+    this.agentCardSaveMoney(c);
+    sql.exec('UPDATE agent_card_step_ups SET status = ?, decided_at = ? WHERE step_up_id = ?', fresh.status, nowIso, fresh.stepUpId);
+    return { ok: true, value: { stepUp: fresh, card: c, idempotent: false } };
   }
 }
 
