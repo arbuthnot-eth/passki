@@ -6,6 +6,7 @@ import { Transaction, type TransactionObjectArgument } from '@mysten/sui/transac
  * (package version disabled). Latest address: https://mainnet.mvr.mystenlabs.com/v1/resolution/%40deepbook%2Fcore
  */
 export const DEEPBOOK_PACKAGE = '0xbca0cefe720330e7bb4f2283438b68de6a0e656688db4ac90d61e71fe6151fe8';
+export const DEEPBOOK_SUI_USDC_POOL = '0xe05dafb5133bcffb8d59f4e12465dc0e9faeaa05e3e342a08fe135800e3e4407';
 export const DEEP_TYPE = '0xdeeb7a4662eec9f2f3def03fb937a663dddaa2e215b8078a284d026b7946c270::deep::DEEP';
 
 /** Adds one market swap to `tx`. `sell` sells the pool's base coin; otherwise `coin` is the quote coin. Returns [base, quote, DEEP]: all three need an owner. */

@@ -18114,7 +18114,7 @@ function bindEvents() {
  * Confirm dialog for a send link, or for USDC to a Base address from the Send sheet.
  */
 async function confirmSend(intent: import('./client/send-intent.js').SendIntent, from: string): Promise<void> {
-  const [{ showSendIntentDialog }, { quoteSuiToBase, sendUsdcSuiToBase, waitForBase }, { signAndConfirm }] = await Promise.all([
+  const [{ showSendIntentDialog }, { planTopUp, quoteSuiToBase, sendUsdcSuiToBase, waitForBase }, { signAndConfirm }] = await Promise.all([
     import('./client/send-intent.js'), import('./client/usdc-out.js'), import('./client/sign-once.js'),
   ]);
   await showSendIntentDialog({
@@ -18126,9 +18126,12 @@ async function confirmSend(intent: import('./client/send-intent.js').SendIntent,
       return (await signAndConfirm(bytes, (b) => signAndExecuteTransaction(b))).digest;
     },
     base: {
-      quote: (amount, to) => quoteSuiToBase(amount, to),
+      quote: async (amount, to) => {
+        const [quote, topUp] = await Promise.all([quoteSuiToBase(amount, to), planTopUp(grpcClient, from, amount)]);
+        return { ...quote, topUp };
+      },
       send: async (to, q) => (await sendUsdcSuiToBase({
-        sender: from, recipient: to, amountMicro: q.amountMicro, shownFeeMicro: q.feeMicro,
+        sender: from, recipient: to, amountMicro: q.amountMicro, shownFeeMicro: q.feeMicro, topUp: q.topUp,
         signAndExecute: (b) => signAndExecuteTransaction(b),
       })).digest,
       wait: (digest) => waitForBase(digest),

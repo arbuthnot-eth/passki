@@ -25,6 +25,7 @@
  *       https://github.com/circlefin/solana-cctp-contracts/blob/master/programs/v2/token-messenger-minter-v2/src/token_messenger_v2/instructions/deposit_for_burn.rs
  */
 
+import type { Transaction, TransactionObjectArgument } from '@mysten/sui/transactions';
 import { encodeFunctionData, keccak256, stringToBytes, type Hex } from 'viem';
 import { base58 } from '@scure/base';
 import { associatedTokenAddress, isOnCurve } from './solana-cctp.js';
@@ -466,13 +467,14 @@ export function buildSuiBurnPlan(a: BurnArgs): SuiBurnPlan {
 }
 
 /** Build the Sui burn PTB (unsigned; the holder signs). coinWithBalance covers coins and address balances. */
-export async function buildSuiBurnTransaction(a: BurnArgs & { sender: string }) {
+/** `coin` supplies exactly amountMicro of USDC from inside the transaction. Without it the USDC comes from the sender's balance. */
+export async function buildSuiBurnTransaction(a: BurnArgs & { sender: string; coin?: (tx: Transaction) => TransactionObjectArgument }) {
   const { Transaction, coinWithBalance } = await import('@mysten/sui/transactions');
   const s = CCTP_V2.sui;
   const plan = buildSuiBurnPlan(a);
   const tx = new Transaction();
   tx.setSender(a.sender);
-  const coin = tx.add(coinWithBalance({ type: s.usdc, balance: a.amountMicro }));
+  const coin = a.coin ? a.coin(tx) : tx.add(coinWithBalance({ type: s.usdc, balance: a.amountMicro }));
   const [receipt, returned] = tx.moveCall({
     target: plan.calls[0].target, typeArguments: [s.usdc],
     arguments: [
