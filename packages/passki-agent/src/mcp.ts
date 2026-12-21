@@ -31,6 +31,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { authorizeAgentCardSpend, fetchAgentCard, fetchStepUp, usdToMicroUsd as cardUsdToMicroUsd } from './agent-card.js';
 import { DISPUTE_REASON_CODES, fetchDispute, fetchLossLimits, listAgentDisputes, openDispute, type DisputeReasonCode } from './agent-recourse.js';
+import { fetchHumanLink, requestHumanLink } from './agent-human.js';
 import { CODE_MODE_MCP_TOOLS, callCodeModeTool } from '../../../src/server/capabilities.js';
 
 /** walrusReceipt tool argument: true/false, or { publisherUrl?, publisherToken?, uploadRelayUrl?, maxTipUsd?, aggregatorUrl?, epochs? }. Absent = env PASSKI_WALRUS_RECEIPTS. */
@@ -304,6 +305,19 @@ const AGENT_BASE_MCP_TOOLS = [
       },
       required: ['digest'],
     },
+  },
+  {
+    name: 'passki_human_request',
+    description: 'Ask a person to approve this agent with their passkey. Returns approveUrl: give it to the person who runs this agent; it works once, for 10 minutes. The approval shows that a passkey approved this agent key, not who used it, and does not raise what the agent may do.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'passki_human_status',
+    description: 'Check whether an agent was approved with a passkey. Defaults to this agent.',
+    inputSchema: { type: 'object', properties: {
+      agentPalias: { type: 'string', description: 'Agent name, e.g. scout.passki.eth' },
+      api: { type: 'string', description: 'Passki API base (default https://passki.xyz)' },
+    } },
   },
   {
     name: 'passki_agent_card_status',
@@ -667,6 +681,16 @@ export function createAgentMcpServer(agent: PasskiAgent, opts: AgentMcpOptions =
         const signer = agent as unknown as { address: string; ikaEncryptionSeed(): Uint8Array; executeTransaction(tx: unknown): Promise<string>; fullName: string | null };
         const r = await signWithAgentDWallet(signer, { curve, metadata, message, policy });
         return { palias: signer.fullName, ...r };
+      }
+      case 'passki_human_request':
+      case 'passki_human_status': {
+        // The API host is not the model's choice when the agent signs.
+        const hapi = name === 'passki_human_status' && typeof args.api === 'string' && args.api ? args.api : opts.api;
+        const o = { ...(hapi ? { api: hapi } : {}), ...(opts.fetch ? { fetch: opts.fetch } : {}) };
+        const own = agent.toKeyFile().fullName ?? agent.name ?? agent.address;
+        const r = name === 'passki_human_request' ? await requestHumanLink(agent, own, o)
+          : await fetchHumanLink(typeof args.agentPalias === 'string' && args.agentPalias ? args.agentPalias : own, o);
+        return { httpStatus: r.status, ...r.body };
       }
       case 'passki_agent_card_status': {
         const capi = typeof args.api === 'string' && args.api ? args.api : opts.api;

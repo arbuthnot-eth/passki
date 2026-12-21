@@ -97,6 +97,7 @@ export * from './memory.js';
 export * from './rfc9421.js';
 export * from './agent-card.js'; // usdToMicroUsd (number) is the SDK name
 export * from './agent-recourse.js';
+export * from './agent-human.js';
 
 /** Local $0 receipt queue writer used by fetch / fetchWithSuiPay when walrusReceipt mode is 'queue'. */
 const queueReceiptHook = (agentName: string, envelope: AgentReceiptEnvelope, cfg: WalrusReceiptConfig) =>

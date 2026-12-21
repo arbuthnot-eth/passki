@@ -373,6 +373,14 @@ schemas) and by enforcing agent identity policy at the edge boundary.
   are allowed and anything that changes state or carries a `$` amount needs a human. Unreadable key directories give
   `challenge`; forged or expired signatures give `deny`. Checks are limited to 60 a minute per caller, and new key
   URLs to 20 a minute per host. Not supported: RSA keys and the `@query-param` component. It never satisfies strict mode, which still needs a Passki ML-DSA-65 identity.
+- **Agents approved by a human** (`passki-agent-human/v1`): `passki-agent human request scout` gives a link that works once, for 10
+  minutes. The person who runs the agent opens it and approves with a passkey that checks their fingerprint, face or PIN.
+  `GET /api/agent-human/agent/:name` then says `humanApproved: true`, and `/api/kya/verify` adds the same facts as `human` for a
+  verified Passki agent (`null` means it could not be checked). It shows that a passkey, which reported checking its
+  user, approved this exact agent key.
+  It does not show who they are or that they are one unique person, and a determined operator can emulate a passkey in software, so
+  it never changes a KYA decision. A new agent key needs a new approval. The agent or the same passkey can remove it. Passki stores
+  the passkey's id and public key while it approves an agent, never a fingerprint, face or name.
 - **Boundary KYA on `/api/ai/v1`:** every request is classified by `kya-gate.ts` at the Cloudflare edge and every response
   carries `X-Passki-KYA-Decision`, `X-Passki-KYA-Agent`, `X-Passki-KYA-Risk-Score` and `X-Passki-KYA-Posture`. Unsigned
   callers are served exactly as before. `X-Passki-Require-KYA: strict` requires a declared, verified ML-DSA-65 identity
