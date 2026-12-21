@@ -5,16 +5,15 @@
  *   if (agent.decision === 'allow') console.log(agent.name ?? agent.agentUrl, agent.human);
  *
  * Unsigned requests, which is nearly everyone, are answered locally: nothing is sent and nothing waits.
- * For signed ones, Passki gets the method, the URL, the headers the signature needs and the body.
- * Cookies and authorization headers are never sent.
+ * For signed ones, Passki gets the method, the URL, the body and only the headers listed in SENT below.
  */
 const API = 'https://passki.xyz';
 const MAX_BODY = 64 * 1024;
-const PRIVATE = new Set(['cookie', 'authorization', 'proxy-authorization', 'x-api-key']);
-const NEEDED = ['signature', 'signature-input', 'signature-agent', 'content-digest', 'x-passki-agent', 'user-agent'];
+/** The only headers ever sent. The caller picks what a signature covers, so it must not pick what leaves your server. */
+const SENT = ['signature', 'signature-input', 'signature-agent', 'content-digest', 'x-passki-agent', 'user-agent', 'accept', 'accept-language', 'content-type', 'content-length', 'date', 'host'];
 const DECISIONS = new Set(['allow', 'step_up', 'challenge', 'deny']);
 
-const result = (signed, decision, reason, more = {}) => ({ signed, decision, reason, name: null, agentUrl: null, human: signed ? null : false, ...more });
+const result = (signed, decision, reason, more = {}) => ({ signed, decision, reason, name: null, agentUrl: null, human: signed ? null : false, reusable: null, ...more });
 
 function siteOrigin(origin) {
   let u;
@@ -55,19 +54,27 @@ async function check(method, target, header, readBody, options) {
   const origin = siteOrigin(options.origin); // first, so a missing address shows up on the first request, signed or not
   if (header('signature') == null && header('signature-input') == null && header('x-passki-agent') == null) return result(false, 'none', 'not_signed');
 
-  const headers = {};
-  const covered = [...(header('signature-input') ?? '').matchAll(/"([a-z0-9-]+)"/g)].map((m) => m[1]);
-  for (const name of new Set([...NEEDED, ...covered])) {
-    const value = header(name);
-    if (value == null) continue;
-    if (PRIVATE.has(name)) return result(true, 'challenge', 'signature_covers_private_header');
-    headers[name] = value;
+  const input = header('signature-input') ?? '';
+  if (!input || header('signature') == null) return result(true, 'deny', 'missing_signature');
+  if (!/;\s*tag="(passki-kya-v1|web-bot-auth)"/.test(input)) return result(true, 'challenge', 'unknown_signature');
+  for (const [, list] of input.matchAll(/=\s*\(([^)]*)\)/g)) {
+    // Component names follow a space or the bracket; parameter values follow "=".
+    for (const [, name] of list.matchAll(/(?:^|\s)"([a-z0-9-]+)"/g)) {
+      if (!SENT.includes(name) && header(name) != null) return result(true, 'challenge', 'signature_covers_other_header');
+    }
   }
-  // The price comes from you. An agent's own claim about it is not passed on.
-  delete headers['x-passki-amount-usd'];
+  const headers = {};
+  for (const name of SENT) { const value = header(name); if (value != null) headers[name] = value; }
+  // The price comes from you. An agent's own claim about it is never passed on.
   if (options.amountUsd != null) headers['x-passki-amount-usd'] = String(options.amountUsd);
 
-  const body = await readBody();
+  // A caller can stall or break its upload, so that gets the same time limit as the check itself.
+  let timer;
+  const body = await Promise.race([
+    readBody().catch(() => 'body_unreadable'),
+    new Promise((done) => { timer = setTimeout(done, options.timeoutMs ?? 3000, 'body_unreadable'); }),
+  ]);
+  clearTimeout(timer);
   if (body === null) return result(true, 'challenge', 'body_too_large');
   if (typeof body === 'string') return result(true, 'challenge', body);
 
@@ -86,6 +93,8 @@ async function check(method, target, header, readBody, options) {
       name: r.posture === 'declared_verified' ? r.palias ?? null : null,
       agentUrl: r.posture === 'declared_web_bot_auth' ? r.agentUrl ?? null : null,
       // null means it could not be checked.
+      // Someone who sees the signature could use it again until it expires.
+      reusable: !verified ? null : (r.signals ?? []).some((s) => s?.code === 'replay_not_checked' || s?.code === 'signature_covers_host_only'),
       human: !verified || r.human === null ? null : r.human?.humanApproved === true,
     });
   } catch {
@@ -107,8 +116,9 @@ function refusal(agent, options) {
   if (agent.decision === 'deny') return no(403, 'The agent signature is not valid.');
   if (agent.decision === 'step_up') return no(403, 'This needs a person to approve it.');
   if (agent.decision !== 'allow') return no(401, 'The agent could not be verified.');
+  if (options.strict && agent.reusable !== false) return no(403, 'The signature must be single-use and cover this exact request.');
   if (options.human && agent.human === null) return no(503, 'The approval behind this agent could not be checked. Try again.');
-  if (options.human && !agent.human) return no(403, 'A person must approve this agent first: passki-agent human request <agent>');
+  if (options.human && !agent.human) return no(403, agent.name ? 'A person must approve this agent first: passki-agent human request <agent>' : 'Only Passki agents approved with a passkey are accepted here.');
   return null;
 }
 

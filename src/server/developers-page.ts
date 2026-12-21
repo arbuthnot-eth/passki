@@ -90,7 +90,7 @@ footer{margin-top:60px;color:#64748b;font-size:.85rem}
 <pre>${code(agentCli)}</pre>
 <p class="lede" style="font-size:1rem">Free names are limited to 3 new names per wallet and 10 per network per day. Brand names (Brave, Coinbase, Sui and others) are reserved for the brand's own X account. Source: <a href="https://github.com/arbuthnot-eth/passki/tree/master/packages/passki-agent">packages/passki-agent</a>.</p>
 <h2>4 · Know which agents call your site</h2>
-<p class="lede" style="font-size:1rem">Checks signed requests from Passki agents and from any agent using the open Web Bot Auth standard. Ordinary visitors are answered on your own server and nothing about them is sent to Passki. For a signed request, Passki receives the method, URL, body and signed headers, never cookies or authorization headers. A valid signature tells you which agent it is, not that you should trust it.</p>
+<p class="lede" style="font-size:1rem">Checks signed requests from Passki agents and from any agent using the open Web Bot Auth standard. Ordinary visitors are answered on your own server and nothing about them is sent to Passki. For a signed request, Passki receives the method, URL, body and a short fixed list of headers, never cookies or authorization headers. A valid signature tells you which agent it is, not that you should trust it.</p>
 <pre>${code(verifyAgents)}</pre>
 <p class="lede" style="font-size:1rem">Works in Cloudflare Workers, Next.js, Hono, Bun and Express. Guide: <a href="https://github.com/arbuthnot-eth/passki/tree/master/packages/passki-verify">packages/passki-verify</a>.</p>
 <h2>What gets checked</h2>

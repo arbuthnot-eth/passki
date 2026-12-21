@@ -10,6 +10,8 @@ export interface AgentCheck {
   agentUrl: string | null;
   /** A passkey approved this agent. It does not show who used it. null: could not be checked. */
   human: boolean | null;
+  /** True when someone who sees the signature could use it again until it expires. Common with Web Bot Auth. */
+  reusable: boolean | null;
 }
 export interface VerifyOptions {
   /** Your site's own address, e.g. "https://shop.example". Required. */
@@ -25,6 +27,8 @@ export interface VerifyOptions {
 export interface RequireOptions extends VerifyOptions {
   /** Only accept agents that a passkey approved. */
   human?: boolean;
+  /** Refuse signatures that could be reused. Many Web Bot Auth agents sign that way today. */
+  strict?: boolean;
   /** 'allow' lets ordinary, unsigned visitors through. Default: they get a 401. */
   unsigned?: 'allow' | 'refuse';
 }

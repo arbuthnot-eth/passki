@@ -54,8 +54,12 @@ describe('@passki/verify', () => {
     expect(JSON.stringify(p.sent)).not.toContain('s3cret');
     expect(p.sent[0].headers['x-passki-amount-usd']).toBeUndefined();
     const covers = new Request(origin, { headers: { signature: 'a=:AA==:', 'signature-input': 'a=("authorization");tag="web-bot-auth"', authorization: 'Bearer s3cret' } });
-    expect(await verifyAgent(covers, p.opts)).toMatchObject({ decision: 'challenge', reason: 'signature_covers_private_header' });
-    expect(p.sent).toHaveLength(1);
+    expect(await verifyAgent(covers, p.opts)).toMatchObject({ decision: 'challenge', reason: 'signature_covers_other_header' });
+    const picks = new Request(origin, { headers: { signature: 'a=:AA==:', 'signature-input': 'a=("cf-access-jwt-assertion");tag="web-bot-auth"', 'cf-access-jwt-assertion': 's3cret' } });
+    expect((await verifyAgent(picks, p.opts)).reason).toBe('signature_covers_other_header');
+    const param = new Request(origin, { headers: { signature: 'a=:AA==:', 'signature-input': 'a=("@authority");nonce="x-internal-token";tag="web-bot-auth"', 'x-internal-token': 's3cret' } });
+    await verifyAgent(param, p.opts);
+    expect(JSON.stringify(p.sent)).not.toContain('s3cret');
     expect((await verifyAgent(signed(undefined, { headers: { 'x-passki-amount-usd': '0.01' } }), { ...p.opts, amountUsd: 12, maxAutonomousUsd: 5 })).decision).toBe('step_up');
   });
 
@@ -69,6 +73,35 @@ describe('@passki/verify', () => {
     expect(await verifyAgent(signed(undefined, { method: 'POST', body: 'x'.repeat(65 * 1024) }), passki().opts)).toMatchObject({ decision: 'challenge', reason: 'body_too_large' });
     const read = signed(undefined, { method: 'POST', body: 'x' }); await read.text();
     expect((await verifyAgent(read, passki().opts)).reason).toBe('body_already_read');
+  });
+
+  test('says when a signature could be reused, and strict refuses it', async () => {
+    const answer = (codes: string[]) => (async () => Response.json({ decision: 'allow', posture: 'declared_web_bot_auth', agentUrl: 'https://bot.example', signals: codes.map((code) => ({ code })) })) as unknown as typeof fetch;
+    const req = () => new Request(origin, { headers: { signature: 'a=:AA==:', 'signature-input': 'a=("@authority");tag="web-bot-auth"' } });
+    for (const [codes, reusable] of [[['web_bot_auth_verified'], false], [['replay_not_checked'], true], [['signature_covers_host_only'], true]] as const) {
+      const o = { origin, fetch: answer([...codes]) };
+      expect(await verifyAgent(req(), o)).toMatchObject({ agentUrl: 'https://bot.example', reusable });
+      expect((await requireAgent(() => new Response(), o)(req())).status).toBe(200);
+      expect((await requireAgent(() => new Response(), { ...o, strict: true })(req())).status).toBe(reusable ? 403 : 200);
+    }
+    expect((await verifyAgent(signed(), passki().opts)).reusable).toBe(false);
+  });
+
+  test('a broken or stalled upload is refused, not thrown or waited on', async () => {
+    const send = (start: (c: ReadableStreamDefaultController) => void) => {
+      const s = signed(undefined, { method: 'POST', body: 'x' });
+      return verifyAgent(new Request(s.url, { method: 'POST', headers: s.headers, body: new ReadableStream({ start }), duplex: 'half' } as RequestInit), { ...passki().opts, timeoutMs: 50 });
+    };
+    expect(await send((c) => c.error(new Error('aborted')))).toMatchObject({ decision: 'challenge', reason: 'body_unreadable' });
+    expect(await send((c) => c.enqueue(new Uint8Array(1)))).toMatchObject({ decision: 'challenge', reason: 'body_unreadable' });
+  });
+
+  test('other kinds of signature are not sent to Passki', async () => {
+    const p = passki();
+    const other = new Request(origin, { headers: { signature: 'a=:AA==:', 'signature-input': 'a=("@authority");tag="something-else"' } });
+    expect(await verifyAgent(other, p.opts)).toMatchObject({ decision: 'challenge', reason: 'unknown_signature' });
+    expect(await verifyAgent(new Request(origin, { headers: { 'x-passki-agent': 'scout' } }), p.opts)).toMatchObject({ decision: 'deny', reason: 'missing_signature' });
+    expect(p.sent).toHaveLength(0);
   });
 
   test('requireAgent lets in only what you asked for', async () => {

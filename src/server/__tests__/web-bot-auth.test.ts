@@ -203,19 +203,31 @@ describe('KYA gate with Web Bot Auth', () => {
     expect(await evaluateKyaRequest(sign(), {}, { ...gate, velocity: { count: 80, windowSeconds: 60 } })).toMatchObject({ posture: 'declared_web_bot_auth', decision: 'challenge', reason: 'web_bot_auth_too_many_requests' });
   });
 
-  test('the public endpoint limits checks per caller address', async () => {
+  test('a busy site is not limited; only fetching keys of new agents is', async () => {
     const seen = new Map<string, number>();
     const velocity = (k: string) => { seen.set(k, (seen.get(k) ?? 0) + 1); return { count: seen.get(k)!, windowSeconds: 60 }; };
-    const post = (i: number) => { const s = sign(); return handleKyaVerifyPost(new Request('https://passki.xyz/api/kya/verify', { method: 'POST', headers: { 'cf-connecting-ip': '203.0.113.9' }, body: JSON.stringify({ ...s, headers: { ...s.headers, 'user-agent': 'ua' + i } }) }), { ...gate, consumeNonce: () => true, velocity }); };
-    for (let i = 0; i < 60; i++) expect((await post(i)).status).toBe(200);
-    expect((await post(61)).status).toBe(429);
+    let fetches = 0;
+    const resolveDirectory = createDirectoryResolver({ now: () => NOW, fetch: (async () => { fetches++; return Response.json(me.jwks); }) as unknown as typeof fetch });
+    const post = async (ip: string, headers: Record<string, string> = {}) => {
+      const s = sign();
+      const r = await handleKyaVerifyPost(new Request('https://passki.xyz/api/kya/verify', { method: 'POST', headers: { 'cf-connecting-ip': ip }, body: JSON.stringify({ ...s, headers: { ...s.headers, 'user-agent': 'ChatGPT-User', ...headers } }) }), { ...gate, resolveDirectory, consumeNonce: () => true, velocity });
+      return { status: r.status, ...(await r.json() as { decision: string; reason: string }) };
+    };
+    for (let i = 0; i < 200; i++) expect(await post('203.0.113.9')).toMatchObject({ status: 200, decision: 'allow' });
+    expect(fetches).toBe(1);
+    // A caller naming endless new hosts is cut off, without blocking agents Passki already knows.
+    for (let i = 0; i < 100; i++) await post('203.0.113.9', { 'signature-agent': `sig1="https://h${i}.example"` });
+    expect(fetches).toBe(60);
+    expect(await post('203.0.113.9', { 'signature-agent': 'sig1="https://new.example"' })).toMatchObject({ status: 202, decision: 'challenge', reason: 'web_bot_auth_directory_unavailable' });
+    expect(await post('203.0.113.9')).toMatchObject({ status: 200, decision: 'allow' });
   });
 
   test('one IPv6 network shares one budget', async () => {
     const keys = new Set<string>();
     const velocity = (k: string) => { if (k.startsWith('web-bot-auth|')) keys.add(k); return { count: 1, windowSeconds: 60 }; };
+    const resolveDirectory = async (_: string, mayFetch?: () => boolean) => (mayFetch!() ? null : null);
     for (const ip of ['2001:db8:1:2::1', '2001:db8:1:2:ffff::9', '2001:0db8:0001:0002:a:b:c:d', '2001:db8:1:3::1']) {
-      await handleKyaVerifyPost(new Request('https://passki.xyz/api/kya/verify', { method: 'POST', headers: { 'cf-connecting-ip': ip }, body: JSON.stringify(sign()) }), { ...gate, consumeNonce: () => true, velocity });
+      await handleKyaVerifyPost(new Request('https://passki.xyz/api/kya/verify', { method: 'POST', headers: { 'cf-connecting-ip': ip }, body: JSON.stringify(sign()) }), { ...gate, resolveDirectory, consumeNonce: () => true, velocity });
     }
     expect(keys.size).toBe(2);
   });

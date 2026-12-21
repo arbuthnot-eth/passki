@@ -319,7 +319,7 @@ const KYA_CORS = {
 };
 const MAX_VERIFY_BODY = 128 * 1024;
 /** Web Bot Auth checks can fetch a caller-named URL, so each caller gets a small budget. */
-const KYA_DIRECTORY_LOOKUPS_PER_MINUTE = 60;
+const KYA_NEW_DIRECTORIES_PER_MINUTE = 60;
 const MAX_DESCRIBED_BODY = 64 * 1024;
 
 export function kyaOptions(): Response {
@@ -416,18 +416,18 @@ async function evaluateDescriptor(
   const describedHeaders = headersToObject(headers);
   const declares = describedHeaders['signature'] != null || describedHeaders['signature-input'] != null;
   if (declares && !deps.consumeNonce) return kyaJson({ ok: false, error: 'KYA nonce replay store unavailable' }, 503);
-  const velocity = deps.velocity ? deps.velocity(clientFingerprint(request, describedHeaders)) : null;
+  // Here the client is the site asking, not the agent, so a busy site must not make its signed agents look like a flood.
+  const velocity = deps.velocity && !declares ? deps.velocity(clientFingerprint(request, describedHeaders)) : null;
   // Keyed on the caller's address alone: the described User-Agent is the caller's own text.
-  const lookups = deps.velocity && describedHeaders['signature-agent'] != null
-    ? deps.velocity('web-bot-auth|' + callerNetwork(request.headers.get('cf-connecting-ip') ?? '')).count : 0;
-  if (lookups > KYA_DIRECTORY_LOOKUPS_PER_MINUTE) return kyaJson({ ok: false, error: 'too many Web Bot Auth checks; try again in a minute' }, 429);
+  const { resolveDirectory } = deps;
+  const mayFetch = () => !deps.velocity || deps.velocity('web-bot-auth|' + callerNetwork(request.headers.get('cf-connecting-ip') ?? '')).count <= KYA_NEW_DIRECTORIES_PER_MINUTE;
   const result = await evaluateKyaRequest(
     { method, url: d.url as string, headers, body: describedBody },
     { ...(maxAutonomousUsd !== undefined ? { maxAutonomousUsd } : {}) },
     {
       resolvePublicKey: deps.resolvePublicKey,
       ...(deps.consumeNonce ? { consumeNonce: deps.consumeNonce } : {}),
-      ...(deps.resolveDirectory ? { resolveDirectory: deps.resolveDirectory } : {}),
+      ...(resolveDirectory ? { resolveDirectory: (url: string) => resolveDirectory(url, mayFetch) } : {}),
       velocity,
       ...(deps.now != null ? { now: deps.now } : {}),
     },
