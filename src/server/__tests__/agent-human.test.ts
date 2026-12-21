@@ -4,11 +4,12 @@ import { p256 } from '@noble/curves/nist.js';
 import { deriveMlDsa65Keypair, signSuiPersonalMessageMlDsa65 } from '../../sui-pq.js';
 import { fetchHumanLink, requestHumanLink, unlinkHuman } from '../../../packages/passki-agent/src/agent-human.js';
 import { ml_dsa65 } from '@noble/post-quantum/ml-dsa.js';
+import { AGENT_MCP_TOOLS } from '../../../packages/passki-agent/src/mcp.js';
 import { signHttpRequestRfc9421 } from '../../../packages/passki-agent/src/rfc9421.js';
 import { renderAgentHumanPageHtml } from '../agent-human-page.js';
 import { handleKyaVerifyPost } from '../kya-gate.js';
 import {
-  AgentHumanStore, currentHumanLink, handleHumanLinkApprove, handleHumanLinkGet, handleHumanLinkRequest, handleHumanLinkRequestGet, handleHumanUnlink,
+  AgentHumanStore, currentHumanLink, handleHumanLinkApprove, handleHumanLinkGet, handleHumanLinkRequest, handleHumanLinkRequestView, handleHumanUnlink,
   type AgentHumanDeps,
 } from '../agent-human.js';
 
@@ -50,7 +51,7 @@ function setup() {
     sent.push({ url, init });
     const req = new Request(url, init), p = new URL(url).pathname.replace('/api/agent-human/', '');
     if (p === 'request') return handleHumanLinkRequest(req, deps);
-    if (p.startsWith('request/')) return handleHumanLinkRequestGet(req, p.slice(8), deps);
+    if (p === 'request/view') return handleHumanLinkRequestView(req, deps);
     if (p === 'approve') return handleHumanLinkApprove(req, deps);
     if (p === 'unlink') return handleHumanUnlink(req, deps);
     return handleHumanLinkGet(req, decodeURIComponent(p.slice(6)), deps);
@@ -64,7 +65,7 @@ function setup() {
     const r = await requestHumanLink(who, name, opts);
     expect(r.status).toBe(201);
     const linkId = r.body.linkId as string;
-    return { linkId, challenge: (await api('request/' + linkId)).body.challenge as string };
+    return { linkId, challenge: (await api('request/view', { linkId })).body.challenge as string };
   };
   return { db, scout, names, clock, deps, sent, f, opts, api, ask };
 }
@@ -136,6 +137,26 @@ describe('linking an agent to a human', () => {
     expect((await s.api('request', captured)).status).toBe(409); // still used after unlinking
     s.clock.t += 6 * 60_000;
     expect((await s.api('request', captured)).status).toBe(401);
+  });
+
+  test('a request signed for another site is refused here', async () => {
+    const s = setup();
+    for (const send of [requestHumanLink, unlinkHuman]) {
+      let captured: any;
+      const evil = (async (_: string, init: RequestInit) => { captured = JSON.parse(String(init.body)); return Response.json({}); }) as unknown as typeof fetch;
+      await send(s.scout, 'scout.passki.eth', { ...s.opts, api: 'https://evil.example', fetch: evil });
+      expect(await s.api(send === requestHumanLink ? 'request' : 'unlink', captured)).toMatchObject({ status: 403, body: { error: expect.stringContaining('another site') } });
+      expect((await s.api(send === requestHumanLink ? 'request' : 'unlink', { ...captured, audience: 'https://passki.xyz' })).status).toBe(401);
+    }
+    const tool = AGENT_MCP_TOOLS.find((t) => t.name === 'passki_human_request')!;
+    expect(Object.keys(tool.inputSchema.properties ?? {})).toEqual([]);
+  });
+
+  test('localhost passkeys count only on a plain-http dev server', async () => {
+    const s = setup(), { linkId, challenge } = await s.ask();
+    const assertion = passkey().assert(challenge, { origin: 'https://localhost', rpId: 'localhost' });
+    const r = await s.f('https://localhost/api/agent-human/approve', { method: 'POST', body: JSON.stringify({ linkId, assertion }) });
+    expect(r.status).toBe(403);
   });
 
   test('a new agent key needs a new approval', async () => {

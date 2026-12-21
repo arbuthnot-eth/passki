@@ -239,7 +239,7 @@ passki-agent human status scout      # humanApproved: true | false
 passki-agent human unlink scout      # or use the same passkey on the approval page
 ```
 
-Anyone checking the agent can then see that a person approved it, but not who. It does not raise what the agent may do. MCP:
+Anyone checking the agent can then see that a passkey approved it, but not who used it. It does not raise what the agent may do. MCP:
 `passki_human_request` and `passki_human_status`.
 
 ## Batched Walrus receipts

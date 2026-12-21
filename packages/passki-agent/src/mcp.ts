@@ -308,12 +308,12 @@ const AGENT_BASE_MCP_TOOLS = [
   },
   {
     name: 'passki_human_request',
-    description: 'Ask a person to approve this agent with their passkey. Returns approveUrl: give it to the person who runs this agent; it works once, for 10 minutes. The approval shows that a person stands behind the agent, not who they are, and does not raise what the agent may do.',
-    inputSchema: { type: 'object', properties: { api: { type: 'string', description: 'Passki API base (default https://passki.xyz)' } } },
+    description: 'Ask a person to approve this agent with their passkey. Returns approveUrl: give it to the person who runs this agent; it works once, for 10 minutes. The approval shows that a passkey approved this agent key, not who used it, and does not raise what the agent may do.',
+    inputSchema: { type: 'object', properties: {} },
   },
   {
     name: 'passki_human_status',
-    description: 'Check whether a person approved an agent with a passkey. Defaults to this agent.',
+    description: 'Check whether an agent was approved with a passkey. Defaults to this agent.',
     inputSchema: { type: 'object', properties: {
       agentPalias: { type: 'string', description: 'Agent name, e.g. scout.passki.eth' },
       api: { type: 'string', description: 'Passki API base (default https://passki.xyz)' },
@@ -684,7 +684,8 @@ export function createAgentMcpServer(agent: PasskiAgent, opts: AgentMcpOptions =
       }
       case 'passki_human_request':
       case 'passki_human_status': {
-        const hapi = typeof args.api === 'string' && args.api ? args.api : opts.api;
+        // The API host is not the model's choice when the agent signs.
+        const hapi = name === 'passki_human_status' && typeof args.api === 'string' && args.api ? args.api : opts.api;
         const o = { ...(hapi ? { api: hapi } : {}), ...(opts.fetch ? { fetch: opts.fetch } : {}) };
         const own = agent.toKeyFile().fullName ?? agent.name ?? agent.address;
         const r = name === 'passki_human_request' ? await requestHumanLink(agent, own, o)

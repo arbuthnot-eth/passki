@@ -5,7 +5,7 @@
  *   fetchHumanLink(name)            did a human approve this agent?
  *   unlinkHuman(agent, name)        the agent drops the link (the human can do the same on the approval page)
  *
- * It shows that a person used a passkey for this agent, not who they are.
+ * It shows that a passkey approved this agent key, not who used it. Requests are signed for one API host only.
  */
 import { parseMlDsa65SerializedSignature } from '../../../src/sui-pq.js';
 import { requireHttpApiBase } from './outbound-safe.js';
@@ -27,7 +27,8 @@ async function call(opts: AgentCardClientOptions, path: string, body?: unknown):
 }
 
 function signed(agent: AgentCardSigner, prefix: string, action: string, name: string, opts: AgentCardClientOptions, extra: Record<string, unknown> = {}): Record<string, unknown> {
-  const payload = { version: VERSION, action, agentPalias: name, issuedAt: (opts.now?.() ?? new Date()).toISOString(), ...extra };
+  const payload = { version: VERSION, action, agentPalias: name, issuedAt: (opts.now?.() ?? new Date()).toISOString(),
+    audience: new URL(requireHttpApiBase(opts.api ?? 'https://passki.xyz')).origin, ...extra };
   const { signature } = agent.signPersonalMessage(prefix + agentCardCanonicalJson(payload));
   const parsed = parseMlDsa65SerializedSignature(signature);
   if (!parsed) throw new Error('signer did not return an ML-DSA-65 signature');

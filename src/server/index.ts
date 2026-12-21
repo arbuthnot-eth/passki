@@ -1097,7 +1097,7 @@ function _agentHumanDeps(env: Env): import('./agent-human.js').AgentHumanDeps {
 }
 app.options('/api/agent-human/*', async () => (await import('./agent-card.js')).agentCardOptions());
 app.post('/api/agent-human/request', async (c) => (await import('./agent-human.js')).handleHumanLinkRequest(c.req.raw, _agentHumanDeps(c.env)));
-app.get('/api/agent-human/request/:linkId', async (c) => (await import('./agent-human.js')).handleHumanLinkRequestGet(c.req.raw, c.req.param('linkId'), _agentHumanDeps(c.env)));
+app.post('/api/agent-human/request/view', async (c) => (await import('./agent-human.js')).handleHumanLinkRequestView(c.req.raw, _agentHumanDeps(c.env)));
 app.post('/api/agent-human/approve', async (c) => (await import('./agent-human.js')).handleHumanLinkApprove(c.req.raw, _agentHumanDeps(c.env)));
 app.post('/api/agent-human/unlink', async (c) => (await import('./agent-human.js')).handleHumanUnlink(c.req.raw, _agentHumanDeps(c.env)));
 app.get('/api/agent-human/agent/:name', async (c) => (await import('./agent-human.js')).handleHumanLinkGet(c.req.raw, c.req.param('name'), _agentHumanDeps(c.env)));

@@ -51,14 +51,14 @@ button:focus-visible{outline:3px solid #cfe0ff;outline-offset:2px}[hidden]{displ
   const status = async () => {
     const s = await api('agent/' + LABEL);
     if (!s.humanApproved) return show(NAME, 'No one has approved this agent with a passkey.');
-    show(NAME, 'A person approved this agent with their passkey on ' + new Date(s.approvedAt).toLocaleDateString() + '. This doesn’t show who they are.');
+    show(NAME, 'This agent was approved with a passkey on ' + new Date(s.approvedAt).toLocaleDateString() + '. This doesn’t show who they are.');
     go.textContent = 'Remove my approval'; go.className = 'alt'; go.hidden = false;
     go.onclick = run(async () => { await api('unlink', { agentPalias: NAME, assertion: await ask(s.unlinkChallenge, s.rpId) }); show(NAME, 'Your approval was removed.'); say(''); });
   };
   const request = async () => {
-    const q = await api('request/' + encodeURIComponent(linkId));
+    const q = await api('request/view', { linkId });
     if (q.agentPalias !== NAME) throw new Error('This link is for a different agent.');
-    show('Approve ' + NAME + '?', 'Only approve an agent you run. Others will see that a person approved it, but not who you are.');
+    show('Approve ' + NAME + '?', 'Only approve an agent you run. Others will see that it was approved with a passkey, but not who you are.');
     $('addr').textContent = q.agentAddress;
     go.textContent = 'Approve with passkey'; go.hidden = make.hidden = false;
     const approve = async () => { await api('approve', { linkId, assertion: await ask(q.challenge, q.rpId) }); history.replaceState(null, '', location.pathname); created = null; await status(); say('Approved.'); };

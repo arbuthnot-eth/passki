@@ -376,7 +376,8 @@ schemas) and by enforcing agent identity policy at the edge boundary.
 - **Agents approved by a human** (`passki-agent-human/v1`): `passki-agent human request scout` gives a link that works once, for 10
   minutes. The person who runs the agent opens it and approves with a passkey that checks their fingerprint, face or PIN.
   `GET /api/agent-human/agent/:name` then says `humanApproved: true`, and `/api/kya/verify` adds the same facts as `human` for a
-  verified Passki agent (`null` means it could not be checked). It shows that a person used a passkey for this exact agent key.
+  verified Passki agent (`null` means it could not be checked). It shows that a passkey, which reported checking its
+  user, approved this exact agent key.
   It does not show who they are or that they are one unique person, and a determined operator can emulate a passkey in software, so
   it never changes a KYA decision. A new agent key needs a new approval. The agent or the same passkey can remove it. Passki stores
   the passkey's id and public key while it approves an agent, never a fingerprint, face or name.

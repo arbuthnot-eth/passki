@@ -2,13 +2,13 @@
  * Links an agent to a human who approved it with a passkey (passki-agent-human/v1).
  *
  *   POST /api/agent-human/request            agent-signed: asks for a human's approval, valid 10 minutes
- *   GET  /api/agent-human/request/:linkId    what the human is asked to approve, and the passkey challenge
+ *   POST /api/agent-human/request/view       what the human is asked to approve, and the passkey challenge (POST keeps the link id out of logs)
  *   POST /api/agent-human/approve            a passkey assertion with user verification creates the link
  *   GET  /api/agent-human/agent/:name        public: did a human approve this agent?
  *   POST /api/agent-human/unlink             removed by the agent's key or by the same passkey
  *
- * What a link proves: someone holding the passkey passed its user verification (fingerprint, face or PIN) for exactly
- * this agent key. It does not prove who they are, or that they are one unique person, and a determined operator can
+ * What a link shows: a passkey reported that it checked its user (fingerprint, face or PIN) and approved exactly this
+ * agent key. It does not prove who they are, or that they are one unique person, and a determined operator can
  * emulate a passkey in software. So it is reported next to a KYA decision and never raises what an agent may do.
  */
 import { p256 } from '@noble/curves/nist.js';
@@ -21,7 +21,7 @@ export const AGENT_HUMAN_VERSION = 'passki-agent-human/v1';
 export const AGENT_HUMAN_REQUEST_PREFIX = 'Passki Agent Human Request v1\n';
 export const AGENT_HUMAN_UNLINK_PREFIX = 'Passki Agent Human Unlink v1\n';
 export const AGENT_HUMAN_REQUEST_TTL_MS = 10 * 60 * 1000;
-const MEANING = 'A person approved this agent with a passkey that checked their fingerprint, face or PIN. It does not show who they are.';
+const MEANING = 'A passkey approved this agent key and reported that it checked its user (fingerprint, face or PIN). It does not prove who they are, or that they are one unique person.';
 
 export interface HumanLinkRequest { linkId: string; agentLabel: string; agentAddress: string; expiresAt: string }
 export interface HumanLink { agentLabel: string; agentAddress: string; credentialId: string; approvedAt: string }
@@ -146,7 +146,7 @@ export interface AgentHumanDeps {
 /** Passkeys only work on passki.xyz itself, or localhost while developing. */
 function relyingParty(url: string): RelyingParty {
   const u = new URL(url);
-  return u.hostname === 'localhost' ? { rpId: 'localhost', origin: u.origin } : { rpId: 'passki.xyz', origin: 'https://passki.xyz' };
+  return u.protocol === 'http:' && u.hostname === 'localhost' ? { rpId: 'localhost', origin: u.origin } : { rpId: 'passki.xyz', origin: 'https://passki.xyz' };
 }
 
 const bad = (error: string, status = 400, extra: Record<string, unknown> = {}) => json({ ok: false, error, ...extra }, status);
@@ -177,9 +177,11 @@ export async function currentHumanLink(label: string, deps: AgentHumanDeps): Pro
 }
 
 /** The signed fields of an agent request, checked against the key registered to the agent's name. */
-async function agentSigned(body: Record<string, unknown>, prefix: string, action: string, deps: AgentHumanDeps, nowMs: number): Promise<{ label: string; address: string } | Response> {
+async function agentSigned(url: string, body: Record<string, unknown>, prefix: string, action: string, deps: AgentHumanDeps, nowMs: number): Promise<{ label: string; address: string } | Response> {
   const label = sanitizeAgentCardPaliasLabel(body.agentPalias);
   if (body.version !== AGENT_HUMAN_VERSION || body.action !== action || body.signatureAlgorithm !== 'ML-DSA-65' || !label) return bad('not a valid ' + AGENT_HUMAN_VERSION + ' ' + action);
+  // Signed for this site only, so a request sent to another host cannot be replayed here.
+  if (body.audience !== relyingParty(url).origin) return bad('this request was signed for another site', 403);
   if (!checkIssuedAt(body.issuedAt, nowMs)) return bad('issuedAt must be within 5 minutes of now', 401);
   const { publicKey, signature, signatureAlgorithm: _, ...payload } = body;
   const sig = verifyMlDsa65(prefix, payload, publicKey, signature);
@@ -195,7 +197,7 @@ export async function handleHumanLinkRequest(req: Request, deps: AgentHumanDeps)
   const now = deps.now?.() ?? new Date();
   const linkId = linkIdOf(b.body.linkId);
   if (!linkId) return bad('linkId must be hl- and 24 lowercase letters or digits');
-  const who = await agentSigned(b.body, AGENT_HUMAN_REQUEST_PREFIX, 'request', deps, now.getTime());
+  const who = await agentSigned(req.url, b.body, AGENT_HUMAN_REQUEST_PREFIX, 'request', deps, now.getTime());
   if (who instanceof Response) return who;
   // From the signed time, so the id is remembered for as long as the signature could be replayed.
   const expiresAt = new Date(Date.parse(b.body.issuedAt as string) + AGENT_HUMAN_REQUEST_TTL_MS).toISOString();
@@ -204,9 +206,11 @@ export async function handleHumanLinkRequest(req: Request, deps: AgentHumanDeps)
   return json({ ok: true, linkId, agentPalias: who.label + '.passki.eth', expiresAt, approveUrl: new URL(req.url).origin + '/agent-human/' + who.label + '#' + linkId }, 201);
 }
 
-export async function handleHumanLinkRequestGet(req: Request, rawLinkId: string, deps: AgentHumanDeps): Promise<Response> {
+export async function handleHumanLinkRequestView(req: Request, deps: AgentHumanDeps): Promise<Response> {
   if (!deps.store) return bad('storage unavailable', 503);
-  const linkId = linkIdOf(rawLinkId);
+  const b = await readJsonBody(req);
+  if (!b.ok) return b.res;
+  const linkId = linkIdOf(b.body.linkId);
   const r = linkId ? await deps.store.getRequest(linkId, (deps.now?.() ?? new Date()).toISOString()) : null;
   if (!r) return bad('this approval request has expired or was already used', 404);
   return json({ ok: true, agentPalias: r.agentLabel + '.passki.eth', agentAddress: r.agentAddress, expiresAt: r.expiresAt, challenge: await approveChallenge(r), rpId: relyingParty(req.url).rpId }, 200);
@@ -268,7 +272,7 @@ export async function handleHumanUnlink(req: Request, deps: AgentHumanDeps): Pro
     const failed = await verifyPasskeyAssertion(a, key, await unlinkChallenge(link), relyingParty(req.url));
     if (failed) return bad(failed, 403);
   } else {
-    const who = await agentSigned(b.body, AGENT_HUMAN_UNLINK_PREFIX, 'unlink', deps, (deps.now?.() ?? new Date()).getTime());
+    const who = await agentSigned(req.url, b.body, AGENT_HUMAN_UNLINK_PREFIX, 'unlink', deps, (deps.now?.() ?? new Date()).getTime());
     if (who instanceof Response) return who;
     label = who.label;
     link = await deps.store.getLink(label);
