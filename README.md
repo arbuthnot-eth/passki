@@ -15,14 +15,14 @@ Passki gives **AI agents** and **humans** one cryptographic identity (`you.passk
 1. **Know Your Agent (KYA) & Web Bot Auth (`@passki/verify`):** Zero-dependency [RFC 9421](https://www.rfc-editor.org/rfc/rfc9421) verifier for NIST FIPS 204 **ML-DSA-65** agents and IETF [Web Bot Auth](https://datatracker.ietf.org/doc/html/draft-ietf-webbotauth-httpsig-protocol-01) agents, with passkey human-approval checks (`agent.human`) and `$` step-up spend policies.
 2. **Multi-Rail HTTP 402 Agentic Payments (SuiPay MPP + x402 v2):** Fail-closed on-chain USDC settlement on Sui Mainnet (with `$0`-SUI sponsored gas, stealth per-merchant addresses, and prepaid call passes) and Base Mainnet (EIP-3009 signed via IKA 2PC-MPC dWallets — zero local EVM keys).
 3. **Selective-Disclosure Post-Quantum Audit Trail:** Batched, Merkle-rooted ML-DSA-65 payment receipts anchored on Walrus and `passki.xyz/api/receipts/batch/:id` that verify publicly without revealing the agent's main identity unless selectively disclosed to an auditor.
-4. **Cloudflare Code-Mode MCP & Key-Decoupled Multichain Custody:** Compact 18-capability search/execute index (`GET /api/capabilities.json`, `POST /mcp`), WebAuthn PRF ML-DSA-65 passkeys, ERC-5564 stealth receive, and a live Ethereum Mainnet ENSv2 CCIP-Read resolver across Sui, Ethereum, Base, Solana, Bitcoin, and TRON.
+4. **Cloudflare Code-Mode MCP & Key-Decoupled Multichain Custody:** Compact 19-capability search/execute index (`GET /api/capabilities.json`, `POST /mcp`), WebAuthn PRF ML-DSA-65 passkeys, ERC-5564 stealth receive, and a live Ethereum Mainnet ENSv2 CCIP-Read resolver across Sui, Ethereum, Base, Solana, Bitcoin, and TRON.
 
 ---
 
 ## Verify Live in 10 Seconds (No Keys, No Account)
 
 ```bash
-# 1. Run the 5-check live mainnet scorecard (ML-DSA-65 self-test, live palias, dual HTTP 402, spot USD, Walrus relay)
+# 1. Run the 6-check live mainnet scorecard (ML-DSA-65 self-test, live palias, FIPS 204, spot USD, dual HTTP 402, Walrus relay)
 curl -fsSLO https://passki.xyz/passki-agent.mjs
 node passki-agent.mjs doctor
 
@@ -30,7 +30,7 @@ node passki-agent.mjs doctor
 curl -i -X POST https://passki.xyz/api/ai/v1/openrouter/deepseek-v4.1-flash-1214 \
   -H 'content-type: application/json' -d '{"prompt":"hello"}'
 
-# 3. Inspect the 18-capability Cloudflare Code-Mode MCP catalog
+# 3. Inspect the 19-capability Cloudflare Code-Mode MCP catalog
 curl -s https://passki.xyz/api/capabilities.json | jq '{version, count: (.capabilities | length)}'
 ```
 
@@ -38,7 +38,7 @@ curl -s https://passki.xyz/api/capabilities.json | jq '{version, count: (.capabi
 |---|---|
 | Agent & developer docs + Sign in with Passki | [passki.xyz/developers](https://passki.xyz/developers) |
 | Paid AI gateway (DeepSeek V4.1 Flash 1214 via SuiPay MPP) | [passki.xyz/api/ai/v1/openrouter/deepseek-v4.1-flash-1214](https://passki.xyz/api/ai/v1/openrouter/deepseek-v4.1-flash-1214) |
-| Cloudflare Code-Mode MCP catalog (18 capabilities) | [passki.xyz/api/capabilities.json](https://passki.xyz/api/capabilities.json) |
+| Cloudflare Code-Mode MCP catalog (19 capabilities) | [passki.xyz/api/capabilities.json](https://passki.xyz/api/capabilities.json) |
 | RFC 9421 ML-DSA-65 KYA JWKS (live agent) | [passki.xyz/api/kya/jwks/juno-agent](https://passki.xyz/api/kya/jwks/juno-agent) |
 | Anchored PQ receipt batch (live mainnet proof) | [passki.xyz/api/receipts/batch/rb-20261221T082950Z-a319693503cbb37c](https://passki.xyz/api/receipts/batch/rb-20261221T082950Z-a319693503cbb37c) |
 | Audit any `.eth` name for multichain / stealth / PQ records | [passki.xyz/check/brando.passki.eth](https://passki.xyz/check/brando.passki.eth) |
@@ -130,8 +130,8 @@ const r = await fetch('https://passki.xyz/api/auth/verify', {
 
 | Group | Endpoints |
 |---|---|
-| **KYA & Web Bot Auth** | `POST /api/kya/verify`, `GET /api/kya/jwks/:name`, `GET /api/agent-human/:name`, `POST /api/auth/verify` |
-| **Paid AI & SuiPay MPP** | `GET\|POST /api/ai/v1/openrouter/deepseek-v4.1-flash-1214`, `POST /api/ai/v1/openrouter/deepseek-v4.1-flash-1214/pass`, `GET /api/ai/v1/models`, `POST /api/ai/v1/chat/completions`, `POST /api/sponsor-gas` |
+| **KYA & Web Bot Auth** | `POST /api/kya/verify`, `GET /api/kya/jwks/:name`, `GET /api/agent-human/agent/:name`, `POST /api/auth/verify` |
+| **Paid AI & SuiPay MPP** | `GET\|POST /api/ai/v1/openrouter/deepseek-v4.1-flash-1214`, `GET .../pass`, `POST .../pass/:hash`, `GET /api/ai/v1/models`, `POST /api/ai/v1/chat/completions`, `POST /api/sponsor-gas` |
 | **Code-Mode MCP & Discovery** | `GET /api/capabilities.json`, `POST /mcp`, `GET /.well-known/mcp.json`, `GET /.well-known/x402.json`, `GET /llms.txt` |
 | **Selective-Disclosure Receipts** | `POST /api/receipts/batch`, `GET /api/receipts/batch/:batchId`, `GET /api/receipts/agent/:name` |
 | **Post-Quantum & Stealth** | `GET /api/pq/name/:name`, `POST /api/pq/verify`, `POST /api/ens/pq-bind`, `GET /api/stealth/roundtrip/:handle` |
@@ -141,7 +141,7 @@ const r = await fetch('https://passki.xyz/api/auth/verify', {
 
 ## Security & Custody Model
 
-- **Zero user/agent private keys on Cloudflare:** Passkey ML-DSA-65 keys derive locally via WebAuthn PRF; agent keys stay on the agent's machine (`mode 0600`); cross-chain BTC/ETH/Base/SOL custody uses IKA 2PC-MPC `DWalletCap` on Sui. Every build runs `scripts/check-no-private-keys.mjs`.
+- **Zero user/agent private keys on Cloudflare:** Passkey ML-DSA-65 keys derive locally via WebAuthn PRF; agent keys stay local (`mode 0600`); cross-chain BTC/ETH/Base/SOL custody uses IKA 2PC-MPC `DWalletCap` on Sui. Every build runs `scripts/check-no-private-keys.mjs`.
 - **Fail-closed settlement & replay protection:** SuiPay MPP and x402 proofs are verified on-chain (finalized tx, exact package/event/recipient/amount/challenge binding) and consumed atomically inside serialized Cloudflare Durable Objects (`PasskiLicenseLedger`, `PasskiX402Hub`).
 - **SSRF & PTB policy guards:** `passki_execute_capability` enforces an explicit read-only GET allowlist with manual-redirect blocking; `/api/sponsor-gas` inspects raw PTB bytecode (property-fuzzed in CI) with per-sender and global daily quotas.
 - **Supply chain:** GitHub Actions runs `bun audit --audit-level=critical`, unit + fuzz tests, build checks, CodeQL, and OpenSSF Scorecard.
@@ -153,7 +153,7 @@ const r = await fetch('https://passki.xyz/api/auth/verify', {
 
 ```bash
 bun install --frozen-lockfile
-bun test          # 1,591 pass / 0 fail across 170 test files (7,719 assertions)
+bun test          # 1,592 pass / 0 fail across 170 test files (7,724 assertions)
 bun run build     # private-key guard + browser/agent/verify bundles + cache buster
 ```
 
