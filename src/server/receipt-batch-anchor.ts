@@ -341,6 +341,24 @@ export interface VerifiedReceiptBatch {
 export interface RejectedReceiptBatch { ok: false; status: 400 | 401 | 403; error: string; details?: string[] }
 
 /** Cryptographic + schema verification of a batch (no registry lookup). */
+/** Recourse evidence check: verify one ML-DSA-65 signed payment receipt and extract its $ facts. */
+export async function verifyReceiptEvidenceForRecourse(input: unknown): Promise<
+  | { ok: true; receiptHash: string; signerAddress: string; agentAddress: string; txDigest: string; timestamp: string; palias: string; recipient: string; amountMicroUsd: number | null }
+  | { ok: false; errors: string[] }
+> {
+  const r = await verifyAgentReceipt(input);
+  if (r.errors.length || !r.signerAddress) return { ok: false, errors: r.errors.length ? r.errors : ['receipt signer missing'] };
+  const env = parseAgentReceiptEnvelope(input)!;
+  let amountMicroUsd: number | null = null;
+  if (usdAssetKind(String(env.receipt.asset ?? '')) === 'USDC') {
+    try { amountMicroUsd = Math.round(usdcBaseUnitsToUsd(env.receipt.amount) * 1_000_000); } catch { amountMicroUsd = null; }
+  }
+  return {
+    ok: true, receiptHash: env.receiptHash.toLowerCase(), signerAddress: r.signerAddress, agentAddress: String(env.receipt.agentAddress ?? '').toLowerCase(), txDigest: String(env.receipt.txDigest ?? ''),
+    timestamp: String(env.receipt.timestamp ?? ''), palias: String(env.receipt.palias ?? ''), recipient: String(env.receipt.recipient ?? ''), amountMicroUsd,
+  };
+}
+
 export async function verifyReceiptBatchForAnchor(input: unknown): Promise<VerifiedReceiptBatch | RejectedReceiptBatch> {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return { ok: false, status: 400, error: 'body must be a passki-receipt-batch/v1 JSON object' };
   const b = input as Record<string, unknown>;
