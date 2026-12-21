@@ -96,7 +96,7 @@ describe('SuiPay challenge & receipt codec round-trips', () => {
     expect(decoded?.asset).toBe(USDC);
     expect(decoded?.payTo).toBe(PAYTO);
     expect(decoded?.settlementRail).toBe('delegate');
-    expect(decoded?.acceptedRails).toEqual(['delegate', 'direct']);
+    expect(decoded?.acceptedRails).toEqual(['delegate']);
     expect(encodeSuiPayChallenge(decoded!)).toBe(wwwAuthenticate);
   });
 

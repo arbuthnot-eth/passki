@@ -96,13 +96,15 @@ async function requestBodyBytes(init: RequestInit): Promise<string | Uint8Array 
 }
 
 /**
- * How this agent can pay the offer: the merchant's preferred way if possible, otherwise directly from its own coins when
- * the merchant accepts that too. Null when neither works.
+ * How this agent can pay the offer: the merchant's preferred way if possible, otherwise the other way if the merchant
+ * accepts it. Null when neither works.
  */
 export function payableRail(offer: SuiPayOffer, cfg: Pick<SuiPayAgentConfig, 'grantId' | 'allowDirect'>): 'delegate' | 'direct' | null {
-  const accepted = new Set<string>([offerRail(offer), ...(offer.acceptedRails ?? [])]);
-  if (cfg.grantId && accepted.has('delegate')) return 'delegate';
-  return cfg.allowDirect && accepted.has('direct') ? 'direct' : null;
+  for (const rail of [offerRail(offer), ...(offer.acceptedRails ?? [])]) {
+    if (rail === 'delegate' && cfg.grantId) return rail;
+    if (rail === 'direct' && cfg.allowDirect) return rail;
+  }
+  return null;
 }
 
 /**

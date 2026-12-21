@@ -365,6 +365,11 @@ export async function checkSuiPayPayment(
     }
   }
 
+  // A direct payment's own event must cover the price, not only the transaction's total.
+  if (rail === 'direct' && !(typeof settleEv.json?.amount === 'string' && /^\d+$/.test(settleEv.json.amount) && BigInt(settleEv.json.amount) >= want.amount)) {
+    return { ok: false, error: 'SuiPay direct payment is below the required price' };
+  }
+
   // Verify actual on-chain balance change to payTo in the pinned asset.
   const paid = tx.balanceChanges
     .filter((c) => c.owner && SUI_ADDR_RE.test(c.owner) && normalizeSuiAddress(c.owner) === payTo && sameStructTagSafe(c.coinType, asset))
@@ -374,6 +379,12 @@ export async function checkSuiPayPayment(
   }
 
   return { ok: true, paid, payer: sender, rail, challengeId: proof.challengeId, asset, network, challengeBound };
+}
+
+/** Ties a public challenge ID to the offer's secret, price, recipient and page. */
+async function offerChallengeId(secret: string, p: { network: string; asset: string; amount: string; payTo: string; resource: string }): Promise<string> {
+  const terms = JSON.stringify(['passki-suipay-offer/v2', secret, p.network, normalizeStructTag(p.asset), p.amount, normalizeSuiAddress(p.payTo), p.resource]);
+  return 'sp_' + bytesToHex(await sha256(new TextEncoder().encode(terms)));
 }
 
 export type SuiPayVerifyResult =
@@ -421,6 +432,14 @@ export async function verifySuiPayPayment(
 
   const check = await checkSuiPayPayment(tx, decoded, want);
   if (!check.ok) return { ok: false, status: 402, error: check.error };
+  // A direct payment puts its challenge ID on chain for anyone to copy, so the payer must also show the offer it came from.
+  if (check.rail === 'direct') {
+    const secret = decoded.offer?.digest;
+    if (!check.challengeBound || typeof secret !== 'string' || !/^[0-9a-f]{64}$/.test(secret) || !want.resource
+      || decoded.challengeId !== await offerChallengeId(secret, { network, asset: want.asset ?? SUIPAY_USDC[network], amount: String(want.amount), payTo: want.payTo, resource: want.resource })) {
+      return { ok: false, status: 402, error: 'This direct payment does not come with the offer Passki made for this page' };
+    }
+  }
 
   const fresh = await deps.consumeDigest(decoded.digest, check);
   if (!fresh) return { ok: false, status: 409, error: 'This SuiPay payment was already used' };
@@ -474,8 +493,9 @@ export async function buildPasskiSuiPayChallenge(p: {
   const payTo = normalizeSuiAddress(p.payTo);
   const issuedAt = p.now ?? Date.now();
   const expiresAt = issuedAt + (p.ttlMs ?? SUIPAY_MAX_TX_AGE_MS);
-  const challengeId = p.challengeId ?? `sp_${crypto.randomUUID().replace(/-/g, '')}`;
-  const digestHex = bytesToHex(await sha256(new TextEncoder().encode(`suipay:v1:${challengeId}:${network}:${asset}:${amount}:${payTo}:${p.resource}`)));
+  // Known only to whoever received this offer. Clients send it back with their payment; on chain there is at most a hash of it.
+  const secret = bytesToHex(crypto.getRandomValues(new Uint8Array(32)));
+  const challengeId = p.challengeId ?? await offerChallengeId(secret, { network, asset, amount, payTo, resource: p.resource });
 
   const offer: SuiPayOffer = {
     challengeId,
@@ -490,9 +510,10 @@ export async function buildPasskiSuiPayChallenge(p: {
     packageId: normalizeSuiAddress(deployment.packageId),
     issuedAt,
     expiresAt,
-    digest: digestHex,
+    digest: secret,
     settlementRail: 'delegate',
-    acceptedRails: ['delegate', 'direct'],
+    // With a caller's own challengeId there is no link to the secret, so a direct payment could not be checked.
+    acceptedRails: p.challengeId ? ['delegate'] : ['delegate', 'direct'],
     intent: 'charge',
     registryIdentity: `${normalizeSuiAddress(deployment.packageId)}:${normalizeSuiAddress(deployment.exclusionDirectoryId ?? SUIPAY_MAINNET_EXCLUSION_DIRECTORY)}`,
   };

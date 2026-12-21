@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { SUIPAY_MAINNET_PACKAGE, SUIPAY_USDC, type SuiPayOffer } from '../../suipay.js';
+import { encodeSuiPayProof } from '../../suipay.js';
 import { payableRail } from '../../../packages/passki-agent/src/suipay.js';
-import { checkSuiPayPayment, fetchSuiPayTxFacts } from '../suipay-verify.js';
+import { buildPasskiSuiPayChallenge, checkSuiPayPayment, fetchSuiPayTxFacts, verifySuiPayPayment } from '../suipay-verify.js';
 
 // A real payment::settle on Sui mainnet, 2026-12-21, as Sui GraphQL returns it. Passki refused it at the time.
 const DIGEST = '4DFTzvG1wQB1scwznhPH9TB3iVurZ3NPUi7wv8TqFDJv', CHALLENGE = 'sp_663e83327d104a96b8e31a6d840e7d07';
@@ -24,14 +25,39 @@ describe('SuiPay paid directly from the agent\'s own coins', () => {
 
   test('it still refuses another challenge, another recipient, and a transaction with no settlement', async () => {
     expect(await check(await facts(), 'sp_other')).toMatchObject({ ok: false, error: expect.stringContaining('challenge') });
+    expect(await check(await facts({ ...made, amount: '1' }))).toMatchObject({ ok: false, error: expect.stringContaining('price') });
     expect(await check(await facts({ ...made, recipient: PAYER }))).toMatchObject({ ok: false, error: expect.stringContaining('recipient') });
     expect(await check(await facts(made, 'offer_exclusion::OfferConsumed'))).toMatchObject({ ok: false, error: expect.stringContaining('did not settle') });
+  });
+
+  test('only whoever received the offer can use the payment, once, and only for that page', async () => {
+    const resource = 'https://passki.xyz/api/a', now = Date.parse(AT) + 5000;
+    const issue = (r = resource, amount = 5000) => buildPasskiSuiPayChallenge({ resource: r, description: 'x', amount, payTo: PAY_TO, now: Date.parse(AT) - 5000 });
+    const { offer } = await issue();
+    expect(offer.acceptedRails).toEqual(['delegate', 'direct']);
+    const tx = await facts({ ...made, challenge_id: btoa(offer.challengeId) });
+    const used = new Set<string>();
+    const redeem = (o: SuiPayOffer | null, r = resource, amount = 5000n) => {
+      let header = encodeSuiPayProof({ offer: o ?? offer, payer: PAYER, txDigest: DIGEST });
+      if (!o) { const b = JSON.parse(Buffer.from(header.slice(8), 'base64url').toString()); delete b.payload.offer; header = 'Payment ' + Buffer.from(JSON.stringify(b)).toString('base64url'); }
+      return verifySuiPayPayment(header, { payTo: PAY_TO, amount, resource: r, now }, { fetchTx: async () => tx, consumeDigest: async (d) => !used.has(d) && !!used.add(d) });
+    };
+    // A stranger can read everything on chain: the digest, the payer and the challenge ID. Not the offer's secret.
+    const stranger = { ...(await issue()).offer, challengeId: offer.challengeId };
+    for (const o of [null, stranger, { ...offer, digest: '' }, { ...offer, digest: undefined as never }]) expect(await redeem(o)).toMatchObject({ ok: false, status: 402, error: expect.stringContaining('offer Passki made') });
+    // The payer can't use it for another page, or for the same page at another price.
+    expect((await redeem({ ...offer, resource: 'https://passki.xyz/api/b' }, 'https://passki.xyz/api/b')).ok).toBe(false);
+    expect((await redeem(offer, resource, 4000n)).ok).toBe(false);
+    expect(await redeem(offer)).toMatchObject({ ok: true, rail: 'direct' });
+    expect(await redeem(offer)).toMatchObject({ ok: false, status: 409 });
+    expect((await buildPasskiSuiPayChallenge({ resource, description: 'x', amount: 5000, payTo: PAY_TO, challengeId: 'mine' })).offer.acceptedRails).toEqual(['delegate']);
   });
 
   test('the agent uses its own coins when it has no grant and the merchant accepts that', () => {
     const both = { settlementRail: 'delegate', acceptedRails: ['delegate', 'direct'] } as SuiPayOffer, grantOnly = { settlementRail: 'delegate' } as SuiPayOffer;
     expect(payableRail(both, { allowDirect: true })).toBe('direct');
     expect(payableRail(both, { allowDirect: true, grantId: '0x1' })).toBe('delegate');
+    expect(payableRail({ settlementRail: 'direct', acceptedRails: ['direct', 'delegate'] } as SuiPayOffer, { allowDirect: true, grantId: '0x1' })).toBe('direct');
     expect(payableRail(both, {})).toBeNull();
     expect(payableRail(grantOnly, { allowDirect: true })).toBeNull();
     expect(payableRail({} as SuiPayOffer, { allowDirect: true })).toBe('direct');
