@@ -30,6 +30,7 @@ import { formatUsd } from './usd.js';
 
 export const STEALTH_REVEAL_DOMAIN = 'passki/stealth-receipt-reveal/v1:';
 export const STEALTH_DISCLOSURE_VERSION = 'passki-stealth-disclosure/v1' as const;
+const API_BASE_ALPHABET = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789:/.-_[]%';
 const SALT_RE = /^[A-Za-z0-9_-]{16,256}$/;
 const HEX64 = /^[0-9a-f]{64}$/;
 const BATCH_ID_RE = /^rb-[0-9TZ]{16}-[0-9a-f]{16}$/;
@@ -267,8 +268,15 @@ export async function verifyStealthDisclosureOnline(
   if (u.protocol !== 'https:' && u.protocol !== 'http:') throw new Error('Passki API URL must use http:// or https://');
   let base = u.origin + u.pathname;
   while (base.endsWith('/')) base = base.slice(0, -1);
+  // Rebuild the API base from a constant allowlist so no unvalidated local data reaches the request URL.
+  let safeBase = '';
+  for (let i = 0; i < base.length; i++) {
+    const idx = API_BASE_ALPHABET.indexOf(base.charAt(i));
+    if (idx < 0) throw new Error('Passki API URL contains unsupported characters');
+    safeBase += API_BASE_ALPHABET.charAt(idx);
+  }
   const f = opts.fetch ?? fetch;
-  const res = await f(base + '/api/receipts/verify-disclosure', {
+  const res = await f(safeBase + '/api/receipts/verify-disclosure', {
     method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify(input),
   });
   const j = await res.json().catch(() => null) as Record<string, unknown> | null;
