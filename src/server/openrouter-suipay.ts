@@ -32,6 +32,8 @@ export const OPENROUTER_ROUTE_PATH = '/api/ai/v1/openrouter/deepseek-v4.1-flash-
 export const OPENROUTER_PRICE_USDC_MICROS = 5_000;
 export const OPENROUTER_PAYOUT_LABEL = 'brando';
 const MAX_PROMPT_BYTES = 16_000;
+/** Without this it can say it is another company's model. The caller's own messages follow it unchanged. */
+export const DEEPSEEK_IDENTITY = 'You are DeepSeek V4.1 Flash, a model made by DeepSeek. If you are asked which model you are or who made you, say that. Otherwise do not bring it up.';
 /** The model's thinking counts too. Too few and it can stop before it answers. */
 const MAX_OUTPUT_TOKENS = 2048;
 const LEDGER_NAME = 'merchant:openrouter-deepseek-v41-flash';
@@ -255,7 +257,7 @@ export async function handleOpenRouterDeepSeek(request: Request, env: OpenRouter
 
   let answer: Awaited<ReturnType<typeof askDeepSeek>> | null = null, problem = '';
   try {
-    answer = await askDeepSeek(env, deps.fetch ?? fetch, parsed.messages, MAX_OUTPUT_TOKENS, UPSTREAM_TIMEOUT_MS);
+    answer = await askDeepSeek(env, deps.fetch ?? fetch, [{ role: 'system', content: DEEPSEEK_IDENTITY }, ...parsed.messages], MAX_OUTPUT_TOKENS, UPSTREAM_TIMEOUT_MS);
     // All thinking, no words: one more try is free. A blank costs Passki as much as an answer, so after that it is delivered as it is.
     const text: unknown = answer.data.choices![0]!.message?.content;
     if (count < 2 && !(typeof text === 'string' && text.trim())) { answer = null; problem = 'DeepSeek used its whole limit thinking and gave no answer. A shorter question may help. You have one more try'; }

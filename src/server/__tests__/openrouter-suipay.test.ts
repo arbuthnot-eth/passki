@@ -12,6 +12,7 @@ import {
 import { buildPasskiSuiPayChallenge, type SuiPayTxFacts } from '../suipay-verify.js';
 import {
   CLOUDFLARE_DEEPSEEK_MODEL,
+  DEEPSEEK_IDENTITY,
   DEEPSEEK_V41_FLASH_MODEL,
   OPENROUTER_CHAT_URL,
   OPENROUTER_PRICE_USDC_MICROS,
@@ -86,7 +87,7 @@ describe('OpenRouter DeepSeek V4.1 Flash SuiPay route', () => {
     expect(calls[0].url).toBe(OPENROUTER_CHAT_URL);
     const sent = JSON.parse(String(calls[0].init.body));
     expect(sent.model).toBe(DEEPSEEK_V41_FLASH_MODEL);
-    expect(sent.messages).toEqual([{ role: 'user', content: 'hi' }]);
+    expect(sent.messages).toEqual([{ role: 'system', content: DEEPSEEK_IDENTITY }, { role: 'user', content: 'hi' }]);
     expect(JSON.stringify(j)).not.toContain('test-key-not-real');
 
     const replay = await handleOpenRouterDeepSeek(post({ prompt: 'hi' }, { authorization: header }), env, deps);
@@ -219,6 +220,13 @@ describe('OpenRouter DeepSeek V4.1 Flash SuiPay route', () => {
         expect([r.status, r.body.completion, r.body.provider, r.backup, r.sold]).toEqual([200, 'hello', 'cloudflare', 0, 1]);
         expect(r.models).toEqual([CLOUDFLARE_DEEPSEEK_MODEL]);
       }
+    });
+    test('the model is told which model it is, ahead of the caller\'s own messages', async () => {
+      const { header, challengeId } = await paidHeader(), mine = [{ role: 'system', content: 'Be brief.' }, { role: 'user', content: 'hi' }];
+      let sent: unknown;
+      const e = { ...env, AI: { run: async (_: string, i: { messages: unknown }) => { sent = i.messages; return reply('hello'); } } };
+      await handleOpenRouterDeepSeek(post({ messages: mine }, { authorization: header }), e, baseDeps({ ...ledger(), fetchSuiPayTx: async () => makeTx(challengeId) }));
+      expect(sent).toEqual([{ role: 'system', content: DEEPSEEK_IDENTITY }, ...mine]);
     });
     test('if Cloudflare fails, OpenRouter answers', async () => {
       const r = await buy(async () => { throw new Error('capacity'); }, () => Response.json(reply('from backup')));
