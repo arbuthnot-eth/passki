@@ -4,6 +4,7 @@
  * digest usable exactly once (requests are processed one at a time).
  */
 import { Agent } from 'agents';
+import { CallPasses } from '../call-passes.js';
 import { PaymentTries } from '../payment-tries.js';
 
 export interface LicenseReceipt {
@@ -45,6 +46,19 @@ export class PasskiLicenseLedger extends Agent<Record<string, unknown>> {
   async begin(digest: string, now: number) { return this.#tries.begin(digest, now); }
   async finish(receipt: LicenseReceipt, token: string) { return this.#tries.finish(receipt, token); }
   async giveBack(digest: string, token: string) { this.#tries.giveBack(digest, token); }
+
+  // ── Prepaid calls (src/server/call-passes.ts) ──
+
+  get #passes() { this.#init(); return new CallPasses((q, ...v) => this.sql(q, ...v)); }
+  async buyPass(receipt: LicenseReceipt, hash: string, calls: number, expiresAt: number) {
+    const passes = this.#passes;
+    // All or nothing: a half-saved purchase would use up the payment without loading the calls.
+    return this.ctx.storage.transactionSync(() => passes.buy(receipt, hash, calls, expiresAt));
+  }
+  async passBalance(hash: string) { return this.#passes.balance(hash); }
+  async takeCall(hash: string, now: number) { return this.#passes.take(hash, now); }
+  async callDone(token: string) { this.#passes.done(token); }
+  async giveCallBack(token: string) { return this.#passes.giveBack(token); }
 
   async list(limit = 50): Promise<{ count: number; totalPaidMist: string; receipts: LicenseReceipt[] }> {
     this.#init();

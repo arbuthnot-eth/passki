@@ -9,6 +9,8 @@
  * Paid POST: `Authorization: Payment <proof>`; the settlement is verified on chain with the
  * fail-closed SuiPay verifier, the digest is claimed once in the license ledger, then the
  * prompt is sent to the fixed model. The path still says openrouter because payments and links are tied to it.
+ * Or prepay: POST …/pass/<sha256 of a random secret you made> costs $0.50 and loads 100 calls, then send the secret as
+ * `X-Passki-Pass` with each call. A published payment receipt shows only the hash.
  * The upstream URL and model are constants; nothing in the request can redirect them.
  * Both routes sit behind the /api/ai/v1 RFC 9421 KYA boundary (see index.ts).
  */
@@ -30,6 +32,12 @@ export const CLOUDFLARE_DEEPSEEK_MODEL = '@cf/deepseek-ai/deepseek-v4.1-flash-12
 export const OPENROUTER_ROUTE_PATH = '/api/ai/v1/openrouter/deepseek-v4.1-flash-1214';
 /** $0.005 USDC per call (6 decimals), same as Sui Agent Payments' $0.005 AI calls. */
 export const OPENROUTER_PRICE_USDC_MICROS = 5_000;
+export const PASS_CALLS = 100;
+export const PASS_PRICE_USDC_MICROS = 500_000;
+/** Cloudflare can retire a model within a few months, so calls aren't sold further ahead than this. */
+export const PASS_DAYS = 30;
+/** Shown before anyone pays: the hash is public, so a secret that can be guessed can be spent by someone else. */
+const PASS_SECRET_HELP = 'Make a random secret with: openssl rand -hex 32. End the address with the SHA-256 of that text (64 lowercase hex characters), and keep the secret private and safe: the hash is public, so a short or guessable secret can be stolen, and a lost secret cannot be recovered.';
 export const OPENROUTER_PAYOUT_LABEL = 'brando';
 const MAX_PROMPT_BYTES = 16_000;
 /** Without this it can say it is another company's model. The caller's own messages follow it unchanged. */
@@ -43,7 +51,7 @@ const MAX_PAYMENT_AGE_MS = 24 * 60 * 60_000;
 /** For each provider. Both together must fit inside one payment try (TRY_MS in payment-tries.ts). */
 const UPSTREAM_TIMEOUT_MS = 60_000;
 
-type OpenRouterLedger = Pick<PasskiLicenseLedger, 'begin' | 'finish' | 'giveBack'>;
+type OpenRouterLedger = Pick<PasskiLicenseLedger, 'begin' | 'finish' | 'giveBack' | 'buyPass' | 'passBalance' | 'takeCall' | 'callDone' | 'giveCallBack'>;
 
 /** Whether DeepSeek answered lately. Kept per Worker instance. Only the result: a Worker can't wait on another request's fetch. */
 export interface UpstreamHealth { ok: boolean; until: number; checkingUntil?: number }
@@ -142,6 +150,13 @@ export async function handleOpenRouterTerms(env: OpenRouterSuiPayEnv, origin: st
     url: `${origin}${OPENROUTER_ROUTE_PATH}`,
     available: Boolean((env.AI || env.OPENROUTER_API_KEY) && env.PASSKI_LICENSE_LEDGER && await upstreamReady(env, deps)),
     request: { prompt: 'string (or messages: [{role, content}])', maxBytes: MAX_PROMPT_BYTES },
+    pass: {
+      calls: PASS_CALLS, priceUsd: PASS_PRICE_USDC_MICROS / 1e6, validDays: PASS_DAYS,
+      secret: PASS_SECRET_HELP,
+      buy: `SECRET=$(openssl rand -hex 32), then pay POST ${origin}${OPENROUTER_ROUTE_PATH}/pass/$(printf %s "$SECRET" | sha256sum | cut -c1-64) the same way as a single call. Paying again adds ${PASS_CALLS} more and gives every remaining call ${PASS_DAYS} days from then. Calls that have already expired do not come back.`,
+      use: 'Send X-Passki-Pass: <your secret> with each call instead of a payment. A failed call is not counted; a blank answer is.',
+      balance: `GET ${origin}${OPENROUTER_ROUTE_PATH}/pass with the same header`,
+    },
     howToPay: 'POST without payment to get a 402 SuiPay offer, pay it in USDC on Sui mainnet, then retry the identical request with Authorization: Payment <proof>. passki-agent: passki-agent fetch <agent> <url> --method POST --data \'{"prompt":"..."}\' --suipay-grant <id> --stealth --sponsor-gas',
   });
 }
@@ -181,6 +196,107 @@ async function payoutAddress(resolveName: NameAddressResolver): Promise<string |
   return addrs[0] ? normalizeSuiAddress(addrs[0]) : null;
 }
 
+type Answer = Awaited<ReturnType<typeof askDeepSeek>>;
+const askFor = (env: OpenRouterSuiPayEnv, deps: OpenRouterSuiPayDeps, messages: ChatMessage[]) =>
+  askDeepSeek(env, deps.fetch ?? fetch, [{ role: 'system', content: DEEPSEEK_IDENTITY }, ...messages], MAX_OUTPUT_TOKENS, UPSTREAM_TIMEOUT_MS);
+
+/** Makes the next caller check that DeepSeek is up. */
+function checkAgain(deps: OpenRouterSuiPayDeps) {
+  const h = deps.health ?? sharedHealth;
+  h.until = Math.min(h.until, (deps.now ?? Date.now)());
+}
+
+function completionBody({ data, provider }: Answer) {
+  const choice = data.choices![0]!;
+  return {
+    id: data.id ?? null,
+    object: 'chat.completion',
+    model: data.model ?? null,
+    provider,
+    upstreamProvider: data.provider ?? null,
+    completion: choice.message?.content ?? '',
+    ...(choice.message?.reasoning ? { reasoning: choice.message.reasoning } : {}),
+    finishReason: choice.finish_reason ?? null,
+    usage: data.usage ?? null,
+  };
+}
+
+const passHash = async (secret: string) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(secret)))].map((b) => b.toString(16).padStart(2, '0')).join('');
+// Any secret works: refusing one here would strand calls already paid for.
+const passOk = (secret: string) => secret.length > 0 && secret.length <= 1024;
+const badPass = () => json({ error: { message: 'X-Passki-Pass must be your pass secret', type: 'invalid_request' } }, 400);
+const showPass = (b: { left: number; expiresAt: number }) => ({ callsLeft: b.left, expiresAt: new Date(b.expiresAt).toISOString() });
+
+async function answerWithPass(secret: string, messages: ChatMessage[], env: OpenRouterSuiPayEnv, deps: OpenRouterSuiPayDeps): Promise<Response> {
+  if (!passOk(secret)) return badPass();
+  const ledger = await (deps.getLedger ?? defaultLedgerLookup)(env.PASSKI_LICENSE_LEDGER!, LEDGER_NAME);
+  const call = await ledger.takeCall(await passHash(secret), (deps.now ?? Date.now)());
+  // No offer with these: an agent that pays offers by itself would quietly switch to paying per call.
+  if (call.state !== 'go') {
+    const message = { unknown: 'There is no pass for this secret. Send the secret itself, not its hash', expired: 'This pass has expired', empty: 'This pass has no calls left' }[call.state];
+    return json({ error: { message: `${message}. Load ${PASS_CALLS} calls at ${OPENROUTER_ROUTE_PATH}/pass/<sha256 of your secret>.`, type: 'pass_' + call.state } }, 403);
+  }
+  try {
+    const answer = await askFor(env, deps, messages);
+    await Promise.resolve(ledger.callDone(call.token)).catch(() => {});
+    return json({ ...completionBody(answer), pass: { callsLeft: call.left } });
+  } catch (err) {
+    checkAgain(deps);
+    const back = await Promise.resolve(ledger.giveCallBack(call.token)).catch(() => false);
+    return json({ error: { message: (err as Error).message + (back ? '. This call was not counted.' : ''), type: 'upstream_error' }, pass: { callsLeft: call.left + (back ? 1 : 0) } }, 502, { 'Retry-After': '60' });
+  }
+}
+
+export async function handlePassBalance(request: Request, env: OpenRouterSuiPayEnv, deps: Pick<OpenRouterSuiPayDeps, 'getLedger'> = {}): Promise<Response> {
+  if (!env.PASSKI_LICENSE_LEDGER) return json({ error: { message: 'Payment ledger unavailable', type: 'unavailable' } }, 503);
+  const secret = request.headers.get('x-passki-pass') ?? '';
+  if (!passOk(secret)) return badPass();
+  const b = await (await (deps.getLedger ?? defaultLedgerLookup)(env.PASSKI_LICENSE_LEDGER, LEDGER_NAME)).passBalance(await passHash(secret));
+  return b ? json({ pass: showPass(b) }) : json({ error: { message: 'There is no pass for this secret', type: 'pass_unknown' } }, 404);
+}
+
+/** POST …/pass/<hash>: pay $0.50, load 100 calls. The hash is in the address the offer is bound to, so a payment can only load the pass it was made for. */
+export async function handleBuyPass(request: Request, env: OpenRouterSuiPayEnv, deps: OpenRouterSuiPayDeps): Promise<Response> {
+  if (!env.PASSKI_LICENSE_LEDGER) return json({ error: { message: 'Payment ledger unavailable', type: 'unavailable' } }, 503);
+  const url = new URL(request.url), hash = url.pathname.split('/').pop()!;
+  if (!/^[0-9a-f]{64}$/.test(hash)) return json({ error: { message: PASS_SECRET_HELP, type: 'invalid_request' } }, 400);
+  const authHeader = request.headers.get('authorization'), proof = decodeSuiPayProof(authHeader);
+  // Someone who has already paid gets their calls even if DeepSeek is down right now.
+  if (proof === null && !(await upstreamReady(env, deps))) return json({ error: { message: 'DeepSeek is unavailable right now, so passes are not on sale. No payment was taken.', type: 'unavailable' } }, 503, { 'Retry-After': '60' });
+  const payTo = await payoutAddress(deps.resolveName);
+  if (!payTo) return json({ error: { message: 'Payout address unavailable', type: 'unavailable' } }, 503);
+
+  const resource = `${url.origin}${url.pathname}`, title = `DeepSeek V4.1 Flash 1214, ${PASS_CALLS} calls`, clock = deps.now ?? Date.now;
+  const { wwwAuthenticate } = await buildPasskiSuiPayChallenge({ resource, description: title, amount: PASS_PRICE_USDC_MICROS, payTo, now: deps.now?.() });
+  const offer = { error: 'Payment required', price: '$0.50', calls: PASS_CALLS, validDays: PASS_DAYS, secret: PASS_SECRET_HELP, amount: String(PASS_PRICE_USDC_MICROS), asset: SUIPAY_USDC['sui:mainnet'], network: 'sui:mainnet', payTo };
+  const ask = (error?: string) => json({ ...offer, ...(error ? { error } : {}) }, 402, { 'WWW-Authenticate': wwwAuthenticate });
+  if (proof === null) return ask();
+  if ('error' in proof) return ask(proof.error);
+
+  const ledger = await (deps.getLedger ?? defaultLedgerLookup)(env.PASSKI_LICENSE_LEDGER, LEDGER_NAME);
+  let balance = null as { left: number; expiresAt: number } | null;
+  const verified = await verifySuiPayPayment(authHeader, {
+    payTo, amount: BigInt(PASS_PRICE_USDC_MICROS), asset: SUIPAY_USDC['sui:mainnet'], packageId: SUIPAY_MAINNET_PACKAGE,
+    network: 'sui:mainnet', resource, maxAgeMs: MAX_PAYMENT_AGE_MS, requireOffer: true, now: deps.now?.(),
+  }, {
+    fetchTx: deps.fetchSuiPayTx,
+    consumeDigest: async (digest, check) => {
+      balance = await ledger.buyPass({
+        id: `pass_${digest.slice(0, 16)}`, createdAt: clock(), creator: `${OPENROUTER_PAYOUT_LABEL}.passki.eth`, item: 'deepseek-v4.1-flash-1214-pass', title,
+        priceMist: String(PASS_PRICE_USDC_MICROS), paidMist: check.paid.toString(), payer: check.payer, agentName: null, postQuantum: true,
+        digest, network: 'sui:mainnet', explorer: `https://suiscan.xyz/mainnet/tx/${digest}`,
+      }, hash, PASS_CALLS, clock() + PASS_DAYS * 86_400_000);
+      return balance !== null;
+    },
+  });
+  if (!verified.ok) return verified.status === 402 ? ask(verified.error) : json({ ...offer, error: verified.error }, verified.status);
+  return json({
+    pass: { ...showPass(balance!), use: `Send X-Passki-Pass: <your secret> with POST ${url.origin}${OPENROUTER_ROUTE_PATH}` },
+    paid: { rail: verified.rail, txDigest: verified.digest, amount: verified.paid.toString(), amountUsd: Number(verified.paid) / 1e6, asset: verified.asset, network: verified.network, explorer: `https://suiscan.xyz/mainnet/tx/${verified.digest}` },
+    receipt: verified.receipt,
+  }, 200, { 'Payment-Receipt': verified.receiptHeader });
+}
+
 export async function handleOpenRouterDeepSeek(request: Request, env: OpenRouterSuiPayEnv, deps: OpenRouterSuiPayDeps): Promise<Response> {
   if (!env.AI && !env.OPENROUTER_API_KEY) return json({ error: { message: 'DeepSeek is not configured on this gateway', type: 'not_configured' } }, 503);
   if (!env.PASSKI_LICENSE_LEDGER) return json({ error: { message: 'Payment ledger unavailable', type: 'unavailable' } }, 503);
@@ -188,6 +304,9 @@ export async function handleOpenRouterDeepSeek(request: Request, env: OpenRouter
   const bodyText = await request.text();
   const parsed = parsePrompt(bodyText);
   if ('error' in parsed) return json({ error: { message: parsed.error, type: 'invalid_request' } }, 400);
+
+  const pass = request.headers.get('x-passki-pass');
+  if (pass !== null) return answerWithPass(pass, parsed.messages, env, deps);
 
   // Before any offer and before any payment is used up.
   if (!(await upstreamReady(env, deps))) {
@@ -255,17 +374,16 @@ export async function handleOpenRouterDeepSeek(request: Request, env: OpenRouter
   }
   const { token = '', count = 1 } = (attempt as { token?: string; count?: number } | null) ?? {};
 
-  let answer: Awaited<ReturnType<typeof askDeepSeek>> | null = null, problem = '';
+  let answer: Answer | null = null, problem = '';
   try {
-    answer = await askDeepSeek(env, deps.fetch ?? fetch, [{ role: 'system', content: DEEPSEEK_IDENTITY }, ...parsed.messages], MAX_OUTPUT_TOKENS, UPSTREAM_TIMEOUT_MS);
+    answer = await askFor(env, deps, parsed.messages);
     // All thinking, no words: one more try is free. A blank costs Passki as much as an answer, so after that it is delivered as it is.
     const text: unknown = answer.data.choices![0]!.message?.content;
     if (count < 2 && !(typeof text === 'string' && text.trim())) { answer = null; problem = 'DeepSeek used its whole limit thinking and gave no answer. A shorter question may help. You have one more try'; }
   } catch (err) { problem = (err as Error).message; }
   if (!answer) {
     // It may be down to this prompt, so it only makes the next caller check again.
-    const h = deps.health ?? sharedHealth;
-    h.until = Math.min(h.until, clock());
+    checkAgain(deps);
     // Nothing was delivered, so the payment is handed back for another try.
     const released = await Promise.resolve(ledger.giveBack(verified.digest, token)).then(() => true, () => false);
     return json({
@@ -274,7 +392,6 @@ export async function handleOpenRouterDeepSeek(request: Request, env: OpenRouter
     }, 502, released ? { 'Retry-After': '60' } : {});
   }
 
-  const { data, provider } = answer, choice = data.choices![0]!;
   // If this can't be recorded the payer still gets the answer they paid for.
   await Promise.resolve(ledger.finish({
     id: `or_${verified.digest.slice(0, 16)}`,
@@ -293,15 +410,7 @@ export async function handleOpenRouterDeepSeek(request: Request, env: OpenRouter
   }, token)).catch(() => {});
 
   return json({
-    id: data.id ?? null,
-    object: 'chat.completion',
-    model: data.model ?? null,
-    provider,
-    upstreamProvider: data.provider ?? null,
-    completion: choice.message?.content ?? '',
-    ...(choice.message?.reasoning ? { reasoning: choice.message.reasoning } : {}),
-    finishReason: choice.finish_reason ?? null,
-    usage: data.usage ?? null,
+    ...completionBody(answer),
     paid: {
       rail: verified.rail,
       txDigest: verified.digest,
