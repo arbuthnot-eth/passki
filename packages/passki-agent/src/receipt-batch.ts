@@ -758,11 +758,10 @@ export async function flushReceiptBatch(agentName: string, signer: ReceiptSigner
     try {
       a = await anchorReceiptBatchOnPasski(batch, { passkiApi: opts.passkiApi, fetch: opts.fetch });
     } catch (e) {
-      // Only a locally generated category + numeric HTTP status is archived; never raw HTTP error bodies.
+      // describePublishFailure keeps only a locally generated category + an HTTP status re-parsed as digits.
       const error = e instanceof Error ? e.message : String(e);
-      const status = e instanceof AnchorHttpError ? e.status : undefined;
       const archivePath = join(p.flushedDir, sanitizeReceiptBatchId(batch.batchId) + '.unpublished.json');
-      writePrivate(archivePath, JSON.stringify({ ...batch, publishFailure: { category: 'passki_anchor_failed', ...(status !== undefined ? { httpStatus: status } : {}) } }, null, 2) + '\n');
+      writePrivate(archivePath, JSON.stringify({ ...batch, publishFailure: describePublishFailure(e) }, null, 2) + '\n');
       return { ...common, ok: false, published: false, anchored: false, archivePath, pendingAfter: readPendingReceipts(agentName, opts).length, error };
     }
     const archivePath = join(p.flushedDir, sanitizeReceiptBatchId(batch.batchId) + '.json');
