@@ -13,7 +13,7 @@ import type { SuiPayAgentConfig } from './suipay.js';
 import { fetchWalrusBlobJson, isWalrusBlobId, type WalrusReceiptOption } from './walrus-receipts.js';
 import { fetchAnchoredReceiptBatch, flushReceiptBatch, isReceiptBatchId, receiptQueueStatus, verifyAnyReceiptEnvelope } from './receipt-batch.js';
 import { inspectAgentVault } from './agent-vault.js';
-import { normalizeMaxPriceUsd } from './usd.js';
+import { normalizeMaxPriceUsd, usdToUsdcBaseUnits } from './usd.js';
 import { runAgentDoctor } from './doctor.js';
 import { isKyaCardId, signHttpRequestRfc9421 } from './rfc9421.js';
 import {
@@ -128,8 +128,47 @@ export const AGENT_MCP_TOOLS = [
         maxPriceUsd: { type: 'number', description: 'Per-request ceiling in US dollars ($). USDC is compared exactly; SUI uses the live SUI/USD price and is refused if that price is unavailable' },
         walrusReceipt: { description: 'Opt-in: after paying, sign an ML-DSA-65 Walrus receipt for this payment and store it on Walrus (true, or { publisherUrl, publisherToken, uploadRelayUrl, maxTipUsd, aggregatorUrl, epochs }). Returns walrusReceipt.blobId. Use { mode: "queue" } to sign and queue it locally at $0 for a later batched flush (passki_flush_receipt_batch).' },
         sponsorGas: { type: 'boolean', description: 'Have Passki (/api/sponsor-gas) pay the SUI gas of the delegate settlement, so an agent with 0 SUI can spend its USDC grant (or PASSKI_SUIPAY_SPONSOR_GAS=1)' },
+        stealth: { type: 'boolean', description: "Stealth: settle as this agent's app-scoped ML-DSA-65 stealth address for the URL host (the grant must be delegated to it) instead of the main palias address. Never falls back to paying from the main address." },
+        stealthScope: { type: 'string', description: 'Stealth scope (domain, URL or id); implies stealth. Default: the URL host, e.g. suipay-gateway.sui.io' },
+        stealthFresh: { type: 'boolean', description: 'One-time stealth identity (random scope suffix, returned as stealth.scope; pass it back as freshScope to reuse)' },
+        freshScope: { type: 'string', description: 'Scope returned by an earlier stealthFresh call' },
+        revealPalias: { type: 'boolean', description: 'Stealth receipts only: also record the main palias (links it to the stealth address; receipt marked localOnly). Default false.' },
       },
       required: ['url'],
+    },
+  },
+  {
+    name: 'passki_suipay_stealth_address',
+    description: "This agent's stealth post-quantum ML-DSA-65 Sui address for one SuiPay merchant scope (a host such as suipay-gateway.sui.io). Delegate a SuiPay grant to it so payments are unlinkable to the main palias address. Read-only.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        scope: { type: 'string', description: 'Merchant host, URL or id (e.g. suipay-gateway.sui.io)' },
+        fresh: { type: 'boolean', description: 'One-time identity; keep the returned scope' },
+        freshScope: { type: 'string', description: 'Scope returned by an earlier fresh call' },
+      },
+      required: ['scope'],
+    },
+  },
+  {
+    name: 'passki_suipay_create_grant',
+    description: 'Create a SuiPay grant on a spend account this agent owns, delegated to its stealth ML-DSA-65 address for stealthScope (or to delegate / itself). Spends a little SUI gas from this agent unless dryRun. Amounts in US dollars ($).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        accountId: { type: 'string', description: 'Spend account (Account<USDC>) object id owned by this agent' },
+        stealthScope: { type: 'string', description: 'Delegate to the stealth address for this scope' },
+        stealthFresh: { type: 'boolean' },
+        freshScope: { type: 'string' },
+        delegate: { type: 'string', description: 'Explicit delegate address (instead of a stealth scope)' },
+        budgetUsd: { type: 'number', description: 'Total grant budget in $ (USDC)' },
+        maxPerPaymentUsd: { type: 'number', description: 'Per-payment cap in $ (USDC)' },
+        expiresInDays: { type: 'number', description: 'Expiry in days from now (default 7)' },
+        targetHash: { type: 'string', description: 'Bind to one service: the 402 offer target_hash' },
+        recipient: { type: 'string', description: 'Bind to one service: the 402 offer payTo' },
+        dryRun: { type: 'boolean', description: 'Build only; send nothing' },
+      },
+      required: ['accountId'],
     },
   },
   {
@@ -344,8 +383,41 @@ export function createAgentMcpServer(agent: PasskiAgent, opts: AgentMcpOptions =
         const init: RequestInit = { method: typeof args.method === 'string' ? args.method.toUpperCase() : 'GET' };
         if (typeof args.body === 'string') init.body = args.body;
         if (args.headers && typeof args.headers === 'object') init.headers = args.headers as Record<string, string>;
-        const r = await agent.fetchWithSuiPay(str(args.url, 'url'), init, { suipay, maxPriceUsd: usdArg(args.maxPriceUsd), fetch: opts.fetch, pay: opts.pay, retryDelayMs: opts.retryDelayMs, walrusReceipt: walrusArg(args.walrusReceipt) });
-        return { status: r.status, ok: r.ok, suipayPaid: r.suipayPaid ?? null, paid: r.paid, receipt: r.receipt, data: r.data, ...(r.walrusReceipt ? { walrusReceipt: r.walrusReceipt } : {}) };
+        const stealthScope = typeof args.stealthScope === 'string' && args.stealthScope ? args.stealthScope : undefined;
+        const freshScope = typeof args.freshScope === 'string' && args.freshScope ? args.freshScope : undefined;
+        const r = await agent.fetchWithSuiPay(str(args.url, 'url'), init, {
+          suipay, maxPriceUsd: usdArg(args.maxPriceUsd), fetch: opts.fetch, pay: opts.pay, retryDelayMs: opts.retryDelayMs, walrusReceipt: walrusArg(args.walrusReceipt),
+          stealth: args.stealth === true || stealthScope != null || args.stealthFresh === true || freshScope != null,
+          ...(stealthScope ? { stealthScope } : {}),
+          fresh: args.stealthFresh === true,
+          ...(freshScope ? { freshScope } : {}),
+          revealPalias: args.revealPalias === true,
+        });
+        return { status: r.status, ok: r.ok, suipayPaid: r.suipayPaid ?? null, paid: r.paid, receipt: r.receipt, data: r.data, ...(r.stealth ? { stealth: r.stealth } : {}), ...(r.walrusReceipt ? { walrusReceipt: r.walrusReceipt } : {}) };
+      }
+      case 'passki_suipay_stealth_address': {
+        const scope = str(args.scope, 'scope');
+        const id = agent.stealthSuiIdentity(/^[a-z][a-z0-9+.-]*:\/\//i.test(scope) ? new URL(scope).host : scope, { fresh: args.fresh === true, freshScope: typeof args.freshScope === 'string' ? args.freshScope : undefined });
+        return { scope: id.scope, stealthAddress: id.address, fresh: id.fresh, distinctFromMain: id.address !== agent.address };
+      }
+      case 'passki_suipay_create_grant': {
+        const capUsd = args.maxPerPaymentUsd != null ? Number(args.maxPerPaymentUsd) : undefined;
+        const budgetUsd = args.budgetUsd != null ? Number(args.budgetUsd) : undefined;
+        const g = await agent.createSuiPayGrant({
+          accountId: str(args.accountId, 'accountId'),
+          ...(typeof args.delegate === 'string' && args.delegate ? { delegate: args.delegate } : {}),
+          ...(typeof args.stealthScope === 'string' && args.stealthScope ? { stealth: true, stealthScope: args.stealthScope } : {}),
+          stealthFresh: args.stealthFresh === true,
+          ...(typeof args.freshScope === 'string' && args.freshScope ? { freshScope: args.freshScope } : {}),
+          ...(budgetUsd !== undefined ? { budgetUsd } : {}),
+          ...(capUsd !== undefined ? { maxPerPaymentUsd: capUsd } : {}),
+          ...(args.expiresInDays != null ? { expiresInDays: Number(args.expiresInDays) } : {}),
+          ...(typeof args.targetHash === 'string' && typeof args.recipient === 'string' ? { targets: [{ targetHash: args.targetHash, recipient: args.recipient, maxPerPayment: usdToUsdcBaseUnits(capUsd ?? budgetUsd ?? 0) }] } : {}),
+          dryRun: args.dryRun === true,
+          fetch: opts.fetch,
+        });
+        const d = (v: string | null) => (v == null ? null : '$' + v);
+        return { ...g, totalBudgetUsd: d(g.totalBudgetUsd), maxPerPaymentUsd: d(g.maxPerPaymentUsd) };
       }
       case 'passki_suipay_grant_status': {
         const env = typeof process !== 'undefined' ? process.env : {};

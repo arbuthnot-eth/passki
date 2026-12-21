@@ -243,6 +243,8 @@ public, independently verifiable home.
 | `fetch <agent> <url>` | x402 auto-pay (Sui USDC/SUI, Base with EVM key); `--max-price-usd`, `--prefer-network`, `--walrus-receipt`, `--walrus-receipt-queue` |
 | `fetch <agent> <url> --suipay-grant <id>` | SuiPay MPP settlement; `--sponsor-gas` |
 | `suipay-grant <agent> <grantId>` | Inspect a SuiPay grant |
+| `fetch <agent> <url> --suipay-grant <id> --stealth [--stealth-scope S] [--sponsor-gas]` | Stealth SuiPay: settle as the app-scoped ML-DSA-65 address (default scope: the URL host) |
+| `suipay stealth-address <agent> <scope>` / `suipay grant <owner> --account <id> --stealth-scope <host> ...` | Show a stealth SuiPay address; create a grant delegated to it (`--dry-run`) |
 | `evm-key <agent> [--generate]` | Base x402 EVM address (key file `0600`) |
 | `verify-receipt <blobId\|rb-...\|file\|-> [--online]` | Verify a single receipt, batch bundle, or anchored batch fetched from Passki |
 | `walrus-relay [URL] [--bytes N] [--receipts N]` | Quote Mysten mainnet relay tip in `$` |
@@ -266,6 +268,43 @@ public, independently verifiable home.
 | `passki_flush_receipt_batch` | Flush queued receipts as one batch blob; `passkiAnchor: true` anchors it on Passki |
 | `passki_doctor` | Read-only live stack scorecard (`localAudit: true` adds the local key-file and queue audit) |
 | `passki_stealth_address` | Per-app unlinkable addresses |
+| `passki_suipay_stealth_address`, `passki_suipay_create_grant` | Stealth SuiPay address for a merchant scope; create a grant delegated to it (`stealth` / `stealthScope` on `passki_suipay_fetch`) |
+
+## 5a. Stealth SuiPay (Sui Agent Payments)
+
+Stealth SuiPay lets an agent pay a SuiPay merchant from an **app-scoped post-quantum ML-DSA-65 address** instead of
+its main palias address. The stealth key is the agent's existing per-app identity (`agent.forApp(scope)` /
+`agent.stealthSuiIdentity(scope)`, HKDF-SHA256 of the agent seed), with the scope defaulting to the merchant host
+(e.g. `suipay-gateway.sui.io`). It is re-derived from the key file, unnamed, and needs no new key storage.
+`--stealth-fresh` makes a one-time identity; keep the returned scope to re-derive it.
+
+Flow:
+1. `passki-agent suipay stealth-address juno-agent suipay-gateway.sui.io` shows the stealth address.
+2. `passki-agent suipay grant <owner> --account <spendAccount> --stealth-scope suipay-gateway.sui.io --budget-usd 0.01 --max-per-payment-usd 0.01 --expires-in-days 7 --target-hash <h> --recipient <0x..>`
+   delegates a grant on the owner's SpendAccount to that stealth address.
+3. `passki-agent fetch juno-agent https://suipay-gateway.sui.io/v1/llm/workers --suipay-grant <id> --stealth --sponsor-gas ...`
+   settles as the stealth delegate with Passki-sponsored gas. A stealth request never falls back to paying from the
+   main address.
+
+**Receipt privacy.** Stealth receipts (local queue or returned result) are signed by the stealth key and carry
+`palias: ""` with `agentAddress` = the stealth address; returned data is scrubbed of the main palias and address.
+The main palias is only recorded when explicitly opted in (`--reveal-palias` / `revealPalias: true`), and such a
+receipt is marked `localOnly` because it links the stealth address to the palias. Do not anchor or publish
+revealed receipts. Public anchored receipts signed under the main palias are intentionally linkable and are a
+separate, opt-in audit trail.
+
+**Honest privacy model.**
+- *Unlinkable without the agent seed:* the stealth delegate address for one merchant vs. the agent's main palias
+  address, and stealth addresses for different merchant scopes vs. each other. The merchant's `Authorization: Payment`
+  proof and the settlement transaction sender show only the stealth address.
+- *No gas-funding link:* with `--sponsor-gas` the stealth address holds and needs `$0.00` SUI, so no SUI transfer
+  from the main wallet ties the two together.
+- *Still linkable on chain:* the SpendAccount and the grant-creation transaction are signed by the SpendAccount
+  owner (the agent's main address today). Anyone can read that the owner delegated a grant to address X, and every
+  payment from that grant draws on that SpendAccount, so the stealth payments are unlinkable to the *delegate's*
+  main identity only as far as the funder is separate. Also, the Passki gas sponsor and the gateway see request
+  metadata (IP, timing) unless traffic goes through a privacy relay. Closing the funder link needs a SpendAccount
+  created and funded from a separate stealth or shielded pool.
 
 ## 6. Security, testing and CI posture
 

@@ -70,6 +70,7 @@ import {
   type UsdcBridgeChain,
   revokeOperatorPersonaGrant,
   dwalletFundingProblem,
+  usdToUsdcBaseUnits,
   WALRUS_UPLOAD_RELAY_MAINNET,
   isWalrusBlobId,
   fetchWalrusBlobJson,
@@ -135,7 +136,7 @@ const flag = (name: string) => {
   return i >= 0 ? args[i + 1] : undefined;
 };
 /** Flags that take no value (so the next argument stays positional). */
-const BOOL_FLAGS = new Set(['--dwallet', '--generate', '--suipay-direct', '--sponsor-gas', '--no-tools', '--json', '--stealth', '--dev', '--no-claim', '--check-funds', '--local', '--allow-pseudonymous', '--fresh', '--standard', '--cascade', '--walrus-receipt', '--walrus-receipt-queue', '--dry-run', '--passki-anchor', '--online', '--testnet', '--wait']);
+const BOOL_FLAGS = new Set(['--dwallet', '--generate', '--suipay-direct', '--sponsor-gas', '--no-tools', '--json', '--stealth', '--dev', '--no-claim', '--check-funds', '--local', '--allow-pseudonymous', '--fresh', '--standard', '--cascade', '--walrus-receipt', '--walrus-receipt-queue', '--dry-run', '--stealth-fresh', '--reveal-palias', '--passki-anchor', '--online', '--testnet', '--wait']);
 const positional = args.filter((a, i) => !a.startsWith('--') && !(i > 0 && args[i - 1].startsWith('--') && !BOOL_FLAGS.has(args[i - 1])));
 /** All values of a repeatable flag (e.g. --header). */
 const flagAll = (name: string) => args.flatMap((a, i) => (a === `--${name}` && args[i + 1] != null ? [args[i + 1]] : []));
@@ -578,14 +579,20 @@ async function main() {
         : undefined;
       if (grantId || allowDirect) {
         const maxAmount = flag('max-price');
+        const stealthScope = flag('stealth-scope');
         const r = await agent.fetchWithSuiPay(url, reqInit, {
+          stealth: args.includes('--stealth') || stealthScope != null || args.includes('--stealth-fresh') || flag('fresh-scope') != null,
+          ...(stealthScope ? { stealthScope } : {}),
+          fresh: args.includes('--stealth-fresh'),
+          ...(flag('fresh-scope') ? { freshScope: flag('fresh-scope') } : {}),
+          revealPalias: args.includes('--reveal-palias'),
           preferNetwork: preferNetworkOpt(),
           suipay: { grantId: grantId || undefined, accountId: flag('suipay-account') ?? process.env.PASSKI_SUIPAY_ACCOUNT, allowDirect: !!allowDirect, maxAmount: maxAmount && /^\d+$/.test(maxAmount) ? maxAmount : undefined, sponsorGas: sponsorGasOpt() },
           maxPriceUsd,
           onPaying: (c) => payingLine(c.kind, c.amount, c.payTo, c.network),
           walrusReceipt,
         });
-        out({ status: r.status, paid: r.suipayPaid ?? r.paid, receipt: r.receipt, data: r.data, ...(r.walrusReceipt ? { walrusReceipt: r.walrusReceipt } : {}) });
+        out({ status: r.status, paid: r.suipayPaid ?? r.paid, receipt: r.receipt, data: r.data, ...(r.stealth ? { stealth: r.stealth } : {}), ...(r.walrusReceipt ? { walrusReceipt: r.walrusReceipt } : {}) });
         return;
       }
       if (args.includes('--dwallet')) {
@@ -905,6 +912,56 @@ async function main() {
       const s = await inspectAgentVault(vaultId!, { packageId: flag('package'), network, agentAddress });
       out(s ? { found: true, ...s } : { found: false, vaultId });
       return;
+    }
+    case 'suipay': {
+      const sub = positional[1];
+      const usd = (s: string) => '$' + s;
+      if (sub === 'stealth-address') {
+        const agent = load(positional[2]);
+        const scope = flag('stealth-scope') ?? flag('scope') ?? positional[3];
+        if (!scope) die('usage: passki-agent suipay stealth-address <name> <scope|url> [--stealth-fresh] [--fresh-scope <scope>]');
+        const id = agent.stealthSuiIdentity(scope.includes('://') ? new URL(scope).host : scope, { fresh: args.includes('--stealth-fresh'), freshScope: flag('fresh-scope') });
+        out({ scope: id.scope, stealthAddress: id.address, fresh: id.fresh, mainAddress: agent.address, distinctFromMain: id.address !== agent.address });
+        return;
+      }
+      if (sub === 'grant') {
+        const owner = load(positional[2]);
+        const accountId = flag('account') ?? process.env.PASSKI_SUIPAY_ACCOUNT;
+        if (!accountId) die('usage: passki-agent suipay grant <owner> --account <spendAccountId> (--delegate <0x..|agent> | --stealth-scope <host> [--stealth-fresh]) [--budget-usd <$>] [--max-per-payment-usd <$>] [--expires-in-days 7] [--target-hash <hex> --recipient <0x..>] [--dry-run]');
+        let delegate = flag('delegate');
+        if (delegate && !/^0x[0-9a-fA-F]{1,64}$/.test(delegate)) delegate = load(delegate).address;
+        const stealthScope = flag('stealth-scope');
+        const targetHash = flag('target-hash');
+        const recipient = flag('recipient');
+        if (!!targetHash !== !!recipient) die('--target-hash and --recipient go together');
+        const budgetUsd = (flag('budget-usd') ?? '').replace(/^\$/, '') || undefined;
+        const capUsd = (flag('max-per-payment-usd') ?? '').replace(/^\$/, '') || undefined;
+        const days = flag('expires-in-days');
+        if (days != null && !(Number(days) > 0)) die('--expires-in-days must be a positive number');
+        try {
+          const r = await owner.createSuiPayGrant({
+            accountId: accountId!,
+            ...(delegate ? { delegate } : {}),
+            stealth: args.includes('--stealth') || stealthScope != null || args.includes('--stealth-fresh'),
+            ...(stealthScope ? { stealthScope } : {}),
+            stealthFresh: args.includes('--stealth-fresh'),
+            ...(flag('fresh-scope') ? { freshScope: flag('fresh-scope') } : {}),
+            ...(budgetUsd ? { budgetUsd } : {}),
+            ...(capUsd ? { maxPerPaymentUsd: capUsd } : {}),
+            ...(days != null ? { expiresInDays: Number(days) } : {}),
+            ...(targetHash && recipient ? { targets: [{ targetHash, recipient, maxPerPayment: capUsd ? usdToUsdcBaseUnits(capUsd) : (budgetUsd ? usdToUsdcBaseUnits(budgetUsd) : 0n) }] } : {}),
+            dryRun: args.includes('--dry-run'),
+          });
+          out({
+            ok: true, ...r,
+            totalBudgetUsd: r.totalBudgetUsd == null ? null : usd(r.totalBudgetUsd),
+            maxPerPaymentUsd: r.maxPerPaymentUsd == null ? null : usd(r.maxPerPaymentUsd),
+            ...(r.digest ? { suiscan: 'https://suiscan.xyz/mainnet/tx/' + r.digest } : {}),
+          });
+        } catch (e) { die(e instanceof Error ? e.message : String(e)); }
+        return;
+      }
+      die('usage: passki-agent suipay <grant|stealth-address> ...');
     }
     case 'suipay-grant': {
       const agent = load(positional[1]);
