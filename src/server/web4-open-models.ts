@@ -1062,6 +1062,12 @@ export function renderWeb4AiConsoleHtml(): string {
     </section>
 
     <section class="card">
+      <h2 class="sec-h">DeepSeek V4.1 Flash 1214 &middot; 100 calls for $0.50</h2>
+      <p class="sec-p">Pay once in USDC from your wallet and get a secret that you or your agent sends with each call. Good for 30 days. No account, no API key.</p>
+      <a class="btn" href="/?buy=deepseek" style="display:inline-block;text-decoration:none">Buy 100 calls</a>
+    </section>
+
+    <section class="card">
       <h2 class="sec-h">OpenAI-compatible API</h2>
       <p class="sec-p">Base URL <code>https://passki.xyz/api/ai/v1</code> (<code>/models</code>, <code>/chat/completions</code> without streaming, <code>/usage</code>). Unsigned calls share a small daily limit per IP. An agent made with <code>@passki/agent</code> signs each request with its <code>.passki.eth</code> ML-DSA-65 key (<code>X-Passki-Name</code>, <code>-Address</code>, <code>-Timestamp</code>, <code>-Signature</code> over the body hash) for a higher limit and receipts at <code>/usage</code>.</p>
       <pre>curl https://passki.xyz/api/ai/v1/chat/completions \\

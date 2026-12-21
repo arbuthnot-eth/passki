@@ -7,7 +7,7 @@
  *
  * No private keys here: builders return a Transaction that the owner's or the agent's own wallet signs.
  */
-import { Transaction, coinWithBalance } from '@mysten/sui/transactions';
+import { Transaction, coinWithBalance, type TransactionObjectArgument } from '@mysten/sui/transactions';
 import { normalizeStructTag, normalizeSuiAddress } from '@mysten/sui/utils';
 
 // ─── Mainnet constants ───────────────────────────────────────────────
@@ -442,6 +442,8 @@ export interface DirectSettle {
   sender: string;
   recipient: string;
   coinType?: string;
+  /** Where the exact amount comes from. Default: the sender's own coins of this type. */
+  coin?: (tx: Transaction) => TransactionObjectArgument;
   amount: U64In;
   /** Raw challenge id; the contract keys the exclusion registry by SHA-256 of these bytes. */
   challengeId: string;
@@ -461,7 +463,7 @@ export function buildSettleDirectTx(p: DirectSettle): Transaction {
   const amount = positive(p.amount, 'amount');
   const tx = new Transaction();
   tx.setSender(addr(p.sender, 'sender'));
-  const coin = coinWithBalance({ type: coinType, balance: amount });
+  const coin = p.coin ? p.coin(tx) : tx.add(coinWithBalance({ type: coinType, balance: amount }));
   tx.moveCall({
     target: d.packageId + '::payment::settle',
     typeArguments: [coinType],

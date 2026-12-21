@@ -18203,6 +18203,19 @@ export async function runPendingSendIntent(): Promise<void> {
   }
 }
 
+/** Opens the "Buy 100 calls" dialog left by a ?buy=deepseek link, once, when a wallet is connected. */
+export async function runPendingBuy(): Promise<void> {
+  const ws = getState(), from = ws.address;
+  if (ws.status !== 'connected' || !from) return;
+  let wanted: string | null = null;
+  try { wanted = sessionStorage.getItem('ski:buy-intent'); sessionStorage.removeItem('ski:buy-intent'); } catch {}
+  if (!wanted) return;
+  try {
+    const [{ showBuyCallsDialog }, { planTopUp }] = await Promise.all([import('./client/buy-calls.js'), import('./client/usdc-out.js')]);
+    showBuyCallsDialog({ from, planTopUp: (amount) => planTopUp(grpcClient, from, amount), signAndExecute: (b) => signAndExecuteTransaction(b) });
+  } catch (err) { showToast(err instanceof Error ? err.message : 'Could not open the purchase'); }
+}
+
 export function initUI() {
   // Purge stale keys from previous versions — prevents ghost UI (old cards, thunder badges)
   try {
@@ -18421,6 +18434,7 @@ export function initUI() {
 
       // Send link (?send=…) stored by ski.ts: confirm dialog, then sign.
       runPendingSendIntent();
+      void runPendingBuy();
 
       // Restore idle overlay if it was open before refresh
       if (!_idleOverlay && localStorage.getItem('ski:idle-open') === '1') {
