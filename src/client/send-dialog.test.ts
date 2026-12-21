@@ -66,6 +66,10 @@ describe('the Send to Base dialog', () => {
     expect(d.send.disabled).toBe(false);
     expect(d.status.textContent).toBe('Cancelled in wallet');
   });
+  test('says how much SUI will be converted before Send is offered', async () => {
+    const d = await open(async () => 'D', undefined, async () => ({ ...quote, topUp: { suiMist: 8_400_000_000n, haveMicro: 509_452n, shortMicro: 4_490_548n } }));
+    expect(d.status.textContent).toContain('You have 0.509452 USDC, so up to 8.4 SUI is converted');
+  });
   test('no quote, no Send', async () => {
     const d = await open(async () => 'D', undefined, async () => { throw new Error('This address cannot receive USDC.'); });
     expect(d.status.textContent).toContain('cannot receive USDC');

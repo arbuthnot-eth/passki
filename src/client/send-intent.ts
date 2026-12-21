@@ -133,7 +133,8 @@ export function showSendIntentDialog(opts: {
       ? Promise.resolve().then(async () => {
           if (!opts.base) throw new Error('Sending to Base is not available here');
           quote = await opts.base.quote(units, intent.to);
-          status.textContent = `${usdc(quote.arrivesMicro)} USDC arrives on Base. Circle\u2019s fee is ${usdc(quote.feeMicro)} USDC. The Sui network fee needs a little SUI.`;
+          status.textContent = `${usdc(quote.arrivesMicro)} USDC arrives on Base. Circle\u2019s fee is ${usdc(quote.feeMicro)} USDC. The Sui network fee needs a little SUI.`
+            + (quote.topUp ? ` You have ${usdc(quote.topUp.haveMicro)} USDC, so up to ${Number(quote.topUp.suiMist) / 1e9} SUI is converted to cover the rest.` : '');
           return { address: intent.to, name: 'Base address' };
         })
       : resolveSendTarget(intent.to, opts.fetch);

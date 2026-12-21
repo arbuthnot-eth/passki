@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { CCTP_FORWARD_HOOK, buildSuiBurnPlan, buildSuiBurnTransaction, FINALITY_STANDARD } from '../cctp-v2.js';
-import { explainSuiBurnError, isEvmAddress, quoteSuiToBase, sendUsdcSuiToBase, waitForBase } from './usdc-out.js';
+import { explainSuiBurnError, isEvmAddress, planTopUp, quoteSuiToBase, sendUsdcSuiToBase, waitForBase } from './usdc-out.js';
 import { parseSendIntent } from './send-intent.js';
 import { NotConfirmedError, signAndConfirm, type SuiOutcome } from './sign-once.js';
 
@@ -74,6 +74,39 @@ describe('send and wait', () => {
   test('no SUI for the network fee gets a plain message', () => {
     expect(explainSuiBurnError(new Error('No valid gas coins found for the transaction.'))).toMatch(/a little SUI/);
     expect(explainSuiBurnError(new Error('User rejected'))).toBe('User rejected');
+  });
+});
+
+describe('short of USDC: SUI covers the rest', () => {
+  const SUI = 1_000_000_000n;
+  const wallet = (usdc: bigint, sui: bigint) => ({ core: { getBalance: async ({ coinType }: { coinType: string }) => ({ balance: { balance: String(coinType.endsWith('::usdc::USDC') ? usdc : sui) } }) } });
+  /** $0.55 a SUI, a little worse for each SUI sold, less the 2% the quote allows for movement. */
+  const market = (sold: bigint[] = []) => (async (_: unknown, p: { amount: bigint }) => { sold.push(p.amount); const n = Number(p.amount) / 1e9; const out = BigInt(Math.floor(n * (0.55 - n * 0.0005) * 1e6)); return { out, minOut: out * 98n / 100n }; }) as never;
+  test('enough USDC sells nothing', async () => {
+    const sold: bigint[] = [];
+    expect(await planTopUp(wallet(6_000_000n, 0n), ME, 6_000_000n, market(sold))).toBeUndefined();
+    expect(sold).toEqual([]);
+  });
+  test('sells just enough, even when a bigger sale gets a worse price', async () => {
+    for (const amount of [510_000n, 6_000_000n, 40_000_000n]) {
+      const t = (await planTopUp(wallet(509_452n, 134n * SUI), ME, amount, market()))!;
+      expect(t.shortMicro).toBe(amount - 509_452n);
+      const { minOut } = await (market() as any)(null, { amount: t.suiMist });
+      expect(minOut).toBeGreaterThanOrEqual(t.shortMicro);
+      expect(t.suiMist).toBeGreaterThanOrEqual(1_100_000_000n); // DeepBook's minimum, with its fee
+      if (t.suiMist > 2n * SUI) expect(Number(t.suiMist) / 1e9 * 0.55).toBeLessThan(Number(t.shortMicro) / 1e6 * 1.15);
+    }
+  });
+  test('too little SUI, counting the network fee, is refused before anything is signed', async () => {
+    await expect(planTopUp(wallet(509_452n, 5n * SUI), ME, 6_000_000n, market())).rejects.toThrow(/You have 0.509452 USDC, and not enough SUI/);
+    await expect(planTopUp(wallet(0n, SUI), ME, 100_000n, market())).rejects.toThrow(/not enough SUI/);
+  });
+  test('the shown conversion is what gets built, and a moved price says nothing was sent', async () => {
+    const topUp = { suiMist: 11n * SUI, haveMicro: 509_452n, shortMicro: 5_490_548n };
+    const s = server(() => quoteReply('52645', '6000000'));
+    const send = (build: any) => sendUsdcSuiToBase({ sender: ME, recipient: TO, amountMicro: 6_000_000n, shownFeeMicro: 52_645n, topUp, fetch: s.f, build, signAndExecute: async () => ({ digest: 'D' }), lookup: async () => 'success' });
+    expect((await send(async (_a: string, _b: string, q: any) => { expect(q.topUp).toEqual(topUp); return new Uint8Array([1]); })).digest).toBe('D');
+    await expect(send(async () => { throw new Error('MoveAbort in pool::swap_exact_quantity, 12'); })).rejects.toThrow(/price moved.*Nothing has moved/);
   });
 });
 
