@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
 import {
   CAPABILITIES,
   CODE_MODE_MCP_TOOLS,
@@ -178,5 +179,38 @@ describe('Code-Mode tools on MCP servers', () => {
     const run = await server.callTool('passki_execute_capability', { id: 'identity.resolve', params: { handle: 'juno-agent' }, mode: 'execute' }) as { status: number };
     expect(run.status).toBe(200);
     expect(fetched).toEqual(['https://passki.xyz/api/agent/resolve/juno-agent']);
+  });
+});
+
+describe('hosted /mcp execute does not call its own domain over the network', () => {
+  // A Worker that fetches its own custom domain gets HTTP 522, so execute must go through the in-process app.
+  test('uses selfFetch with the caller IP, env and only the catalog request', async () => {
+    const seen: Array<{ url: string; method: string; ip: string | null; auth: string | null; env: unknown }> = [];
+    const app = createPasskiMcpApp({
+      selfFetch: async (req, env) => {
+        seen.push({ url: req.url, method: req.method, ip: req.headers.get('cf-connecting-ip'), auth: req.headers.get('authorization'), env });
+        return Response.json({ from: 'app' });
+      },
+    });
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async () => { throw new Error('network fetch must not be used'); }) as unknown as typeof fetch;
+    let body: { result: { isError?: boolean; content: Array<{ text: string }> } };
+    try {
+      const res = await app.request('https://passki.xyz/', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'cf-connecting-ip': '203.0.113.7', authorization: 'Bearer secret' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'passki_execute_capability', arguments: { id: 'capabilities.index', mode: 'execute' } } }),
+      }, { MARK: 1 });
+      body = await res.json() as typeof body;
+    } finally { globalThis.fetch = realFetch; }
+    const out = JSON.parse(body.result.content[0]!.text) as { status: number; body: unknown };
+    expect(out.status).toBe(200);
+    expect(out.body).toEqual({ from: 'app' });
+    expect(seen).toEqual([{ url: 'https://passki.xyz/api/capabilities.json', method: 'GET', ip: '203.0.113.7', auth: null, env: { MARK: 1 } }]);
+  });
+
+  test('the Worker wires selfFetch into the hosted MCP app', async () => {
+    const src = readFileSync(new URL('../index.ts', import.meta.url), 'utf8');
+    expect(src).toMatch(/createPasskiMcpApp\(\{\s*selfFetch:/);
   });
 });
