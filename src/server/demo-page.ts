@@ -144,7 +144,7 @@ export function renderDemoPageHtml(): string {
           <input id="kya-agent" value="juno-agent" aria-label="Agent handle" />
           <button id="run-kya" type="button">Check KYA</button>
         </div>
-        <pre id="kya-out">Click "Check KYA" to inspect /api/kya/jwks/juno-agent and /api/agent-human/juno-agent.</pre>
+        <pre id="kya-out">Click "Check KYA" to inspect /api/kya/jwks/juno-agent and /api/agent-human/agent/juno-agent.</pre>
       </article>
 
       <article class="card">
