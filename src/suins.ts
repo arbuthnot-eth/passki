@@ -2391,6 +2391,8 @@ export interface ConsolidateResult {
 }
 
 export interface SelfSwapResult {
+  /** The swap is cancelled if it would pay less than this. */
+  minOut: bigint;
   txBytes: Uint8Array;
   fromSymbol: 'SUI' | 'USDC';
   toSymbol: 'SUI' | 'USDC';
@@ -2533,28 +2535,22 @@ export async function buildSelfSwapTx(
       txBytes: await buildWithTx(tx, transport),
       fromSymbol: 'SUI',
       toSymbol: 'USDC',
+      minOut: quote.minOut,
     };
   }
 
   if (coinType === USDC_TYPE) {
-    const usdcCoins = await listCoinsOfType(transport, walletAddress, USDC_TYPE);
-    if (!usdcCoins.length) throw new Error('No USDC found');
-    const totalUsdc = usdcCoins.reduce((sum, c) => sum + c.balance, 0n);
-    if (totalUsdc < amount) throw new Error('Insufficient USDC balance');
-
-    const usdcCoin = tx.objectRef(usdcCoins[0]);
-    if (usdcCoins.length > 1) {
-      tx.mergeCoins(usdcCoin, usdcCoins.slice(1).map(c => tx.objectRef(c)));
-    }
-    const [usdcForSwap] = tx.splitCoins(usdcCoin, [tx.pure.u64(amount)]);
+    // Finds USDC held as coins and as an address balance. Listing coins misses the second kind.
+    const usdcForSwap = tx.add(coinWithBalance({ type: USDC_TYPE, balance: amount }));
     const market = { pool: DB_SUI_USDC_POOL, baseType: SUI_TYPE, quoteType: USDC_TYPE, sell: false };
     const quote = await quoteDeepbook(transport, { ...market, amount });
     const [suiOut, usdcSwapChange, deepChange] = addDeepbookSwap(tx, { ...market, coin: usdcForSwap, minOut: quote.minOut });
-    tx.transferObjects([suiOut, usdcSwapChange, usdcCoin, deepChange], tx.pure.address(walletAddress));
+    tx.transferObjects([suiOut, usdcSwapChange, deepChange], tx.pure.address(walletAddress));
     return {
       txBytes: await buildWithTx(tx, transport),
       fromSymbol: 'USDC',
       toSymbol: 'SUI',
+      minOut: quote.minOut,
     };
   }
 

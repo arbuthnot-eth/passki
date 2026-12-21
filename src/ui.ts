@@ -52,6 +52,7 @@ import {
 import { rosterHealth, chainIsRostered, type RosterHealth } from './client/roster-health.js';
 import type { Wallet, WalletAccount } from '@wallet-standard/base';
 import { grpcClient, grpcUrl, GQL_URL, raceExecuteTransaction } from './rpc.js';
+import { canSwap, runSwap } from './client/swap-button.js';
 export { grpcClient };
 import {
   getSponsorState,
@@ -3251,6 +3252,10 @@ function _getSwapInCoinType(): string {
   if (sym === 'SUI') return SWAP_OUT_OPTIONS[1].coinType;
   const wc = walletCoins.find(c => c.symbol === sym);
   return wc?.coinType ?? SWAP_OUT_OPTIONS[1].coinType;
+}
+/** The coin SWAP sells: exactly the one shown, or '' for anything but SUI and USDC. _getSwapInCoinType guesses SUI for a coin it can't find. */
+function _swapButtonSells(): string {
+  return ['SUI', 'USD', 'USDC'].includes(selectedCoinSymbol ?? 'SUI') ? _getSwapInCoinType() : '';
 }
 function _getSwapInDecimals(): number {
   const ct = _getSwapInCoinType();
@@ -8621,7 +8626,10 @@ function renderSkiMenu() {
       const selChip = _coinChipsCache.find(c => c.key === selKey) ?? _coinChipsCache[0];
       const selVal = selChip?.val ?? 0;
       const swapOver = Number(val) > 0 && selVal > 0 && Number(val) > selVal * 1.01;
-      if (swapOver) {
+      if (!canSwap(_swapButtonSells(), outOpt?.coinType ?? '')) {
+        btn.title = 'Passki can only convert between SUI and USDC here';
+        btn.disabled = true;
+      } else if (swapOver) {
         btn.title = `Insufficient ${inSym} \u2014 need $${_fmtUsd(Number(val))}`;
         btn.disabled = true;
         btn.classList.add('wk-send-btn--cant-afford');
@@ -8864,6 +8872,21 @@ function renderSkiMenu() {
     }
   });
 
+  /** Clears the amount and reloads balances after a send or swap. */
+  function _afterMoneyMoved(address: string, amountInput: HTMLInputElement) {
+    amountInput.value = '';
+    pendingSendAmount = '';
+    _swapQuotes = {};
+    _updateSwapEstimates();
+    _setMutationMs();
+    try { localStorage.removeItem(`ski:balances:${address}`); } catch {}
+    walletCoins = [];
+    appBalanceFetched = false;
+    renderSkiMenu();
+    setTimeout(() => refreshPortfolio(true), PORTFOLIO_REFRESH_MED_MS);
+    setTimeout(() => refreshPortfolio(true), PORTFOLIO_REFRESH_LONG_MS);
+  }
+
   // Send / Swap / Mint / SuiAMI
   document.getElementById('wk-send-btn')?.addEventListener('click', async () => {
     const sec = document.getElementById('wk-dd-ns-section');
@@ -9086,6 +9109,36 @@ function renderSkiMenu() {
       return;
     }
 
+    if (_btnText === 'SWAP') {
+      const ws2 = getState();
+      const btn = _btnEl2 as HTMLButtonElement;
+      const amountInput = document.getElementById('wk-send-amount') as HTMLInputElement | null;
+      if (!ws2.address || !amountInput) return;
+      if (!_balancesLive()) { showToast('Balance still loading \u2014 one moment'); return; }
+      const from = _swapButtonSells();
+      const to = SWAP_OUT_OPTIONS.find(o => o.key === swapOutputKey)?.coinType ?? '';
+      const address = ws2.address;
+      btn.disabled = true;
+      btn.textContent = '\u2026';
+      try {
+        const done = await runSwap({
+          from, to, usd: Number(amountInput.value.trim()), funds: _liquidSources(),
+          build: (amount) => buildSelfSwapTx(address, from, amount),
+          confirm: (q) => window.confirm(q),
+          signAndExecute: (b) => signAndExecuteTransaction(b),
+        });
+        if (done) { showToast(done); _afterMoneyMoved(address, amountInput); }
+      } catch (err) {
+        const { isCancelled, NotConfirmedError } = await import('./client/sign-once.js');
+        // It may still go through: clear the amount and reload, so a second press can't sell twice.
+        if (err instanceof NotConfirmedError) _afterMoneyMoved(address, amountInput);
+        if (!isCancelled(err)) showToast(err instanceof Error ? err.message : String(err));
+      } finally {
+        _updateSendBtnMode();
+      }
+      return;
+    }
+
     // Thunder mode — signal to recipient (from main input box, not conversation reply)
     const _actionBtn = document.getElementById('wk-send-btn');
     const thunderBtn = _actionBtn?.classList.contains('wk-send-btn--thunder') || _actionBtn?.textContent?.trim() === 'Thunder';
@@ -9168,17 +9221,7 @@ function renderSkiMenu() {
         const short = recipientAddr.slice(0, 8) + '\u2026' + recipientAddr.slice(-6);
         showToast(`Sent $${amountStr} to ${short} \u2713`);
       }
-      amountInput.value = '';
-      pendingSendAmount = '';
-      _swapQuotes = {};
-      _updateSwapEstimates();
-      _setMutationMs();
-      if (ws2.address) try { localStorage.removeItem(`ski:balances:${ws2.address}`); } catch {}
-      walletCoins = [];
-      appBalanceFetched = false;
-      renderSkiMenu();
-      setTimeout(() => refreshPortfolio(true), PORTFOLIO_REFRESH_MED_MS);
-      setTimeout(() => refreshPortfolio(true), PORTFOLIO_REFRESH_LONG_MS);
+      _afterMoneyMoved(ws2.address, amountInput);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (!msg.toLowerCase().includes('reject')) showToast(msg);
