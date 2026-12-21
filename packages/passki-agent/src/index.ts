@@ -90,6 +90,7 @@ export * from './init.js';
 export { createAgentMcpServer, AGENT_MCP_TOOLS } from './mcp.js';
 export * from './walrus-receipts.js';
 export * from './receipt-batch.js';
+export * from './stealth-receipt-anchor.js';
 export * from './doctor.js';
 export * from './rfc9421.js';
 export * from './agent-card.js'; // usdToMicroUsd (number) is the SDK name

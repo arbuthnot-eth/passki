@@ -11,7 +11,12 @@ import type { X402AssetKind, X402Choice } from './x402.js';
 import type { X402NetworkPreference } from './x402-evm.js';
 import type { SuiPayAgentConfig } from './suipay.js';
 import { fetchWalrusBlobJson, isWalrusBlobId, type WalrusReceiptOption } from './walrus-receipts.js';
-import { fetchAnchoredReceiptBatch, flushReceiptBatch, isReceiptBatchId, receiptQueueStatus, verifyAnyReceiptEnvelope } from './receipt-batch.js';
+import { fetchAnchoredReceiptBatch, flushReceiptBatch, isReceiptBatchId, receiptQueuePaths, receiptQueueStatus, verifyAnchoredReceiptBatch, verifyAnyReceiptEnvelope } from './receipt-batch.js';
+import {
+  anchorStealthReceiptBatch, verifyStealthDisclosureOnline, verifyStealthDisclosureProof, type StealthDisclosureProof,
+} from './stealth-receipt-anchor.js';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { inspectAgentVault } from './agent-vault.js';
 import { normalizeMaxPriceUsd, usdToUsdcBaseUnits } from './usd.js';
 import { runAgentDoctor } from './doctor.js';
@@ -310,6 +315,53 @@ export const AGENT_MCP_TOOLS = [
       },
     },
   },
+  {
+    name: 'passki_anchor_stealth_receipts',
+    description: 'Anchor this agent\'s queued stealth SuiPay receipts (palias "", signed by the app-scoped stealth ML-DSA-65 key for stealthScope) as ONE stealth batch on the Passki Worker (POST /api/receipts/batch). The batch is publicly verifiable against the stealth key without revealing or storing the main palias. commitPalias=true attaches a salted commitment to this agent\'s palias for later selective disclosure; the disclosure proof (palias + salt) is saved locally and never sent. dryRun=true signs and archives locally only. Amounts in $.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        stealthScope: { type: 'string', description: 'Stealth scope (merchant host, e.g. suipay-gateway.sui.io) or a saved fresh scope' },
+        freshScope: { type: 'string', description: 'Saved one-time scope returned by a fresh stealth identity' },
+        commitPalias: { type: 'boolean', description: "Attach a salted commitment to this agent's palias (selective disclosure later)" },
+        palias: { type: 'string', description: 'Palias to commit to (default: this agent\'s palias)' },
+        dryRun: { type: 'boolean', description: 'Sign + archive locally only (queue unchanged, nothing anchored)' },
+        queueDir: { type: 'string', description: 'Queue root override' },
+        api: { type: 'string', description: 'Passki API base (default https://passki.xyz)' },
+      },
+      required: [],
+    },
+  },
+  {
+    name: 'passki_stealth_receipt_reveal',
+    description: 'Selective disclosure: return the locally saved disclosure proof { palias, salt, paliasCommitment, batchId } for a stealth batch anchored with commitPalias. Share it only with an auditor you choose.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        batchId: { type: 'string', description: 'Anchored stealth batch id (rb-...)' },
+        stealthScope: { type: 'string', description: 'Stealth scope used when anchoring' },
+        freshScope: { type: 'string', description: 'Saved one-time scope' },
+        queueDir: { type: 'string', description: 'Queue root override' },
+      },
+      required: ['batchId'],
+    },
+  },
+  {
+    name: 'passki_verify_stealth_disclosure',
+    description: 'Verify a stealth disclosure proof { palias, salt } against a paliasCommitment (given directly, or read from the anchored stealth batch by batchId). Offline by default; online=true asks the stateless POST /api/receipts/verify-disclosure, which does not store the revealed palias.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        proof: { type: 'object', description: 'Disclosure proof { palias, salt, paliasCommitment?, batchId? }' },
+        palias: { type: 'string', description: 'Revealed palias (instead of proof)' },
+        salt: { type: 'string', description: 'Disclosure salt (instead of proof)' },
+        commitment: { type: 'string', description: 'paliasCommitment (64 lowercase hex)' },
+        batchId: { type: 'string', description: 'Anchored stealth batch id to read the commitment from' },
+        online: { type: 'boolean', description: 'Verify via the Passki Worker instead of locally' },
+        api: { type: 'string', description: 'Passki API base (default https://passki.xyz)' },
+      },
+    },
+  },
 ] as const;
 
 export interface AgentMcpOptions {
@@ -438,18 +490,23 @@ export function createAgentMcpServer(agent: PasskiAgent, opts: AgentMcpOptions =
         let envelope: unknown = args.envelope;
         let blobId: string | undefined;
         const agg = typeof args.aggregatorUrl === 'string' ? args.aggregatorUrl : undefined;
+        let anchoredLookup: Awaited<ReturnType<typeof fetchAnchoredReceiptBatch>> | undefined;
         if (typeof args.batchId === 'string' && args.batchId.trim()) {
-          envelope = (await fetchAnchoredReceiptBatch(args.batchId.trim(), { api: opts.api, fetch: opts.fetch })).batch;
+          anchoredLookup = await fetchAnchoredReceiptBatch(args.batchId.trim(), { api: opts.api, fetch: opts.fetch });
         } else if (typeof args.blobId === 'string' && isReceiptBatchId(args.blobId.trim())) {
-          envelope = (await fetchAnchoredReceiptBatch(args.blobId.trim(), { api: opts.api, fetch: opts.fetch })).batch;
+          anchoredLookup = await fetchAnchoredReceiptBatch(args.blobId.trim(), { api: opts.api, fetch: opts.fetch });
         } else if (typeof args.envelope === 'string' && isReceiptBatchId(args.envelope.trim())) {
-          envelope = (await fetchAnchoredReceiptBatch(args.envelope.trim(), { api: opts.api, fetch: opts.fetch })).batch;
+          anchoredLookup = await fetchAnchoredReceiptBatch(args.envelope.trim(), { api: opts.api, fetch: opts.fetch });
         } else if (typeof args.blobId === 'string' && args.blobId.trim()) {
           blobId = args.blobId.trim();
           envelope = (await fetchWalrusBlobJson(blobId, { aggregatorUrl: agg, fetch: opts.fetch })).json;
         } else if (typeof envelope === 'string' && isWalrusBlobId(envelope.trim())) {
           blobId = envelope.trim();
           envelope = (await fetchWalrusBlobJson(blobId, { aggregatorUrl: agg, fetch: opts.fetch })).json;
+        }
+        if (anchoredLookup) {
+          const v = await verifyAnchoredReceiptBatch(anchoredLookup, { online: args.online === true, api: opts.api, fetch: opts.fetch });
+          return { ...v, envelope: anchoredLookup.batch };
         }
         if (envelope == null) throw new Error('blobId or envelope is required');
         const v = await verifyAnyReceiptEnvelope(envelope, { online: args.online === true, api: opts.api, fetch: opts.fetch });
@@ -570,6 +627,54 @@ export function createAgentMcpServer(agent: PasskiAgent, opts: AgentMcpOptions =
       case 'passki_stealth_address': {
         if (typeof args.metaAddress === 'string' && args.metaAddress) return generateStealthAddress(args.metaAddress);
         return agent.appAddresses(str(args.app, 'app (or metaAddress)'), { fresh: args.fresh === true });
+      }
+      case 'passki_anchor_stealth_receipts': {
+        const scope = typeof args.freshScope === 'string' && args.freshScope ? args.freshScope : str(args.stealthScope, 'stealthScope');
+        const id = agent.stealthSuiIdentity(scope, typeof args.freshScope === 'string' && args.freshScope ? { freshScope: args.freshScope } : {});
+        const commitPalias = args.commitPalias === true
+          ? (typeof args.palias === 'string' && args.palias ? args.palias : agent.fullName ?? undefined)
+          : undefined;
+        if (args.commitPalias === true && !commitPalias) throw new Error('commitPalias needs a palias (this agent has no name); pass palias');
+        const r = await anchorStealthReceiptBatch(id.address, id.signer, {
+          ...queueOpts(args),
+          dryRun: args.dryRun === true,
+          passkiApi: typeof args.api === 'string' && args.api ? args.api : opts.api,
+          ...(commitPalias ? { commitPalias } : {}),
+          fetch: opts.fetch,
+        });
+        const { batch: _batch, disclosure: _disclosure, ...summary } = r;
+        return { ...summary, scope: id.scope, fresh: id.fresh, ...(r.disclosure ? { disclosureSaved: true } : {}) };
+      }
+      case 'passki_stealth_receipt_reveal': {
+        const batchId = str(args.batchId, 'batchId').trim();
+        if (!isReceiptBatchId(batchId)) throw new Error('batchId must be a receipt batch id (rb-...)');
+        const fresh = typeof args.freshScope === 'string' && args.freshScope ? args.freshScope : undefined;
+        const id = agent.stealthSuiIdentity(fresh ?? str(args.stealthScope, 'stealthScope'), fresh ? { freshScope: fresh } : {});
+        const path = join(receiptQueuePaths(id.address, queueOpts(args)).flushedDir, batchId + '.disclosure.json');
+        if (!existsSync(path)) throw new Error('no saved disclosure for ' + batchId);
+        return { ...(JSON.parse(readFileSync(path, 'utf8')) as StealthDisclosureProof), note: 'Share only with an auditor you choose.' };
+      }
+      case 'passki_verify_stealth_disclosure': {
+        const proof = args.proof ?? (typeof args.palias === 'string' && typeof args.salt === 'string' ? { palias: args.palias, salt: args.salt } : undefined);
+        if (proof == null) throw new Error('proof or palias + salt is required');
+        const batchId = typeof args.batchId === 'string' && args.batchId.trim() ? args.batchId.trim() : undefined;
+        const commitmentArg = typeof args.commitment === 'string' && args.commitment.trim() ? args.commitment.trim().toLowerCase() : undefined;
+        const apiBase = typeof args.api === 'string' && args.api ? args.api : opts.api;
+        if (args.online === true) {
+          const p = proof as { palias?: unknown; salt?: unknown };
+          return verifyStealthDisclosureOnline({
+            ...(batchId ? { batchId } : {}), ...(commitmentArg ? { paliasCommitment: commitmentArg } : {}),
+            palias: String(p.palias ?? ''), salt: String(p.salt ?? ''),
+          }, { api: apiBase, fetch: opts.fetch });
+        }
+        let commitment = commitmentArg;
+        if (!commitment && batchId) {
+          const a = await fetchAnchoredReceiptBatch(batchId, { api: apiBase, fetch: opts.fetch });
+          if (a.mode !== 'stealth' || !a.paliasCommitment) throw new Error('anchored batch is not a stealth batch with a paliasCommitment');
+          commitment = a.paliasCommitment;
+        }
+        if (!commitment) throw new Error('commitment or batchId is required');
+        return verifyStealthDisclosureProof(commitment, proof);
       }
       default:
         throw new Error('Unknown tool: ' + name);
