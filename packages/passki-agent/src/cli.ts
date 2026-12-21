@@ -17,6 +17,8 @@
  *   passki-agent kya sign <agent> --method POST --url <url>   RFC 9421 ML-DSA-65 Know Your Agent headers
  *   passki-agent doctor [agent] [--palias NAME] [--json]   read-only live scorecard of the whole stack
  *   passki-agent card status <cardId> | card authorize <agent> <cardId> ...   ephemeral $-capped agent cards + passkey step-up
+ *   passki-agent card limits <cardId> [<owner> --hourly-usd <$> --daily-usd <$> ...]   rolling loss-limit circuit breakers
+ *   passki-agent dispute open|status|list ...   signed payment disputes
  *   passki-agent receipts status|flush <agent>        batched Walrus receipts (local $0 queue -> one signed blob)
  *   passki-agent mcp --as scout                          MCP stdio server acting as the agent (Claude Code / Cursor / Grok Bot)
  *   passki-agent fetch scout <url> [--method POST --data '{..}' --header 'k: v' --prefer SUI --max-price N]   x402 auto-pay (Sui USDC)
@@ -110,6 +112,10 @@ import {
   awaitStepUpDecision,
 } from './index.js';
 import { usdToMicroUsd as cardUsdToMicroUsd } from './agent-card.js';
+import {
+  configureLossLimits, fetchDispute, fetchLossLimits, freezeLossLimits, listAgentDisputes, openDispute, unfreezeLossLimits,
+  DISPUTE_REASON_CODES, type DisputeReasonCode,
+} from './agent-recourse.js';
 import { usdToMicroUsd as dwalletUsdToMicroUsd } from './dwallet-sign.js';
 import { buildAgentNameLookupUrl, buildAiUsageUrl, sanitizeSignedAiHeaders } from './outbound-safe.js';
 
@@ -141,7 +147,7 @@ const flag = (name: string) => {
   return i >= 0 ? args[i + 1] : undefined;
 };
 /** Flags that take no value (so the next argument stays positional). */
-const BOOL_FLAGS = new Set(['--dwallet', '--generate', '--suipay-direct', '--sponsor-gas', '--no-tools', '--json', '--stealth', '--dev', '--no-claim', '--check-funds', '--local', '--allow-pseudonymous', '--fresh', '--standard', '--cascade', '--walrus-receipt', '--walrus-receipt-queue', '--dry-run', '--stealth-fresh', '--reveal-palias', '--passki-anchor', '--online', '--testnet', '--wait', '--commit-palias', '--no-anchor']);
+const BOOL_FLAGS = new Set(['--unfreeze', '--freeze', '--dwallet', '--generate', '--suipay-direct', '--sponsor-gas', '--no-tools', '--json', '--stealth', '--dev', '--no-claim', '--check-funds', '--local', '--allow-pseudonymous', '--fresh', '--standard', '--cascade', '--walrus-receipt', '--walrus-receipt-queue', '--dry-run', '--stealth-fresh', '--reveal-palias', '--passki-anchor', '--online', '--testnet', '--wait', '--commit-palias', '--no-anchor']);
 const positional = args.filter((a, i) => !a.startsWith('--') && !(i > 0 && args[i - 1].startsWith('--') && !BOOL_FLAGS.has(args[i - 1])));
 /** All values of a repeatable flag (e.g. --header). */
 const flagAll = (name: string) => args.flatMap((a, i) => (a === `--${name}` && args[i + 1] != null ? [args[i + 1]] : []));
@@ -938,6 +944,39 @@ async function main() {
         if (v == null) die('--' + name + ' <$> is required (e.g. --' + name + ' 0.05)');
         try { return cardUsdToMicroUsd(v!); } catch (e) { die(e instanceof Error ? e.message : String(e)); }
       };
+      if (sub === 'limits') {
+        const id = positional[2];
+        const ownerLabel = positional[3];
+        if (!id) die('usage: passki-agent card limits <cardId> [<owner> [--hourly-usd <$>] [--daily-usd <$>] [--per-merchant-usd <$>] [--velocity-window-seconds N] [--velocity-max-count N] [--velocity-max-usd <$>] | --unfreeze | --freeze [--reason R]] [--api URL]');
+        const lopts = { api: flag('api') ?? api };
+        if (!ownerLabel) {
+          const r = await fetchLossLimits(id!, lopts);
+          out(r.body);
+          if (r.status !== 200) process.exit(1);
+          return;
+        }
+        const owner = load(ownerLabel);
+        const ownerPalias = flag('owner-palias') ?? owner.toKeyFile().fullName ?? ownerLabel;
+        let r;
+        if (args.includes('--unfreeze')) r = await unfreezeLossLimits(owner, id!, ownerPalias, lopts);
+        else if (args.includes('--freeze')) r = await freezeLossLimits(owner, id!, ownerPalias, flag('reason'), lopts);
+        else {
+          const usdOpt = (name: string) => (flag(name) != null ? flag(name)! : undefined);
+          const intOpt = (name: string) => (flag(name) != null ? Number(flag(name)) : undefined);
+          r = await configureLossLimits(owner, id!, {
+            ownerPalias,
+            ...(usdOpt('hourly-usd') !== undefined ? { hourlyCapUsd: usdOpt('hourly-usd') } : {}),
+            ...(usdOpt('daily-usd') !== undefined ? { dailyCapUsd: usdOpt('daily-usd') } : {}),
+            ...(usdOpt('per-merchant-usd') !== undefined ? { perMerchantCapUsd: usdOpt('per-merchant-usd') } : {}),
+            ...(intOpt('velocity-window-seconds') !== undefined ? { velocityWindowSeconds: intOpt('velocity-window-seconds') } : {}),
+            ...(intOpt('velocity-max-count') !== undefined ? { velocityMaxCount: intOpt('velocity-max-count') } : {}),
+            ...(usdOpt('velocity-max-usd') !== undefined ? { velocityMaxUsd: usdOpt('velocity-max-usd') } : {}),
+          }, lopts);
+        }
+        out({ ...r.body, httpStatus: r.status });
+        if (r.status !== 200) process.exit(1);
+        return;
+      }
       if (sub === 'status') {
         const id = positional[2];
         if (!id) die('usage: passki-agent card status <cardId> [--api URL]');
@@ -1023,7 +1062,68 @@ async function main() {
         if (r.status !== 200) process.exit(1);
         return;
       }
-      die('usage: passki-agent card status <cardId> | card authorize <agent> <cardId> --amount-usd <$> --payee P --origin O [--wait] | card step-up-status <stepUpId> [--wait] | card mint <owner> ... | card revoke <owner> <cardId> | card approve|reject <owner> <stepUpId>');
+      die('usage: passki-agent card status <cardId> | card authorize <agent> <cardId> --amount-usd <$> --payee P --origin O [--wait] | card step-up-status <stepUpId> [--wait] | card mint <owner> ... | card revoke <owner> <cardId> | card approve|reject <owner> <stepUpId> | card limits <cardId> [<owner> ...]');
+    }
+    case 'dispute': {
+      const sub = positional[1];
+      const dopts = { api: flag('api') ?? api };
+      if (sub === 'open') {
+        const label = positional[2];
+        if (!label) die('usage: passki-agent dispute open <claimant> --agent <agentPalias> --card <cardId> --reason refund_vault|merchant_overcharge|failed_delivery|unauthorized_spend --amount-usd <$> --tx <txDigest> (--receipt <file.json> | --batch <rb-...>) [--refund-window-days N] [--api URL]');
+        const claimant = load(label!);
+        const kf = claimant.toKeyFile();
+        const reason = flag('reason') as DisputeReasonCode | undefined;
+        if (!reason || !(DISPUTE_REASON_CODES as readonly string[]).includes(reason)) die('--reason must be one of ' + DISPUTE_REASON_CODES.join(', '));
+        const amountUsd = flag('amount-usd');
+        if (!amountUsd) die('--amount-usd <$> is required');
+        const tx = flag('tx');
+        if (!tx) die('--tx <txDigest> is required');
+        const agentPalias = flag('agent');
+        if (!agentPalias) die('--agent <agentPalias> is required');
+        const disputeCard = flag('card');
+        if (!disputeCard) die('--card <cardId> is required: the card owner decides the dispute');
+        const receiptFile = flag('receipt');
+        const batch = flag('batch');
+        if (!receiptFile && !batch) die('--receipt <file.json> or --batch <rb-...> is required as ML-DSA-65 evidence');
+        let evidence: { kind: 'receipt'; receipt: unknown } | { kind: 'anchored_batch'; batchId: string };
+        if (receiptFile) {
+          let parsed: unknown;
+          try { parsed = JSON.parse(readFileSync(receiptFile, 'utf8')); } catch { die('cannot read receipt JSON from ' + receiptFile); }
+          const obj = parsed as Record<string, unknown>;
+          evidence = { kind: 'receipt', receipt: obj && typeof obj === 'object' && obj.receipt && obj.envelope ? obj.envelope : obj };
+        } else evidence = { kind: 'anchored_batch', batchId: batch! };
+        const days = flag('refund-window-days');
+        const r = await openDispute(claimant, {
+          claimantPalias: flag('claimant-palias') ?? kf.fullName ?? label!,
+          agentPalias: agentPalias!,
+          cardId: disputeCard!,
+          reasonCode: reason!,
+          disputedAmountUsd: amountUsd!,
+          txDigest: tx!,
+          evidence: evidence!,
+          ...(days ? { refundWindowSeconds: Math.round(Number(days) * 86_400) } : {}),
+        }, dopts);
+        out({ ...r.body, httpStatus: r.status });
+        if (r.status !== 201) process.exit(1);
+        return;
+      }
+      if (sub === 'status') {
+        const id = positional[2];
+        if (!id) die('usage: passki-agent dispute status <disputeId> [--api URL]');
+        const r = await fetchDispute(id!, dopts);
+        out(r.body);
+        if (r.status !== 200) process.exit(1);
+        return;
+      }
+      if (sub === 'list') {
+        const name = positional[2];
+        if (!name) die('usage: passki-agent dispute list <agentPalias> [--api URL]');
+        const r = await listAgentDisputes(name!, dopts);
+        out(r.body);
+        if (r.status !== 200) process.exit(1);
+        return;
+      }
+      die('usage: passki-agent dispute open <claimant> ... | dispute status <disputeId> | dispute list <agentPalias>');
     }
     case 'vault-status': {
       const vaultId = positional[1] ?? process.env.PASSKI_AGENT_VAULT;
@@ -1224,6 +1324,10 @@ async function main() {
                                                 inspect an AgentVault (passki_alias): status, limits, lease, balances
   evm-key <name> [--generate]                   Base x402 EVM address (creates <name>.evm.key, 0600; key never printed)
   mcp --as <name>                               MCP stdio server acting as the agent (sign-in, x402, stealth tools)
+  card limits <cardId> [<owner> --hourly-usd <$> --daily-usd <$> --per-merchant-usd <$>] [--unfreeze]
+                                                rolling loss-limit circuit breakers on an agent card
+  dispute open <claimant> ... | dispute status <disputeId> | dispute list <agentPalias>
+                                                signed payment disputes with ML-DSA-65 receipt evidence (Passki holds no funds)
   fetch <name> <url> [--method M] [--data B] [--header "k: v"] [--prefer USDC|SUI] [--max-price N] [--max-price-usd <$>] [--suipay-grant <id>] [--sponsor-gas] [--walrus-receipt | --walrus-receipt-queue]
                                                 (SuiPay: --sponsor-gas lets Passki pay the SUI gas of delegate settlements;
                                                  --walrus-receipt stores an ML-DSA-65 signed payment receipt on Walrus:

@@ -47,7 +47,8 @@ export type DoctorCheckId =
   | 'http_402_dual_challenge'
   | 'usd_price_feed'
   | 'walrus_mainnet_relay'
-  | 'local_agent_audit';
+  | 'local_agent_audit'
+  | 'fips_204_algorithm';
 
 export interface DoctorCheck {
   id: DoctorCheckId;
@@ -199,6 +200,24 @@ async function checkMlDsa(): Promise<Omit<DoctorCheck, 'id' | 'title' | 'latency
   };
 }
 
+// 1b. NIST FIPS 204 ML-DSA-65 algorithm metadata from /api/kya/jwks/:palias
+async function checkFips204(api: string, label: string, f: typeof fetch): Promise<Omit<DoctorCheck, 'id' | 'title' | 'latencyMs'>> {
+  const res = await f(api + '/api/kya/jwks/' + label, { headers: { accept: 'application/json' }, cache: 'no-store' } as RequestInit);
+  const data = (res.ok || res.status === 404 ? await res.json().catch(() => null) : null) as
+    | { bound?: boolean; algorithmStandard?: { standard?: string; alg?: string; securityLevel?: string }; keys?: Array<{ alg?: string; standard?: string; securityLevel?: string }> }
+    | null;
+  const key = data?.keys?.[0];
+  const standard = data?.algorithmStandard?.standard ?? key?.standard ?? null;
+  const alg = data?.algorithmStandard?.alg ?? key?.alg ?? null;
+  const level = data?.algorithmStandard?.securityLevel ?? key?.securityLevel ?? null;
+  const details = { jwksStatus: res.status, palias: label + '.passki.eth', standard, alg, securityLevel: level, bound: data?.bound ?? null };
+  if (!data) return { status: 'fail', summary: 'GET /api/kya/jwks/' + label + ' returned HTTP ' + res.status, details };
+  if (standard === 'NIST FIPS 204' && alg === 'ML-DSA-65' && level === 'NIST Level 3') {
+    return { status: data.bound === false ? 'warn' : 'pass', summary: 'JWKS lists ML-DSA-65, the NIST FIPS 204 algorithm (security category 3)' + (data.bound === false ? ', but the palias has no bound PQ key' : ''), details };
+  }
+  return { status: 'warn', summary: 'JWKS does not advertise NIST FIPS 204 ML-DSA-65 (NIST Level 3) as its algorithm', details };
+}
+
 // 2. Passki API health + live palias PQ binding
 async function checkApiHealth(api: string, label: string, f: typeof fetch): Promise<Omit<DoctorCheck, 'id' | 'title' | 'latencyMs'>> {
   const root = await f(api + '/', { method: 'GET', redirect: 'manual' });
@@ -336,9 +355,10 @@ export async function runAgentDoctor(opts: DoctorOptions = {}): Promise<DoctorRe
 
   const checks: DoctorCheck[] = [];
   const priceRef: { price: number | null } = { price: null };
-  const [ml, health, price] = await Promise.all([
+  const [ml, health, fips, price] = await Promise.all([
     timed('ml_dsa_65_self_test', 'ML-DSA-65 receipt self-test', checkMlDsa),
     timed('passki_api_health', 'Passki API + palias PQ binding', () => checkApiHealth(api, label, f)),
+    timed('fips_204_algorithm', 'FIPS 204 algorithm (ML-DSA-65)', () => checkFips204(api, label, f)),
     timed('usd_price_feed', 'SUI/USD price feed', async () => { const r = await checkPriceFeed(f); priceRef.price = r.price; return r.check; }),
   ]);
   const suiUsd = priceRef.price;
@@ -346,7 +366,7 @@ export async function runAgentDoctor(opts: DoctorOptions = {}): Promise<DoctorRe
     timed('http_402_dual_challenge', 'HTTP 402 dual challenge (x402 + SuiPay)', () => checkDual402(api, probePath, f, suiUsd)),
     timed('walrus_mainnet_relay', 'Walrus mainnet upload relay', () => checkWalrusRelay(f, opts.relayUrl, suiUsd)),
   ]);
-  checks.push(ml, health, dual, price, relay);
+  checks.push(ml, health, fips, dual, price, relay);
   if (opts.agentName !== undefined && opts.agentName !== '') {
     checks.push(await timed('local_agent_audit', 'Local agent audit', () => checkLocalAgent(opts.agentName!, opts.keyDir, opts.queueDir, suiUsd)));
   }

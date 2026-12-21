@@ -22,6 +22,15 @@ import {
   parseMlDsa65SerializedSignature,
   verifySuiPersonalMessageMlDsa65,
 } from '../sui-pq.js';
+import {
+  evaluateLossLimits,
+  windowTotals,
+  merchantKey,
+  SPEND_MATCH_AFTER_MS,
+  SPEND_MATCH_BEFORE_MS,
+  type LossEvent,
+  type LossLimitPolicy,
+} from './agent-recourse.js';
 
 export const AGENT_CARD_VERSION = 'passki-agent-card/v1';
 export const AGENT_CARD_MINT_PREFIX = 'Passki Agent Card Mint v1\n';
@@ -172,7 +181,7 @@ export function microUsdToUsdNumber(micro: number): number {
 
 // ── records ─────────────────────────────────────────────────────────────────
 
-export type AgentCardStatus = 'active' | 'revoked' | 'expired';
+export type AgentCardStatus = 'active' | 'revoked' | 'expired' | 'frozen_circuit_breaker';
 export type StepUpStatus = 'pending' | 'approved' | 'rejected' | 'expired';
 
 export interface AgentCardRecord {
@@ -217,10 +226,12 @@ export interface AuthorizationRecord {
   createdAt: string;
 }
 
-export type StoreOutcome<T> = { ok: true; value: T } | { ok: false; status: number; error: string; reason: string };
+export type StoreOutcome<T> = { ok: true; value: T } | { ok: false; status: number; error: string; reason: string; circuitBreaker?: Record<string, unknown> };
 
 export interface AgentCardStore {
   getCard(cardId: string): Promise<AgentCardRecord | null>;
+  /** True when the rolling loss-limit circuit breaker has frozen this card. */
+  isFrozen?(cardId: string): Promise<boolean>;
   insertCard(record: AgentCardRecord): Promise<{ inserted: boolean }>;
   revokeCard(cardId: string, nowIso: string): Promise<StoreOutcome<AgentCardRecord>>;
   authorize(input: {
@@ -243,10 +254,13 @@ export function cardStatus(card: AgentCardRecord, nowMs: number): AgentCardStatu
 
 // ── in-memory store (tests / fallback) ──────────────────────────────────────
 
-export function createMemoryAgentCardStore(): AgentCardStore {
+export function createMemoryAgentCardStore(): AgentCardStore & { lossPolicies: Map<string, LossLimitPolicy>; lossEvents: LossEvent[]; findApprovedSpend(cardId: string, payee: string, minMicroUsd: number, paidAtMs: number): Promise<string[]> } {
   const cards = new Map<string, AgentCardRecord>();
   const stepUps = new Map<string, StepUpRecord>();
-  const auths = new Map<string, AuthorizationRecord>(); // key cardId + '\n' + nonce
+  const auths = new Map<string, AuthorizationRecord>(); // key cardId + '\\n' + nonce
+  // Rolling loss-limit circuit breakers (passki-agent-recourse/v1); shared with createMemoryRecourseStore.
+  const lossPolicies = new Map<string, LossLimitPolicy>();
+  const lossEvents: LossEvent[] = [];
 
   const expireStepUps = (card: AgentCardRecord, nowMs: number) => {
     for (const s of stepUps.values()) {
@@ -255,6 +269,7 @@ export function createMemoryAgentCardStore(): AgentCardStore {
         s.status = 'expired';
         s.decidedAt = new Date(nowMs).toISOString();
         card.heldMicroUsd -= s.amountMicroUsd;
+        releaseLossEvent(lossEvents, s.authorizationId);
       }
     }
   };
@@ -262,6 +277,7 @@ export function createMemoryAgentCardStore(): AgentCardStore {
 
   return {
     async getCard(id) { const c = cards.get(id); return c ? clone(c) : null; },
+    async isFrozen(id) { return !!lossPolicies.get(id)?.frozen; },
     async insertCard(record) {
       if (cards.has(record.cardId)) return { inserted: false };
       let live = 0;
@@ -281,6 +297,7 @@ export function createMemoryAgentCardStore(): AgentCardStore {
             s.status = 'rejected';
             s.decidedAt = nowIso;
             c.heldMicroUsd -= s.amountMicroUsd;
+            releaseLossEvent(lossEvents, s.authorizationId);
           }
         }
       }
@@ -303,6 +320,8 @@ export function createMemoryAgentCardStore(): AgentCardStore {
       if (!c.allowedOrigins.includes(i.origin)) return { ok: false, status: 403, error: 'origin is not allowed by this card', reason: 'origin_not_allowed' };
       if (i.amountMicroUsd > c.maxPerTxMicroUsd) return { ok: false, status: 403, error: 'amount exceeds the per-transaction cap', reason: 'per_tx_cap_exceeded' };
       if (c.spentMicroUsd + c.heldMicroUsd + i.amountMicroUsd > c.budgetMicroUsd) return { ok: false, status: 403, error: 'amount exceeds the remaining card budget', reason: 'budget_exceeded' };
+      const frozen = checkLossLimits(lossPolicies, lossEvents, c.cardId, i.payee, i.amountMicroUsd, i.nowMs);
+      if (frozen) return frozen;
       const nowIso = new Date(i.nowMs).toISOString();
       let stepUp: StepUpRecord | null = null;
       let auth: AuthorizationRecord;
@@ -317,6 +336,7 @@ export function createMemoryAgentCardStore(): AgentCardStore {
         auth = { authorizationId: i.authorizationId, cardId: c.cardId, nonce: i.nonce, requestDigest: i.requestDigest, amountMicroUsd: i.amountMicroUsd, status: 'step_up_pending', stepUpId: stepUp.stepUpId, createdAt: nowIso };
       }
       auths.set(key, auth);
+      lossEvents.push({ authorizationId: auth.authorizationId, cardId: c.cardId, merchant: i.payee, amountMicroUsd: i.amountMicroUsd, counted: true, createdAtMs: i.nowMs });
       return { ok: true, value: { replay: false, authorization: clone(auth), stepUp: stepUp ? clone(stepUp) : null, card: clone(c) } };
     },
     async getStepUp(id, nowMs) {
@@ -342,17 +362,71 @@ export function createMemoryAgentCardStore(): AgentCardStore {
       if (i.decision === 'approve') {
         const st = cardStatus(c, i.nowMs);
         if (st !== 'active') return { ok: false, status: 403, error: 'agent card is ' + st, reason: 'card_' + st };
+        const pol = lossPolicies.get(c.cardId);
+        if (pol?.frozen) return frozenOutcome(pol);
+
         c.heldMicroUsd -= s.amountMicroUsd;
         c.spentMicroUsd += s.amountMicroUsd;
         s.status = 'approved';
+        // Counts from the approval, even when an unfreeze cleared the windows while it was pending.
+        for (const e of lossEvents) if (e.authorizationId === s.authorizationId) { e.counted = true; e.createdAtMs = i.nowMs; }
       } else {
         c.heldMicroUsd -= s.amountMicroUsd;
         s.status = 'rejected';
+        releaseLossEvent(lossEvents, s.authorizationId);
       }
       s.decidedAt = nowIso;
       return { ok: true, value: { stepUp: clone(s), card: clone(c), idempotent: false } };
     },
+    lossPolicies,
+    lossEvents,
+    /** Approved spends to this payee of at least this amount around paidAtMs, latest first. The recourse store refuses reuse. */
+    async findApprovedSpend(cardId, payee, minMicroUsd, paidAtMs) {
+      return lossEvents.filter((e) => {
+        if (e.cardId !== cardId || merchantKey(e.merchant) !== merchantKey(payee) || e.amountMicroUsd < minMicroUsd) return false;
+        if (e.createdAtMs < paidAtMs - SPEND_MATCH_AFTER_MS || e.createdAtMs > paidAtMs + SPEND_MATCH_BEFORE_MS) return false;
+        const a = [...auths.values()].find((x) => x.authorizationId === e.authorizationId);
+        return a?.status === 'approved' || (!!a?.stepUpId && stepUps.get(a.stepUpId)?.status === 'approved');
+      }).sort((x, y) => y.createdAtMs - x.createdAtMs).map((e) => e.authorizationId);
+    },
   };
+}
+
+export type MemoryAgentCardStore = ReturnType<typeof createMemoryAgentCardStore>;
+
+// ── rolling loss-limit circuit breaker helpers (shared logic with the SQLite store) ──
+
+export function releaseLossEvent(events: LossEvent[], authorizationId: string): void {
+  for (const e of events) if (e.authorizationId === authorizationId) e.counted = false;
+}
+
+export function frozenOutcome(p: LossLimitPolicy): { ok: false; status: 403; error: string; reason: string; circuitBreaker: Record<string, unknown> } {
+  return {
+    ok: false, status: 403, error: 'agent card is frozen by the loss-limit circuit breaker until the owner unfreezes it', reason: 'frozen_circuit_breaker',
+    circuitBreaker: { status: 'frozen_circuit_breaker', reason: p.freezeReason, ...(p.freezeDetail ?? {}), frozenAt: p.frozenAt },
+  };
+}
+
+/**
+ * Evaluate rolling loss limits for a candidate spend. If a limit trips, the policy is frozen atomically
+ * (status frozen_circuit_breaker) and the spend is denied. Returns null when the spend may proceed.
+ */
+export function checkLossLimits(
+  policies: Map<string, LossLimitPolicy>, events: LossEvent[], cardId: string, merchant: string, amountMicroUsd: number, nowMs: number,
+): ReturnType<typeof frozenOutcome> | null {
+  const p = policies.get(cardId);
+  if (!p) return null;
+  if (p.frozen) return frozenOutcome(p);
+  const t = windowTotals(p, events, nowMs, merchant, { merchant, amountMicroUsd });
+  const trip = evaluateLossLimits(p, t, merchant);
+  if (!trip) return null;
+  const iso = new Date(nowMs).toISOString();
+  p.frozen = true;
+  p.freezeReason = trip.reason;
+  p.freezeDetail = { ...trip.detail, attemptedUsd: microUsdToUsdString(amountMicroUsd) };
+  p.frozenAt = iso;
+  p.updatedAt = iso;
+  return frozenOutcome(p);
 }
 
 // ── signature verification ──────────────────────────────────────────────────
@@ -478,12 +552,12 @@ function usdView(micro: number) {
   return { microUsd: micro, usd: microUsdToUsdNumber(micro), formatted: microUsdToUsdString(micro) };
 }
 
-export function agentCardPublicView(card: AgentCardRecord, nowMs: number, origin: string) {
+export function agentCardPublicView(card: AgentCardRecord, nowMs: number, origin: string, frozen = false) {
   const remaining = Math.max(0, card.budgetMicroUsd - card.spentMicroUsd - card.heldMicroUsd);
   return {
     cardId: card.cardId,
     version: AGENT_CARD_VERSION,
-    status: cardStatus(card, nowMs),
+    status: frozen && cardStatus(card, nowMs) === 'active' ? 'frozen_circuit_breaker' : cardStatus(card, nowMs),
     ownerPalias: card.ownerLabel + '.passki.eth',
     agentPalias: card.agentLabel + '.passki.eth',
     budgetUsd: microUsdToUsdNumber(card.budgetMicroUsd),
@@ -618,7 +692,7 @@ export async function handleAgentCardGet(req: Request, rawCardId: string, deps: 
   if (!deps.store) return json({ ok: false, error: 'agent card storage unavailable' }, 503);
   const card = await deps.store.getCard(cardId);
   if (!card) return json({ ok: false, error: 'agent card not found', cardId }, 404);
-  return json({ ok: true, ...agentCardPublicView(card, (deps.now?.() ?? new Date()).getTime(), origin) }, 200);
+  return json({ ok: true, ...agentCardPublicView(card, (deps.now?.() ?? new Date()).getTime(), origin, deps.store.isFrozen ? await deps.store.isFrozen(cardId) : false) }, 200);
 }
 
 const REVOKE_KEYS = new Set(['version', 'action', 'cardId', 'ownerPalias', 'issuedAt', 'nonce', 'signatureAlgorithm', 'publicKey', 'signature']);
@@ -704,9 +778,9 @@ export async function handleAgentCardAuthorize(req: Request, rawCardId: string, 
     cardId, agentLabel: agentLabel!, nonce: nonce!, requestDigest: digest, amountMicroUsd: amount!, payee: payee!, origin: reqOrigin!,
     requestHash: requestHash!, nowMs, authorizationId: (deps.randomId ?? randomId)('au-'), stepUpId: (deps.randomId ?? randomId)('su-'),
   });
-  if (!r.ok) return json({ ok: false, decision: 'denied', cardId, error: r.error, reason: r.reason }, r.status);
+  if (!r.ok) return json({ ok: false, decision: 'denied', cardId, error: r.error, reason: r.reason, ...(r.circuitBreaker ? { status: 'frozen_circuit_breaker', circuitBreaker: r.circuitBreaker } : {}) }, r.status);
   const { authorization, stepUp, card, replay } = r.value;
-  const view = agentCardPublicView(card, nowMs, origin);
+  const view = agentCardPublicView(card, nowMs, origin, deps.store.isFrozen ? await deps.store.isFrozen(cardId) : false);
   if (authorization.status === 'approved') {
     return json({ ok: true, decision: 'approved', cardId, authorizationId: authorization.authorizationId, amountUsd: microUsdToUsdNumber(authorization.amountMicroUsd), remainingUsd: view.remainingUsd, replay }, 200);
   }
@@ -782,6 +856,6 @@ export async function handleStepUpApprove(req: Request, rawStepUpId: string, dep
     stepUpId, decision: body.decision as 'approve' | 'reject', cardId: cardId!, amountMicroUsd: amount!, payee: payee!, origin: reqOrigin!, requestHash: requestHash!, nowMs: now.getTime(),
   });
   if (!r.ok) return json({ ok: false, error: r.error, reason: r.reason, stepUpId }, r.status);
-  const view = agentCardPublicView(r.value.card, now.getTime(), origin);
+  const view = agentCardPublicView(r.value.card, now.getTime(), origin, deps.store.isFrozen ? await deps.store.isFrozen(r.value.card.cardId) : false);
   return json({ ok: true, decision: r.value.stepUp.status, idempotent: r.value.idempotent, ...stepUpView(r.value.stepUp, r.value.card, origin, now.getTime()), remainingUsd: view.remainingUsd, spentUsd: view.spentUsd }, 200);
 }

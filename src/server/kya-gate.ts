@@ -446,10 +446,13 @@ export async function handleKyaJwksGet(
     ok: true,
     name: label + '.passki.eth',
     bound: !!reg.pqAddress,
+    algorithmStandard: { standard: 'NIST FIPS 204', alg: 'ML-DSA-65', securityLevel: 'NIST Level 3', signatureFlag: '0x07' },
     keys: [{
       kid,
       kty: 'AKP',
       alg: 'ML-DSA-65',
+      standard: 'NIST FIPS 204',
+      securityLevel: 'NIST Level 3',
       use: 'sig',
       pqAddress: reg.pqAddress,
       addressDerivation: 'Sui address = 0x || hex(BLAKE2b-256(0x07 || ML-DSA-65 public key))',
