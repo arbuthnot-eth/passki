@@ -330,7 +330,8 @@ export async function checkSuiPayPayment(
     if (normalizeSuiAddress(ev.packageId) !== pinnedPkg) return false;
     if (!ev.module || !SUIPAY_SETTLE_MODULES.has(ev.module)) return false;
     const typeName = ev.type.split('::').pop() ?? '';
-    return SUIPAY_SETTLE_EVENT_RE.test(typeName);
+    // payment::settle (paid from the payer's own coins) announces itself as PaymentMade.
+    return SUIPAY_SETTLE_EVENT_RE.test(typeName) || (ev.module === 'payment' && typeName === 'PaymentMade');
   });
   if (settleEvents.length === 0) {
     return { ok: false, error: 'Transaction did not settle through the pinned SuiPay package' };
@@ -355,7 +356,9 @@ export async function checkSuiPayPayment(
       }
       challengeBound = true;
     } else if (typeof settleEv.json.challenge_id === 'string') {
-      if (settleEv.json.challenge_id !== proof.challengeId) {
+      // The chain stores it as bytes, which Sui GraphQL returns as base64.
+      const id = settleEv.json.challenge_id;
+      if (id !== proof.challengeId && id !== btoa(String.fromCharCode(...new TextEncoder().encode(proof.challengeId)))) {
         return { ok: false, error: 'SuiPay settlement event challenge_id does not match proof challenge' };
       }
       challengeBound = true;

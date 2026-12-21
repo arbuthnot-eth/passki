@@ -96,6 +96,16 @@ async function requestBodyBytes(init: RequestInit): Promise<string | Uint8Array 
 }
 
 /**
+ * How this agent can pay the offer: the merchant's preferred way if possible, otherwise directly from its own coins when
+ * the merchant accepts that too. Null when neither works.
+ */
+export function payableRail(offer: SuiPayOffer, cfg: Pick<SuiPayAgentConfig, 'grantId' | 'allowDirect'>): 'delegate' | 'direct' | null {
+  const accepted = new Set<string>([offerRail(offer), ...(offer.acceptedRails ?? [])]);
+  if (cfg.grantId && accepted.has('delegate')) return 'delegate';
+  return cfg.allowDirect && accepted.has('direct') ? 'direct' : null;
+}
+
+/**
  * Validate the offer against the request and pick the settlement path. Returns the transaction plus metadata.
  * Throws SuiPayError before anything is signed when the offer does not match.
  */
@@ -126,7 +136,7 @@ export async function prepareSuiPaySettlement(offer: SuiPayOffer, url: string, i
   }
   if (offer.intent === 'subscription') throw new SuiPayError('SuiPay subscription offers are not supported by passki-agent', 'subscription');
 
-  const rail = offerRail(offer);
+  const rail = payableRail(offer, cfg);
   const refundable = offer.refundable === true;
   let refund: RefundTerms | undefined;
   if (refundable) {
@@ -142,9 +152,10 @@ export async function prepareSuiPaySettlement(offer: SuiPayOffer, url: string, i
   const readOpts = { network, fetch: hooks.fetch };
   const me = normalizeSuiAddress(hooks.address);
 
-  if (rail === 'delegate' && cfg.grantId) {
-    const status = await inspectSuiPayGrant(cfg.grantId, readOpts);
-    if (!status) throw new SuiPayError('SuiPay grant ' + cfg.grantId + ' not found', 'grant_not_found');
+  if (rail === 'delegate') {
+    const grantId = cfg.grantId!;
+    const status = await inspectSuiPayGrant(grantId, readOpts);
+    if (!status) throw new SuiPayError('SuiPay grant ' + grantId + ' not found', 'grant_not_found');
     const { grant, account, policies } = status;
     if (grant.delegate !== me) throw new SuiPayError('This agent (' + me + ') is not the delegate of grant ' + grant.id, 'not_delegate');
     if (!status.active) throw new SuiPayError('SuiPay grant or account is paused, revoked or expired', 'grant_inactive');
@@ -192,7 +203,7 @@ export async function prepareSuiPaySettlement(offer: SuiPayOffer, url: string, i
     return { tx, network, paid: { rail: 'delegate', function: 'spend_account::' + fn, challengeId: offer.challengeId, amount: offer.amount, asset: offer.asset, payTo: offer.payTo, network, grantId: grant.id, accountId: grant.accountId } };
   }
 
-  if (rail === 'direct' && cfg.allowDirect) {
+  if (rail === 'direct') {
     if (!sameCoin(offer.asset, SUIPAY_USDC[network]) && !sameCoin(offer.asset, '0x2::sui::SUI')) throw new SuiPayError('Unsupported SuiPay asset ' + offer.asset, 'asset');
     const recipient = normalizeSuiAddress(offer.payTo);
     const shard = await suiPaySettlementShard({ challengeId: offer.challengeId, amount: offer.amount, coinType: offer.asset, recipient });
@@ -203,7 +214,7 @@ export async function prepareSuiPaySettlement(offer: SuiPayOffer, url: string, i
     return { tx, network, paid: { rail: 'direct', function: refund ? 'payment::settle_direct_to_refund_vault' : 'payment::settle', challengeId: offer.challengeId, amount: offer.amount, asset: offer.asset, payTo: offer.payTo, network } };
   }
 
-  throw new SuiPayError(rail === 'delegate' ? 'SuiPay delegate offer but no grantId configured' : 'SuiPay ' + rail + ' offer not payable with this configuration', 'not_configured');
+  throw new SuiPayError(offerRail(offer) === 'delegate' ? 'SuiPay delegate offer but no grantId configured' : 'SuiPay ' + offerRail(offer) + ' offer not payable with this configuration', 'not_configured');
 }
 
 export interface SuiPayFetchResult {
@@ -230,8 +241,7 @@ export async function suiPayFetch(url: string, init: RequestInit, cfg: SuiPayAge
   if (res0.status !== 402) return null;
   const offer = readSuiPayChallenge(res0, cfg.deployment ?? SUIPAY_MAINNET);
   if (!offer) return null;
-  const rail = offerRail(offer);
-  if (!(rail === 'delegate' && cfg.grantId) && !(rail === 'direct' && cfg.allowDirect)) return null;
+  if (!payableRail(offer, cfg)) return null;
   await res0.arrayBuffer().catch(() => undefined);
   const { tx, paid, network } = await prepareSuiPaySettlement(offer, url, init, cfg, hooks);
   let digest: string;
