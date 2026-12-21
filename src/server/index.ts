@@ -122,7 +122,9 @@ app.route('/api/alias', createAliasRoutesApp());
 // Circle CCTP V2 native USDC bridge (Ethereum, Base, Solana <-> Sui): /api/bridge/usdc/chains|quote|status|complete
 app.route('/api/bridge/usdc', createUsdcBridgeApp());
 // Passki Streamable HTTP MCP endpoint (Brave Search x402, SuiNS, Mint, Brave Pay, MVR)
-app.route('/mcp', createPasskiMcpApp());
+app.route('/mcp', createPasskiMcpApp({
+  selfFetch: (req, env, ctx) => app.fetch(req, env as Env, ctx),
+}));
 
 // ── CF edge context for SUIAMI CF-history enrichment ────────────────
 // Returns HMAC-signed CF metadata the client encrypts + uploads to
