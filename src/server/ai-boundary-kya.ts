@@ -8,7 +8,7 @@
  *   X-Passki-KYA-Decision    allow | step_up | challenge | deny
  *   X-Passki-KYA-Agent       verified palias (RFC 9421 keyid, or a verified X-Passki-Name ML-DSA-65 signature), else "undeclared"
  *   X-Passki-KYA-Risk-Score  0-100
- *   X-Passki-KYA-Posture     declared_verified | declared_unverified | undeclared_agent | human_browser
+ *   X-Passki-KYA-Posture     declared_verified | declared_web_bot_auth | declared_unverified | undeclared_agent | human_browser
  *
  * Non-breaking by default: unsigned callers are served exactly as before. A caller (or merchant policy) can opt in
  * with "X-Passki-Require-KYA: strict", which requires a declared, verified ML-DSA-65 identity:

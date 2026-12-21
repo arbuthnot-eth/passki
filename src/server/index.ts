@@ -1046,9 +1046,11 @@ function _kyaTrackVelocity(fingerprint: string): { count: number; windowSeconds:
   _kyaVelocity.set(fingerprint, hits.slice(-200));
   return { count: hits.length, windowSeconds: windowMs / 1000 };
 }
+let _webBotAuthDirectories: import('./web-bot-auth.js').DirectoryResolver | null = null;
 app.options('/api/kya/*', async () => (await import('./kya-gate.js')).kyaOptions());
 app.post('/api/kya/verify', async (c) => {
   const m = await import('./kya-gate.js');
+  _webBotAuthDirectories ??= (await import('./web-bot-auth.js')).createDirectoryResolver();
   const hub = c.env.PASSKI_X402_HUB;
   const stub = hub ? hub.get(hub.idFromName('kya-rfc9421-replay')) : null;
   return m.handleKyaVerifyPost(c.req.raw, {
@@ -1061,6 +1063,7 @@ app.post('/api/kya/verify', async (c) => {
       return pq?.address ? { bound: true, pqAddress: pq.address } : { bound: false };
     },
     consumeNonce: stub ? (key: string, expiresAtMs: number) => stub.replayConsume(key, { expiresAtMs, network: 'kya-rfc9421' }) : null,
+    resolveDirectory: _webBotAuthDirectories,
     velocity: _kyaTrackVelocity,
   });
 });

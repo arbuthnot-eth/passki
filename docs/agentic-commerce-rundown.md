@@ -367,6 +367,11 @@ schemas) and by enforcing agent identity policy at the edge boundary.
 - **Workers AI model catalog:** `GET /api/ai/v1/models` now also lists `$` per-call pricing (`$0.00`, free within a daily
   token quota), SuiPay / x402 payment requirements (none on `/api/ai/v1`; paid Sui Agent Payments inference lives at
   merchants such as `suipay-gateway.sui.io`) and the supported RFC 9421 KYA headers.
+- **Web Bot Auth** (draft-ietf-webbotauth-httpsig-protocol-01): `POST /api/kya/verify` also recognizes the open standard that
+  outside agents and crawlers sign with (Ed25519, tag `web-bot-auth`, keys published at the `Signature-Agent` URL). A verified one gets
+  the posture `declared_web_bot_auth` and an `agentUrl`. That proves who controls the URL, not that they are trusted, so plain reads
+  are allowed and anything that changes state or carries a `$` amount needs a human. Unreadable key directories give
+  `challenge`; forged or expired signatures give `deny`. It never satisfies strict mode, which still needs a Passki ML-DSA-65 identity.
 - **Boundary KYA on `/api/ai/v1`:** every request is classified by `kya-gate.ts` at the Cloudflare edge and every response
   carries `X-Passki-KYA-Decision`, `X-Passki-KYA-Agent`, `X-Passki-KYA-Risk-Score` and `X-Passki-KYA-Posture`. Unsigned
   callers are served exactly as before. `X-Passki-Require-KYA: strict` requires a declared, verified ML-DSA-65 identity

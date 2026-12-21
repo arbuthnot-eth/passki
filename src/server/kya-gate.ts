@@ -6,6 +6,8 @@
  *
  *   declared_verified   valid RFC 9421 ML-DSA-65 signature (tag passki-kya-v1) + palias binding + fresh
  *                       timestamps + non-replayed nonce               -> allow (step_up above a $ threshold)
+ *   declared_web_bot_auth valid Web Bot Auth signature (tag web-bot-auth): we know which URL signed it, not a palias
+ *                       -> allow plain reads; step_up for anything that changes state or carries a $ amount
  *   declared_unverified claims to be an agent (Signature / Signature-Input / X-Passki-Agent) but the
  *                       attestation is invalid, expired, tampered, unbound or replayed -> deny (fail closed)
  *   undeclared_agent    no valid attestation, but automation / undeclared-agent signals fire
@@ -25,8 +27,9 @@ import {
   type KyaNonceConsumer,
   type Rfc9421FailureReason,
 } from '../../packages/passki-agent/src/rfc9421.js';
+import { claimsWebBotAuth, verifyWebBotAuth, type DirectoryResolver } from './web-bot-auth.js';
 
-export type KyaPosture = 'declared_verified' | 'declared_unverified' | 'undeclared_agent' | 'human_browser';
+export type KyaPosture = 'declared_verified' | 'declared_web_bot_auth' | 'declared_unverified' | 'undeclared_agent' | 'human_browser';
 export type KyaDecision = 'allow' | 'step_up' | 'challenge' | 'deny';
 
 export interface KyaSignal {
@@ -60,6 +63,8 @@ export interface KyaVelocityInfo {
 export interface KyaGateDeps {
   resolvePublicKey: KyaKeyResolver;
   consumeNonce?: KyaNonceConsumer;
+  /** Reads Web Bot Auth key directories. Without it those signatures stay unverified. */
+  resolveDirectory?: DirectoryResolver;
   /** Recent request velocity for this client (optional). */
   velocity?: KyaVelocityInfo | null;
   now?: number;
@@ -73,6 +78,8 @@ export interface KyaGateResult {
   palias: string | null;
   keyid: string | null;
   cardId: string | null;
+  /** Verified Web Bot Auth identity: the URL that publishes the signing key. */
+  agentUrl?: string;
   reason: string;
   amountUsd: number | null;
   maxAutonomousUsd: number | null;
@@ -186,6 +193,31 @@ export async function evaluateKyaRequest(
   const base = { palias: null, keyid: null, cardId: null, amountUsd, maxAutonomousUsd, replayChecked: false };
 
   const declares = h['signature'] != null || h['signature-input'] != null || h['x-passki-agent'] != null;
+  // X-Passki-Agent claims a palias, which only a passki-kya-v1 signature can prove.
+  if (h['x-passki-agent'] == null && h['signature'] != null && claimsWebBotAuth(req.headers)) {
+    const w = await verifyWebBotAuth(
+      { method, url: req.url, headers: req.headers, body: req.body },
+      { resolveDirectory: deps.resolveDirectory ?? (async () => null), ...(deps.consumeNonce ? { consumeNonce: deps.consumeNonce } : {}), ...(deps.now != null ? { now: deps.now } : {}) },
+    );
+    const seen = { ...base, keyid: w.keyid, replayChecked: w.replayChecked };
+    if (w.outcome !== 'verified') {
+      const invalid = w.outcome === 'invalid';
+      return {
+        ...seen, posture: 'declared_unverified', decision: invalid ? 'deny' : 'challenge', riskScore: invalid ? 100 : 50,
+        signals: [{ code: 'web_bot_auth_' + w.reason, weight: invalid ? 100 : 50, detail: 'Web Bot Auth signature is ' + w.outcome }],
+        reason: 'web_bot_auth_' + w.reason,
+      };
+    }
+    const signals: KyaSignal[] = [{ code: 'web_bot_auth_verified', weight: 0, detail: 'signed by a key published at ' + w.agentUrl }];
+    if (!w.replayChecked) signals.push({ code: 'replay_not_checked', weight: 0, detail: 'the signature carries no nonce, or no replay store is configured' });
+    if (!w.requestBound) signals.push({ code: 'signature_covers_host_only', weight: 0, detail: 'the signature could be reused for another path on this host until it expires' });
+    if (!w.bodyBound) signals.push({ code: 'body_not_signed', weight: 0, detail: 'the signature does not cover the request body' });
+    const read = (method === 'GET' || method === 'HEAD') && amountRaw == null;
+    return {
+      ...seen, posture: 'declared_web_bot_auth', decision: read ? 'allow' : 'step_up', riskScore: read ? 10 : 30, agentUrl: w.agentUrl!, signals,
+      reason: read ? 'web_bot_auth_verified' : 'web_bot_auth_needs_human_approval',
+    };
+  }
   if (declares) {
     if (h['signature'] == null || h['signature-input'] == null) {
       return {
@@ -258,6 +290,7 @@ export interface KyaRouteDeps {
   resolvePublicKey: KyaKeyResolver;
   /** Atomic nonce consume (existing PASSKI_X402_HUB replay store). Null = unavailable. */
   consumeNonce: KyaNonceConsumer | null;
+  resolveDirectory?: DirectoryResolver;
   /** Velocity tracker keyed by client fingerprint (optional, isolate-local). */
   velocity?: (fingerprint: string) => KyaVelocityInfo;
   now?: number;
@@ -363,6 +396,7 @@ async function evaluateDescriptor(
     {
       resolvePublicKey: deps.resolvePublicKey,
       ...(deps.consumeNonce ? { consumeNonce: deps.consumeNonce } : {}),
+      ...(deps.resolveDirectory ? { resolveDirectory: deps.resolveDirectory } : {}),
       velocity,
       ...(deps.now != null ? { now: deps.now } : {}),
     },
@@ -370,7 +404,7 @@ async function evaluateDescriptor(
   const status = result.decision === 'deny' ? 403 : result.decision === 'allow' ? 200 : 202;
   return kyaJson({
     ok: result.decision !== 'deny',
-    standard: 'IETF RFC 9421 HTTP Message Signatures, ML-DSA-65 (NIST FIPS 204), tag passki-kya-v1',
+    standard: 'IETF RFC 9421 HTTP Message Signatures: ML-DSA-65 (NIST FIPS 204) with tag passki-kya-v1, or Web Bot Auth (Ed25519, tag web-bot-auth)',
     ...result,
   }, status);
 }

@@ -152,7 +152,7 @@ export const CAPABILITIES: readonly Capability[] = [
   },
   {
     id: 'kya.risk-gate', category: 'kya', title: 'RFC 9421 KYA Risk Gate',
-    summary: 'Classify a request as declared_verified / declared_unverified / undeclared_agent / human_browser with a 0-100 risk score; JWKS per palias.',
+    summary: 'Classify a request as declared_verified / declared_web_bot_auth / declared_unverified / undeclared_agent / human_browser with a 0-100 risk score; JWKS per palias.',
     endpoints: [
       { method: 'GET', path: '/api/kya/jwks/:name', params: [palias], execute: 'read' },
       { method: 'POST', path: '/api/kya/verify', execute: 'plan', note: 'Body { method, url, headers, body?, maxAutonomousUsd? }.' },
