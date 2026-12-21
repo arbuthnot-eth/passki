@@ -15,6 +15,12 @@ import { fetchAnchoredReceiptBatch, flushReceiptBatch, isReceiptBatchId, receipt
 import { inspectAgentVault } from './agent-vault.js';
 import { normalizeMaxPriceUsd } from './usd.js';
 import { runAgentDoctor } from './doctor.js';
+import {
+  signWithAgentDWallet, normalizeDWalletCurve, parseSignMessageHex, type DWalletPolicyApproval,
+} from './dwallet-sign.js';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 
 /** walrusReceipt tool argument: true/false, or { publisherUrl?, publisherToken?, uploadRelayUrl?, maxTipUsd?, aggregatorUrl?, epochs? }. Absent = env PASSKI_WALRUS_RECEIPTS. */
 function walrusArg(v: unknown): WalrusReceiptOption | undefined {
@@ -200,6 +206,23 @@ export const AGENT_MCP_TOOLS = [
     },
   },
   {
+    name: 'passki_dwallet_sign',
+    description: 'Sign a message with this agent\'s Ika dWallet (2PC-MPC: the agent\'s encrypted user share plus the Ika network), with no EVM or Solana private key on disk. curve secp256k1 (default; EVM/Bitcoin): digest is the hex message Ika hashes with keccak256, and the result includes the 65-byte EVM signature (r||s||v) recovered against the dWallet Ethereum address. For an EIP-3009 authorization pass the EIP-712 preimage 0x1901||domainSeparator||structHash. curve ed25519: digest is the Solana message. Optional policyId routes approval through the on-chain x402_dwallet_policy Move policy (needs cardId, origin and amountUsd, the $ spend the policy records). The agent pays the IKA presign/sign fees.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        digest: { type: 'string', description: 'Hex message to sign (secp256k1: the bytes Ika keccak256-hashes; ed25519: the message)' },
+        curve: { type: 'string', enum: ['secp256k1', 'ed25519'], description: 'dWallet curve (default secp256k1)' },
+        policyId: { type: 'string', description: 'Shared x402_dwallet_policy object id (secp256k1 only)' },
+        policyPackage: { type: 'string', description: 'Published package id of x402_dwallet_policy (or PASSKI_X402_DWALLET_POLICY_PACKAGE)' },
+        cardId: { type: 'string', description: 'Agent card id inside the policy' },
+        origin: { type: 'string', description: 'x402 origin the card is scoped to' },
+        amountUsd: { type: ['number', 'string'], description: 'Spend in US dollars ($) recorded by the policy, e.g. 0.003' },
+      },
+      required: ['digest'],
+    },
+  },
+  {
     name: 'passki_stealth_address',
     description: "Unlinkable per-app addresses: the agent's own app-scoped Sui address + ERC-5564 EVM stealth address for an app/domain, or (with metaAddress) a one-time stealth address for someone else's st:eth: meta-address.",
     inputSchema: {
@@ -351,6 +374,34 @@ export function createAgentMcpServer(agent: PasskiAgent, opts: AgentMcpOptions =
           ...queueOpts(args),
           ...(opts.fetch ? { fetch: opts.fetch } : {}),
         });
+      }
+      case 'passki_dwallet_sign': {
+        const curve = normalizeDWalletCurve(args.curve);
+        const message = parseSignMessageHex(args.digest);
+        const label = agent.name ?? agent.address;
+        const keyDir = typeof process !== 'undefined' && process.env?.PASSKI_AGENT_DIR ? process.env.PASSKI_AGENT_DIR : join(homedir(), '.passki', 'agents');
+        const metaPath = join(keyDir, label + '.json.dwallet-' + curve + '.json');
+        let isFile = false;
+        try { isFile = statSync(metaPath).isFile(); } catch { isFile = false; }
+        if (!existsSync(metaPath) || !isFile) throw new Error('no ' + curve + ' dWallet for this agent; run: passki-agent dwallet create ' + label + ' --curve ' + curve);
+        const metadata = JSON.parse(readFileSync(metaPath, 'utf8'));
+        let policy: DWalletPolicyApproval | null = null;
+        if (typeof args.policyId === 'string' && args.policyId) {
+          if (args.cardId == null || typeof args.origin !== 'string' || !args.origin || args.amountUsd == null) throw new Error('policyId needs cardId, origin and amountUsd (the $ spend the policy records)');
+          if (!/^\d+$/.test(String(args.cardId))) throw new Error('cardId must be a non-negative integer');
+          const t = String(args.amountUsd).trim().replace(/^\$/, '');
+          if (!/^\d*\.?\d+$/.test(t) || (t.split('.')[1]?.length ?? 0) > 6) throw new Error('amountUsd must be a dollar amount with at most 6 decimals');
+          const [w, f = ''] = t.split('.');
+          policy = {
+            policyId: args.policyId,
+            ...(typeof args.policyPackage === 'string' && args.policyPackage ? { packageId: args.policyPackage } : {}),
+            cardId: String(args.cardId), origin: args.origin,
+            amountMicroUsd: BigInt(w || '0') * 1_000_000n + BigInt((f + '000000').slice(0, 6)),
+          };
+        }
+        const signer = agent as unknown as { address: string; ikaEncryptionSeed(): Uint8Array; executeTransaction(tx: unknown): Promise<string>; fullName: string | null };
+        const r = await signWithAgentDWallet(signer, { curve, metadata, message, policy });
+        return { palias: signer.fullName, ...r };
       }
       case 'passki_stealth_address': {
         if (typeof args.metaAddress === 'string' && args.metaAddress) return generateStealthAddress(args.metaAddress);

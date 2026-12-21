@@ -84,6 +84,11 @@ import {
   usdAssetKind,
   runAgentDoctor,
   formatDoctorReport,
+  signWithAgentDWallet,
+  createDWalletEvmX402Signer,
+  normalizeDWalletCurve,
+  parseSignMessageHex,
+  type DWalletPolicyApproval,
 } from './index.js';
 import { buildAgentNameLookupUrl, buildAiUsageUrl, sanitizeSignedAiHeaders } from './outbound-safe.js';
 
@@ -115,7 +120,7 @@ const flag = (name: string) => {
   return i >= 0 ? args[i + 1] : undefined;
 };
 /** Flags that take no value (so the next argument stays positional). */
-const BOOL_FLAGS = new Set(['--generate', '--suipay-direct', '--sponsor-gas', '--no-tools', '--json', '--stealth', '--dev', '--no-claim', '--check-funds', '--local', '--allow-pseudonymous', '--fresh', '--standard', '--cascade', '--walrus-receipt', '--walrus-receipt-queue', '--dry-run', '--passki-anchor', '--online', '--testnet']);
+const BOOL_FLAGS = new Set(['--dwallet', '--generate', '--suipay-direct', '--sponsor-gas', '--no-tools', '--json', '--stealth', '--dev', '--no-claim', '--check-funds', '--local', '--allow-pseudonymous', '--fresh', '--standard', '--cascade', '--walrus-receipt', '--walrus-receipt-queue', '--dry-run', '--passki-anchor', '--online', '--testnet']);
 const positional = args.filter((a, i) => !a.startsWith('--') && !(i > 0 && args[i - 1].startsWith('--') && !BOOL_FLAGS.has(args[i - 1])));
 /** All values of a repeatable flag (e.g. --header). */
 const flagAll = (name: string) => args.flatMap((a, i) => (a === `--${name}` && args[i + 1] != null ? [args[i + 1]] : []));
@@ -257,6 +262,39 @@ async function bridge() {
   }
 }
 
+/** Stored dWallet metadata path written by 'dwallet create': <key file>.dwallet-<curve>.json. */
+function dwalletMetadataFile(label: string | undefined, agent: PasskiAgent, curve: string): string {
+  const base = label && !existsSync(label) ? keyPath(label) : (label ?? join(dir, agent.address));
+  return base + '.dwallet-' + curve + '.json';
+}
+function readDWalletMetadata(label: string | undefined, agent: PasskiAgent, curve: string): unknown {
+  const p = dwalletMetadataFile(label, agent, curve);
+  if (!isFile(p)) die('no ' + curve + ' dWallet for this agent (expected ' + p + '); run: passki-agent dwallet create ' + (label ?? '<agent>') + ' --curve ' + curve);
+  try { return JSON.parse(readFileSync(p, 'utf8')); } catch { die('dWallet metadata ' + p + ' is not valid JSON'); }
+}
+/** Policy approval options from flags: --policy-id, --policy-package, --card-id, --origin, --amount-usd. */
+function dwalletPolicyFromFlags(): DWalletPolicyApproval | null {
+  const policyId = flag('policy-id');
+  if (!policyId) return null;
+  const cardId = flag('card-id');
+  if (cardId != null && !/^\d+$/.test(cardId)) die('--card-id must be a non-negative integer');
+  const amountUsd = flag('amount-usd');
+  let amountMicroUsd: bigint | undefined;
+  if (amountUsd != null) {
+    const t = amountUsd.replace(/^\$/, '');
+    if (!/^\d*\.?\d+$/.test(t) || (t.split('.')[1]?.length ?? 0) > 6) die('--amount-usd must be a dollar amount with at most 6 decimals, e.g. 0.003 or $0.003');
+    const [w, f = ''] = t.split('.');
+    amountMicroUsd = BigInt(w || '0') * 1_000_000n + BigInt((f + '000000').slice(0, 6));
+  }
+  return {
+    policyId,
+    ...(flag('policy-package') ? { packageId: flag('policy-package') } : {}),
+    ...(cardId != null ? { cardId } : {}),
+    ...(flag('origin') ? { origin: flag('origin') } : {}),
+    ...(amountMicroUsd !== undefined ? { amountMicroUsd } : {}),
+  };
+}
+
 async function dwallet() {
   const sub = positional[1];
   switch (sub) {
@@ -286,8 +324,27 @@ async function dwallet() {
       out({ ok: true, owner: agent.address, dwallets: results });
       return;
     }
+    case 'sign': {
+      const label = positional[2];
+      const usage = 'usage: passki-agent dwallet sign <agent> --digest <hex> [--curve secp256k1|ed25519] [--policy-id <id> --card-id <n> --origin <x402 origin> --amount-usd <$> [--policy-package <id>]]';
+      if (!label) die(usage);
+      let curve: 'secp256k1' | 'ed25519';
+      let message: Uint8Array;
+      try { curve = normalizeDWalletCurve(flag('curve')); message = parseSignMessageHex(flag('digest')); } catch (e) { die(e instanceof Error ? e.message : String(e)); }
+      const agent = load(label);
+      const metadata = readDWalletMetadata(label, agent!, curve!);
+      const policy = dwalletPolicyFromFlags();
+      if (policy && (policy.cardId === undefined || policy.origin === undefined || policy.amountMicroUsd === undefined)) {
+        die('--policy-id needs --card-id <n>, --origin <x402 origin> and --amount-usd <$> (the $ spend the policy records)');
+      }
+      try {
+        const r = await signWithAgentDWallet(agent!, { curve: curve!, metadata, message, policy, onStatus: (m) => process.stderr.write(m + '\n') });
+        out({ ok: true, palias: agent!.fullName, ...r });
+      } catch (e) { die(e instanceof Error ? e.message : String(e)); }
+      return;
+    }
     default:
-      die('usage: passki-agent dwallet create <agent> [--curve secp256k1|ed25519|both]   (run passki-agent with no arguments for help)');
+      die('usage: passki-agent dwallet create <agent> [--curve secp256k1|ed25519|both] | dwallet sign <agent> --digest <hex> [--curve secp256k1|ed25519] [--policy-id <id> ...]   (run passki-agent with no arguments for help)');
   }
 }
 
@@ -514,6 +571,26 @@ async function main() {
           walrusReceipt,
         });
         out({ status: r.status, paid: r.suipayPaid ?? r.paid, receipt: r.receipt, data: r.data, ...(r.walrusReceipt ? { walrusReceipt: r.walrusReceipt } : {}) });
+        return;
+      }
+      if (args.includes('--dwallet')) {
+        // Zero-local-key Base x402: the agent's Ika secp256k1 dWallet signs the EIP-3009 authorization.
+        const metadata = readDWalletMetadata(positional[1], agent, 'secp256k1');
+        const policy = dwalletPolicyFromFlags();
+        if (policy && (policy.cardId === undefined || policy.origin === undefined)) die('--policy-id on fetch --dwallet needs --card-id <n> and --origin <x402 origin>');
+        const signer = createDWalletEvmX402Signer({ agent, metadata, policy, ...(maxPriceUsd !== undefined ? { maxPriceUsd } : {}), onStatus: (m) => process.stderr.write(m + '\n') });
+        try {
+          await signer.ready();
+          const r = await signer.fetch(url, reqInit, {
+            prefer: prefer as X402AssetKind | undefined,
+            preferNetwork: preferNetworkOpt() ?? 'base',
+            maxPrice: max != null ? { USDC: max, SUI: max } : undefined,
+            pay: (c) => agent.sendX402Payment(c),
+            onPaying: (c) => payingLine(c.kind, c.amount, c.payTo, c.network),
+            signHeaders: agent.name ? (payment) => agent.aiHeaders(payment) : undefined,
+          });
+          out({ status: r.status, paid: r.paid, receipt: r.receipt, data: r.data, signedBy: { kind: 'ika-dwallet', dwalletId: signer.dwalletId, payer: signer.address } });
+        } catch (e) { die(e instanceof Error ? e.message : String(e)); }
         return;
       }
       const r = await agent.fetch(url, reqInit, {
@@ -790,6 +867,11 @@ async function main() {
   persona revoke <owner> <id> [--cascade]       stop new claims (cascade: mark its names revoked)
 
   dwallet create <agent> [--curve secp256k1|ed25519|both]
+  dwallet sign <agent> --digest <hex> [--curve secp256k1|ed25519] [--policy-id <id> --card-id <n> --origin <o> --amount-usd <$>]
+                                                sign with the agent's Ika dWallet (2PC-MPC, no EVM/Solana key); secp256k1 --digest is the
+                                                message Ika hashes with keccak256 (for EIP-3009: the EIP-712 preimage)
+  fetch <name> <url> --dwallet [--max-price-usd <$>] [--policy-id <id> --card-id <n> --origin <o>]
+                                                pay Base x402 with the agent's Ika secp256k1 dWallet (no local EVM private key)
                                                 the agent creates (and pays for) its own dWallet from its locally prepared DKG:
                                                 ~0.06 SUI gas plus 4 IKA or a few cents of USDC (bought in the same tx)
 

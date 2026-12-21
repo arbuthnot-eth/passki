@@ -89,6 +89,7 @@ const queueReceiptHook = (agentName: string, envelope: AgentReceiptEnvelope, cfg
   enqueueAgentReceipt(agentName, envelope, cfg.queueDir ? { queueDir: cfg.queueDir } : {});
 export * from './agent-vault.js';
 export * from './x402-evm.js';
+export * from './dwallet-sign.js';
 import { evmAccountFromPrivateKey, x402FetchMultiChain, type EvmAccount, type X402NetworkPreference, type MultiChainX402Result } from './x402-evm.js';
 import { SuiGrpcClient } from '@mysten/sui/grpc';
 
