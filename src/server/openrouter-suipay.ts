@@ -1,0 +1,239 @@
+/**
+ * Paid DeepSeek V4.1 Flash (1214) over OpenRouter, gated by SuiPay (Sui Agent Payments) MPP.
+ *
+ *   GET  /api/ai/v1/openrouter/deepseek-v4.1-flash-1214  — terms (price, model, how to pay)
+ *   POST /api/ai/v1/openrouter/deepseek-v4.1-flash-1214  — body { prompt } or { messages }
+ *
+ * Unpaid POST: 402 with a SuiPay `WWW-Authenticate: Payment ...` offer for $0.005 USDC on
+ * Sui mainnet, paid to brando.passki.eth's address (same payout rule as /api/license).
+ * Paid POST: `Authorization: Payment <proof>`; the settlement is verified on chain with the
+ * fail-closed SuiPay verifier, the digest is claimed once in the license ledger, then the
+ * prompt is sent to OpenRouter with the fixed model `deepseek/deepseek-v4.1-flash-1214`.
+ * The upstream URL and model are constants; nothing in the request can redirect them.
+ * Both routes sit behind the /api/ai/v1 RFC 9421 KYA boundary (see index.ts).
+ */
+import { normalizeSuiAddress } from '@mysten/sui/utils';
+import { SUIPAY_MAINNET_PACKAGE, SUIPAY_USDC } from '../suipay.js';
+import {
+  buildPasskiSuiPayChallenge,
+  decodeSuiPayProof,
+  verifySuiPayPayment,
+  type SuiPayTxFacts,
+} from './suipay-verify.js';
+import type { NameAddressResolver } from './web4-open-models.js';
+import type { LedgerLookup } from './creator-license.js';
+import type { PasskiLicenseLedger } from './agents/passki-license-ledger.js';
+
+export const OPENROUTER_CHAT_URL = 'https://openrouter.ai/api/v1/chat/completions';
+export const DEEPSEEK_V41_FLASH_MODEL = 'deepseek/deepseek-v4.1-flash-1214';
+export const OPENROUTER_ROUTE_PATH = '/api/ai/v1/openrouter/deepseek-v4.1-flash-1214';
+/** $0.005 USDC per call (6 decimals), same as Sui Agent Payments' $0.005 AI calls. */
+export const OPENROUTER_PRICE_USDC_MICROS = 5_000;
+export const OPENROUTER_PAYOUT_LABEL = 'brando';
+const MAX_PROMPT_BYTES = 16_000;
+const MAX_OUTPUT_TOKENS = 1024;
+const LEDGER_NAME = 'merchant:openrouter-deepseek-v41-flash';
+
+export interface OpenRouterSuiPayEnv {
+  OPENROUTER_API_KEY?: string;
+  PASSKI_LICENSE_LEDGER?: DurableObjectNamespace<PasskiLicenseLedger>;
+}
+
+export interface OpenRouterSuiPayDeps {
+  resolveName: NameAddressResolver;
+  fetchSuiPayTx?: (digest: string) => Promise<SuiPayTxFacts | null>;
+  fetch?: typeof fetch;
+  now?: () => number;
+  getLedger?: LedgerLookup;
+}
+
+const defaultLedgerLookup: LedgerLookup = async (ns, name) => (await import('agents')).getAgentByName(ns, name) as never;
+
+const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
+  new Response(JSON.stringify(body, null, 2), {
+    status,
+    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'access-control-allow-origin': '*', ...headers },
+  });
+
+export const OPENROUTER_MODEL_ENTRY = {
+  id: 'deepseek-v4.1-flash-1214',
+  object: 'model',
+  created: 0,
+  owned_by: 'DeepSeek',
+  passki: {
+    provider: 'openrouter',
+    upstreamModel: DEEPSEEK_V41_FLASH_MODEL,
+    license: 'MIT',
+    endpoint: `POST https://passki.xyz${OPENROUTER_ROUTE_PATH}`,
+    pricing: { priceUsd: 0.005, priceUsdFormatted: '$0.005', unit: 'per call', asset: 'USDC', network: 'sui:mainnet', rail: 'SuiPay MPP (delegate or direct)' },
+  },
+} as const;
+
+export function handleOpenRouterTerms(env: OpenRouterSuiPayEnv, origin: string): Response {
+  return json({
+    ...OPENROUTER_MODEL_ENTRY,
+    url: `${origin}${OPENROUTER_ROUTE_PATH}`,
+    available: Boolean(env.OPENROUTER_API_KEY && env.PASSKI_LICENSE_LEDGER),
+    request: { prompt: 'string (or messages: [{role, content}])', maxBytes: MAX_PROMPT_BYTES },
+    howToPay: 'POST without payment to get a 402 SuiPay offer, pay it in USDC on Sui mainnet, then retry the identical request with Authorization: Payment <proof>. passki-agent: passki-agent fetch <agent> <url> --method POST --data \'{"prompt":"..."}\' --suipay-grant <id> --stealth --sponsor-gas',
+  });
+}
+
+type ChatMessage = { role: 'system' | 'user' | 'assistant'; content: string };
+
+function parsePrompt(bodyText: string): { messages: ChatMessage[] } | { error: string } {
+  let b: unknown;
+  try { b = JSON.parse(bodyText); } catch { return { error: 'Body must be JSON' }; }
+  if (!b || typeof b !== 'object' || Array.isArray(b)) return { error: 'Body must be a JSON object' };
+  const o = b as Record<string, unknown>;
+  for (const k of Object.keys(o)) if (k !== 'prompt' && k !== 'messages') return { error: `Unknown field "${k}"; only prompt or messages are accepted` };
+  let messages: ChatMessage[];
+  if (typeof o.prompt === 'string' && o.messages === undefined) {
+    if (!o.prompt.trim()) return { error: 'prompt must be non-empty' };
+    messages = [{ role: 'user', content: o.prompt }];
+  } else if (Array.isArray(o.messages) && o.prompt === undefined) {
+    if (!o.messages.length || o.messages.length > 32) return { error: 'messages must have 1-32 items' };
+    messages = [];
+    for (const m of o.messages as unknown[]) {
+      const mm = m as Record<string, unknown>;
+      if (!mm || typeof mm !== 'object' || typeof mm.content !== 'string' || !['system', 'user', 'assistant'].includes(String(mm.role))) {
+        return { error: 'each message needs role system|user|assistant and string content' };
+      }
+      messages.push({ role: mm.role as ChatMessage['role'], content: mm.content });
+    }
+  } else {
+    return { error: 'Send exactly one of prompt or messages' };
+  }
+  const bytes = messages.reduce((n, m) => n + new TextEncoder().encode(m.content).length, 0);
+  if (bytes > MAX_PROMPT_BYTES) return { error: `Prompt is too long (max ${MAX_PROMPT_BYTES} bytes)` };
+  return { messages };
+}
+
+async function payoutAddress(resolveName: NameAddressResolver): Promise<string | null> {
+  const addrs = await resolveName(OPENROUTER_PAYOUT_LABEL).catch(() => []);
+  return addrs[0] ? normalizeSuiAddress(addrs[0]) : null;
+}
+
+export async function handleOpenRouterDeepSeek(request: Request, env: OpenRouterSuiPayEnv, deps: OpenRouterSuiPayDeps): Promise<Response> {
+  if (!env.OPENROUTER_API_KEY) return json({ error: { message: 'OpenRouter is not configured on this gateway', type: 'not_configured' } }, 503);
+  if (!env.PASSKI_LICENSE_LEDGER) return json({ error: { message: 'Payment ledger unavailable', type: 'unavailable' } }, 503);
+
+  const bodyText = await request.text();
+  const parsed = parsePrompt(bodyText);
+  if ('error' in parsed) return json({ error: { message: parsed.error, type: 'invalid_request' } }, 400);
+
+  const payTo = await payoutAddress(deps.resolveName);
+  if (!payTo) return json({ error: { message: 'Payout address unavailable', type: 'unavailable' } }, 503);
+
+  const url = new URL(request.url);
+  const resource = `${url.origin}${url.pathname}`;
+  const { wwwAuthenticate } = await buildPasskiSuiPayChallenge({
+    resource,
+    description: 'DeepSeek V4.1 Flash 1214 via OpenRouter',
+    amount: OPENROUTER_PRICE_USDC_MICROS,
+    payTo,
+    now: deps.now?.(),
+  });
+  const challengeHeaders = { 'WWW-Authenticate': wwwAuthenticate };
+  const offerBody = {
+    error: 'Payment required',
+    price: '$0.005',
+    amount: String(OPENROUTER_PRICE_USDC_MICROS),
+    asset: SUIPAY_USDC['sui:mainnet'],
+    network: 'sui:mainnet',
+    payTo,
+    model: DEEPSEEK_V41_FLASH_MODEL,
+  };
+
+  const authHeader = request.headers.get('authorization');
+  const proof = decodeSuiPayProof(authHeader);
+  if (proof === null) return json(offerBody, 402, challengeHeaders);
+  if ('error' in proof) return json({ ...offerBody, error: proof.error }, 402, challengeHeaders);
+
+  const ledger = await (deps.getLedger ?? defaultLedgerLookup)(env.PASSKI_LICENSE_LEDGER, LEDGER_NAME);
+  let payer = '';
+  const verified = await verifySuiPayPayment(
+    authHeader,
+    {
+      payTo,
+      amount: BigInt(OPENROUTER_PRICE_USDC_MICROS),
+      asset: SUIPAY_USDC['sui:mainnet'],
+      packageId: SUIPAY_MAINNET_PACKAGE,
+      network: 'sui:mainnet',
+      resource,
+      now: deps.now?.(),
+    },
+    {
+      fetchTx: deps.fetchSuiPayTx,
+      consumeDigest: async (digest, check) => {
+        payer = check.payer;
+        const claimed = await ledger.claim({
+          id: `or_${digest.slice(0, 16)}`,
+          createdAt: deps.now?.() ?? Date.now(),
+          creator: `${OPENROUTER_PAYOUT_LABEL}.passki.eth`,
+          item: 'deepseek-v4.1-flash-1214',
+          title: 'DeepSeek V4.1 Flash 1214 via OpenRouter',
+          priceMist: String(OPENROUTER_PRICE_USDC_MICROS),
+          paidMist: check.paid.toString(),
+          payer: check.payer,
+          agentName: null,
+          postQuantum: true,
+          digest,
+          network: 'sui:mainnet',
+          explorer: `https://suiscan.xyz/mainnet/tx/${digest}`,
+        });
+        return claimed.ok;
+      },
+    },
+  );
+  if (!verified.ok) return json({ ...offerBody, error: verified.error }, verified.status, verified.status === 402 ? challengeHeaders : {});
+
+  let upstream: Response;
+  try {
+    upstream = await (deps.fetch ?? fetch)(OPENROUTER_CHAT_URL, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${env.OPENROUTER_API_KEY}`,
+        'HTTP-Referer': 'https://passki.xyz',
+        'X-Title': 'Passki',
+      },
+      body: JSON.stringify({ model: DEEPSEEK_V41_FLASH_MODEL, messages: parsed.messages, max_tokens: MAX_OUTPUT_TOKENS }),
+    });
+  } catch {
+    return json({ error: { message: 'OpenRouter could not be reached', type: 'upstream_error' }, payment: { txDigest: verified.digest } }, 502);
+  }
+  if (!upstream.ok) {
+    return json({ error: { message: `OpenRouter returned HTTP ${upstream.status}`, type: 'upstream_error' }, payment: { txDigest: verified.digest } }, 502);
+  }
+  const data = (await upstream.json().catch(() => null)) as null | {
+    id?: string; model?: string; provider?: string;
+    choices?: Array<{ message?: { content?: string | null; reasoning?: string | null }; finish_reason?: string }>;
+    usage?: unknown;
+  };
+  const choice = data?.choices?.[0];
+  if (!data || !choice) return json({ error: { message: 'OpenRouter returned no completion', type: 'upstream_error' }, payment: { txDigest: verified.digest } }, 502);
+
+  return json({
+    id: data.id ?? null,
+    object: 'chat.completion',
+    model: data.model ?? null,
+    provider: 'openrouter',
+    upstreamProvider: data.provider ?? null,
+    completion: choice.message?.content ?? '',
+    ...(choice.message?.reasoning ? { reasoning: choice.message.reasoning } : {}),
+    finishReason: choice.finish_reason ?? null,
+    usage: data.usage ?? null,
+    paid: {
+      rail: verified.rail,
+      txDigest: verified.digest,
+      payer,
+      amount: verified.paid.toString(),
+      amountUsd: Number(verified.paid) / 1e6,
+      asset: verified.asset,
+      network: verified.network,
+      explorer: `https://suiscan.xyz/mainnet/tx/${verified.digest}`,
+    },
+    receipt: verified.receipt,
+  }, 200, { 'Payment-Receipt': verified.receiptHeader });
+}

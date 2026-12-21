@@ -15,6 +15,7 @@
  *   GET  /api/ai/v1/usage            — caller's usage today + receipts
  */
 import type { PasskiX402Hub } from './agents/passki-x402-hub.js';
+import { OPENROUTER_MODEL_ENTRY } from './openrouter-suipay.js';
 import { resolveHandleProfile, normalizeHandleLabel, parsePaymentAmountUsd } from './handle-profile.js';
 import { auditEnsNameLive, normalizeAuditName } from './ens-audit-page.js';
 import { parsePqRecord, pqNameLabel } from './pq-names.js';
@@ -828,6 +829,7 @@ export function handleModelsRequest(): Response {
         pricing: { priceUsd: 0, priceUsdFormatted: '$0.00', unit: 'per call', note: 'Free within a daily token quota; no payment is required.' },
       },
     })),
+    paid: [OPENROUTER_MODEL_ENTRY],
     passki: {
       gateway: 'https://passki.xyz/api/ai/v1',
       pricing: {
