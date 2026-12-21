@@ -25,7 +25,7 @@ import { BRAVE_CREATORS_TIP_PATH, PASSKI_TIP_LANDING_PATH } from '../brave-creat
 import { ROBOTS_HEADERS, SITEMAP_HEADERS, robotsTxt, sitemapXml } from './sitemap.js';
 import { encryptProxy } from './encrypt-proxy.js';
 import mintRoutes from './mint/routes.js';
-import { createPasskiMcpApp, PASSKI_MCP_PROTOCOL_VERSION, PASSKI_MCP_TOOLS } from './mcp.js';
+import { createPasskiMcpApp, PASSKI_MCP_PROTOCOL_VERSION, PASSKI_MCP_ALL_TOOLS } from './mcp.js';
 import {
   resolveEnsCommerceTarget,
   searchCryptorefillsCatalog,
@@ -468,7 +468,7 @@ app.get('/.well-known/mcp.json', (c) => {
     transport: 'streamable-http-jsonrpc',
     endpoint: `${origin}/mcp`,
     x402Discovery: `${origin}/.well-known/x402.json`,
-    tools: PASSKI_MCP_TOOLS.map((t) => ({ name: t.name, description: t.description })),
+    tools: PASSKI_MCP_ALL_TOOLS.map((t) => ({ name: t.name, description: t.description })),
   });
 });
 
@@ -893,8 +893,8 @@ app.post('/api/auth/verify', async (c) => {
 const AI_CORS = {
   'access-control-allow-origin': '*',
   'access-control-allow-methods': 'GET, POST, OPTIONS',
-  'access-control-allow-headers': 'content-type, authorization, x-passki-name, x-passki-address, x-passki-timestamp, x-passki-signature',
-  'access-control-expose-headers': 'x-passki-tokens-remaining',
+  'access-control-allow-headers': 'content-type, authorization, x-passki-name, x-passki-address, x-passki-timestamp, x-passki-signature, signature, signature-input, content-digest, x-passki-agent, x-passki-amount-usd, x-passki-require-kya',
+  'access-control-expose-headers': 'x-passki-tokens-remaining, x-passki-kya-decision, x-passki-kya-agent, x-passki-kya-risk-score, x-passki-kya-posture, www-authenticate',
 };
 const withAiCors = (res: Response) => {
   const h = new Headers(res.headers);
@@ -902,17 +902,43 @@ const withAiCors = (res: Response) => {
   return new Response(res.body, { status: res.status, headers: h });
 };
 app.options('/api/ai/v1/*', () => new Response(null, { status: 204, headers: AI_CORS }));
-app.get('/api/ai/v1/models', async () => {
+// Boundary KYA: classify every /api/ai/v1 request at the edge and attach X-Passki-KYA-* headers (strict opt-in via
+// X-Passki-Require-KYA: strict). Nonce replay uses the existing PASSKI_X402_HUB store; no new bindings.
+async function _aiBoundary(c: { req: { raw: Request }; env: Env }, handler: () => Promise<Response>): Promise<Response> {
+  const { withAiBoundaryKya } = await import('./ai-boundary-kya.js');
+  const hub = c.env.PASSKI_X402_HUB;
+  const stub = hub ? hub.get(hub.idFromName('kya-rfc9421-replay')) : null;
+  const res = await withAiBoundaryKya(c.req.raw, {
+    kya: {
+      resolvePublicKey: async (keyid: string) => {
+        const { parseKyaKeyId } = await import('../../packages/passki-agent/src/rfc9421.js');
+        const kid = parseKyaKeyId(keyid);
+        if (!kid) return null;
+        const { record, pq } = await _pqLookupName(c.env, kid.label);
+        if (!record) return { bound: false };
+        return pq?.address ? { bound: true, pqAddress: pq.address } : { bound: false };
+      },
+      consumeNonce: stub ? (key: string, expiresAtMs: number) => stub.replayConsume(key, { expiresAtMs, network: 'kya-rfc9421' }) : undefined,
+    },
+    resolveName: (label) => _loginNameAddresses(c.env, label),
+  }, handler);
+  return withAiCors(res);
+}
+app.get('/api/capabilities.json', async () => {
+  const { handleCapabilitiesRequest } = await import('./capabilities.js');
+  return handleCapabilitiesRequest();
+});
+app.get('/api/ai/v1/models', async (c) => {
   const { handleModelsRequest } = await import('./web4-open-models.js');
-  return withAiCors(handleModelsRequest());
+  return _aiBoundary(c, async () => handleModelsRequest());
 });
 app.post('/api/ai/v1/chat/completions', async (c) => {
   const { handleChatCompletionsRequest } = await import('./web4-open-models.js');
-  return withAiCors(await handleChatCompletionsRequest(c.req.raw, c.env, (label) => _loginNameAddresses(c.env, label)));
+  return _aiBoundary(c, () => handleChatCompletionsRequest(c.req.raw, c.env, (label) => _loginNameAddresses(c.env, label)));
 });
 app.get('/api/ai/v1/usage', async (c) => {
   const { handleUsageRequest } = await import('./web4-open-models.js');
-  return withAiCors(await handleUsageRequest(c.req.raw, c.env, (label) => _loginNameAddresses(c.env, label)));
+  return _aiBoundary(c, () => handleUsageRequest(c.req.raw, c.env, (label) => _loginNameAddresses(c.env, label)));
 });
 app.get('/ai', async (c) => {
   const { renderWeb4AiConsoleHtml } = await import('./web4-open-models.js');
