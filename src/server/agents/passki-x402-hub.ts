@@ -1,4 +1,5 @@
 import type { AnchoredBatchRecord } from '../receipt-batch-anchor.js';
+import { AgentHumanStore, type HumanLinkRequest } from '../agent-human.js';
 import {
   AGENT_CARD_MAX_PER_AGENT,
   AGENT_CARD_STEP_UP_TTL_MS,
@@ -942,6 +943,17 @@ export class PasskiX402Hub extends DurableObject<PasskiHubEnv> {
     ).toArray();
     return rows.map((r) => this.receiptAnchorRow(r as Record<string, unknown>));
   }
+
+  // ── Agents approved by a human's passkey (src/server/agent-human.ts), on the "agent-humans" instance ──
+
+  private _agentHumans: AgentHumanStore | null = null;
+  private get agentHumans(): AgentHumanStore { return (this._agentHumans ??= new AgentHumanStore(this.ctx.storage.sql as never)); }
+  async agentHumanAddRequest(r: HumanLinkRequest, nowIso: string) { return this.agentHumans.addRequest(r, nowIso); }
+  async agentHumanGetRequest(linkId: string, nowIso: string) { return this.agentHumans.getRequest(linkId, nowIso); }
+  async agentHumanGetPasskey(credentialId: string) { return this.agentHumans.getPasskey(credentialId); }
+  async agentHumanApprove(i: { linkId: string; credentialId: string; publicKey: string; nowIso: string }) { return this.agentHumans.approve(i); }
+  async agentHumanGetLink(label: string) { return this.agentHumans.getLink(label); }
+  async agentHumanUnlink(label: string, approvedAt: string) { return this.agentHumans.unlink(label, approvedAt); }
 
   // ── Ephemeral $-capped agent cards + passkey step-up (src/server/agent-card.ts) ──
   // Reuses this DO's SQLite storage on the dedicated "agent-cards" instance.

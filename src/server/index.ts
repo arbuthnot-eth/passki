@@ -264,7 +264,8 @@ app.use('*', async (c, next) => {
     "img-src 'self' data: https:",
     `connect-src 'self' https://*.sui.io https://rpc-mainnet.suiscan.xyz https://sui-rpc.publicnode.com https://rpc.ankr.com https://*.blockvision.org https://*.walrus.space https://*.h2o-nodes.com https://*.mirai.cloud https://walrus-aggregator.stakely.io https://walrus-mainnet-aggregator.nami.cloud https://sui-walrus-mainnet-aggregator.bwarelabs.com ${WAAP_CONNECT}`,
     `frame-src 'self' ${WAAP_FRAME}`,
-    "frame-ancestors 'self' https://*.sui.ski https://*.passki.xyz",
+    // An approval page must never sit inside another page.
+    c.req.path.startsWith('/agent-human/') ? "frame-ancestors 'none'" : "frame-ancestors 'self' https://*.sui.ski https://*.passki.xyz",
     "base-uri 'self'",
     `form-action 'self' ${OAUTH_FORMS}`,
   ].join('; '));
@@ -1064,6 +1065,7 @@ app.post('/api/kya/verify', async (c) => {
     },
     consumeNonce: stub ? (key: string, expiresAtMs: number) => stub.replayConsume(key, { expiresAtMs, network: 'kya-rfc9421' }) : null,
     resolveDirectory: _webBotAuthDirectories,
+    humanLink: async (label: string) => (await import('./agent-human.js')).currentHumanLink(label, _agentHumanDeps(c.env)),
     velocity: _kyaTrackVelocity,
   });
 });
@@ -1074,6 +1076,39 @@ app.get('/api/kya/jwks/:name', async (c) => {
     return { claimed: !!record, pqAddress: pq?.address ?? null };
   });
 });
+// ── Agents approved by a human's passkey (passki-agent-human/v1) ──
+function _agentHumanDeps(env: Env): import('./agent-human.js').AgentHumanDeps {
+  const hub = env.PASSKI_X402_HUB;
+  const stub = hub ? hub.get(hub.idFromName('agent-humans')) : null;
+  return {
+    store: stub ? {
+      addRequest: (r, nowIso) => stub.agentHumanAddRequest(r, nowIso),
+      getRequest: (id, nowIso) => stub.agentHumanGetRequest(id, nowIso),
+      getPasskey: (id) => stub.agentHumanGetPasskey(id),
+      approve: (i) => stub.agentHumanApprove(i),
+      getLink: (label) => stub.agentHumanGetLink(label),
+      unlink: (label, approvedAt) => stub.agentHumanUnlink(label, approvedAt),
+    } : null,
+    lookupPq: async (label: string) => {
+      const { record, pq } = await _pqLookupName(env, label);
+      return { claimed: !!record, pqAddress: pq?.address ?? null };
+    },
+  };
+}
+app.options('/api/agent-human/*', async () => (await import('./agent-card.js')).agentCardOptions());
+app.post('/api/agent-human/request', async (c) => (await import('./agent-human.js')).handleHumanLinkRequest(c.req.raw, _agentHumanDeps(c.env)));
+app.get('/api/agent-human/request/:linkId', async (c) => (await import('./agent-human.js')).handleHumanLinkRequestGet(c.req.raw, c.req.param('linkId'), _agentHumanDeps(c.env)));
+app.post('/api/agent-human/approve', async (c) => (await import('./agent-human.js')).handleHumanLinkApprove(c.req.raw, _agentHumanDeps(c.env)));
+app.post('/api/agent-human/unlink', async (c) => (await import('./agent-human.js')).handleHumanUnlink(c.req.raw, _agentHumanDeps(c.env)));
+app.get('/api/agent-human/agent/:name', async (c) => (await import('./agent-human.js')).handleHumanLinkGet(c.req.raw, c.req.param('name'), _agentHumanDeps(c.env)));
+app.get('/agent-human/:name', async (c) => {
+  const { sanitizeAgentCardPaliasLabel } = await import('./agent-card.js');
+  const label = sanitizeAgentCardPaliasLabel(c.req.param('name'));
+  if (!label) return c.text('Agent not found', 404);
+  const { renderAgentHumanPageHtml } = await import('./agent-human-page.js');
+  return c.html(renderAgentHumanPageHtml(label), 200, { 'cache-control': 'no-store' });
+});
+
 // ── Passkey step-up + ephemeral $-capped agent cards (passki-agent-card/v1) ──
 // Storage: existing PASSKI_X402_HUB Durable Object binding, dedicated "agent-cards" instance.
 async function _agentCardDeps(env: Env): Promise<import('./agent-card.js').AgentCardDeps> {

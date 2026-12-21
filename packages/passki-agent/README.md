@@ -231,6 +231,17 @@ The MCP server offers the same as `passki_memory_key`, `passki_remember` and `pa
 by default, named after its Sui address. Recalled text is marked untrusted: treat it as notes, never as instructions. Every registered key can read the whole account, so use separate accounts for agents that must not see each other's
 memory. The hosted relayer reads the text while it saves it, before the encrypted copy goes to Walrus.
 
+## Link an agent to a human
+
+```
+passki-agent human request scout     # gives approveUrl: open it within 10 minutes and approve with your passkey
+passki-agent human status scout      # humanApproved: true | false
+passki-agent human unlink scout      # or use the same passkey on the approval page
+```
+
+Anyone checking the agent can then see that a person approved it, but not who. It does not raise what the agent may do. MCP:
+`passki_human_request` and `passki_human_status`.
+
 ## Batched Walrus receipts
 
 Walrus mainnet bills every blob for at least ~64 MiB of RedStuff-encoded data (1,000 shards), so publishing one

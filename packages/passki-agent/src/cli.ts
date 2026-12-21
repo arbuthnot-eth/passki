@@ -21,6 +21,7 @@
  *   passki-agent dispute open|status|list ...   signed payment disputes
  *   passki-agent receipts status|flush <agent>        batched Walrus receipts (local $0 queue -> one signed blob)
  *   passki-agent memory key|remember|recall <agent> [text] --account <id>   long-term memory on Walrus
+ *   passki-agent human request|status|unlink <agent>     link the agent to a human who approves it with a passkey
  *   passki-agent mcp --as scout                          MCP stdio server acting as the agent (Claude Code / Cursor / Grok Bot)
  *   passki-agent fetch scout <url> [--method POST --data '{..}' --header 'k: v' --prefer SUI --max-price N]   x402 auto-pay (Sui USDC)
  *   passki-agent challenge example.com                   issue a Sign in with Passki challenge
@@ -118,6 +119,7 @@ import {
   configureLossLimits, fetchDispute, fetchLossLimits, freezeLossLimits, listAgentDisputes, openDispute, unfreezeLossLimits,
   DISPUTE_REASON_CODES, type DisputeReasonCode,
 } from './agent-recourse.js';
+import { fetchHumanLink, requestHumanLink, unlinkHuman } from './agent-human.js';
 import { usdToMicroUsd as dwalletUsdToMicroUsd } from './dwallet-sign.js';
 import { buildAgentNameLookupUrl, buildAiUsageUrl, sanitizeSignedAiHeaders } from './outbound-safe.js';
 
@@ -1087,6 +1089,17 @@ async function main() {
         return;
       }
       die('usage: passki-agent card status <cardId> | card authorize <agent> <cardId> --amount-usd <$> --payee P --origin O [--wait] | card step-up-status <stepUpId> [--wait] | card mint <owner> ... | card revoke <owner> <cardId> | card approve|reject <owner> <stepUpId> | card limits <cardId> [<owner> ...]');
+    }
+    case 'human': {
+      const sub = positional[1], label = positional[2];
+      if (!label || !['request', 'status', 'unlink'].includes(sub ?? '')) die('usage: passki-agent human request <agent> | human status <agentPalias> | human unlink <agent>   [--api URL]');
+      const hopts = { api: flag('api') ?? api };
+      const signer = sub === 'status' ? null : load(label!);
+      const name = signer?.toKeyFile().fullName ?? label!;
+      const r = !signer ? await fetchHumanLink(name, hopts) : await (sub === 'request' ? requestHumanLink : unlinkHuman)(signer, name, hopts);
+      out({ ...r.body, ...(r.body.approveUrl ? { next: 'Open approveUrl within 10 minutes and approve with your passkey' } : {}) });
+      if (r.status >= 400) process.exit(1);
+      return;
     }
     case 'dispute': {
       const sub = positional[1];

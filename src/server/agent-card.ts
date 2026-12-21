@@ -442,7 +442,7 @@ function fromBase64(s: string): Uint8Array | null {
 
 type SigCheck = { ok: true; signerAddress: string } | { ok: false; status: 400 | 401; error: string };
 
-function verifyMlDsa65(prefix: string, payload: Record<string, unknown>, publicKey: unknown, signature: unknown): SigCheck {
+export function verifyMlDsa65(prefix: string, payload: Record<string, unknown>, publicKey: unknown, signature: unknown): SigCheck {
   if (typeof signature !== 'string' || signature.length > 7100 || typeof publicKey !== 'string' || publicKey.length > 2700) {
     return { ok: false, status: 400, error: 'signature and publicKey must be base64 strings' };
   }
@@ -463,7 +463,7 @@ function verifyMlDsa65(prefix: string, payload: Record<string, unknown>, publicK
   return { ok: true, signerAddress: parsed.address };
 }
 
-function checkIssuedAt(issuedAt: unknown, nowMs: number): boolean {
+export function checkIssuedAt(issuedAt: unknown, nowMs: number): boolean {
   if (typeof issuedAt !== 'string' || issuedAt.length > 40) return false;
   const t = Date.parse(issuedAt);
   return Number.isFinite(t) && Math.abs(t - nowMs) <= AGENT_CARD_CLOCK_SKEW_MS;
@@ -490,7 +490,7 @@ function randomId(prefix: 'ac-' | 'su-' | 'au-'): string {
 
 // ── HTTP helpers ────────────────────────────────────────────────────────────
 
-function json(body: unknown, status: number, extra: Record<string, string> = {}): Response {
+export function json(body: unknown, status: number, extra: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json; charset=utf-8', ...CORS, 'cache-control': 'no-store', ...extra } });
 }
 
@@ -518,7 +518,7 @@ async function readCappedBody(req: Request, cap: number): Promise<Uint8Array | n
   return out;
 }
 
-async function readJsonBody(req: Request): Promise<{ ok: true; body: Record<string, unknown> } | { ok: false; res: Response }> {
+export async function readJsonBody(req: Request): Promise<{ ok: true; body: Record<string, unknown> } | { ok: false; res: Response }> {
   const bytes = await readCappedBody(req, AGENT_CARD_MAX_BODY_BYTES);
   if (bytes === null) return { ok: false, res: json({ ok: false, error: 'body exceeds the ' + AGENT_CARD_MAX_BODY_BYTES / 1024 + ' KiB limit' }, 413) };
   let body: unknown;
@@ -540,7 +540,7 @@ export interface AgentCardDeps {
   randomId?: (prefix: 'ac-' | 'su-' | 'au-') => string;
 }
 
-async function boundTo(deps: AgentCardDeps, label: string, signer: string): Promise<{ ok: true } | { ok: false; res: Response }> {
+export async function boundTo(deps: Pick<AgentCardDeps, 'lookupPq'>, label: string, signer: string): Promise<{ ok: true } | { ok: false; res: Response }> {
   let reg: { claimed: boolean; pqAddress: string | null };
   try { reg = await deps.lookupPq(label); } catch { return { ok: false, res: json({ ok: false, error: 'PQ name registry unavailable' }, 503) }; }
   if (!reg.claimed || !reg.pqAddress) return { ok: false, res: json({ ok: false, error: label + '.passki.eth has no registered ML-DSA-65 key' }, 403) };

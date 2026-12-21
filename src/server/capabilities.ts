@@ -162,6 +162,18 @@ export const CAPABILITIES: readonly Capability[] = [
     keywords: ['kya', 'know your agent', 'rfc 9421', 'rfc9421', 'risk', 'signature', 'jwks', 'boundary'],
   },
   {
+    id: 'agent-human.status', category: 'kya', title: 'Agents approved by a human passkey',
+    summary: 'Shows whether a person approved an agent with a passkey that checked their fingerprint, face or PIN. It does not show who they are.',
+    endpoints: [
+      { method: 'GET', path: '/api/agent-human/agent/:name', params: [palias], execute: 'read' },
+      { method: 'POST', path: '/api/agent-human/request', execute: 'none', note: 'Ask a human for approval (agent-signed).' },
+    ],
+    cli: ['passki-agent human request|status|unlink <agent>'],
+    mcp: ['passki_human_status'],
+    priceUsd: '$0.00', auth: 'agent ML-DSA-65 to request; human passkey to approve; reads public', kya: 'reported by /api/kya/verify as human',
+    keywords: ['human', 'verified human', 'passkey', 'approval', 'kya', 'know your agent', 'owner'],
+  },
+  {
     id: 'receipts.anchor', category: 'receipts', title: 'Server-verified receipt anchoring',
     summary: 'Anchor a signed ML-DSA-65 receipt batch on Passki and fetch / verify anchored batches.',
     endpoints: [

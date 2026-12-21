@@ -27,6 +27,7 @@ import {
   type KyaNonceConsumer,
   type Rfc9421FailureReason,
 } from '../../packages/passki-agent/src/rfc9421.js';
+import { humanLinkView, type HumanLink } from './agent-human.js';
 import { onlyWebBotAuth, verifyWebBotAuth, type DirectoryResolver } from './web-bot-auth.js';
 
 export type KyaPosture = 'declared_verified' | 'declared_web_bot_auth' | 'declared_unverified' | 'undeclared_agent' | 'human_browser';
@@ -299,6 +300,8 @@ export async function evaluateKyaRequest(
 // ── Worker handlers ─────────────────────────────────────────────────────────
 
 export interface KyaRouteDeps {
+  /** The human approval behind a verified Passki agent. Reported only; it never changes the decision. */
+  humanLink?: (label: string) => Promise<HumanLink | null>;
   resolvePublicKey: KyaKeyResolver;
   /** Atomic nonce consume (existing PASSKI_X402_HUB replay store). Null = unavailable. */
   consumeNonce: KyaNonceConsumer | null;
@@ -429,11 +432,15 @@ async function evaluateDescriptor(
       ...(deps.now != null ? { now: deps.now } : {}),
     },
   );
+  let human: ReturnType<typeof humanLinkView> | null = null;
+  const label = result.posture === 'declared_verified' && result.palias ? kyaPaliasLabel(result.palias) : null;
+  if (label && deps.humanLink) human = await deps.humanLink(label).then(humanLinkView, () => null); // null: could not check
   const status = result.decision === 'deny' ? 403 : result.decision === 'allow' ? 200 : 202;
   return kyaJson({
     ok: result.decision !== 'deny',
     standard: 'IETF RFC 9421 HTTP Message Signatures: ML-DSA-65 (NIST FIPS 204) with tag passki-kya-v1, or Web Bot Auth (Ed25519, tag web-bot-auth)',
     ...result,
+    ...(label && deps.humanLink ? { human } : {}),
   }, status);
 }
 
