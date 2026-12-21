@@ -1000,6 +1000,46 @@ app.get('/api/receipts/agent/:name', async (c) => {
   return m.handleReceiptBatchAgentList(c.req.raw, c.req.param('name'), await _receiptBatchAnchorDeps(c.env));
 });
 
+// ── Know Your Agent (KYA): RFC 9421 ML-DSA-65 HTTP Message Signatures + declared/undeclared risk gate ──
+// Nonce replay uses the existing PASSKI_X402_HUB replay store (dedicated "kya-rfc9421-replay" instance); no new bindings.
+const _kyaVelocity = new Map<string, number[]>();
+function _kyaTrackVelocity(fingerprint: string): { count: number; windowSeconds: number } {
+  const now = Date.now();
+  const windowMs = 60_000;
+  if (_kyaVelocity.size > 5000) {
+    for (const [k, v] of _kyaVelocity) if (!v.length || v[v.length - 1]! < now - windowMs) _kyaVelocity.delete(k);
+  }
+  const hits = (_kyaVelocity.get(fingerprint) ?? []).filter((t) => t > now - windowMs);
+  hits.push(now);
+  _kyaVelocity.set(fingerprint, hits.slice(-200));
+  return { count: hits.length, windowSeconds: windowMs / 1000 };
+}
+app.options('/api/kya/*', async () => (await import('./kya-gate.js')).kyaOptions());
+app.post('/api/kya/verify', async (c) => {
+  const m = await import('./kya-gate.js');
+  const hub = c.env.PASSKI_X402_HUB;
+  const stub = hub ? hub.get(hub.idFromName('kya-rfc9421-replay')) : null;
+  return m.handleKyaVerifyPost(c.req.raw, {
+    resolvePublicKey: async (keyid: string) => {
+      const { parseKyaKeyId } = await import('../../packages/passki-agent/src/rfc9421.js');
+      const kid = parseKyaKeyId(keyid);
+      if (!kid) return null;
+      const { record, pq } = await _pqLookupName(c.env, kid.label);
+      if (!record) return { bound: false };
+      return pq?.address ? { bound: true, pqAddress: pq.address } : { bound: false };
+    },
+    consumeNonce: stub ? (key: string, expiresAtMs: number) => stub.replayConsume(key, { expiresAtMs, network: 'kya-rfc9421' }) : null,
+    velocity: _kyaTrackVelocity,
+  });
+});
+app.get('/api/kya/jwks/:name', async (c) => {
+  const m = await import('./kya-gate.js');
+  return m.handleKyaJwksGet(c.req.param('name'), async (label: string) => {
+    const { record, pq } = await _pqLookupName(c.env, label);
+    return { claimed: !!record, pqAddress: pq?.address ?? null };
+  });
+});
+
 // ── Live NIST FIPS 204 ML-DSA-65 (Sui signature flag 0x07) verifier ──
 app.post('/api/pq/verify', async (c) => {
   const { verifySuiPersonalMessageMlDsa65, MLDSA65_PUBLIC_KEY_SIZE, MLDSA65_SIGNATURE_SIZE, MLDSA65_SERIALIZED_SIGNATURE_SIZE } = await import('../sui-pq.js');

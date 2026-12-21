@@ -15,6 +15,7 @@ import { fetchAnchoredReceiptBatch, flushReceiptBatch, isReceiptBatchId, receipt
 import { inspectAgentVault } from './agent-vault.js';
 import { normalizeMaxPriceUsd } from './usd.js';
 import { runAgentDoctor } from './doctor.js';
+import { isKyaCardId, signHttpRequestRfc9421 } from './rfc9421.js';
 
 /** walrusReceipt tool argument: true/false, or { publisherUrl?, publisherToken?, uploadRelayUrl?, maxTipUsd?, aggregatorUrl?, epochs? }. Absent = env PASSKI_WALRUS_RECEIPTS. */
 function walrusArg(v: unknown): WalrusReceiptOption | undefined {
@@ -200,6 +201,23 @@ export const AGENT_MCP_TOOLS = [
     },
   },
   {
+    name: 'passki_kya_sign_request',
+    description: "Sign an HTTP request with IETF RFC 9421 HTTP Message Signatures using this agent's post-quantum ML-DSA-65 key (Know Your Agent, tag passki-kya-v1). Returns Signature-Input, Signature and (when there is a body) Content-Digest headers with keyid https://passki.xyz/api/pq/name/<palias>, created/expires (<= 300 s) and a 128-bit nonce, so any bank, Plaid KYA or Cloudflare verifier can check the human-bound agent over plain HTTP. Optionally links an ephemeral $-capped Agent Card id (ac-...).",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        method: { type: 'string', description: 'HTTP method (default GET)' },
+        url: { type: 'string', description: 'Absolute http(s) URL of the request' },
+        body: { type: 'string', description: 'Exact request body text, if any (covered by Content-Digest)' },
+        headers: { type: 'object', description: 'Optional request headers to send alongside (e.g. content-type)' },
+        card: { type: 'string', description: 'Optional ephemeral $-capped Agent Card id (ac-...)' },
+        palias: { type: 'string', description: "Palias for keyid (default this agent's .passki.eth name)" },
+        lifetimeSeconds: { type: 'number', description: 'Signature lifetime in seconds, 1-300 (default 120)' },
+      },
+      required: ['url'],
+    },
+  },
+  {
     name: 'passki_stealth_address',
     description: "Unlinkable per-app addresses: the agent's own app-scoped Sui address + ERC-5564 EVM stealth address for an app/domain, or (with metaAddress) a one-time stealth address for someone else's st:eth: meta-address.",
     inputSchema: {
@@ -351,6 +369,31 @@ export function createAgentMcpServer(agent: PasskiAgent, opts: AgentMcpOptions =
           ...queueOpts(args),
           ...(opts.fetch ? { fetch: opts.fetch } : {}),
         });
+      }
+      case 'passki_kya_sign_request': {
+        if (typeof args.url !== 'string' || !args.url) throw new Error('url is required');
+        const palias = typeof args.palias === 'string' && args.palias ? args.palias : (agent.parent === 'passki.eth' ? agent.fullName ?? undefined : undefined);
+        if (!palias) throw new Error('KYA signing needs a .passki.eth palias; pass palias');
+        if (args.card != null && !isKyaCardId(args.card)) throw new Error('card must be an Agent Card id like ac-...');
+        const hdrs: Record<string, string> = {};
+        if (args.headers && typeof args.headers === 'object' && !Array.isArray(args.headers)) {
+          for (const [k, v] of Object.entries(args.headers as Record<string, unknown>)) if (typeof v === 'string') hdrs[k.toLowerCase()] = v;
+        }
+        const signed = signHttpRequestRfc9421(agent, {
+          method: typeof args.method === 'string' && args.method ? args.method : 'GET',
+          url: args.url,
+          headers: hdrs,
+          body: typeof args.body === 'string' ? args.body : null,
+        }, {
+          palias,
+          ...(typeof args.card === 'string' ? { card: args.card } : {}),
+          ...(typeof args.lifetimeSeconds === 'number' ? { lifetimeSeconds: args.lifetimeSeconds } : {}),
+        });
+        return {
+          ok: true, standard: 'IETF RFC 9421 HTTP Message Signatures', alg: 'ml-dsa-65', tag: 'passki-kya-v1',
+          palias: signed.palias, keyid: signed.keyid, cardId: signed.cardId, created: signed.created, expires: signed.expires, nonce: signed.nonce,
+          headers: signed.headers,
+        };
       }
       case 'passki_stealth_address': {
         if (typeof args.metaAddress === 'string' && args.metaAddress) return generateStealthAddress(args.metaAddress);

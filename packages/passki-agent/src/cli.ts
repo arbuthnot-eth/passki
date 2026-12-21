@@ -14,6 +14,7 @@
  *   passki-agent init scout [--dev] [--parent whelm.eth] [--check-funds] [--no-claim]   key + name + dWallet hint + MCP config
  *   passki-agent fetch scout <url> --walrus-receipt      also store an ML-DSA-65 signed receipt on Walrus
  *   passki-agent verify-receipt <blobId|file> [--online] check a Walrus agent payment receipt or receipt batch
+ *   passki-agent kya sign <agent> --method POST --url <url>   RFC 9421 ML-DSA-65 Know Your Agent headers
  *   passki-agent doctor [agent] [--palias NAME] [--json]   read-only live scorecard of the whole stack
  *   passki-agent receipts status|flush <agent>        batched Walrus receipts (local $0 queue -> one signed blob)
  *   passki-agent mcp --as scout                          MCP stdio server acting as the agent (Claude Code / Cursor / Grok Bot)
@@ -84,6 +85,10 @@ import {
   usdAssetKind,
   runAgentDoctor,
   formatDoctorReport,
+  signHttpRequestRfc9421,
+  verifyHttpRequestRfc9421,
+  createPasskiOnlineKeyResolver,
+  computeContentDigest,
 } from './index.js';
 import { buildAgentNameLookupUrl, buildAiUsageUrl, sanitizeSignedAiHeaders } from './outbound-safe.js';
 
@@ -527,6 +532,78 @@ async function main() {
       out({ status: r.status, paid: r.paid, receipt: r.receipt, data: r.data, ...(r.walrusReceipt ? { walrusReceipt: r.walrusReceipt } : {}) });
       return;
     }
+    case 'kya': {
+      // Know Your Agent: RFC 9421 HTTP Message Signatures (ML-DSA-65, tag passki-kya-v1).
+      const sub = positional[1];
+      const method = (flag('method') ?? 'GET').toUpperCase();
+      const url = flag('url');
+      if (!url) die('usage: passki-agent kya sign <agent> --method POST --url <url> [--body <json>] [--card <cardId>] | passki-agent kya verify --method ... --url ... --signature-input ... --signature ... [--body <json>] [--content-digest <v>] [--online]');
+      let body: string | undefined = flag('body');
+      const bodyFile = flag('body-file');
+      if (bodyFile) body = readFileSync(bodyFile === '-' ? 0 : bodyFile, 'utf8');
+      if (sub === 'sign') {
+        const name = positional[2];
+        const agent = load(name);
+        const palias = flag('palias') ?? (agent.parent === 'passki.eth' ? agent.fullName ?? undefined : undefined);
+        if (!palias) die('KYA signing needs a .passki.eth palias; pass --palias <name>.passki.eth');
+        const headers: Record<string, string> = {};
+        for (const h of flagAll('header')) {
+          const i = h.indexOf(':');
+          if (i <= 0) die('--header must be "Name: value"');
+          headers[h.slice(0, i).trim().toLowerCase()] = h.slice(i + 1).trim();
+        }
+        const lifetime = flag('lifetime');
+        if (lifetime && !/^\d{1,3}$/.test(lifetime)) die('--lifetime must be seconds (1-300)');
+        const signed = signHttpRequestRfc9421(agent, { method, url: url!, headers, body: body ?? null }, {
+          palias,
+          ...(flag('card') ? { card: flag('card') } : {}),
+          ...(lifetime ? { lifetimeSeconds: Number(lifetime) } : {}),
+        });
+        out({
+          ok: true,
+          standard: 'IETF RFC 9421 HTTP Message Signatures',
+          alg: 'ml-dsa-65',
+          tag: 'passki-kya-v1',
+          palias: signed.palias,
+          keyid: signed.keyid,
+          cardId: signed.cardId,
+          created: signed.created,
+          expires: signed.expires,
+          nonce: signed.nonce,
+          headers: signed.headers,
+          'Signature-Input': signed.signatureInput,
+          Signature: signed.signature,
+          ...(signed.contentDigest ? { 'Content-Digest': signed.contentDigest } : {}),
+        });
+        return;
+      }
+      if (sub === 'verify') {
+        const signatureInput = flag('signature-input');
+        const signature = flag('signature');
+        if (!signatureInput || !signature) die('kya verify needs --signature-input and --signature');
+        const headers: Record<string, string> = { 'signature-input': signatureInput!, signature: signature! };
+        for (const h of flagAll('header')) {
+          const i = h.indexOf(':');
+          if (i <= 0) die('--header must be "Name: value"');
+          headers[h.slice(0, i).trim().toLowerCase()] = h.slice(i + 1).trim();
+        }
+        if (flag('content-digest')) headers['content-digest'] = flag('content-digest')!;
+        // Without an explicit Content-Digest, derive it from the supplied body; a tampered body then fails the signature.
+        else if (body && !headers['content-digest']) headers['content-digest'] = computeContentDigest(body);
+        const online = args.includes('--online');
+        const pubkey = flag('public-key');
+        const pqAddress = flag('pq-address');
+        const resolvePublicKey = online
+          ? createPasskiOnlineKeyResolver({ api })
+          : pubkey ? () => pubkey! : pqAddress ? () => ({ bound: true, pqAddress: pqAddress! }) : () => null;
+        if (!online && !pubkey && !pqAddress) die('kya verify needs --online (check the palias binding on passki.xyz), --public-key <base64> or --pq-address <0x...>');
+        const v = await verifyHttpRequestRfc9421({ method, url: url!, headers, body: body ?? null }, { resolvePublicKey });
+        out({ ...v, online, bindingChecked: online || !!pqAddress, replayChecked: false });
+        if (!v.ok) process.exit(1);
+        return;
+      }
+      die('usage: passki-agent kya sign <agent> ... | passki-agent kya verify ...');
+    }
     case 'doctor': {
       // Read-only live scorecard. Invalid --api / --palias are rejected before any request is made.
       const report = await runAgentDoctor({
@@ -735,6 +812,10 @@ async function main() {
   whoami <name>                                 name, address, live record
   sign-in <name> --domain D --nonce N [--ttl S] Sign in with Passki payload (JSON)
   sign <name> "<message>"                       Sui personal-message signature
+  kya sign <agent> --method POST --url <url> [--body <json>] [--card ac-..] [--lifetime S] [--palias N]
+                                                RFC 9421 HTTP Message Signature headers (ML-DSA-65, tag passki-kya-v1)
+  kya verify --method M --url <url> --signature-input <v> --signature <v> [--body <json>] [--online]
+                                                verify RFC 9421 KYA headers (--online checks the palias binding)
   ai <name> "<prompt>" [--model id] [--json]    open-model chat, metered under the name
   ai-usage <name>                               today's tokens + receipts
   pay <name> <url> [--max-mist N]               pay an x402 price in SUI (cap: 0.1 SUI), get the item
