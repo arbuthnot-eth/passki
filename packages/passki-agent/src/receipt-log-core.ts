@@ -3,8 +3,8 @@
  *
  * An ML-DSA-65 signature is 3,309 bytes however small the payment is, so signing every receipt does not scale to
  * half-cent calls. Here receipts are only hashed. When a window closes, the agent signs one checkpoint with the Merkle
- * root of those hashes. Checkpoints are numbered and each names the one before it, so none can be removed or swapped
- * once posted. Only checkpoints are posted; receipts stay with the agent, which can prove any single one.
+ * root of those hashes. Checkpoints are numbered and each names the one before it, so the agent cannot remove or
+ * swap one once Passki holds it. Only checkpoints are posted; receipts stay with the agent, which can prove any single one.
  *
  * Shared by the SDK and the Worker, so it has no file or network access.
  */
@@ -24,10 +24,10 @@ export interface ReceiptLogCheckpoint {
   seq: number;
   /** checkpointHash of the one before, or null for the first. */
   prev: string | null;
-  /** Time of the first and last receipt, as reported by the agent. */
+  /** Time of the first and last receipt. The agent's own clock; not when it was signed. */
   openedAt: string;
   closedAt: string;
-  /** The longest this agent lets a receipt wait for a signature while it is running. */
+  /** The longest span of receipts this agent puts in one window. */
   maxWindowSeconds: number;
   receiptCount: number;
   /** All receipts since the log began, this window included. */
@@ -94,8 +94,10 @@ const KEYS = new Set(['version', 'agentPalias', 'seq', 'prev', 'openedAt', 'clos
 const isTime = (v: unknown): v is string => typeof v === 'string' && v.length === 24 && Number.isFinite(Date.parse(v)) && new Date(v).toISOString() === v;
 const isCount = (v: unknown, max = Number.MAX_SAFE_INTEGER): v is number => Number.isSafeInteger(v) && (v as number) >= 1 && (v as number) <= max;
 
-/** Checks a checkpoint's shape and signature. The caller still has to check that signerAddress belongs to agentPalias. */
-export function verifyCheckpoint(input: unknown): { ok: true; checkpoint: SignedCheckpoint; signerAddress: string; hash: string } | { ok: false; error: string } {
+type Checked = { ok: true; checkpoint: SignedCheckpoint; signerAddress: string; hash: string } | { ok: false; error: string };
+
+/** Checks everything except the signature itself, which is the slow part. signerAddress is only a claim until it is verified. */
+export function inspectCheckpoint(input: unknown): Checked {
   const no = (error: string) => ({ ok: false as const, error });
   if (!input || typeof input !== 'object' || Array.isArray(input)) return no('checkpoint must be an object');
   const c = input as SignedCheckpoint;
@@ -109,8 +111,15 @@ export function verifyCheckpoint(input: unknown): { ok: true; checkpoint: Signed
   if (typeof c.merkleRoot !== 'string' || !HEX64.test(c.merkleRoot)) return no('merkleRoot must be 64 hex characters');
   const parsed = typeof c.signature === 'string' && c.signature.length < 7100 ? parseMlDsa65SerializedSignature(c.signature) : null;
   if (!parsed || mlDsa65PublicKeyToSuiAddress(parsed.publicKey) !== parsed.address) return no('signature is not ML-DSA-65');
-  try { verifySuiPersonalMessageMlDsa65(enc.encode(RECEIPT_LOG_PREFIX + canonicalJson(body(c))), c.signature, parsed.address); } catch { return no('signature is not valid'); }
   return { ok: true, checkpoint: { ...body(c), signature: c.signature }, signerAddress: parsed.address.toLowerCase(), hash: checkpointHash(c) };
+}
+
+/** Checks a checkpoint's shape and signature. The caller still has to check that signerAddress belongs to agentPalias. */
+export function verifyCheckpoint(input: unknown): Checked {
+  const c = inspectCheckpoint(input);
+  if (!c.ok) return c;
+  try { verifySuiPersonalMessageMlDsa65(enc.encode(RECEIPT_LOG_PREFIX + canonicalJson(body(c.checkpoint))), c.checkpoint.signature, c.signerAddress); } catch { return { ok: false, error: 'signature is not valid' }; }
+  return c;
 }
 
 /** Checks offline that a receipt is in a signed window. */

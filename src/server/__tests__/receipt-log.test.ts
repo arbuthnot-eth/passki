@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
-import { appendFileSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PasskiAgent } from '../../../packages/passki-agent/src/index.js';
@@ -75,6 +75,8 @@ describe('receipt log', () => {
 
   test('a window closes on time, and windows are chained', async () => {
     const s = setup(), o = { ...s.o(), windowSeconds: 60 };
+    const forged = signCheckpoint({ version: 'passki-receipt-log/v1', agentPalias: NAME, seq: 1, prev: null, openedAt: '2026-12-21T12:00:00.000Z', closedAt: '2026-12-21T12:00:00.000Z', maxWindowSeconds: 60, receiptCount: 1, totalReceipts: 1, merkleRoot: 'a'.repeat(64) }, s.agent);
+    expect((await post(s, { ...forged, merkleRoot: 'b'.repeat(64) })).status).toBe(400);
     s.add(1, o); s.clock.t += 30_000; expect(s.add(2, o)).toMatchObject({ waiting: 2, signed: 0 });
     s.clock.t += 31_000; expect(s.add(3, o)).toMatchObject({ waiting: 1, signed: 1 });
     expect(await syncReceiptLog(NAME, s.signer, o)).toMatchObject({ ok: true, posted: 1, waiting: 1 });
@@ -122,38 +124,88 @@ describe('receipt log', () => {
     await expect(checkReceiptProof(proof, a)).rejects.toThrow('offline');
   });
 
-  test('nothing recorded is lost by a crash, an outage or a lost answer', async () => {
+  test('nothing is lost or counted twice by a crash, an outage or a lost answer', async () => {
     const s = setup(), o = s.o();
     s.add(1, o); s.add(2, o);
-    const dir = receiptLogStatus(NAME, s.agent.address, o).folder, open = join(dir, 'open.jsonl');
-    appendFileSync(open, '{"n":3,"at":"2026'); // cut short by a crash
-    expect(s.add(3, o)).toMatchObject({ waiting: 3 });
-    const before = readFileSync(open, 'utf8');
+    const dir = receiptLogStatus(NAME, s.agent.address, o).folder, waiting = join(dir, 'waiting');
+    writeFileSync(join(waiting, 'cut-short.tmp'), '{"ver');
+    writeFileSync(join(dir, '.lock'), 'dead'); utimesSync(join(dir, '.lock'), 0, 0); // left by a crashed process
+    const copy = new Map(readdirSync(waiting).map((f) => [f, readFileSync(join(waiting, f), 'utf8')]));
     s.net.down = true;
     await expect(syncReceiptLog(NAME, s.signer, { ...o, sealNow: true })).rejects.toThrow('offline');
-    writeFileSync(open, before); // the crash came after signing, before clearing
-    expect(receiptLogStatus(NAME, s.agent.address, o)).toMatchObject({ waiting: 0, signedReceipts: 3, notPosted: 1 });
+    for (const [f, text] of copy) writeFileSync(join(waiting, f), text); // the crash came after signing, before clearing
     s.net.down = false; s.net.loseAnswers = true;
     await expect(syncReceiptLog(NAME, s.signer, o)).rejects.toThrow('reset');
     s.net.loseAnswers = false;
-    s.add(4, o);
-    expect(await syncReceiptLog(NAME, s.signer, { ...o, sealNow: true })).toMatchObject({ ok: true, posted: 2, notPosted: 0 });
-    expect(s.store.list('scout', 99)[0]!.checkpoint).toMatchObject({ seq: 2, totalReceipts: 4 });
+    s.add(3, o);
+    expect(await syncReceiptLog(NAME, s.signer, { ...o, sealNow: true })).toMatchObject({ ok: true, posted: 2, notPosted: 0, waiting: 0 });
+    expect(s.store.list('scout', 99)[0]!.checkpoint).toMatchObject({ seq: 2, totalReceipts: 3 });
   });
 
-  test('a new or wiped computer carries on from the public log', async () => {
-    const s = setup(), first = { ...s.o(), maxReceipts: 1 }, second = { ...s.o(), maxReceipts: 1 };
-    s.add(1, first); s.add(2, first); await syncReceiptLog(NAME, s.signer, first);
-    for (let i = 3; i < 8; i++) s.add(i, second); // signed offline as windows 1 to 5
-    s.add(8, { ...second, maxReceipts: 9 });
-    expect(await syncReceiptLog(NAME, s.signer, { ...second, maxReceipts: 9 })).toMatchObject({ ok: true, posted: 5, notPosted: 0, waiting: 1 });
-    expect(await syncReceiptLog(NAME, s.signer, { ...second, sealNow: true })).toMatchObject({ ok: true, posted: 1 });
-    expect(s.store.list('scout', 99).map((e) => [e.checkpoint.seq, e.checkpoint.totalReceipts])).toEqual([[8, 8], [7, 7], [6, 6], [5, 5], [4, 4], [3, 3], [2, 2], [1, 1]]);
-    expect(await checkReceiptProof(await proveReceipt(NAME, 'tx5', s.signer, second), second)).toMatchObject({ ok: true, window: 5 });
-    // Two computers posting for one agent is refused, not merged.
-    s.add(9, first);
-    expect(await syncReceiptLog(NAME, s.signer, first)).toMatchObject({ ok: false, notPosted: 1, error: expect.stringContaining('does not follow') });
+  test('the same agent on two computers: both logs are kept, in one chain', async () => {
+    const s = setup(), a = { ...s.o(), maxReceipts: 1 }, b = { ...s.o(), maxReceipts: 1 };
+    let i = 0;
+    for (let round = 0; round < 3; round++) { for (const o of [a, b, b]) s.add(++i, o); for (const o of [a, b]) expect(await syncReceiptLog(NAME, s.signer, o)).toMatchObject({ ok: true, notPosted: 0, waiting: 0 }); }
+    s.add(++i, a); s.add(++i, b);
+    for (const r of await Promise.all([syncReceiptLog(NAME, s.signer, a), syncReceiptLog(NAME, s.signer, b), syncReceiptLog(NAME, s.signer, b)])) expect(r.ok).toBe(true);
+    const all = s.store.list('scout', 99);
+    expect(all.map((e) => e.checkpoint.totalReceipts)).toEqual(Array.from({ length: 11 }, (_, n) => 11 - n));
+    for (let n = 1; n <= i; n++) expect(await checkReceiptProof(await proveReceipt(NAME, 'tx' + n, s.signer, n % 3 === 1 ? a : b).catch(() => proveReceipt(NAME, 'tx' + n, s.signer, n % 3 === 1 ? b : a)), a)).toMatchObject({ ok: true });
   });
+
+  test('a crash while renumbering leaves one numbering or the other', async () => {
+    const s = setup(), a = { ...s.o(), maxReceipts: 1 }, b = { ...s.o(), maxReceipts: 1 };
+    s.add(1, a); s.add(2, a); s.add(3, a); await syncReceiptLog(NAME, s.signer, a);
+    for (let i = 4; i < 9; i++) s.add(i, b);
+    const dir = receiptLogStatus(NAME, s.agent.address, b).folder, signed = join(dir, 'signed');
+    // Keep the plan from a real renumbering, then replay it over half-finished work.
+    let plan = '';
+    const spy = { ...b, fetch: (async (u: string, init?: RequestInit) => { if (existsSync(join(dir, 'move.json'))) plan = readFileSync(join(dir, 'move.json'), 'utf8'); return s.f(u, init); }) as unknown as typeof fetch };
+    s.net.down = false;
+    const olds = readdirSync(signed).map((f) => [f, readFileSync(join(signed, f), 'utf8')] as const);
+    expect((await syncReceiptLog(NAME, s.signer, spy)).ok).toBe(true);
+    expect(plan).toBe(''); // never visible outside the lock
+    expect(s.store.list('scout', 99)[0]!.checkpoint).toMatchObject({ seq: 8, totalReceipts: 8 });
+    // The old numbering comes back (a restored backup): everything is offered again and nothing breaks.
+    for (const [f, text] of olds) writeFileSync(join(signed, f), text);
+    const windows = olds.slice(0, 2).map(([, t]) => JSON.parse(t));
+    writeFileSync(join(dir, 'move.json'), JSON.stringify({ base: { seq: 0, hash: '', total: 0 }, windows }));
+    expect(await syncReceiptLog(NAME, s.signer, b)).toMatchObject({ ok: true, posted: 2, notPosted: 0 });
+    expect(existsSync(join(dir, 'move.json'))).toBe(false);
+  });
+
+  test('recording a payment never waits and never loses the receipt', async () => {
+    const s = setup(), o = { ...s.o(), maxReceipts: 2 };
+    const dir = (s.add(1, o), receiptLogStatus(NAME, s.agent.address, o).folder);
+    writeFileSync(join(dir, '.lock'), 'someone else');
+    const t = performance.now();
+    expect(s.add(2, o)).toMatchObject({ waiting: 2, signed: 0 });
+    expect(performance.now() - t).toBeLessThan(500);
+    expect(s.add(3, { ...o, windowSeconds: NaN })).toMatchObject({ waiting: 3, error: expect.stringContaining('window') });
+    rmSync(join(dir, '.lock'));
+    expect(s.add(4, o)).toMatchObject({ waiting: 0, signed: 2 });
+    const failed = await publishPaidFetchReceipt(s.receipt(5), s.signer, { mode: 'log' }, { log: async () => { throw new Error('disk full'); } });
+    expect(failed).toMatchObject({ ok: false, error: expect.stringContaining('disk full') });
+    expect((await verifyAgentReceipt(failed.envelope!)).ok).toBe(true);
+  });
+
+  test('a public log that lies is refused', async () => {
+    const s = setup(), o = { ...s.o(), maxReceipts: 1 };
+    s.add(1, o);
+    const lie = (latest: unknown) => (async (_: string, init?: RequestInit) => (init?.method === 'POST' ? Response.json({ ok: false }, { status: 409 }) : Response.json({ ok: true, checkpoints: [latest] }))) as unknown as typeof fetch;
+    for (const c of [{ seq: '3' }, { seq: 9, totalReceipts: 9 }, 5]) expect(await syncReceiptLog(NAME, s.signer, { ...o, fetch: lie(c) })).toMatchObject({ ok: false, error: expect.stringContaining('not valid') });
+    const proof = await proveReceipt(NAME, 'tx1', s.signer, o);
+    expect(await checkReceiptProof(proof, { ...o, fetch: (async () => Response.json({ ok: true })) as unknown as typeof fetch })).toMatchObject({ ok: false, posted: null });
+    expect(await syncReceiptLog(NAME, s.signer, o)).toMatchObject({ ok: true, posted: 1 });
+  });
+
+  test('one name cannot fill the log', async () => {
+    const s = setup(), o = { ...s.o(), maxReceipts: 1 };
+    for (let i = 0; i < 301; i++) s.add(i, o);
+    expect(await syncReceiptLog(NAME, s.signer, o)).toMatchObject({ ok: false, posted: 300, notPosted: 1, error: expect.stringContaining('longer windows') });
+    s.clock.t += 86_400_001;
+    expect(await syncReceiptLog(NAME, s.signer, o)).toMatchObject({ ok: true, posted: 1 });
+  }, 30_000);
 
   test('paying in log mode signs nothing by itself, and a failure never breaks the payment', async () => {
     const s = setup(), o = s.o();
@@ -162,7 +214,7 @@ describe('receipt log', () => {
     expect(s.signed()).toBe(0);
     expect((await signAgentReceipt(s.receipt(1), s.signer)).receiptHash).toBe(receiptLogHash(s.receipt(1)));
     expect(await publishPaidFetchReceipt({ ...s.receipt(2), palias: '' }, s.signer, { mode: 'log' }, { log })).toMatchObject({ ok: false, error: expect.stringContaining('name') });
-    expect(readdirSync(receiptLogStatus(NAME, s.agent.address, o).folder)).toEqual(['open.jsonl']);
+    expect(receiptLogStatus(NAME, s.agent.address, o)).toMatchObject({ waiting: 1, notPosted: 0 });
   });
 
   test('the public pages list windows without gaps', async () => {

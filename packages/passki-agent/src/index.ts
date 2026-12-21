@@ -112,7 +112,7 @@ const logReceiptHook: NonNullable<Parameters<typeof publishPaidFetchReceipt>[3]>
   const o = { ...(api ? { api } : {}), ...(windowSeconds !== undefined ? { windowSeconds } : {}) };
   const r = appendToReceiptLog(receipt, signer, o);
   if (r.signed) void syncReceiptLog(receipt.palias, signer, o).catch(() => {});
-  return { receiptHash: r.receiptHash, waiting: r.waiting };
+  return { receiptHash: r.receiptHash, waiting: r.waiting, ...(r.error ? { error: r.error } : {}) };
 };
 export * from './agent-vault.js';
 export * from './x402-evm.js';

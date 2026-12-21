@@ -1017,12 +1017,13 @@ async function _receiptBatchAnchorDeps(env: Env) {
 }
 function _receiptLogDeps(env: Env): import('./receipt-log.js').ReceiptLogDeps {
   const hub = env.PASSKI_X402_HUB;
-  const stub = hub ? hub.get(hub.idFromName('receipt-log')) : null;
+  // Spread over 16 stores by name, so one busy agent does not slow every other one. Never change this: it is where the data is.
+  const at = (label: string) => hub!.get(hub!.idFromName('receipt-log-' + ([...label].reduce((n, ch) => (n * 31 + ch.charCodeAt(0)) >>> 0, 0) % 16)));
   return {
-    store: stub ? {
-      append: (label, e) => stub.receiptLogAppend(label, e),
-      get: (label, seq) => stub.receiptLogGet(label, seq),
-      list: (label, before) => stub.receiptLogList(label, before),
+    store: hub ? {
+      append: (label, e) => at(label).receiptLogAppend(label, e),
+      get: (label, seq) => at(label).receiptLogGet(label, seq),
+      list: (label, before) => at(label).receiptLogList(label, before),
     } : null,
     lookupPq: async (label: string) => {
       const { record, pq } = await _pqLookupName(env, label);

@@ -1048,14 +1048,16 @@ export async function publishPaidFetchReceipt(
   receipt: AgentPaymentReceipt,
   signer: ReceiptSigner,
   cfg: WalrusReceiptConfig,
-  opts: { fetch?: typeof fetch; queue?: (agentName: string, envelope: AgentReceiptEnvelope, cfg: WalrusReceiptConfig) => Promise<{ queuePath: string; pendingCount: number }>; log?: (receipt: AgentPaymentReceipt, signer: ReceiptSigner) => Promise<{ receiptHash: string; waiting: number }> } = {},
+  opts: { fetch?: typeof fetch; queue?: (agentName: string, envelope: AgentReceiptEnvelope, cfg: WalrusReceiptConfig) => Promise<{ queuePath: string; pendingCount: number }>; log?: (receipt: AgentPaymentReceipt, signer: ReceiptSigner) => Promise<{ receiptHash: string; waiting: number; error?: string }> } = {},
 ): Promise<WalrusReceiptRecord> {
   if (cfg.mode === 'log') {
     try {
       if (!opts.log) throw new Error('the receipt log is unavailable in this runtime');
       return { ok: true, ...(await opts.log(receipt, signer)) };
     } catch (e) {
-      return { ok: false, receiptHash: '', error: e instanceof Error ? e.message : String(e) };
+      // It could not be recorded, so sign it on its own and hand it back: the caller then holds the only copy.
+      const envelope = await signAgentReceipt(receipt, signer);
+      return { ok: false, receiptHash: envelope.receiptHash, envelope, error: 'not in the receipt log, keep this signed copy: ' + (e instanceof Error ? e.message : String(e)) };
     }
   }
   const envelope = await signAgentReceipt(receipt, signer);

@@ -945,7 +945,7 @@ export class PasskiX402Hub extends DurableObject<PasskiHubEnv> {
     return rows.map((r) => this.receiptAnchorRow(r as Record<string, unknown>));
   }
 
-  // ── Signed receipt windows (src/server/receipt-log.ts), on the "receipt-log" instance ──
+  // ── Signed receipt windows (src/server/receipt-log.ts), on the 16 "receipt-log-<n>" instances ──
 
   private _receiptLog: ReceiptLogStore | null = null;
   private get receiptLog(): ReceiptLogStore { return (this._receiptLog ??= new ReceiptLogStore(this.ctx.storage.sql as never)); }
