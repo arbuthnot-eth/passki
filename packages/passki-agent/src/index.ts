@@ -82,6 +82,7 @@ export * from './init.js';
 export { createAgentMcpServer, AGENT_MCP_TOOLS } from './mcp.js';
 export * from './walrus-receipts.js';
 export * from './receipt-batch.js';
+export * from './doctor.js';
 
 /** Local $0 receipt queue writer used by fetch / fetchWithSuiPay when walrusReceipt mode is 'queue'. */
 const queueReceiptHook = (agentName: string, envelope: AgentReceiptEnvelope, cfg: WalrusReceiptConfig) =>

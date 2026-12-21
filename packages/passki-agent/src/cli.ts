@@ -14,6 +14,7 @@
  *   passki-agent init scout [--dev] [--parent whelm.eth] [--check-funds] [--no-claim]   key + name + dWallet hint + MCP config
  *   passki-agent fetch scout <url> --walrus-receipt      also store an ML-DSA-65 signed receipt on Walrus
  *   passki-agent verify-receipt <blobId|file> [--online] check a Walrus agent payment receipt or receipt batch
+ *   passki-agent doctor [agent] [--palias NAME] [--json]   read-only live scorecard of the whole stack
  *   passki-agent receipts status|flush <agent>        batched Walrus receipts (local $0 queue -> one signed blob)
  *   passki-agent mcp --as scout                          MCP stdio server acting as the agent (Claude Code / Cursor / Grok Bot)
  *   passki-agent fetch scout <url> [--method POST --data '{..}' --header 'k: v' --prefer SUI --max-price N]   x402 auto-pay (Sui USDC)
@@ -79,6 +80,8 @@ import {
   fetchSuiUsdPrice,
   formatPaymentAmountUsd,
   usdAssetKind,
+  runAgentDoctor,
+  formatDoctorReport,
 } from './index.js';
 import { buildAgentNameLookupUrl, buildAiUsageUrl, sanitizeSignedAiHeaders } from './outbound-safe.js';
 
@@ -522,6 +525,20 @@ async function main() {
       out({ status: r.status, paid: r.paid, receipt: r.receipt, data: r.data, ...(r.walrusReceipt ? { walrusReceipt: r.walrusReceipt } : {}) });
       return;
     }
+    case 'doctor': {
+      // Read-only live scorecard. Invalid --api / --palias are rejected before any request is made.
+      const report = await runAgentDoctor({
+        api,
+        ...(flag('palias') ? { palias: flag('palias') } : {}),
+        ...(flag('probe-path') ? { probePath: flag('probe-path') } : {}),
+        ...(positional[1] ? { agentName: positional[1], keyDir: dir } : {}),
+        ...(flag('queue-dir') ? { queueDir: flag('queue-dir') } : {}),
+      });
+      if (args.includes('--json')) out(report);
+      else process.stdout.write(formatDoctorReport(report));
+      if (report.status === 'fail') process.exit(1);
+      return;
+    }
     case 'verify-receipt': {
       const ref = positional[1];
       if (!ref) die('usage: passki-agent verify-receipt <blobId-or-file> [--online] [--walrus-aggregator URL]');
@@ -719,6 +736,11 @@ async function main() {
 
   init <name> [--dev | --parent P] [--check-funds] [--no-claim]
                                                 one command: key + name (+ dWallet funding hint) + MCP config to paste
+  doctor [agent] [--api URL] [--palias NAME] [--json]
+                                                read-only live scorecard: ML-DSA-65 self-test, API + palias binding,
+                                                HTTP 402 dual challenge (x402 + SuiPay), SUI/USD price, Walrus relay $ tip
+                                                (+ local key-file mode and $0 receipt queue when <agent> is given);
+                                                exit 1 if any check FAILs
   verify-receipt <blobId|file|-> [--online]     check a Walrus agent payment receipt OR a passki-receipt-batch/v1 bundle
                                                 (hash + ML-DSA-65 signature, batch Merkle root + every inner receipt;
                                                 --online also checks the palias binding on passki.xyz)

@@ -223,3 +223,27 @@ receipt and appends it to `~/.passki/receipts/<agent>/pending.jsonl` at $0. `pas
 SHA-256 Merkle root and publishes it as one Walrus blob, which brings the cost to a few millionths of a dollar per
 receipt at 1,000 receipts. `passki-agent verify-receipt` and MCP `passki_verify_receipt` auto-detect single
 receipts and batch bundles. See [docs/walrus-receipts.md](../../docs/walrus-receipts.md).
+
+## Live stack check: `doctor`
+
+`passki-agent doctor` is a zero-secret, read-only, one-command scorecard for the whole Passki agentic commerce stack.
+It makes no payments and never reads a saved key.
+
+```sh
+node passki-agent.mjs doctor                                  # 5 live checks, human-readable PASS/WARN/FAIL
+node passki-agent.mjs doctor --json                           # structured DoctorReport for CI
+node passki-agent.mjs doctor scout                            # + local audit: scout's key-file mode (stat only) and $0 receipt queue
+node passki-agent.mjs doctor --api https://passki.xyz --palias juno-agent
+```
+
+Checks: `ml_dsa_65_self_test` (ephemeral in-memory key signs a receipt; hash + signature verified, tampered copy rejected),
+`passki_api_health` (`GET /` is 200 and the palias has a live ML-DSA-65 binding), `http_402_dual_challenge`
+(HTTP 402 with both x402 `PAYMENT-REQUIRED` and SuiPay MPP `WWW-Authenticate: Payment`, quoted in $),
+`usd_price_feed` (live SUI/USD), and `walrus_mainnet_relay` (mainnet relay tip in $ for a 2 KB receipt at the
+~64 MiB RedStuff floor, standalone and per receipt across 1,000 batched receipts). With an agent name,
+`local_agent_audit` checks the key file is mode `0600` and reports pending queued receipts and their $ total.
+The exit code is `1` if any check fails. Non-http(s) `--api` values are rejected before any request.
+
+In code: `const report = await runAgentDoctor({ api, palias, agentName })` and `formatDoctorReport(report)`.
+Over MCP, the read-only `passki_doctor` tool returns the same `DoctorReport` (`localAudit: true` adds the local audit).
+
