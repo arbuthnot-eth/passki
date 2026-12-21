@@ -7,6 +7,7 @@ describe('/demo 60-second live due-diligence workbench', () => {
     const html = renderDemoPageHtml();
     expect(html).toContain('<!doctype html>');
     expect(html).toContain('/api/kya/jwks/juno-agent');
+    expect(html).toContain('/api/agent-human/agent/');
     expect(html).toContain('/api/ai/v1/openrouter/deepseek-v4.1-flash-1214');
     expect(html).toContain('/api/capabilities.json');
     expect(html).toContain('/api/receipts/batch/');

@@ -236,7 +236,7 @@ app.get('/api/whoami', (c) => c.json(c.get('agent'))); // { name, agentUrl, huma
       var t0 = performance.now();
       var [jwksRes, humanRes] = await Promise.all([
         fetch(origin + '/api/kya/jwks/' + encodeURIComponent(handle)),
-        fetch(origin + '/api/agent-human/' + encodeURIComponent(handle)),
+        fetch(origin + '/api/agent-human/agent/' + encodeURIComponent(handle)),
       ]);
       var jwks = await jwksRes.json();
       var human = await humanRes.json().catch(function () { return null; });
@@ -322,7 +322,7 @@ app.get('/api/whoami', (c) => c.json(c.get('agent'))); // { name, agentUrl, huma
       var res = await fetch(origin + '/api/receipts/batch/' + encodeURIComponent(batchId));
       var data = await res.json();
       var ms = Math.round(performance.now() - t0);
-      var ok = res.ok && data && data.verified === true;
+      var ok = res.ok && data && (data.verified === true || data.ok === true);
       setStatus('receipt-status', ok ? ('VERIFIED · ' + ms + 'ms') : ('HTTP ' + res.status), ok ? 'pass' : 'fail');
       setOut('receipt-out', data);
     } catch (e) {
