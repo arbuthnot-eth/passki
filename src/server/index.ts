@@ -87,6 +87,7 @@ interface Env {
   SHADE_KEEPER_PRIVATE_KEY?: string; // ultron.sui signing key (legacy name — consume via ultronKeypair(env))
   ULTRON_PRIVATE_KEY?: string; // ultron.sui signing key (preferred name — consume via ultronKeypair(env))
   HELIUS_API_KEY?: string; // Solana RPC (Helius)
+  OPENROUTER_API_KEY?: string; // OpenRouter key for the paid DeepSeek V4.1 Flash route (wrangler secret)
   HELIUS_WEBHOOK_SECRET?: string; // Validates incoming Helius webhook requests
   ALCHEMY_WEBHOOK_SECRET?: string; // Validates incoming Alchemy Address Activity webhooks
   ALCHEMY_ETH_URL?: string; // Alchemy ETH mainnet HTTPS endpoint (viem transport)
@@ -938,6 +939,14 @@ app.get('/api/ai/v1/models', async (c) => {
 app.post('/api/ai/v1/chat/completions', async (c) => {
   const { handleChatCompletionsRequest } = await import('./web4-open-models.js');
   return _aiBoundary(c, () => handleChatCompletionsRequest(c.req.raw, c.env, (label) => _loginNameAddresses(c.env, label)));
+});
+app.get('/api/ai/v1/openrouter/deepseek-v4.1-flash-1214', async (c) => {
+  const { handleOpenRouterTerms } = await import('./openrouter-suipay.js');
+  return _aiBoundary(c, async () => handleOpenRouterTerms(c.env, new URL(c.req.url).origin));
+});
+app.post('/api/ai/v1/openrouter/deepseek-v4.1-flash-1214', async (c) => {
+  const { handleOpenRouterDeepSeek } = await import('./openrouter-suipay.js');
+  return _aiBoundary(c, () => handleOpenRouterDeepSeek(c.req.raw, c.env, { resolveName: (label) => _loginNameAddresses(c.env, label) }));
 });
 app.get('/api/ai/v1/usage', async (c) => {
   const { handleUsageRequest } = await import('./web4-open-models.js');

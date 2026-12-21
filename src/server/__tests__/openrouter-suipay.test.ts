@@ -1,0 +1,142 @@
+import { describe, expect, test } from 'bun:test';
+import {
+  SUIPAY_MAINNET_PACKAGE,
+  SUIPAY_USDC,
+  bytesToHex,
+  decodeSuiPayChallenge,
+  encodeSuiPayProof,
+  suiPayChallengeIdHash,
+} from '../../suipay.js';
+import { buildPasskiSuiPayChallenge, type SuiPayTxFacts } from '../suipay-verify.js';
+import {
+  DEEPSEEK_V41_FLASH_MODEL,
+  OPENROUTER_CHAT_URL,
+  OPENROUTER_PRICE_USDC_MICROS,
+  OPENROUTER_ROUTE_PATH,
+  handleOpenRouterDeepSeek,
+  handleOpenRouterTerms,
+} from '../openrouter-suipay.js';
+import { handleModelsRequest } from '../web4-open-models.js';
+import { withAiBoundaryKya } from '../ai-boundary-kya.js';
+
+const PAYER = '0x' + 'aa'.repeat(32);
+const PAYTO = '0x' + 'c1'.repeat(32);
+const USDC = SUIPAY_USDC['sui:mainnet'];
+const DIGEST = '99nfqzWFNRfGCE3hD6iFHpJ5Pm69GTdvqvDaxvSpwkBS';
+const NOW = Date.UTC(2026, 11, 21, 13, 0, 0);
+const URL_ = 'https://passki.xyz' + OPENROUTER_ROUTE_PATH;
+const RESOURCE = URL_;
+
+function ledger() {
+  const used = new Set<string>();
+  return { used, getLedger: async () => ({ claim: async (r: { digest: string }) => { if (used.has(r.digest)) return { ok: false }; used.add(r.digest); return { ok: true }; }, list: async () => ({}) }) as never };
+}
+
+async function makeTx(challengeId: string, over: Partial<SuiPayTxFacts> = {}): Promise<SuiPayTxFacts> {
+  const hashHex = bytesToHex(await suiPayChallengeIdHash(challengeId));
+  return {
+    digest: DIGEST, sender: PAYER, success: true, timestampMs: NOW - 30_000,
+    balanceChanges: [{ owner: PAYTO, coinType: USDC, amount: 5_000n }],
+    events: [{ packageId: SUIPAY_MAINNET_PACKAGE, module: 'spend_account', type: `${SUIPAY_MAINNET_PACKAGE}::spend_account::PaymentSettled`, sender: PAYER, json: { recipient: PAYTO, amount: '5000', challenge_id_hash: hashHex } }],
+    ...over,
+  };
+}
+
+async function paidHeader(challengeId = 'sp_or_1') {
+  const { offer } = await buildPasskiSuiPayChallenge({ resource: RESOURCE, description: 'x', amount: OPENROUTER_PRICE_USDC_MICROS, payTo: PAYTO, challengeId, now: NOW - 60_000 });
+  return { header: encodeSuiPayProof({ offer, payer: PAYER, txDigest: DIGEST }), challengeId };
+}
+
+const env = { OPENROUTER_API_KEY: 'test-key-not-real', PASSKI_LICENSE_LEDGER: {} as never };
+const baseDeps = (over: Record<string, unknown> = {}) => ({ resolveName: async () => [PAYTO], now: () => NOW, ...over });
+const post = (body: unknown, headers: Record<string, string> = {}) => new Request(URL_, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: typeof body === 'string' ? body : JSON.stringify(body) });
+
+describe('OpenRouter DeepSeek V4.1 Flash SuiPay route', () => {
+  test('unpaid POST gets a 402 SuiPay offer for $0.005 USDC to the payout address', async () => {
+    const res = await handleOpenRouterDeepSeek(post({ prompt: 'hi' }), env, baseDeps(ledger()));
+    expect(res.status).toBe(402);
+    const offer = decodeSuiPayChallenge(res.headers.get('www-authenticate'));
+    expect(offer?.amount).toBe('5000');
+    expect(offer?.payTo).toBe(PAYTO);
+    expect(offer?.resource).toBe(RESOURCE);
+    expect((await res.json() as any).model).toBe(DEEPSEEK_V41_FLASH_MODEL);
+  });
+
+  test('paid POST verifies, claims once, calls OpenRouter with the fixed model, returns model + usage', async () => {
+    const { header, challengeId } = await paidHeader();
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    const fakeFetch = (async (url: any, init: any) => { calls.push({ url: String(url), init }); return Response.json({ id: 'gen-1', model: 'deepseek/deepseek-v4.1-flash-1214', provider: 'DeepSeek', choices: [{ message: { content: 'hello' }, finish_reason: 'stop' }], usage: { prompt_tokens: 3, completion_tokens: 1 } }); }) as typeof fetch;
+    const l = ledger();
+    const deps = baseDeps({ ...l, fetchSuiPayTx: async () => makeTx(challengeId), fetch: fakeFetch });
+    const res = await handleOpenRouterDeepSeek(post({ prompt: 'hi' }, { authorization: header }), env, deps);
+    expect(res.status).toBe(200);
+    const j = await res.json() as any;
+    expect(j.model).toBe('deepseek/deepseek-v4.1-flash-1214');
+    expect(j.completion).toBe('hello');
+    expect(j.usage.prompt_tokens).toBe(3);
+    expect(j.paid.txDigest).toBe(DIGEST);
+    expect(j.paid.payer).toBe(PAYER);
+    expect(res.headers.get('payment-receipt')).toBeTruthy();
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe(OPENROUTER_CHAT_URL);
+    const sent = JSON.parse(String(calls[0].init.body));
+    expect(sent.model).toBe(DEEPSEEK_V41_FLASH_MODEL);
+    expect(sent.messages).toEqual([{ role: 'user', content: 'hi' }]);
+    expect(JSON.stringify(j)).not.toContain('test-key-not-real');
+
+    const replay = await handleOpenRouterDeepSeek(post({ prompt: 'hi' }, { authorization: header }), env, deps);
+    expect(replay.status).toBe(409);
+    expect(calls).toHaveLength(1);
+  });
+
+  test('underpayment is refused and OpenRouter is not called', async () => {
+    const { header, challengeId } = await paidHeader();
+    let called = 0;
+    const res = await handleOpenRouterDeepSeek(post({ prompt: 'hi' }, { authorization: header }), env, baseDeps({ ...ledger(), fetchSuiPayTx: async () => makeTx(challengeId, { balanceChanges: [{ owner: PAYTO, coinType: USDC, amount: 4_999n }] }), fetch: (async () => { called++; return Response.json({}); }) as any }));
+    expect(res.status).toBe(402);
+    expect(called).toBe(0);
+  });
+
+  test('payment for another resource is refused', async () => {
+    const { offer } = await buildPasskiSuiPayChallenge({ resource: 'https://passki.xyz/api/license/brando/ep-1-notes', description: 'x', amount: 5_000, payTo: PAYTO, challengeId: 'sp_or_2', now: NOW - 60_000 });
+    const header = encodeSuiPayProof({ offer, payer: PAYER, txDigest: DIGEST });
+    const res = await handleOpenRouterDeepSeek(post({ prompt: 'hi' }, { authorization: header }), env, baseDeps({ ...ledger(), fetchSuiPayTx: async () => makeTx('sp_or_2') }));
+    expect(res.status).toBe(402);
+  });
+
+  test('without OPENROUTER_API_KEY the route answers 503 and issues no payable challenge', async () => {
+    const res = await handleOpenRouterDeepSeek(post({ prompt: 'hi' }), { PASSKI_LICENSE_LEDGER: {} as never }, baseDeps(ledger()));
+    expect(res.status).toBe(503);
+    expect(res.headers.get('www-authenticate')).toBeNull();
+  });
+
+  test('rejects bad bodies before charging', async () => {
+    for (const b of ['not json', {}, { prompt: '' }, { prompt: 'a', messages: [] }, { prompt: 'a', model: 'other' }, { messages: [{ role: 'tool', content: 'x' }] }]) {
+      const res = await handleOpenRouterDeepSeek(post(b), env, baseDeps(ledger()));
+      expect(res.status).toBe(400);
+    }
+  });
+
+  test('upstream failure after payment returns 502 with the tx digest', async () => {
+    const { header, challengeId } = await paidHeader();
+    const res = await handleOpenRouterDeepSeek(post({ prompt: 'hi' }, { authorization: header }), env, baseDeps({ ...ledger(), fetchSuiPayTx: async () => makeTx(challengeId), fetch: (async () => new Response('nope', { status: 500 })) as any }));
+    expect(res.status).toBe(502);
+    expect(((await res.json()) as any).payment.txDigest).toBe(DIGEST);
+  });
+
+  test('models catalog lists the paid route', async () => {
+    const j = await handleModelsRequest().json() as any;
+    expect(j.paid[0].passki.upstreamModel).toBe(DEEPSEEK_V41_FLASH_MODEL);
+    expect(j.paid[0].passki.pricing.priceUsdFormatted).toBe('$0.005');
+    const t = await handleOpenRouterTerms({}, 'https://passki.xyz').json() as any;
+    expect(t.available).toBe(false);
+  });
+
+  test('KYA boundary adds headers and strict mode refuses unsigned callers', async () => {
+    const deps = { kya: { resolvePublicKey: async () => null }, resolveName: async () => [] };
+    const ok = await withAiBoundaryKya(new Request(URL_), deps, async () => handleOpenRouterTerms(env, 'https://passki.xyz'));
+    expect(ok.headers.get('x-passki-kya-decision')).toBeTruthy();
+    const strict = await withAiBoundaryKya(new Request(URL_, { headers: { 'x-passki-require-kya': 'strict' } }), deps, async () => handleOpenRouterTerms(env, 'https://passki.xyz'));
+    expect(strict.status).toBe(401);
+  });
+});
