@@ -15,6 +15,7 @@
  *   passki-agent fetch scout <url> --walrus-receipt      also store an ML-DSA-65 signed receipt on Walrus
  *   passki-agent verify-receipt <blobId|file> [--online] check a Walrus agent payment receipt or receipt batch
  *   passki-agent doctor [agent] [--palias NAME] [--json]   read-only live scorecard of the whole stack
+ *   passki-agent card status <cardId> | card authorize <agent> <cardId> ...   ephemeral $-capped agent cards + passkey step-up
  *   passki-agent receipts status|flush <agent>        batched Walrus receipts (local $0 queue -> one signed blob)
  *   passki-agent mcp --as scout                          MCP stdio server acting as the agent (Claude Code / Cursor / Grok Bot)
  *   passki-agent fetch scout <url> [--method POST --data '{..}' --header 'k: v' --prefer SUI --max-price N]   x402 auto-pay (Sui USDC)
@@ -84,6 +85,14 @@ import {
   usdAssetKind,
   runAgentDoctor,
   formatDoctorReport,
+  fetchAgentCard,
+  authorizeAgentCardSpend,
+  fetchStepUp,
+  mintAgentCard,
+  revokeAgentCard,
+  decideStepUpById,
+  awaitStepUpDecision,
+  usdToMicroUsd,
 } from './index.js';
 import { buildAgentNameLookupUrl, buildAiUsageUrl, sanitizeSignedAiHeaders } from './outbound-safe.js';
 
@@ -115,7 +124,7 @@ const flag = (name: string) => {
   return i >= 0 ? args[i + 1] : undefined;
 };
 /** Flags that take no value (so the next argument stays positional). */
-const BOOL_FLAGS = new Set(['--generate', '--suipay-direct', '--sponsor-gas', '--no-tools', '--json', '--stealth', '--dev', '--no-claim', '--check-funds', '--local', '--allow-pseudonymous', '--fresh', '--standard', '--cascade', '--walrus-receipt', '--walrus-receipt-queue', '--dry-run', '--passki-anchor', '--online', '--testnet']);
+const BOOL_FLAGS = new Set(['--generate', '--suipay-direct', '--sponsor-gas', '--no-tools', '--json', '--stealth', '--dev', '--no-claim', '--check-funds', '--local', '--allow-pseudonymous', '--fresh', '--standard', '--cascade', '--walrus-receipt', '--walrus-receipt-queue', '--dry-run', '--passki-anchor', '--online', '--testnet', '--wait']);
 const positional = args.filter((a, i) => !a.startsWith('--') && !(i > 0 && args[i - 1].startsWith('--') && !BOOL_FLAGS.has(args[i - 1])));
 /** All values of a repeatable flag (e.g. --header). */
 const flagAll = (name: string) => args.flatMap((a, i) => (a === `--${name}` && args[i + 1] != null ? [args[i + 1]] : []));
@@ -631,6 +640,106 @@ async function main() {
       out(summary);
       if (!r.ok) process.exit(1);
       return;
+    }
+    case 'card': {
+      const sub = positional[1];
+      const cardApi = flag('api') ?? api;
+      const copts = { api: cardApi };
+      const paliasOf = (a: PasskiAgent, label: string | undefined) => {
+        const kf = a.toKeyFile();
+        return kf.fullName ?? (label ? label : a.address);
+      };
+      const usdFlag = (name: string): number => {
+        const v = flag(name);
+        if (v == null) die('--' + name + ' <$> is required (e.g. --' + name + ' 0.05)');
+        try { return usdToMicroUsd(v!); } catch (e) { die(e instanceof Error ? e.message : String(e)); }
+      };
+      if (sub === 'status') {
+        const id = positional[2];
+        if (!id) die('usage: passki-agent card status <cardId> [--api URL]');
+        const r = await fetchAgentCard(id!, copts);
+        out(r.body);
+        if (r.status !== 200) process.exit(1);
+        return;
+      }
+      if (sub === 'step-up-status') {
+        const id = positional[2];
+        if (!id) die('usage: passki-agent card step-up-status <stepUpId> [--wait] [--timeout-ms N] [--api URL]');
+        const t = flag('timeout-ms');
+        const r = args.includes('--wait')
+          ? await awaitStepUpDecision(id!, { ...copts, ...(t && /^\d{1,9}$/.test(t) ? { timeoutMs: Number(t) } : {}) })
+          : await fetchStepUp(id!, copts);
+        out(r.body);
+        if (r.status !== 200 || (args.includes('--wait') && r.body.status !== 'approved')) process.exit(1);
+        return;
+      }
+      if (sub === 'authorize') {
+        const label = positional[2];
+        const id = positional[3];
+        if (!label || !id) die('usage: passki-agent card authorize <agent> <cardId> --amount-usd <$> --payee <payee> --origin <https://origin> [--request-hash <hex>] [--nonce N] [--wait] [--api URL]');
+        const agent = load(label);
+        const amountMicroUsd = usdFlag('amount-usd');
+        const payee = flag('payee');
+        const origin = flag('origin');
+        if (!payee || !origin) die('--payee and --origin are required');
+        const rh = flag('request-hash');
+        if (rh && !/^[0-9a-f]{64}$/.test(rh)) die('--request-hash must be 64 lowercase hex characters');
+        const r = await authorizeAgentCardSpend(agent, {
+          cardId: id!, agentPalias: paliasOf(agent, label), amountMicroUsd, payee: payee!, origin: origin!,
+          ...(rh ? { requestHash: rh } : {}), ...(flag('nonce') ? { nonce: flag('nonce') } : {}),
+        }, copts);
+        if (r.decision === 'step_up_required' && args.includes('--wait') && r.stepUpId) {
+          out({ ...r.body, httpStatus: r.status });
+          process.stderr.write('passki-agent: waiting for the owner passkey step-up ' + r.stepUpId + '...\n');
+          const w = await awaitStepUpDecision(r.stepUpId, copts);
+          out(w.body);
+          if (w.body.status !== 'approved') process.exit(1);
+          return;
+        }
+        out({ ...r.body, httpStatus: r.status });
+        if (r.decision === 'denied') process.exit(1);
+        if (r.decision === 'step_up_required') process.exit(2);
+        return;
+      }
+      if (sub === 'mint') {
+        const label = positional[2];
+        if (!label) die('usage: passki-agent card mint <owner> --agent <agentPalias> --budget-usd <$> --max-per-tx-usd <$> --step-up-usd <$> --origin <https://origin> [--origin ...] [--expires-in 24h] [--api URL]');
+        const owner = load(label);
+        const origins = args.flatMap((a, i) => (a === '--origin' && args[i + 1] ? [args[i + 1]!] : []));
+        if (!origins.length) die('--origin <https://origin> is required (repeatable)');
+        const agentPalias = flag('agent');
+        if (!agentPalias) die('--agent <agentPalias> is required');
+        const secs = parseDuration(flag('expires-in') ?? '24h');
+        const r = await mintAgentCard(owner, {
+          ownerPalias: flag('owner-palias') ?? paliasOf(owner, label), agentPalias: agentPalias!,
+          budgetMicroUsd: usdFlag('budget-usd'), maxPerTxMicroUsd: usdFlag('max-per-tx-usd'), stepUpThresholdMicroUsd: usdFlag('step-up-usd'),
+          allowedOrigins: origins, expiresInSeconds: secs,
+        }, copts);
+        out({ ...r.body, httpStatus: r.status });
+        if (r.status !== 201) process.exit(1);
+        return;
+      }
+      if (sub === 'revoke') {
+        const label = positional[2];
+        const id = positional[3];
+        if (!label || !id) die('usage: passki-agent card revoke <owner> <cardId> [--owner-palias P] [--api URL]');
+        const owner = load(label);
+        const r = await revokeAgentCard(owner, id!, flag('owner-palias') ?? paliasOf(owner, label), copts);
+        out({ ...r.body, httpStatus: r.status });
+        if (r.status !== 200) process.exit(1);
+        return;
+      }
+      if (sub === 'approve' || sub === 'reject') {
+        const label = positional[2];
+        const id = positional[3];
+        if (!label || !id) die('usage: passki-agent card approve|reject <owner> <stepUpId> [--api URL]');
+        const owner = load(label);
+        const r = await decideStepUpById(owner, id!, sub === 'approve' ? 'approve' : 'reject', copts);
+        out({ ...r.body, httpStatus: r.status });
+        if (r.status !== 200) process.exit(1);
+        return;
+      }
+      die('usage: passki-agent card status <cardId> | card authorize <agent> <cardId> --amount-usd <$> --payee P --origin O [--wait] | card step-up-status <stepUpId> [--wait] | card mint <owner> ... | card revoke <owner> <cardId> | card approve|reject <owner> <stepUpId>');
     }
     case 'vault-status': {
       const vaultId = positional[1] ?? process.env.PASSKI_AGENT_VAULT;
