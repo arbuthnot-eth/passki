@@ -88,6 +88,15 @@ describe('calling with a pass', () => {
     expect((await bal.json() as any).pass.callsLeft).toBe(1);
   });
 
+  test('whatever secret was paid for can be spent, and the offer says how to make a safe one', async () => {
+    for (const s of ['hunter2', 'My Secret phrase!', '6f1c1c9e-6d0f-4a55-9d0c-0c5a1f0f7b11']) {
+      const b = book(); b.p.buy(receipt('d1'), new Bun.CryptoHasher('sha256').update(s).digest('hex'), 1, NOW + DAY);
+      expect((await handleOpenRouterDeepSeek(call(s), env, deps({ ...b, fetch: answers() }))).status).toBe(200);
+    }
+    expect((await (await handleBuyPass(buy(BUY_URL), env, deps(book()))).json() as any).secret).toContain('openssl rand -hex 32');
+    expect((await handleOpenRouterDeepSeek(call(''), env, deps(book()))).status).toBe(400);
+  });
+
   test('a failed call is not counted; a blank answer is', async () => {
     const b = book(); b.p.buy(receipt('d1'), HASH, 2, NOW + DAY);
     const down = (async () => new Response('x', { status: 500 })) as unknown as typeof fetch;

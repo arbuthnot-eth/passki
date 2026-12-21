@@ -89,7 +89,7 @@ export const CAPABILITIES: readonly Capability[] = [
     endpoints: [
       { method: 'GET', path: '/api/ai/v1/openrouter/deepseek-v4.1-flash-1214', execute: 'read', note: 'Terms, availability, and SuiPay payment instructions.' },
       { method: 'POST', path: '/api/ai/v1/openrouter/deepseek-v4.1-flash-1214', execute: 'plan', note: 'Body { prompt } or { messages }; 402 SuiPay offer ($0.005 USDC), retry with Authorization: Payment <proof>. Or send X-Passki-Pass: <secret> to use a prepaid pass.' },
-      { method: 'POST', path: '/api/ai/v1/openrouter/deepseek-v4.1-flash-1214/pass/:hash', execute: 'plan', note: 'Prepay 100 calls for $0.50 USDC, valid 30 days. :hash is the SHA-256 of a secret you make up; GET the terms for the steps.' },
+      { method: 'POST', path: '/api/ai/v1/openrouter/deepseek-v4.1-flash-1214/pass/:hash', execute: 'plan', note: 'Prepay 100 calls for $0.50 USDC, valid 30 days. :hash is the SHA-256 of a random secret (openssl rand -hex 32, hashed as text). Keep it safe: it cannot be recovered.' },
     ],
     cli: ['passki-agent fetch <agent> https://passki.xyz/api/ai/v1/openrouter/deepseek-v4.1-flash-1214 --method POST --data \'{"prompt":"..."}\' --suipay-grant <id> --stealth --sponsor-gas'],
     mcp: ['passki_suipay_fetch'],

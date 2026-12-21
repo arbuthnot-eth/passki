@@ -50,7 +50,11 @@ export class PasskiLicenseLedger extends Agent<Record<string, unknown>> {
   // ── Prepaid calls (src/server/call-passes.ts) ──
 
   get #passes() { this.#init(); return new CallPasses((q, ...v) => this.sql(q, ...v)); }
-  async buyPass(receipt: LicenseReceipt, hash: string, calls: number, expiresAt: number) { return this.#passes.buy(receipt, hash, calls, expiresAt); }
+  async buyPass(receipt: LicenseReceipt, hash: string, calls: number, expiresAt: number) {
+    const passes = this.#passes;
+    // All or nothing: a half-saved purchase would use up the payment without loading the calls.
+    return this.ctx.storage.transactionSync(() => passes.buy(receipt, hash, calls, expiresAt));
+  }
   async passBalance(hash: string) { return this.#passes.balance(hash); }
   async takeCall(hash: string, now: number) { return this.#passes.take(hash, now); }
   async callDone(token: string) { this.#passes.done(token); }

@@ -9,7 +9,7 @@
  * Paid POST: `Authorization: Payment <proof>`; the settlement is verified on chain with the
  * fail-closed SuiPay verifier, the digest is claimed once in the license ledger, then the
  * prompt is sent to the fixed model. The path still says openrouter because payments and links are tied to it.
- * Or prepay: POST …/pass/<sha256 of a secret you made up> costs $0.50 and loads 100 calls, then send the secret as
+ * Or prepay: POST …/pass/<sha256 of a random secret you made> costs $0.50 and loads 100 calls, then send the secret as
  * `X-Passki-Pass` with each call. A published payment receipt shows only the hash.
  * The upstream URL and model are constants; nothing in the request can redirect them.
  * Both routes sit behind the /api/ai/v1 RFC 9421 KYA boundary (see index.ts).
@@ -36,6 +36,8 @@ export const PASS_CALLS = 100;
 export const PASS_PRICE_USDC_MICROS = 500_000;
 /** Cloudflare can retire a model within a few months, so calls aren't sold further ahead than this. */
 export const PASS_DAYS = 30;
+/** Shown before anyone pays: the hash is public, so a secret that can be guessed can be spent by someone else. */
+const PASS_SECRET_HELP = 'Make a random secret with: openssl rand -hex 32. End the address with the SHA-256 of that text (64 lowercase hex characters), and keep the secret private and safe: the hash is public, so a short or guessable secret can be stolen, and a lost secret cannot be recovered.';
 export const OPENROUTER_PAYOUT_LABEL = 'brando';
 const MAX_PROMPT_BYTES = 16_000;
 /** Without this it can say it is another company's model. The caller's own messages follow it unchanged. */
@@ -150,7 +152,8 @@ export async function handleOpenRouterTerms(env: OpenRouterSuiPayEnv, origin: st
     request: { prompt: 'string (or messages: [{role, content}])', maxBytes: MAX_PROMPT_BYTES },
     pass: {
       calls: PASS_CALLS, priceUsd: PASS_PRICE_USDC_MICROS / 1e6, validDays: PASS_DAYS,
-      buy: `Make a secret and keep it private: SECRET=$(openssl rand -hex 32). Then pay POST ${origin}${OPENROUTER_ROUTE_PATH}/pass/$(printf %s "$SECRET" | sha256sum | cut -c1-64) the same way as a single call. Paying again adds ${PASS_CALLS} more.`,
+      secret: PASS_SECRET_HELP,
+      buy: `SECRET=$(openssl rand -hex 32), then pay POST ${origin}${OPENROUTER_ROUTE_PATH}/pass/$(printf %s "$SECRET" | sha256sum | cut -c1-64) the same way as a single call. Paying again adds ${PASS_CALLS} more and gives every remaining call ${PASS_DAYS} days from then. Calls that have already expired do not come back.`,
       use: 'Send X-Passki-Pass: <your secret> with each call instead of a payment. A failed call is not counted; a blank answer is.',
       balance: `GET ${origin}${OPENROUTER_ROUTE_PATH}/pass with the same header`,
     },
@@ -219,16 +222,18 @@ function completionBody({ data, provider }: Answer) {
 }
 
 const passHash = async (secret: string) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(secret)))].map((b) => b.toString(16).padStart(2, '0')).join('');
-const badPass = () => json({ error: { message: 'X-Passki-Pass must be your 64-character hex secret, not its hash', type: 'invalid_request' } }, 400);
+// Any secret works: refusing one here would strand calls already paid for.
+const passOk = (secret: string) => secret.length > 0 && secret.length <= 1024;
+const badPass = () => json({ error: { message: 'X-Passki-Pass must be your pass secret', type: 'invalid_request' } }, 400);
 const showPass = (b: { left: number; expiresAt: number }) => ({ callsLeft: b.left, expiresAt: new Date(b.expiresAt).toISOString() });
 
 async function answerWithPass(secret: string, messages: ChatMessage[], env: OpenRouterSuiPayEnv, deps: OpenRouterSuiPayDeps): Promise<Response> {
-  if (!/^[0-9a-f]{64}$/.test(secret)) return badPass();
+  if (!passOk(secret)) return badPass();
   const ledger = await (deps.getLedger ?? defaultLedgerLookup)(env.PASSKI_LICENSE_LEDGER!, LEDGER_NAME);
   const call = await ledger.takeCall(await passHash(secret), (deps.now ?? Date.now)());
   // No offer with these: an agent that pays offers by itself would quietly switch to paying per call.
   if (call.state !== 'go') {
-    const message = { unknown: 'There is no pass for this secret', expired: 'This pass has expired', empty: 'This pass has no calls left' }[call.state];
+    const message = { unknown: 'There is no pass for this secret. Send the secret itself, not its hash', expired: 'This pass has expired', empty: 'This pass has no calls left' }[call.state];
     return json({ error: { message: `${message}. Load ${PASS_CALLS} calls at ${OPENROUTER_ROUTE_PATH}/pass/<sha256 of your secret>.`, type: 'pass_' + call.state } }, 403);
   }
   try {
@@ -245,7 +250,7 @@ async function answerWithPass(secret: string, messages: ChatMessage[], env: Open
 export async function handlePassBalance(request: Request, env: OpenRouterSuiPayEnv, deps: Pick<OpenRouterSuiPayDeps, 'getLedger'> = {}): Promise<Response> {
   if (!env.PASSKI_LICENSE_LEDGER) return json({ error: { message: 'Payment ledger unavailable', type: 'unavailable' } }, 503);
   const secret = request.headers.get('x-passki-pass') ?? '';
-  if (!/^[0-9a-f]{64}$/.test(secret)) return badPass();
+  if (!passOk(secret)) return badPass();
   const b = await (await (deps.getLedger ?? defaultLedgerLookup)(env.PASSKI_LICENSE_LEDGER, LEDGER_NAME)).passBalance(await passHash(secret));
   return b ? json({ pass: showPass(b) }) : json({ error: { message: 'There is no pass for this secret', type: 'pass_unknown' } }, 404);
 }
@@ -254,7 +259,7 @@ export async function handlePassBalance(request: Request, env: OpenRouterSuiPayE
 export async function handleBuyPass(request: Request, env: OpenRouterSuiPayEnv, deps: OpenRouterSuiPayDeps): Promise<Response> {
   if (!env.PASSKI_LICENSE_LEDGER) return json({ error: { message: 'Payment ledger unavailable', type: 'unavailable' } }, 503);
   const url = new URL(request.url), hash = url.pathname.split('/').pop()!;
-  if (!/^[0-9a-f]{64}$/.test(hash)) return json({ error: { message: 'End the address with the SHA-256 of your secret, as 64 lowercase hex characters', type: 'invalid_request' } }, 400);
+  if (!/^[0-9a-f]{64}$/.test(hash)) return json({ error: { message: PASS_SECRET_HELP, type: 'invalid_request' } }, 400);
   const authHeader = request.headers.get('authorization'), proof = decodeSuiPayProof(authHeader);
   // Someone who has already paid gets their calls even if DeepSeek is down right now.
   if (proof === null && !(await upstreamReady(env, deps))) return json({ error: { message: 'DeepSeek is unavailable right now, so passes are not on sale. No payment was taken.', type: 'unavailable' } }, 503, { 'Retry-After': '60' });
@@ -263,7 +268,7 @@ export async function handleBuyPass(request: Request, env: OpenRouterSuiPayEnv, 
 
   const resource = `${url.origin}${url.pathname}`, title = `DeepSeek V4.1 Flash 1214, ${PASS_CALLS} calls`, clock = deps.now ?? Date.now;
   const { wwwAuthenticate } = await buildPasskiSuiPayChallenge({ resource, description: title, amount: PASS_PRICE_USDC_MICROS, payTo, now: deps.now?.() });
-  const offer = { error: 'Payment required', price: '$0.50', calls: PASS_CALLS, validDays: PASS_DAYS, amount: String(PASS_PRICE_USDC_MICROS), asset: SUIPAY_USDC['sui:mainnet'], network: 'sui:mainnet', payTo };
+  const offer = { error: 'Payment required', price: '$0.50', calls: PASS_CALLS, validDays: PASS_DAYS, secret: PASS_SECRET_HELP, amount: String(PASS_PRICE_USDC_MICROS), asset: SUIPAY_USDC['sui:mainnet'], network: 'sui:mainnet', payTo };
   const ask = (error?: string) => json({ ...offer, ...(error ? { error } : {}) }, 402, { 'WWW-Authenticate': wwwAuthenticate });
   if (proof === null) return ask();
   if ('error' in proof) return ask(proof.error);
