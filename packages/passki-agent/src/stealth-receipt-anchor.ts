@@ -261,7 +261,12 @@ export async function verifyStealthDisclosureOnline(
   opts: { api?: string; fetch?: typeof fetch } = {},
 ): Promise<OnlineDisclosureResult> {
   const env = typeof process !== 'undefined' ? process.env?.PASSKI_API?.trim() : undefined;
-  const base = (opts.api ?? env ?? 'https://passki.xyz').trim().replace(/\/+$/, '');
+  const raw = (opts.api ?? env ?? 'https://passki.xyz').trim();
+  let u: URL;
+  try { u = new URL(raw); } catch { throw new Error('Passki API URL must be a valid http(s) URL'); }
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') throw new Error('Passki API URL must use http:// or https://');
+  let base = u.origin + u.pathname;
+  while (base.endsWith('/')) base = base.slice(0, -1);
   const f = opts.fetch ?? fetch;
   const res = await f(base + '/api/receipts/verify-disclosure', {
     method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify(input),
