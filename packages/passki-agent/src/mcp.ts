@@ -46,7 +46,7 @@ function walrusArg(v: unknown): WalrusReceiptOption | undefined {
       ...(o.maxTipUsd !== undefined ? { maxTipUsd: normalizeMaxPriceUsd(o.maxTipUsd) } : {}),
       ...(typeof o.aggregatorUrl === 'string' ? { aggregatorUrl: o.aggregatorUrl } : {}),
       ...(typeof o.epochs === 'number' ? { epochs: o.epochs } : {}),
-      ...(o.mode === 'queue' || o.mode === 'publish' ? { mode: o.mode } : {}),
+      ...(o.mode === 'queue' || o.mode === 'publish' || o.mode === 'log' ? { mode: o.mode } : {}),
       ...(typeof o.queueDir === 'string' ? { queueDir: o.queueDir } : {}),
     };
   }

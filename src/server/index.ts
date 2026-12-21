@@ -1024,6 +1024,25 @@ async function _receiptBatchAnchorDeps(env: Env) {
     walrusPublisherToken: env.WALRUS_PUBLISHER_TOKEN,
   };
 }
+function _receiptLogDeps(env: Env): import('./receipt-log.js').ReceiptLogDeps {
+  const hub = env.PASSKI_X402_HUB;
+  // Spread over 16 stores by name, so one busy agent does not slow every other one. Never change this: it is where the data is.
+  const at = (label: string) => hub!.get(hub!.idFromName('receipt-log-' + ([...label].reduce((n, ch) => (n * 31 + ch.charCodeAt(0)) >>> 0, 0) % 16)));
+  return {
+    store: hub ? {
+      append: (label, e) => at(label).receiptLogAppend(label, e),
+      get: (label, seq) => at(label).receiptLogGet(label, seq),
+      list: (label, before) => at(label).receiptLogList(label, before),
+    } : null,
+    lookupPq: async (label: string) => {
+      const { record, pq } = await _pqLookupName(env, label);
+      return { claimed: !!record, pqAddress: pq?.address ?? null };
+    },
+  };
+}
+app.post('/api/receipts/log', async (c) => (await import('./receipt-log.js')).handleReceiptLogPost(c.req.raw, _receiptLogDeps(c.env)));
+app.get('/api/receipts/log/:name', async (c) => (await import('./receipt-log.js')).handleReceiptLogGet(c.req.raw, c.req.param('name'), undefined, _receiptLogDeps(c.env)));
+app.get('/api/receipts/log/:name/:seq', async (c) => (await import('./receipt-log.js')).handleReceiptLogGet(c.req.raw, c.req.param('name'), c.req.param('seq'), _receiptLogDeps(c.env)));
 app.options('/api/receipts/*', async () => (await import('./receipt-batch-anchor.js')).receiptBatchAnchorOptions());
 app.post('/api/receipts/batch', async (c) => {
   const m = await import('./receipt-batch-anchor.js');

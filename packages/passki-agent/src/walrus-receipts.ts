@@ -172,8 +172,10 @@ export type WalrusReceiptOption =
        * 'publish' (default): store each signed receipt as its own Walrus blob right away.
        * 'queue': sign the receipt and append it to the local $0 pending queue (~/.passki/receipts/<agent>/pending.jsonl)
        * for a later batched flush (passki-receipt-batch/v1).
+       * 'log': do not sign each receipt. One signature covers a whole window of them (passki-receipt-log/v1), and only
+       * that signed summary is posted to passki.xyz.
        */
-      mode?: 'publish' | 'queue';
+      mode?: 'publish' | 'queue' | 'log';
       /** Queue root for mode 'queue' (default PASSKI_RECEIPT_QUEUE_DIR or ~/.passki/receipts). */
       queueDir?: string;
       publisherUrl?: string;
@@ -190,7 +192,7 @@ export type WalrusReceiptOption =
 
 export interface WalrusReceiptConfig {
   /** 'queue' signs + queues locally at $0 instead of publishing each receipt (see WalrusReceiptOption). */
-  mode?: 'publish' | 'queue';
+  mode?: 'publish' | 'queue' | 'log';
   queueDir?: string;
   publisherUrl?: string;
   /** Optional Bearer token for an authenticated mainnet publisher (or PASSKI_WALRUS_PUBLISHER_TOKEN). */
@@ -218,7 +220,10 @@ export interface WalrusReceiptRecord {
   /** Aggregator URL that serves the envelope. */
   url?: string;
   receiptHash: string;
-  envelope: AgentReceiptEnvelope;
+  /** The signed receipt. Absent in mode 'log', where receipts are signed together. */
+  envelope?: AgentReceiptEnvelope;
+  /** Mode 'log': receipts now waiting for the window's signature. */
+  waiting?: number;
   error?: string;
 }
 
@@ -1043,8 +1048,18 @@ export async function publishPaidFetchReceipt(
   receipt: AgentPaymentReceipt,
   signer: ReceiptSigner,
   cfg: WalrusReceiptConfig,
-  opts: { fetch?: typeof fetch; queue?: (agentName: string, envelope: AgentReceiptEnvelope, cfg: WalrusReceiptConfig) => Promise<{ queuePath: string; pendingCount: number }> } = {},
+  opts: { fetch?: typeof fetch; queue?: (agentName: string, envelope: AgentReceiptEnvelope, cfg: WalrusReceiptConfig) => Promise<{ queuePath: string; pendingCount: number }>; log?: (receipt: AgentPaymentReceipt, signer: ReceiptSigner) => Promise<{ receiptHash: string; waiting: number; error?: string }> } = {},
 ): Promise<WalrusReceiptRecord> {
+  if (cfg.mode === 'log') {
+    try {
+      if (!opts.log) throw new Error('the receipt log is unavailable in this runtime');
+      return { ok: true, ...(await opts.log(receipt, signer)) };
+    } catch (e) {
+      // It could not be recorded, so sign it on its own and hand it back: the caller then holds the only copy.
+      const envelope = await signAgentReceipt(receipt, signer);
+      return { ok: false, receiptHash: envelope.receiptHash, envelope, error: 'not in the receipt log, keep this signed copy: ' + (e instanceof Error ? e.message : String(e)) };
+    }
+  }
   const envelope = await signAgentReceipt(receipt, signer);
   if (cfg.mode === 'queue') {
     // Tier 1: queue the signed receipt locally at $0; a later flush publishes the whole batch as one Walrus blob.

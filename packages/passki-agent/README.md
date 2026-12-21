@@ -242,6 +242,33 @@ passki-agent human unlink scout      # or use the same passkey on the approval p
 Anyone checking the agent can then see that a passkey approved it, but not who used it. It does not raise what the agent may do. MCP:
 `passki_human_request` and `passki_human_status`.
 
+## One signature for many receipts
+
+A post-quantum signature is 3,309 bytes whether the call costs half a cent or $100. With `--receipt-log` (SDK and MCP:
+`walrusReceipt: { mode: 'log' }`) an agent doesn't sign each receipt. It signs one summary per window of up to an hour or 1,000
+receipts, and posts only that (about 7 KB) to its public, numbered log.
+
+```
+passki-agent fetch scout https://api.example.com/report --receipt-log
+passki-agent receipts sync scout          # sign the window if its time is up, and post; run it from cron. --now: don't wait
+passki-agent receipts log scout           # what is waiting, signed and posted
+passki-agent receipts prove scout <txDigest> > proof.json
+passki-agent receipts check proof.json    # anyone can: is it in a window Passki holds?
+```
+
+- **Until a window is signed,** its receipts have no agent signature behind them. The payments themselves have already settled.
+- **A window closes when the agent next pays or syncs** after its time is up. An agent that stops keeps its last window open until
+  you run `receipts sync`. `PASSKI_RECEIPT_WINDOW_SECONDS` shortens windows.
+- **What the public log shows:** how many receipts each window has, when the agent says it ran, and when Passki received it. Never what was bought, from whom or for how much.
+- **What it can't show:** that an agent left a receipt out, or never posted its newest window. Whoever was paid can find out by
+  asking for that receipt's proof.
+- **Back up `~/.passki/receipt-log`.** The receipts exist only there. The same agent can run on several computers: whichever
+  posts second is renumbered to follow the first.
+- **You are trusting Passki's copy and clock.** No one else witnesses the log yet, so keep proofs that matter to you. After a
+  renumbering, make a new proof for any window that had not been posted.
+- **Limit:** 300 windows a day per agent.
+- `prove` also returns the receipt signed on its own, which `dispute open --receipt proof.json` accepts.
+
 ## Batched Walrus receipts
 
 Walrus mainnet bills every blob for at least ~64 MiB of RedStuff-encoded data (1,000 shards), so publishing one

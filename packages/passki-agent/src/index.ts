@@ -74,6 +74,7 @@ import {
   type AgentReceiptEnvelope, type WalrusReceiptConfig, type WalrusReceiptOption, type WalrusReceiptRecord,
 } from './walrus-receipts.js';
 import { enqueueAgentReceipt } from './receipt-batch.js';
+import { appendToReceiptLog, syncReceiptLog } from './receipt-log.js';
 import {
   resolveStealthScope, stealthSuiIdentityFor, stealthPaymentInfo, redactMainIdentity,
   type StealthSuiPayOption, type StealthSuiIdentity, type StealthPaymentInfo,
@@ -98,10 +99,21 @@ export * from './rfc9421.js';
 export * from './agent-card.js'; // usdToMicroUsd (number) is the SDK name
 export * from './agent-recourse.js';
 export * from './agent-human.js';
+export * from './receipt-log.js';
+export { verifyCheckpoint, verifyReceiptProof, type ReceiptLogCheckpoint, type ReceiptProof, type SignedCheckpoint } from './receipt-log-core.js';
 
 /** Local $0 receipt queue writer used by fetch / fetchWithSuiPay when walrusReceipt mode is 'queue'. */
 const queueReceiptHook = (agentName: string, envelope: AgentReceiptEnvelope, cfg: WalrusReceiptConfig) =>
   enqueueAgentReceipt(agentName, envelope, cfg.queueDir ? { queueDir: cfg.queueDir } : {});
+/** Mode 'log'. A payment never waits for or fails on the post: whatever is not posted now goes with the next one. */
+const logReceiptHook: NonNullable<Parameters<typeof publishPaidFetchReceipt>[3]>['log'] = async (receipt, signer) => {
+  const api = process.env.PASSKI_API?.trim();
+  const windowSeconds = process.env.PASSKI_RECEIPT_WINDOW_SECONDS ? Number(process.env.PASSKI_RECEIPT_WINDOW_SECONDS) : undefined;
+  const o = { ...(api ? { api } : {}), ...(windowSeconds !== undefined ? { windowSeconds } : {}) };
+  const r = appendToReceiptLog(receipt, signer, o);
+  if (r.signed) void syncReceiptLog(receipt.palias, signer, o).catch(() => {});
+  return { receiptHash: r.receiptHash, waiting: r.waiting, ...(r.error ? { error: r.error } : {}) };
+};
 export * from './agent-vault.js';
 export * from './x402-evm.js';
 // usdToMicroUsd is also exported by ./agent-card.js; re-export the dWallet bigint parser under its own name.
@@ -816,7 +828,7 @@ export class PasskiAgent {
       protocol: suipay ? 'suipay' : 'x402', palias: this.fullName, agentAddress: this.address, url,
       method: init.method ?? 'GET', challenge: cap.challenge(), result: r,
     });
-    return { ...r, walrusReceipt: await publishPaidFetchReceipt(receipt, this, rc, { fetch: opts.walrusFetch, queue: queueReceiptHook }) };
+    return { ...r, walrusReceipt: await publishPaidFetchReceipt(receipt, this, rc, { fetch: opts.walrusFetch, queue: queueReceiptHook, log: logReceiptHook }) };
   }
 
   async #fetchWithSuiPayInner(url: string, init: RequestInit = {}, opts: Parameters<PasskiAgent['fetchWithSuiPay']>[2] = {}, payer: PasskiAgent = this): Promise<MultiChainX402Result & { suipayPaid?: SuiPayPaid | null }> {
@@ -889,7 +901,7 @@ export class PasskiAgent {
         protocol: 'suipay', palias: opts.revealPalias === true ? this.fullName : '', agentAddress: signer.address, url,
         method: init.method ?? 'GET', challenge: cap.challenge(), result: withUsd as Parameters<typeof receiptFromPaidFetch>[0]['result'],
       });
-      walrusReceipt = await publishPaidFetchReceipt(receipt, signer, rc, { fetch: opts.walrusFetch, queue: queueReceiptHook });
+      walrusReceipt = await publishPaidFetchReceipt(receipt, signer, rc, { fetch: opts.walrusFetch, queue: queueReceiptHook, log: logReceiptHook });
       if (opts.revealPalias === true) (walrusReceipt as WalrusReceiptRecord & { localOnly?: boolean }).localOnly = true;
     }
     const clean = redactMainIdentity(withUsd, main, signer.address);
@@ -1001,7 +1013,7 @@ export class PasskiAgent {
         protocol: 'x402', palias: this.fullName, agentAddress: this.address, url, method: init.method ?? 'GET',
         challenge: cap.challenge(), result: r,
       });
-      return { ...r, walrusReceipt: await publishPaidFetchReceipt(receipt, this, rc, { fetch: opts.walrusFetch, queue: queueReceiptHook }) };
+      return { ...r, walrusReceipt: await publishPaidFetchReceipt(receipt, this, rc, { fetch: opts.walrusFetch, queue: queueReceiptHook, log: logReceiptHook }) };
     }
     return withUsdAmounts(await run(), opts.getSuiUsdPrice);
   }
