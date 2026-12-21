@@ -1,0 +1,15 @@
+{
+  "name": "@passki/verify",
+  "version": "0.1.0",
+  "description": "Know which AI agent is calling your site: checks Passki and Web Bot Auth signatures, and whether a passkey approved the agent. No dependencies.",
+  "type": "module",
+  "main": "./index.mjs",
+  "types": "./index.d.mts",
+  "exports": { ".": { "types": "./index.d.mts", "default": "./index.mjs" } },
+  "files": ["index.mjs", "index.d.mts", "README.md"],
+  "engines": { "node": ">=20" },
+  "keywords": ["ai-agents", "know-your-agent", "kya", "web-bot-auth", "rfc-9421", "http-signatures", "passki", "post-quantum"],
+  "license": "MIT",
+  "repository": { "type": "git", "url": "https://github.com/arbuthnot-eth/passki.git", "directory": "packages/passki-verify" },
+  "homepage": "https://passki.xyz/developers"
+}

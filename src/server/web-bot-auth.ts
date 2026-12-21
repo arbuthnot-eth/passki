@@ -41,7 +41,8 @@ export interface WebBotAuthRequest { method: string; url: string; headers?: Head
 
 export interface DirectoryKey { keyid: string; publicKey: Uint8Array; notBefore: number | null; expires: number | null }
 /** Published Ed25519 keys at a Signature-Agent URL, or null when they could not be read. */
-export type DirectoryResolver = (agentUrl: string) => Promise<DirectoryKey[] | null>;
+/** mayFetch is asked only before fetching a directory that is not known yet; false means it is reported as unavailable. */
+export type DirectoryResolver = (agentUrl: string, mayFetch?: () => boolean) => Promise<DirectoryKey[] | null>;
 
 export interface WebBotAuthDeps {
   resolveDirectory: DirectoryResolver;
@@ -269,7 +270,7 @@ export function createDirectoryResolver(opts: { fetch?: typeof fetch; now?: () =
     } catch { return { keys: null, ttl: FAILURE_CACHE_MS }; }
   };
 
-  return async (agentUrl) => {
+  return async (agentUrl, mayFetch) => {
     const target = resolveAgentUrl(agentUrl);
     if (!target) return null;
     const url = target.fetchUrl;
@@ -277,6 +278,7 @@ export function createDirectoryResolver(opts: { fetch?: typeof fetch; now?: () =
     if (hit && hit.fresh > now()) return hit.keys;
     let p = inflight.get(url);
     if (!p) {
+      if (!hit?.keys && mayFetch && !mayFetch()) return null;
       const u = new URL(url);
       const host = u.host;
       // Only new, caller-chosen URLs use the budget. Refreshing a known directory or reading the well-known one is

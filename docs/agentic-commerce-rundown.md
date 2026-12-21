@@ -371,8 +371,8 @@ schemas) and by enforcing agent identity policy at the edge boundary.
   outside agents and crawlers sign with (Ed25519, tag `web-bot-auth`, keys published at the `Signature-Agent` URL). A verified one gets
   the posture `declared_web_bot_auth` and an `agentUrl`. That proves who controls the URL, not that they are trusted, so plain reads
   are allowed and anything that changes state or carries a `$` amount needs a human. Unreadable key directories give
-  `challenge`; forged or expired signatures give `deny`. Checks are limited to 60 a minute per caller, and new key
-  URLs to 20 a minute per host. Not supported: RSA keys and the `@query-param` component. It never satisfies strict mode, which still needs a Passki ML-DSA-65 identity.
+  `challenge`; forged or expired signatures give `deny`. Checks are not limited, but each caller can introduce
+  60 agents a minute that Passki has not seen, and each host 20 new key URLs. This endpoint does not judge how often a signed agent calls: limit that yourself. Not supported: RSA keys and the `@query-param` component. It never satisfies strict mode, which still needs a Passki ML-DSA-65 identity.
 - **Agents approved by a human** (`passki-agent-human/v1`): `passki-agent human request scout` gives a link that works once, for 10
   minutes. The person who runs the agent opens it and approves with a passkey that checks their fingerprint, face or PIN.
   `GET /api/agent-human/agent/:name` then says `humanApproved: true`, and `/api/kya/verify` adds the same facts as `human` for a
