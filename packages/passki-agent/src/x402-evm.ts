@@ -296,6 +296,11 @@ export interface MultiChainX402Options {
   /** Which rail to try first when the 402 offers both (default "sui"). */
   preferNetwork?: X402NetworkPreference;
   onPayingBase?: (choice: BaseX402Choice) => void | Promise<void>;
+  /**
+   * Async authorization signer, e.g. an Ika dWallet signer with no local EVM key (createDWalletEvmX402Signer).
+   * When set it signs instead of evmAccount.signDigest; evmAccount is still needed for rail selection.
+   */
+  signBaseAuthorization?: (choice: BaseX402Choice) => Promise<SignedBaseAuthorization> | SignedBaseAuthorization;
 }
 
 export interface MultiChainX402Result {
@@ -358,7 +363,7 @@ export async function x402FetchMultiChain(url: string, init: RequestInit, opts: 
   if (!opts.onPayingBase && opts.onPaying) {
     await opts.onPaying({ accept: choice.accept, kind: 'USDC', network: choice.network as never, amount: choice.amount, payTo: choice.payTo, coinType: choice.asset });
   }
-  const signed = signBaseAuthorization(choice, opts.evmAccount!);
+  const signed = opts.signBaseAuthorization ? await opts.signBaseAuthorization(choice) : signBaseAuthorization(choice, opts.evmAccount!);
   const payHeaders = encodeBasePaymentHeaders({ x402Version: required.x402Version, choice, signed });
   const primary = payHeaders['payment-signature'] ?? payHeaders['x-payment'];
   const headers = new Headers(init.headers);

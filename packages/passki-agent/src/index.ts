@@ -85,12 +85,16 @@ export * from './walrus-receipts.js';
 export * from './receipt-batch.js';
 export * from './doctor.js';
 export * from './rfc9421.js';
+export * from './agent-card.js'; // usdToMicroUsd (number) is the SDK name
 
 /** Local $0 receipt queue writer used by fetch / fetchWithSuiPay when walrusReceipt mode is 'queue'. */
 const queueReceiptHook = (agentName: string, envelope: AgentReceiptEnvelope, cfg: WalrusReceiptConfig) =>
   enqueueAgentReceipt(agentName, envelope, cfg.queueDir ? { queueDir: cfg.queueDir } : {});
 export * from './agent-vault.js';
 export * from './x402-evm.js';
+// usdToMicroUsd is also exported by ./agent-card.js; re-export the dWallet bigint parser under its own name.
+export * from './dwallet-sign.js';
+export { usdToMicroUsd as dwalletUsdToMicroUsd } from './dwallet-sign.js';
 import { evmAccountFromPrivateKey, x402FetchMultiChain, type EvmAccount, type X402NetworkPreference, type MultiChainX402Result } from './x402-evm.js';
 import { SuiGrpcClient } from '@mysten/sui/grpc';
 

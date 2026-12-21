@@ -16,6 +16,7 @@
  *   passki-agent verify-receipt <blobId|file> [--online] check a Walrus agent payment receipt or receipt batch
  *   passki-agent kya sign <agent> --method POST --url <url>   RFC 9421 ML-DSA-65 Know Your Agent headers
  *   passki-agent doctor [agent] [--palias NAME] [--json]   read-only live scorecard of the whole stack
+ *   passki-agent card status <cardId> | card authorize <agent> <cardId> ...   ephemeral $-capped agent cards + passkey step-up
  *   passki-agent receipts status|flush <agent>        batched Walrus receipts (local $0 queue -> one signed blob)
  *   passki-agent mcp --as scout                          MCP stdio server acting as the agent (Claude Code / Cursor / Grok Bot)
  *   passki-agent fetch scout <url> [--method POST --data '{..}' --header 'k: v' --prefer SUI --max-price N]   x402 auto-pay (Sui USDC)
@@ -89,7 +90,21 @@ import {
   verifyHttpRequestRfc9421,
   createPasskiOnlineKeyResolver,
   computeContentDigest,
+  signWithAgentDWallet,
+  createDWalletEvmX402Signer,
+  normalizeDWalletCurve,
+  parseSignMessageHex,
+  type DWalletPolicyApproval,
+  fetchAgentCard,
+  authorizeAgentCardSpend,
+  fetchStepUp,
+  mintAgentCard,
+  revokeAgentCard,
+  decideStepUpById,
+  awaitStepUpDecision,
 } from './index.js';
+import { usdToMicroUsd as cardUsdToMicroUsd } from './agent-card.js';
+import { usdToMicroUsd as dwalletUsdToMicroUsd } from './dwallet-sign.js';
 import { buildAgentNameLookupUrl, buildAiUsageUrl, sanitizeSignedAiHeaders } from './outbound-safe.js';
 
 /** --walrus-upload-relay[=url] or PASSKI_WALRUS_UPLOAD_RELAY: Mysten Walrus upload relay URL (defaults to mainnet). */
@@ -120,7 +135,7 @@ const flag = (name: string) => {
   return i >= 0 ? args[i + 1] : undefined;
 };
 /** Flags that take no value (so the next argument stays positional). */
-const BOOL_FLAGS = new Set(['--generate', '--suipay-direct', '--sponsor-gas', '--no-tools', '--json', '--stealth', '--dev', '--no-claim', '--check-funds', '--local', '--allow-pseudonymous', '--fresh', '--standard', '--cascade', '--walrus-receipt', '--walrus-receipt-queue', '--dry-run', '--passki-anchor', '--online', '--testnet']);
+const BOOL_FLAGS = new Set(['--dwallet', '--generate', '--suipay-direct', '--sponsor-gas', '--no-tools', '--json', '--stealth', '--dev', '--no-claim', '--check-funds', '--local', '--allow-pseudonymous', '--fresh', '--standard', '--cascade', '--walrus-receipt', '--walrus-receipt-queue', '--dry-run', '--passki-anchor', '--online', '--testnet', '--wait']);
 const positional = args.filter((a, i) => !a.startsWith('--') && !(i > 0 && args[i - 1].startsWith('--') && !BOOL_FLAGS.has(args[i - 1])));
 /** All values of a repeatable flag (e.g. --header). */
 const flagAll = (name: string) => args.flatMap((a, i) => (a === `--${name}` && args[i + 1] != null ? [args[i + 1]] : []));
@@ -262,6 +277,39 @@ async function bridge() {
   }
 }
 
+/** Stored dWallet metadata path written by 'dwallet create': <key file>.dwallet-<curve>.json. */
+function dwalletMetadataFile(label: string | undefined, agent: PasskiAgent, curve: string): string {
+  const base = label && !existsSync(label) ? keyPath(label) : (label ?? join(dir, agent.address));
+  return base + '.dwallet-' + curve + '.json';
+}
+function readDWalletMetadata(label: string | undefined, agent: PasskiAgent, curve: string): unknown {
+  const p = dwalletMetadataFile(label, agent, curve);
+  if (!isFile(p)) die('no ' + curve + ' dWallet for this agent (expected ' + p + '); run: passki-agent dwallet create ' + (label ?? '<agent>') + ' --curve ' + curve);
+  try { return JSON.parse(readFileSync(p, 'utf8')); } catch { die('dWallet metadata ' + p + ' is not valid JSON'); }
+}
+/** Policy approval options from flags: --policy-id, --policy-package, --card-id, --origin, --amount-usd. */
+function dwalletPolicyFromFlags(): DWalletPolicyApproval | null {
+  const policyId = flag('policy-id');
+  if (!policyId) return null;
+  const cardId = flag('card-id');
+  if (cardId != null && !/^\d+$/.test(cardId)) die('--card-id must be a non-negative integer');
+  const amountUsd = flag('amount-usd');
+  let amountMicroUsd: bigint | undefined;
+  if (amountUsd != null) {
+    const t = amountUsd.replace(/^\$/, '');
+    const micro = dwalletUsdToMicroUsd(t);
+    if (micro === null) die('--amount-usd must be a dollar amount with at most 6 decimals, e.g. 0.003 or $0.003');
+    amountMicroUsd = micro!;
+  }
+  return {
+    policyId,
+    ...(flag('policy-package') ? { packageId: flag('policy-package') } : {}),
+    ...(cardId != null ? { cardId } : {}),
+    ...(flag('origin') ? { origin: flag('origin') } : {}),
+    ...(amountMicroUsd !== undefined ? { amountMicroUsd } : {}),
+  };
+}
+
 async function dwallet() {
   const sub = positional[1];
   switch (sub) {
@@ -291,8 +339,27 @@ async function dwallet() {
       out({ ok: true, owner: agent.address, dwallets: results });
       return;
     }
+    case 'sign': {
+      const label = positional[2];
+      const usage = 'usage: passki-agent dwallet sign <agent> --digest <hex> [--curve secp256k1|ed25519] [--policy-id <id> --card-id <n> --origin <x402 origin> --amount-usd <$> [--policy-package <id>]]';
+      if (!label) die(usage);
+      let curve: 'secp256k1' | 'ed25519';
+      let message: Uint8Array;
+      try { curve = normalizeDWalletCurve(flag('curve')); message = parseSignMessageHex(flag('digest')); } catch (e) { die(e instanceof Error ? e.message : String(e)); }
+      const agent = load(label);
+      const metadata = readDWalletMetadata(label, agent!, curve!);
+      const policy = dwalletPolicyFromFlags();
+      if (policy && (policy.cardId === undefined || policy.origin === undefined || policy.amountMicroUsd === undefined)) {
+        die('--policy-id needs --card-id <n>, --origin <x402 origin> and --amount-usd <$> (the $ spend the policy records)');
+      }
+      try {
+        const r = await signWithAgentDWallet(agent!, { curve: curve!, metadata, message, policy, onStatus: (m) => process.stderr.write(m + '\n') });
+        out({ ok: true, palias: agent!.fullName, ...r });
+      } catch (e) { die(e instanceof Error ? e.message : String(e)); }
+      return;
+    }
     default:
-      die('usage: passki-agent dwallet create <agent> [--curve secp256k1|ed25519|both]   (run passki-agent with no arguments for help)');
+      die('usage: passki-agent dwallet create <agent> [--curve secp256k1|ed25519|both] | dwallet sign <agent> --digest <hex> [--curve secp256k1|ed25519] [--policy-id <id> ...]   (run passki-agent with no arguments for help)');
   }
 }
 
@@ -521,6 +588,26 @@ async function main() {
         out({ status: r.status, paid: r.suipayPaid ?? r.paid, receipt: r.receipt, data: r.data, ...(r.walrusReceipt ? { walrusReceipt: r.walrusReceipt } : {}) });
         return;
       }
+      if (args.includes('--dwallet')) {
+        // Zero-local-key Base x402: the agent's Ika secp256k1 dWallet signs the EIP-3009 authorization.
+        const metadata = readDWalletMetadata(positional[1], agent, 'secp256k1');
+        const policy = dwalletPolicyFromFlags();
+        if (policy && (policy.cardId === undefined || policy.origin === undefined)) die('--policy-id on fetch --dwallet needs --card-id <n> and --origin <x402 origin>');
+        const signer = createDWalletEvmX402Signer({ agent, metadata, policy, ...(maxPriceUsd !== undefined ? { maxPriceUsd } : {}), onStatus: (m) => process.stderr.write(m + '\n') });
+        try {
+          await signer.ready();
+          const r = await signer.fetch(url, reqInit, {
+            prefer: prefer as X402AssetKind | undefined,
+            preferNetwork: preferNetworkOpt() ?? 'base',
+            maxPrice: max != null ? { USDC: max, SUI: max } : undefined,
+            pay: (c) => agent.sendX402Payment(c),
+            onPaying: (c) => payingLine(c.kind, c.amount, c.payTo, c.network),
+            signHeaders: agent.name ? (payment) => agent.aiHeaders(payment) : undefined,
+          });
+          out({ status: r.status, paid: r.paid, receipt: r.receipt, data: r.data, signedBy: { kind: 'ika-dwallet', dwalletId: signer.dwalletId, payer: signer.address } });
+        } catch (e) { die(e instanceof Error ? e.message : String(e)); }
+        return;
+      }
       const r = await agent.fetch(url, reqInit, {
         prefer: prefer as X402AssetKind | undefined,
         preferNetwork: preferNetworkOpt(),
@@ -709,6 +796,106 @@ async function main() {
       if (!r.ok) process.exit(1);
       return;
     }
+    case 'card': {
+      const sub = positional[1];
+      const cardApi = flag('api') ?? api;
+      const copts = { api: cardApi };
+      const paliasOf = (a: PasskiAgent, label: string | undefined) => {
+        const kf = a.toKeyFile();
+        return kf.fullName ?? (label ? label : a.address);
+      };
+      const usdFlag = (name: string): number => {
+        const v = flag(name);
+        if (v == null) die('--' + name + ' <$> is required (e.g. --' + name + ' 0.05)');
+        try { return cardUsdToMicroUsd(v!); } catch (e) { die(e instanceof Error ? e.message : String(e)); }
+      };
+      if (sub === 'status') {
+        const id = positional[2];
+        if (!id) die('usage: passki-agent card status <cardId> [--api URL]');
+        const r = await fetchAgentCard(id!, copts);
+        out(r.body);
+        if (r.status !== 200) process.exit(1);
+        return;
+      }
+      if (sub === 'step-up-status') {
+        const id = positional[2];
+        if (!id) die('usage: passki-agent card step-up-status <stepUpId> [--wait] [--timeout-ms N] [--api URL]');
+        const t = flag('timeout-ms');
+        const r = args.includes('--wait')
+          ? await awaitStepUpDecision(id!, { ...copts, ...(t && /^\d{1,9}$/.test(t) ? { timeoutMs: Number(t) } : {}) })
+          : await fetchStepUp(id!, copts);
+        out(r.body);
+        if (r.status !== 200 || (args.includes('--wait') && r.body.status !== 'approved')) process.exit(1);
+        return;
+      }
+      if (sub === 'authorize') {
+        const label = positional[2];
+        const id = positional[3];
+        if (!label || !id) die('usage: passki-agent card authorize <agent> <cardId> --amount-usd <$> --payee <payee> --origin <https://origin> [--request-hash <hex>] [--nonce N] [--wait] [--api URL]');
+        const agent = load(label);
+        const amountMicroUsd = usdFlag('amount-usd');
+        const payee = flag('payee');
+        const origin = flag('origin');
+        if (!payee || !origin) die('--payee and --origin are required');
+        const rh = flag('request-hash');
+        if (rh && !/^[0-9a-f]{64}$/.test(rh)) die('--request-hash must be 64 lowercase hex characters');
+        const r = await authorizeAgentCardSpend(agent, {
+          cardId: id!, agentPalias: paliasOf(agent, label), amountMicroUsd, payee: payee!, origin: origin!,
+          ...(rh ? { requestHash: rh } : {}), ...(flag('nonce') ? { nonce: flag('nonce') } : {}),
+        }, copts);
+        if (r.decision === 'step_up_required' && args.includes('--wait') && r.stepUpId) {
+          out({ ...r.body, httpStatus: r.status });
+          process.stderr.write('passki-agent: waiting for the owner passkey step-up ' + r.stepUpId + '...\n');
+          const w = await awaitStepUpDecision(r.stepUpId, copts);
+          out(w.body);
+          if (w.body.status !== 'approved') process.exit(1);
+          return;
+        }
+        out({ ...r.body, httpStatus: r.status });
+        if (r.decision === 'denied') process.exit(1);
+        if (r.decision === 'step_up_required') process.exit(2);
+        return;
+      }
+      if (sub === 'mint') {
+        const label = positional[2];
+        if (!label) die('usage: passki-agent card mint <owner> --agent <agentPalias> --budget-usd <$> --max-per-tx-usd <$> --step-up-usd <$> --origin <https://origin> [--origin ...] [--expires-in 24h] [--api URL]');
+        const owner = load(label);
+        const origins = args.flatMap((a, i) => (a === '--origin' && args[i + 1] ? [args[i + 1]!] : []));
+        if (!origins.length) die('--origin <https://origin> is required (repeatable)');
+        const agentPalias = flag('agent');
+        if (!agentPalias) die('--agent <agentPalias> is required');
+        const secs = parseDuration(flag('expires-in') ?? '24h');
+        const r = await mintAgentCard(owner, {
+          ownerPalias: flag('owner-palias') ?? paliasOf(owner, label), agentPalias: agentPalias!,
+          budgetMicroUsd: usdFlag('budget-usd'), maxPerTxMicroUsd: usdFlag('max-per-tx-usd'), stepUpThresholdMicroUsd: usdFlag('step-up-usd'),
+          allowedOrigins: origins, expiresInSeconds: secs,
+        }, copts);
+        out({ ...r.body, httpStatus: r.status });
+        if (r.status !== 201) process.exit(1);
+        return;
+      }
+      if (sub === 'revoke') {
+        const label = positional[2];
+        const id = positional[3];
+        if (!label || !id) die('usage: passki-agent card revoke <owner> <cardId> [--owner-palias P] [--api URL]');
+        const owner = load(label);
+        const r = await revokeAgentCard(owner, id!, flag('owner-palias') ?? paliasOf(owner, label), copts);
+        out({ ...r.body, httpStatus: r.status });
+        if (r.status !== 200) process.exit(1);
+        return;
+      }
+      if (sub === 'approve' || sub === 'reject') {
+        const label = positional[2];
+        const id = positional[3];
+        if (!label || !id) die('usage: passki-agent card approve|reject <owner> <stepUpId> [--api URL]');
+        const owner = load(label);
+        const r = await decideStepUpById(owner, id!, sub === 'approve' ? 'approve' : 'reject', copts);
+        out({ ...r.body, httpStatus: r.status });
+        if (r.status !== 200) process.exit(1);
+        return;
+      }
+      die('usage: passki-agent card status <cardId> | card authorize <agent> <cardId> --amount-usd <$> --payee P --origin O [--wait] | card step-up-status <stepUpId> [--wait] | card mint <owner> ... | card revoke <owner> <cardId> | card approve|reject <owner> <stepUpId>');
+    }
     case 'vault-status': {
       const vaultId = positional[1] ?? process.env.PASSKI_AGENT_VAULT;
       if (!vaultId) die('usage: passki-agent vault-status <vaultId> [--as <agent>] [--package 0x..] [--testnet]');
@@ -871,6 +1058,11 @@ async function main() {
   persona revoke <owner> <id> [--cascade]       stop new claims (cascade: mark its names revoked)
 
   dwallet create <agent> [--curve secp256k1|ed25519|both]
+  dwallet sign <agent> --digest <hex> [--curve secp256k1|ed25519] [--policy-id <id> --card-id <n> --origin <o> --amount-usd <$>]
+                                                sign with the agent's Ika dWallet (2PC-MPC, no EVM/Solana key); secp256k1 --digest is the
+                                                message Ika hashes with keccak256 (for EIP-3009: the EIP-712 preimage)
+  fetch <name> <url> --dwallet [--max-price-usd <$>] [--policy-id <id> --card-id <n> --origin <o>]
+                                                pay Base x402 with the agent's Ika secp256k1 dWallet (no local EVM private key)
                                                 the agent creates (and pays for) its own dWallet from its locally prepared DKG:
                                                 ~0.06 SUI gas plus 4 IKA or a few cents of USDC (bought in the same tx)
 
