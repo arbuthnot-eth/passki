@@ -84,6 +84,20 @@ export const CAPABILITIES: readonly Capability[] = [
     keywords: ['suipay', 'mpp', 'grant', 'delegate', 'usdc', 'sponsor', 'agent payments'],
   },
   {
+    id: 'suipay.deepseek-v41-flash', category: 'suipay', title: 'DeepSeek V4.1 Flash 1214 (OpenRouter via SuiPay)',
+    summary: 'Paid DeepSeek V4.1 Flash 1214 chat completions over OpenRouter, gated by SuiPay MPP on Sui mainnet with stealth + sponsored gas support.',
+    endpoints: [
+      { method: 'GET', path: '/api/ai/v1/openrouter/deepseek-v4.1-flash-1214', execute: 'read', note: 'Terms, availability, and SuiPay payment instructions.' },
+      { method: 'POST', path: '/api/ai/v1/openrouter/deepseek-v4.1-flash-1214', execute: 'plan', note: 'Body { prompt } or { messages }; 402 SuiPay offer ($0.005 USDC), retry with Authorization: Payment <proof>.' },
+    ],
+    cli: ['passki-agent fetch <agent> https://passki.xyz/api/ai/v1/openrouter/deepseek-v4.1-flash-1214 --method POST --data \'{"prompt":"..."}\' --suipay-grant <id> --stealth --sponsor-gas'],
+    mcp: ['passki_suipay_fetch'],
+    priceUsd: '$0.005 per call (USDC on Sui mainnet via SuiPay MPP)',
+    auth: 'SuiPay Authorization: Payment <proof> (delegate or direct); GET terms public',
+    kya: 'RFC 9421 Signature/Signature-Input boundary headers on every response; strict via X-Passki-Require-KYA: strict',
+    keywords: ['deepseek', 'deepseek-v4.1-flash-1214', '1214', 'flash', 'openrouter', 'suipay', 'ai', 'chat', 'completions', 'paid', 'stealth', 'usdc'],
+  },
+  {
     id: 'suipay.stealth', category: 'stealth', title: 'Stealth SuiPay',
     summary: 'Settle SuiPay as an app-scoped (per-merchant) ML-DSA-65 stealth address so the merchant and payment tx never see the main palias address.',
     endpoints: [],

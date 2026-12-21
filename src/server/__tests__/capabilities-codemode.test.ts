@@ -100,7 +100,23 @@ describe('passki_execute_capability allowlist + SSRF guard', () => {
     expect(chat.ok).toBe(false);
     const sponsor = await executeCapability({ url: '/api/sponsor-gas', endpoint: 'POST /api/sponsor-gas', mode: 'execute' }, { fetchFn });
     expect(sponsor.ok).toBe(false);
+    const orPost = await executeCapability({ id: 'suipay.deepseek-v41-flash', endpoint: 'POST /api/ai/v1/openrouter/deepseek-v4.1-flash-1214', mode: 'execute' }, { fetchFn });
+    expect(orPost.ok).toBe(false);
     expect(calls).toEqual([]);
+  });
+
+  test('paid DeepSeek V4.1 Flash 1214 OpenRouter route is discoverable and GET terms is executable', async () => {
+    calls.length = 0;
+    const found = searchCapabilities({ query: 'deepseek 1214 openrouter' });
+    expect(found.ok).toBe(true);
+    if (!found.ok) return;
+    expect(found.results[0]?.id).toBe('suipay.deepseek-v41-flash');
+    expect(found.results[0]?.priceUsd).toContain('$0.005');
+    expect(found.results[0]?.endpoints).toContain('GET /api/ai/v1/openrouter/deepseek-v4.1-flash-1214 [executable]');
+    expect(found.results[0]?.endpoints).toContain('POST /api/ai/v1/openrouter/deepseek-v4.1-flash-1214');
+    const run = await executeCapability({ id: 'suipay.deepseek-v41-flash', mode: 'execute' }, { fetchFn });
+    expect(run).toMatchObject({ ok: true, mode: 'execute', status: 200 });
+    expect(calls).toEqual(['https://passki.xyz/api/ai/v1/openrouter/deepseek-v4.1-flash-1214']);
   });
 
   test('SSRF guard refuses other hosts, schemes, credentials, ports and traversal', async () => {
