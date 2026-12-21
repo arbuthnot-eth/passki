@@ -7,6 +7,7 @@
  * The key never leaves the machine. The server only ever sees signatures.
  */
 import { usdAmountInfo, normalizeMaxPriceUsd } from './usd.js';
+import { ml_dsa65 } from '@noble/post-quantum/ml-dsa.js';
 export * from './usd.js';
 import {
   decodeSuiPrivateKeyPQ,
@@ -83,6 +84,7 @@ export { createAgentMcpServer, AGENT_MCP_TOOLS } from './mcp.js';
 export * from './walrus-receipts.js';
 export * from './receipt-batch.js';
 export * from './doctor.js';
+export * from './rfc9421.js';
 export * from './agent-card.js'; // usdToMicroUsd (number) is the SDK name
 
 /** Local $0 receipt queue writer used by fetch / fetchWithSuiPay when walrusReceipt mode is 'queue'. */
@@ -353,6 +355,18 @@ export class PasskiAgent {
       privateKey: encodeMlDsa65PrivateKey(this.#seed),
       createdAt: new Date().toISOString(),
     };
+  }
+
+  /** Raw NIST FIPS 204 ML-DSA-65 signature over message bytes (no Sui intent), e.g. an RFC 9421 signature base. */
+  signMlDsa65Raw(message: Uint8Array): Uint8Array {
+    const kp = deriveMlDsa65Keypair(this.#seed);
+    try { return ml_dsa65.sign(message, kp.secretKey); } finally { kp.wipe(); }
+  }
+
+  /** This agent's 1,952-byte ML-DSA-65 public key. */
+  mlDsa65PublicKey(): Uint8Array {
+    const kp = deriveMlDsa65Keypair(this.#seed);
+    try { return Uint8Array.from(kp.publicKey); } finally { kp.wipe(); }
   }
 
   /** Sign a Sui personal message. Returns base64 bytes + a flag-0x07 serialized signature. */
