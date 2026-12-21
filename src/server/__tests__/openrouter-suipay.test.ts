@@ -11,6 +11,7 @@ import {
 } from '../../suipay.js';
 import { buildPasskiSuiPayChallenge, type SuiPayTxFacts } from '../suipay-verify.js';
 import {
+  CLOUDFLARE_DEEPSEEK_MODEL,
   DEEPSEEK_V41_FLASH_MODEL,
   OPENROUTER_CHAT_URL,
   OPENROUTER_PRICE_USDC_MICROS,
@@ -109,7 +110,7 @@ describe('OpenRouter DeepSeek V4.1 Flash SuiPay route', () => {
     }
   });
 
-  test('without OPENROUTER_API_KEY the route answers 503 and issues no payable challenge', async () => {
+  test('with neither Cloudflare AI nor an OpenRouter key the route answers 503 and issues no payable challenge', async () => {
     const res = await handleOpenRouterDeepSeek(post({ prompt: 'hi' }), { PASSKI_LICENSE_LEDGER: {} as never }, baseDeps(ledger()));
     expect(res.status).toBe(503);
     expect(res.headers.get('www-authenticate')).toBeNull();
@@ -140,8 +141,9 @@ describe('OpenRouter DeepSeek V4.1 Flash SuiPay route', () => {
     expect(failed.status).toBe(502);
     expect(((await failed.json()) as any).payment).toEqual({ txDigest: DIGEST, reusable: true });
     // Still no credit: refused without touching the payment, and without asking OpenRouter every time.
-    expect((await go()).status).toBe(503); expect(calls).toBe(1);
-    now += 61_000; expect((await go()).status).toBe(503); expect(calls).toBe(2);
+    expect((await go()).status).toBe(503); expect(calls).toBe(2);
+    expect((await go()).status).toBe(503); expect(calls).toBe(2);
+    now += 61_000; expect((await go()).status).toBe(503); expect(calls).toBe(3);
     expect(l.sold()).toBe(0);
     // Hours later it works again.
     now += 5 * 3_600_000; status = 200;
@@ -167,15 +169,15 @@ describe('OpenRouter DeepSeek V4.1 Flash SuiPay route', () => {
     const { header, challengeId } = await paidHeader();
     for (const bad of [() => new Response('', { status: 403 }), () => new Response('', { status: 429 }), () => Response.json({ error: { message: 'moderated' } }), () => { throw new Error('timeout'); }]) {
       const health = { ok: true, until: NOW + 600_000 };
-      const deps = baseDeps({ ...ledger(), health, fetchSuiPayTx: async () => makeTx(challengeId), fetch: (async (_: string, i: RequestInit) => (String(i.body).includes('Say OK') ? Response.json({}) : bad())) as any });
+      const deps = baseDeps({ ...ledger(), health, fetchSuiPayTx: async () => makeTx(challengeId), fetch: (async (_: string, i: RequestInit) => (String(i.body).includes('Say OK') ? Response.json({ choices: [{ message: { content: '' }, finish_reason: 'length' }] }) : bad())) as any });
       expect((await handleOpenRouterDeepSeek(post({ prompt: 'odd' }, { authorization: header }), env, deps)).status).toBe(502);
       expect((await handleOpenRouterDeepSeek(post({ prompt: 'hi' }), env, deps)).status).toBe(402); // still selling
     }
   });
 
-  test('a burst when the last check expires makes one new check, and a busy OpenRouter counts as up', async () => {
+  test('a burst when the last check expires makes one new check', async () => {
     let calls = 0;
-    const deps = baseDeps({ ...ledger(), health: { ok: true, until: NOW - 1 }, fetch: (async () => { calls++; await Bun.sleep(5); return new Response('', { status: 429 }); }) as any });
+    const deps = baseDeps({ ...ledger(), health: { ok: true, until: NOW - 1 }, fetch: (async () => { calls++; await Bun.sleep(5); return Response.json({ choices: [{ message: { content: 'OK' } }] }); }) as any });
     const all = await Promise.all(Array.from({ length: 20 }, () => handleOpenRouterDeepSeek(post({ prompt: 'hi' }), env, deps)));
     expect(all.map((r) => r.status)).toEqual(Array(20).fill(402));
     expect(calls).toBe(1);
@@ -202,6 +204,43 @@ describe('OpenRouter DeepSeek V4.1 Flash SuiPay route', () => {
     expect(tries.begin('e', 99)).toEqual({ state: 'too_many' });
   });
 
+  describe('on Cloudflare, with OpenRouter as the backup', () => {
+    const reply = (content: string) => ({ model: 'm', choices: [{ message: { content, reasoning: 'thinking' }, finish_reason: 'stop' }] });
+    const buy = async (run: () => Promise<unknown>, openrouter?: () => Response, key = true) => {
+      const { header, challengeId } = await paidHeader(), l = ledger(), models: string[] = [];
+      let backup = 0;
+      const e = { ...env, OPENROUTER_API_KEY: key ? 'test-key-not-real' : undefined, AI: { run: async (m: string) => { models.push(m); return run(); } } };
+      const res = await handleOpenRouterDeepSeek(post({ prompt: 'hi' }, { authorization: header }), e, baseDeps({ ...l, health: { ok: true, until: NOW + 600_000 }, fetchSuiPayTx: async () => makeTx(challengeId), fetch: (async () => { backup++; return openrouter?.() ?? new Response('', { status: 402 }); }) as any }));
+      return { status: res.status, body: await res.json() as any, models, backup, sold: l.sold() };
+    };
+    test('Cloudflare answers and OpenRouter is never asked, key or no key', async () => {
+      for (const key of [true, false]) {
+        const r = await buy(async () => reply('hello'), undefined, key);
+        expect([r.status, r.body.completion, r.body.provider, r.backup, r.sold]).toEqual([200, 'hello', 'cloudflare', 0, 1]);
+        expect(r.models).toEqual([CLOUDFLARE_DEEPSEEK_MODEL]);
+      }
+    });
+    test('if Cloudflare fails, OpenRouter answers', async () => {
+      const r = await buy(async () => { throw new Error('capacity'); }, () => Response.json(reply('from backup')));
+      expect([r.status, r.body.completion, r.body.provider, r.sold]).toEqual([200, 'from backup', 'openrouter', 1]);
+    });
+    test('a blank answer hands the payment back once, asks nobody else, and is delivered the second time', async () => {
+      for (const blank of ['', '  \n', null, ['x']]) {
+        const { header, challengeId } = await paidHeader(), l = ledger();
+        let runs = 0, backup = 0;
+        const e = { ...env, AI: { run: async () => { runs++; return reply(blank as string); } } };
+        const go = () => handleOpenRouterDeepSeek(post({ prompt: 'hi' }, { authorization: header }), e, baseDeps({ ...l, health: { ok: true, until: Infinity }, fetchSuiPayTx: async () => makeTx(challengeId), fetch: (async () => { backup++; return new Response(''); }) as any }));
+        const first = await go();
+        expect([first.status, ((await first.json()) as any).payment.reusable, l.sold()]).toEqual([502, true, 0]);
+        const before = runs, second = await go();
+        expect([second.status, ((await second.json()) as any).reasoning, l.sold()]).toEqual([200, 'thinking', 1]);
+        for (let i = 0; i < 5; i++) expect((await go()).status).toBe(409);
+        expect(runs - before).toBeLessThanOrEqual(2); // the answer, and at most one check
+        expect(backup).toBe(0);
+      }
+    });
+  });
+
   test('if the payment cannot be handed back, the caller is not told it can be reused', async () => {
     const { header, challengeId } = await paidHeader();
     const res = await handleOpenRouterDeepSeek(post({ prompt: 'hi' }, { authorization: header }), env, baseDeps({ getLedger: async () => ({ begin: async () => ({ state: 'go', token: 't' }), giveBack: async () => { throw new Error('down'); } }), fetchSuiPayTx: async () => makeTx(challengeId), fetch: (async () => new Response('', { status: 500 })) as any }));
@@ -210,7 +249,7 @@ describe('OpenRouter DeepSeek V4.1 Flash SuiPay route', () => {
 
   test('models catalog lists the paid route', async () => {
     const j = await handleModelsRequest().json() as any;
-    expect(j.paid[0].passki.upstreamModel).toBe(DEEPSEEK_V41_FLASH_MODEL);
+    expect(j.paid[0].passki.upstreamModel).toBe(CLOUDFLARE_DEEPSEEK_MODEL);
     expect(j.paid[0].passki.pricing.priceUsdFormatted).toBe('$0.005');
     const t = await (await handleOpenRouterTerms({}, 'https://passki.xyz')).json() as any;
     expect(t.available).toBe(false);
