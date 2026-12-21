@@ -527,7 +527,7 @@ export function createAgentMcpServer(agent: PasskiAgent, opts: AgentMcpOptions =
           ...(freshScope ? { freshScope } : {}),
           revealPalias: args.revealPalias === true,
         });
-        return { status: r.status, ok: r.ok, suipayPaid: r.suipayPaid ?? null, paid: r.paid, receipt: r.receipt, data: r.data, ...(r.stealth ? { stealth: r.stealth } : {}), ...(r.walrusReceipt ? { walrusReceipt: r.walrusReceipt } : {}) };
+        return { status: r.status, ok: r.ok, suipayPaid: r.suipayPaid ?? null, paid: r.paid, receipt: r.receipt, data: r.data, ...(r.retryAuthorization ? { retry: 'The seller failed after payment. To try again without paying twice, call passki_x402_fetch with the same url, method and body and the header authorization set to retryAuthorization. Keep it private: whoever has it can use the payment.', retryAuthorization: r.retryAuthorization } : {}), ...(r.stealth ? { stealth: r.stealth } : {}), ...(r.walrusReceipt ? { walrusReceipt: r.walrusReceipt } : {}) };
       }
       case 'passki_suipay_stealth_address': {
         const scope = str(args.scope, 'scope');

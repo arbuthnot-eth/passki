@@ -709,7 +709,7 @@ async function main() {
           onPaying: (c) => payingLine(c.kind, c.amount, c.payTo, c.network),
           walrusReceipt,
         });
-        out({ status: r.status, paid: r.suipayPaid ?? r.paid, receipt: r.receipt, data: r.data, ...(r.retryAuthorization ? { retry: 'The seller failed after you paid. Send the same request again with --header "authorization: <retryAuthorization>" and without --suipay options, so you do not pay twice.', retryAuthorization: r.retryAuthorization } : {}), ...(r.stealth ? { stealth: r.stealth } : {}), ...(r.walrusReceipt ? { walrusReceipt: r.walrusReceipt } : {}) });
+        out({ status: r.status, paid: r.suipayPaid ?? r.paid, receipt: r.receipt, data: r.data, ...(r.retryAuthorization ? { retry: 'The seller failed after you paid. Send the same request again with --header "authorization: <retryAuthorization>" and without --suipay options, so you do not pay twice. Keep it private: whoever has it can use the payment.', retryAuthorization: r.retryAuthorization } : {}), ...(r.stealth ? { stealth: r.stealth } : {}), ...(r.walrusReceipt ? { walrusReceipt: r.walrusReceipt } : {}) });
         return;
       }
       if (args.includes('--dwallet')) {

@@ -4,6 +4,7 @@
  * digest usable exactly once (requests are processed one at a time).
  */
 import { Agent } from 'agents';
+import { PaymentTries } from '../payment-tries.js';
 
 export interface LicenseReceipt {
   id: string;
@@ -38,11 +39,12 @@ export class PasskiLicenseLedger extends Agent<Record<string, unknown>> {
     return { ok: true };
   }
 
-  /** Undo a claim whose service was never delivered, so the payer can use the payment again. Only the request that claimed it may call this. */
-  async release(digest: string): Promise<void> {
-    this.#init();
-    this.sql`DELETE FROM licenses WHERE digest = ${digest}`;
-  }
+  // ── Payments for a service that can fail (src/server/payment-tries.ts) ──
+
+  get #tries() { this.#init(); return new PaymentTries((q, ...v) => this.sql(q, ...v)); }
+  async begin(digest: string, now: number) { return this.#tries.begin(digest, now); }
+  async finish(receipt: LicenseReceipt, token: string) { return this.#tries.finish(receipt, token); }
+  async giveBack(digest: string, token: string) { this.#tries.giveBack(digest, token); }
 
   async list(limit = 50): Promise<{ count: number; totalPaidMist: string; receipts: LicenseReceipt[] }> {
     this.#init();

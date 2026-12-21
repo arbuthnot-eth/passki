@@ -221,6 +221,8 @@ export interface SuiPayVerifyRequirement {
   expectedSender?: string | null;
   /** Optional expected resource URL to cross-check against proof.offer.resource. */
   resource?: string;
+  /** Refuse any payment that does not come with the offer Passki made for this resource. Always on for direct payments. */
+  requireOffer?: boolean;
   /** Maximum age of the settlement transaction in ms (default 15 minutes). */
   maxAgeMs?: number;
   /** Clock override for testing. */
@@ -330,8 +332,8 @@ export async function checkSuiPayPayment(
     if (normalizeSuiAddress(ev.packageId) !== pinnedPkg) return false;
     if (!ev.module || !SUIPAY_SETTLE_MODULES.has(ev.module)) return false;
     const typeName = ev.type.split('::').pop() ?? '';
-    // payment::settle (paid from the payer's own coins) announces itself as PaymentMade.
-    return SUIPAY_SETTLE_EVENT_RE.test(typeName) || (ev.module === 'payment' && typeName === 'PaymentMade');
+    // Both ordinary kinds of payment, from a grant and from the payer's own coins, announce themselves as PaymentMade.
+    return SUIPAY_SETTLE_EVENT_RE.test(typeName) || typeName === 'PaymentMade';
   });
   if (settleEvents.length === 0) {
     return { ok: false, error: 'Transaction did not settle through the pinned SuiPay package' };
@@ -433,11 +435,11 @@ export async function verifySuiPayPayment(
   const check = await checkSuiPayPayment(tx, decoded, want);
   if (!check.ok) return { ok: false, status: 402, error: check.error };
   // A direct payment puts its challenge ID on chain for anyone to copy, so the payer must also show the offer it came from.
-  if (check.rail === 'direct') {
+  if (check.rail === 'direct' || want.requireOffer) {
     const secret = decoded.offer?.digest;
     if (!check.challengeBound || typeof secret !== 'string' || !/^[0-9a-f]{64}$/.test(secret) || !want.resource
       || decoded.challengeId !== await offerChallengeId(secret, { network, asset: want.asset ?? SUIPAY_USDC[network], amount: String(want.amount), payTo: want.payTo, resource: want.resource })) {
-      return { ok: false, status: 402, error: 'This direct payment does not come with the offer Passki made for this page' };
+      return { ok: false, status: 402, error: 'This payment does not come with the offer Passki made for this page' };
     }
   }
 

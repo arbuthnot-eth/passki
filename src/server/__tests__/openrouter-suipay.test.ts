@@ -1,3 +1,5 @@
+import { Database } from 'bun:sqlite';
+import { MAX_TRIES, PaymentTries, TRY_MS } from '../payment-tries.js';
 import { describe, expect, test } from 'bun:test';
 import {
   SUIPAY_MAINNET_PACKAGE,
@@ -28,8 +30,10 @@ const URL_ = 'https://passki.xyz' + OPENROUTER_ROUTE_PATH;
 const RESOURCE = URL_;
 
 function ledger() {
-  const used = new Set<string>();
-  return { used, getLedger: async () => ({ claim: async (r: { digest: string }) => { if (used.has(r.digest)) return { ok: false }; used.add(r.digest); return { ok: true }; }, release: async (d: string) => { used.delete(d); } }) as never };
+  const db = new Database(':memory:');
+  db.run('CREATE TABLE licenses (digest TEXT PRIMARY KEY, created_at INTEGER NOT NULL, receipt TEXT NOT NULL)');
+  const tries = new PaymentTries(((q: TemplateStringsArray, ...v: (string | number)[]) => { const s = db.query(q.join('?')); return /^\s*SELECT/i.test(q[0]!) ? s.all(...v) : (s.run(...v), []); }) as never);
+  return { tries, sold: () => db.query('SELECT digest FROM licenses').all().length, getLedger: async () => ({ begin: async (d: string, n: number) => tries.begin(d, n), finish: async (x: any, k: string) => tries.finish(x, k), giveBack: async (d: string, k: string) => tries.giveBack(d, k) }) as never };
 }
 
 async function makeTx(challengeId: string, over: Partial<SuiPayTxFacts> = {}): Promise<SuiPayTxFacts> {
@@ -37,14 +41,14 @@ async function makeTx(challengeId: string, over: Partial<SuiPayTxFacts> = {}): P
   return {
     digest: DIGEST, sender: PAYER, success: true, timestampMs: NOW - 30_000,
     balanceChanges: [{ owner: PAYTO, coinType: USDC, amount: 5_000n }],
-    events: [{ packageId: SUIPAY_MAINNET_PACKAGE, module: 'spend_account', type: `${SUIPAY_MAINNET_PACKAGE}::spend_account::PaymentSettled`, sender: PAYER, json: { recipient: PAYTO, amount: '5000', challenge_id_hash: hashHex } }],
+    events: [{ packageId: SUIPAY_MAINNET_PACKAGE, module: 'spend_account', type: `${SUIPAY_MAINNET_PACKAGE}::spend_account::PaymentMade`, sender: PAYER, json: { recipient: PAYTO, amount: '5000', challenge_id_hash: hashHex } }],
     ...over,
   };
 }
 
-async function paidHeader(challengeId = 'sp_or_1') {
-  const { offer } = await buildPasskiSuiPayChallenge({ resource: RESOURCE, description: 'x', amount: OPENROUTER_PRICE_USDC_MICROS, payTo: PAYTO, challengeId, now: NOW - 60_000 });
-  return { header: encodeSuiPayProof({ offer, payer: PAYER, txDigest: DIGEST }), challengeId };
+async function paidHeader(resource = RESOURCE) {
+  const { offer } = await buildPasskiSuiPayChallenge({ resource, description: 'x', amount: OPENROUTER_PRICE_USDC_MICROS, payTo: PAYTO, now: NOW - 60_000 });
+  return { offer, header: encodeSuiPayProof({ offer, payer: PAYER, txDigest: DIGEST }), challengeId: offer.challengeId };
 }
 
 const env = { OPENROUTER_API_KEY: 'test-key-not-real', PASSKI_LICENSE_LEDGER: {} as never };
@@ -97,11 +101,12 @@ describe('OpenRouter DeepSeek V4.1 Flash SuiPay route', () => {
     expect(called).toBe(0);
   });
 
-  test('payment for another resource is refused', async () => {
-    const { offer } = await buildPasskiSuiPayChallenge({ resource: 'https://passki.xyz/api/license/brando/ep-1-notes', description: 'x', amount: 5_000, payTo: PAYTO, challengeId: 'sp_or_2', now: NOW - 60_000 });
-    const header = encodeSuiPayProof({ offer, payer: PAYER, txDigest: DIGEST });
-    const res = await handleOpenRouterDeepSeek(post({ prompt: 'hi' }, { authorization: header }), env, baseDeps({ ...ledger(), fetchSuiPayTx: async () => makeTx('sp_or_2') }));
-    expect(res.status).toBe(402);
+  test('payment made for another page is refused, even without naming the page', async () => {
+    const { offer, challengeId } = await paidHeader('https://passki.xyz/api/license/brando/ep-1-notes');
+    for (const o of [offer, { ...offer, resource: RESOURCE }, { ...offer, resource: '' }]) {
+      const res = await handleOpenRouterDeepSeek(post({ prompt: 'hi' }, { authorization: encodeSuiPayProof({ offer: o, payer: PAYER, txDigest: DIGEST }) }), env, baseDeps({ ...ledger(), fetchSuiPayTx: async () => makeTx(challengeId) }));
+      expect(res.status).toBe(402);
+    }
   });
 
   test('without OPENROUTER_API_KEY the route answers 503 and issues no payable challenge', async () => {
@@ -137,12 +142,13 @@ describe('OpenRouter DeepSeek V4.1 Flash SuiPay route', () => {
     // Still no credit: refused without touching the payment, and without asking OpenRouter every time.
     expect((await go()).status).toBe(503); expect(calls).toBe(1);
     now += 61_000; expect((await go()).status).toBe(503); expect(calls).toBe(2);
-    expect(l.used.size).toBe(0);
+    expect(l.sold()).toBe(0);
     // Hours later it works again.
     now += 5 * 3_600_000; status = 200;
     expect((await go()).status).toBe(200);
     expect((await go()).status).toBe(409);
-    now += 24 * 3_600_000; l.used.clear();
+    expect(l.sold()).toBe(1);
+    now += 24 * 3_600_000;
     expect((await go()).status).toBe(402); // too old
   });
 
@@ -157,12 +163,49 @@ describe('OpenRouter DeepSeek V4.1 Flash SuiPay route', () => {
     expect(((await (await handleOpenRouterTerms(env, 'https://passki.xyz', deps)).json()) as any).available).toBe(false);
   });
 
-  test('one refused prompt does not close the route for everyone, and an unreachable ledger is not called reusable', async () => {
+  test('one prompt that fails cannot close the route for everyone', async () => {
     const { header, challengeId } = await paidHeader();
-    const health = { ok: true, until: Infinity };
-    const res = await handleOpenRouterDeepSeek(post({ prompt: 'hi' }, { authorization: header }), env, baseDeps({ health, getLedger: async () => ({ claim: async () => ({ ok: true }), release: async () => { throw new Error('down'); } }), fetchSuiPayTx: async () => makeTx(challengeId), fetch: (async () => new Response('', { status: 403 })) as any }));
+    for (const bad of [() => new Response('', { status: 403 }), () => new Response('', { status: 429 }), () => Response.json({ error: { message: 'moderated' } }), () => { throw new Error('timeout'); }]) {
+      const health = { ok: true, until: NOW + 600_000 };
+      const deps = baseDeps({ ...ledger(), health, fetchSuiPayTx: async () => makeTx(challengeId), fetch: (async (_: string, i: RequestInit) => (String(i.body).includes('Say OK') ? Response.json({}) : bad())) as any });
+      expect((await handleOpenRouterDeepSeek(post({ prompt: 'odd' }, { authorization: header }), env, deps)).status).toBe(502);
+      expect((await handleOpenRouterDeepSeek(post({ prompt: 'hi' }), env, deps)).status).toBe(402); // still selling
+    }
+  });
+
+  test('a burst when the last check expires makes one new check, and a busy OpenRouter counts as up', async () => {
+    let calls = 0;
+    const deps = baseDeps({ ...ledger(), health: { ok: true, until: NOW - 1 }, fetch: (async () => { calls++; await Bun.sleep(5); return new Response('', { status: 429 }); }) as any });
+    const all = await Promise.all(Array.from({ length: 20 }, () => handleOpenRouterDeepSeek(post({ prompt: 'hi' }), env, deps)));
+    expect(all.map((r) => r.status)).toEqual(Array(20).fill(402));
+    expect(calls).toBe(1);
+  });
+
+  test('a payment sent twice at once buys one answer, and one cut off midway frees itself', async () => {
+    const { header, challengeId } = await paidHeader(), l = ledger();
+    let calls = 0;
+    const deps = baseDeps({ ...l, fetchSuiPayTx: async () => makeTx(challengeId), fetch: (async () => { calls++; await Bun.sleep(5); return Response.json({ choices: [{ message: { content: 'hello' } }] }); }) as any });
+    const all = await Promise.all(Array.from({ length: 5 }, () => handleOpenRouterDeepSeek(post({ prompt: 'hi' }, { authorization: header }), env, deps)));
+    expect(all.map((r) => r.status).sort()).toEqual([200, 409, 409, 409, 409]);
+    expect(calls).toBe(1); expect(l.sold()).toBe(1);
+
+    const { tries } = ledger(), receipt = { digest: 'd', createdAt: 0 } as never;
+    const first = tries.begin('d', 0) as { token: string };
+    expect(tries.begin('d', TRY_MS - 1)).toEqual({ state: 'busy' });
+    const second = tries.begin('d', TRY_MS) as { token: string };
+    tries.giveBack('d', first.token); // too late: it must not free the second try
+    expect(tries.begin('d', TRY_MS + 1)).toEqual({ state: 'busy' });
+    expect(tries.finish(receipt, first.token)).toEqual({ ok: false });
+    expect(tries.finish(receipt, second.token)).toEqual({ ok: true });
+    expect(tries.begin('d', 1e9)).toEqual({ state: 'used' });
+    for (let i = 0; i < MAX_TRIES; i++) tries.giveBack('e', (tries.begin('e', i) as { token: string }).token);
+    expect(tries.begin('e', 99)).toEqual({ state: 'too_many' });
+  });
+
+  test('if the payment cannot be handed back, the caller is not told it can be reused', async () => {
+    const { header, challengeId } = await paidHeader();
+    const res = await handleOpenRouterDeepSeek(post({ prompt: 'hi' }, { authorization: header }), env, baseDeps({ getLedger: async () => ({ begin: async () => ({ state: 'go', token: 't' }), giveBack: async () => { throw new Error('down'); } }), fetchSuiPayTx: async () => makeTx(challengeId), fetch: (async () => new Response('', { status: 500 })) as any }));
     expect(((await res.json()) as any).payment.reusable).toBe(false);
-    expect(health.ok).toBe(true);
   });
 
   test('models catalog lists the paid route', async () => {
