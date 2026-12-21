@@ -2,6 +2,7 @@ name: Publish Scoped SDK Packages
 
 # Manual-trigger workflow to publish @passki/verify, @passki/agent, and/or @passki/mcp
 # using GitHub OIDC Trusted Publishing (or NODE_AUTH_TOKEN fallback).
+# Bump versions via PR before running this workflow so git stays in sync with npm.
 on:
   workflow_dispatch:
     inputs:
@@ -10,11 +11,6 @@ on:
         type: choice
         options: [passki-verify, passki-agent, passki-mcp, all]
         default: passki-verify
-      bump:
-        description: 'Semver bump before publishing (none publishes current version)'
-        type: choice
-        options: [none, patch, minor, major]
-        default: none
 
 permissions:
   contents: read
@@ -24,12 +20,10 @@ jobs:
     if: github.actor != 'github-actions[bot]' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
       id-token: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          fetch-depth: 0
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
@@ -40,8 +34,8 @@ jobs:
           node-version: 22
           registry-url: https://registry.npmjs.org
 
-      - name: Upgrade npm for OIDC Trusted Publishing
-        run: npm install -g npm@latest
+      - name: Pin npm >=11.5.1 for OIDC Trusted Publishing
+        run: npm install -g npm@11.5.1
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -49,11 +43,10 @@ jobs:
       - name: Run package tests
         run: bun test packages/passki-verify packages/passki-mcp packages/passki-agent
 
-      - name: Build and publish selected package(s)
+      - name: Publish selected package(s)
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NODE_AUTH_TOKEN }}
           TARGET: ${{ inputs.package }}
-          BUMP: ${{ inputs.bump }}
         run: |
           set -e
           if [ "$TARGET" = "all" ]; then
@@ -65,12 +58,6 @@ jobs:
             echo "::group::Publishing packages/$pkg"
             (
               cd "packages/$pkg"
-              if [ "$BUMP" != "none" ]; then
-                npm version "$BUMP" --no-git-tag-version
-              fi
-              if [ -f package.json ] && jq -e '.scripts.build' package.json >/dev/null; then
-                bun run build
-              fi
               npm publish --access public --provenance
             )
             echo "::endgroup::"
