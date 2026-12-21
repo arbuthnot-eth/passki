@@ -203,6 +203,13 @@ interface JsonRpcRequest {
 export interface PasskiMcpDependencies {
   braveSearchClient?: BraveSearchX402Client;
   fetchFn?: typeof fetch;
+  /** Fetch used only by passki_execute_capability (defaults to fetchFn). */
+  capabilityFetchFn?: typeof fetch;
+  /**
+   * In-process dispatch into the Worker's own app. A Worker that fetches its own custom domain gets HTTP 522, so
+   * catalog calls to passki.xyz must not go over the network.
+   */
+  selfFetch?: (req: Request, env: unknown, ctx: ExecutionContext | undefined) => Response | Promise<Response>;
   braveSearchApiKey?: string;
   resolveSuins?: (suinsName: string) => Promise<string | null>;
   resolveMvr?: (query: string, network?: MvrNetwork) => Promise<unknown>;
@@ -294,7 +301,8 @@ export async function handleMcpJsonRpc(
 
     if (isCodeModeTool(toolName)) {
       try {
-        const data = await callCodeModeTool(toolName, args, deps.fetchFn ? { fetchFn: deps.fetchFn } : {});
+        const capabilityFetch = deps.capabilityFetchFn ?? deps.fetchFn;
+        const data = await callCodeModeTool(toolName, args, capabilityFetch ? { fetchFn: capabilityFetch } : {});
         const failed = !!data && typeof data === 'object' && (data as { ok?: unknown }).ok === false;
         return { status: 200, body: { jsonrpc: '2.0', id, result: mcpTextResult(data, failed) } };
       } catch (err) {
@@ -661,8 +669,20 @@ export function createPasskiMcpApp(deps: PasskiMcpDependencies = {}) {
         : c.env?.PASSKI_X402_HUB
           ? c.env.PASSKI_X402_HUB.get(c.env.PASSKI_X402_HUB.idFromName('ens-registry'))
           : null;
+    const { selfFetch } = deps;
+    let ctx: ExecutionContext | undefined;
+    try { ctx = c.executionCtx as ExecutionContext; } catch { ctx = undefined; }
+    const callerIp = c.req.header('cf-connecting-ip');
     const { status, body } = await handleMcpJsonRpc(payload, origin, {
       ...deps,
+      ...(selfFetch ? {
+        capabilityFetchFn: (async (input: RequestInfo | URL, init?: RequestInit) => {
+          const req = new Request(input, init);
+          // Keep per-IP rate limits on the real caller; no other caller header is forwarded.
+          if (callerIp) req.headers.set('cf-connecting-ip', callerIp);
+          return selfFetch(req, c.env, ctx);
+        }) as typeof fetch,
+      } : {}),
       braveSearchApiKey: deps.braveSearchApiKey ?? c.env?.BRAVE_SEARCH_API_KEY,
       ultronStealthMetaAddress:
         deps.ultronStealthMetaAddress ?? c.env?.ULTRON_STEALTH_META_ADDRESS,
