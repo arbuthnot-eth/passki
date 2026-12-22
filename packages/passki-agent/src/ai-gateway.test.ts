@@ -119,7 +119,7 @@ describe('planChat', () => {
     const p = planChat({ model: 'nope', max_tokens: 99999, messages: [
       { role: 'tool', content: 'x' }, { role: 'user', content: '  ' }, { role: 'user', content: 'hi' },
     ] } as never);
-    expect(p.spec.id).toBe('llama-3.3-70b');
+    expect(p.spec.id).toBe('deepseek-v4.1-flash-1214');
     expect(p.maxTokens).toBe(2048);
     expect(p.convo.map((m) => m.role)).toEqual(['system', 'user']);
   });

@@ -980,7 +980,9 @@ export async function handleChatCompletionsRequest(request: Request, env: Web4Ga
   const estimate = estimateCallTokens(plan.promptChars, plan.maxTokens, plan.toolsEnabled) * weight;
   const resetsAt = nextUtcMidnight();
   if (estimate > cap) {
-    return apiError(400, `This request could use up to ${estimate} tokens, over the ${cap}-token daily limit. Lower max_tokens or shorten the messages.`, 'invalid_request_error');
+    const weighted = weight > 1 ? ` ${plan.spec.id} counts ${weight}x against the quota, so try a lighter model such as ${DEFAULT_OPEN_MODEL_ID}.` : '';
+    const signHint = scope === 'ip' ? ' Signed .passki.eth agents get a higher limit.' : '';
+    return apiError(400, `This request could use up to ${estimate} quota tokens, over the ${cap}-token daily limit. Lower max_tokens or shorten the messages.${weighted}${signHint}`, 'invalid_request_error');
   }
 
   const caller = await getAgentByName(env.PASSKI_AI_AGENT, key);

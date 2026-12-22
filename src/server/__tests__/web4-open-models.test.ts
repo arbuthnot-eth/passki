@@ -219,7 +219,7 @@ describe('Current open model catalog (2026-12)', () => {
       AI: { run: async () => ({ choices: [{ message: { content: 'hello' } }], usage: { prompt_tokens: 10, completion_tokens: 20, total_tokens: 30 } }) },
       PASSKI_AI_AGENT: {},
     };
-    const body = JSON.stringify({ model: 'glm-5.3', tools: false, messages: [{ role: 'user', content: 'hi' }] });
+    const body = JSON.stringify({ model: 'glm-5.3', passki_tools: false, messages: [{ role: 'user', content: 'hi' }] });
     const req = new Request('https://passki.xyz/api/ai/v1/chat/completions', { method: 'POST', headers: { 'content-type': 'application/json', 'cf-connecting-ip': '203.0.113.9' }, body });
     const res = await handleChatCompletionsRequest(req, env, async () => null, async () => agent as any);
     expect(res.status).toBe(200);
@@ -229,5 +229,17 @@ describe('Current open model catalog (2026-12)', () => {
     expect(out.passki.receipt.chargedTokens).toBe(30 * 4);
     expect(calls.reserve[0] % 4).toBe(0);
     expect(calls.settle[0][1]).toBe(120);
+  });
+
+  test('an anonymous GLM-5.3 call with tools is over the daily limit, and the error says why and what to do', async () => {
+    const env: any = { AI: { run: async () => { throw new Error('must not run'); } }, PASSKI_AI_AGENT: {} };
+    const body = JSON.stringify({ model: 'glm-5.3', messages: [{ role: 'user', content: 'hi' }] });
+    const req = new Request('https://passki.xyz/api/ai/v1/chat/completions', { method: 'POST', headers: { 'content-type': 'application/json', 'cf-connecting-ip': '203.0.113.9' }, body });
+    const res = await handleChatCompletionsRequest(req, env, async () => null, async () => { throw new Error('must not reserve'); });
+    expect(res.status).toBe(400);
+    const msg = (await res.json() as any).error.message as string;
+    expect(msg).toContain('counts 4x');
+    expect(msg).toContain('deepseek-v4.1-flash-1214');
+    expect(msg).toContain('Signed .passki.eth agents');
   });
 });
