@@ -128,18 +128,28 @@ describe('Workers AI open model catalog', () => {
     expect(res.passki.toolTrace[0]?.tool).toBe('create_pay_link');
   });
 
-  test('GET /api/ai/v1/models and GET /ai reflect updated models and Buy 100 calls link', async () => {
-    const modelsJson = await handleModelsRequest().json() as { data: Array<{ id: string; passki: { upstreamModel: string; reasoning?: boolean } }> };
+  test('GET /api/ai/v1/models and GET /ai reflect updated models, reasoning controls, and Buy 100 calls link', async () => {
+    const modelsJson = await handleModelsRequest().json() as {
+      data: Array<{ id: string; passki: { upstreamModel: string; reasoning?: boolean } }>;
+      passki: { payment: { suipay: { note: string } } };
+    };
     const ds = modelsJson.data.find((m) => m.id === 'deepseek-v4.1-flash-1214');
     expect(ds?.passki.upstreamModel).toBe('@cf/deepseek-ai/deepseek-v4.1-flash-1214');
     expect(ds?.passki.reasoning).toBe(true);
+    expect(modelsJson.passki.payment.suipay.note).toContain('/api/ai/v1/openrouter/deepseek-v4.1-flash-1214');
+    expect(modelsJson.passki.payment.suipay.note).toContain('$0.005');
 
     const html = renderWeb4AiConsoleHtml();
     expect(html).toContain('DeepSeek V4.1 Flash 1214');
     expect(html).toContain('Gemma 4 26B');
     expect(html).not.toContain('DeepSeek-R1 Distill');
     expect(html).not.toContain('Gemma 3');
+    expect(html).toContain('value="deepseek-v4.1-flash-1214" selected');
+    expect(html).toContain('id="ai-effort"');
+    expect(html).toContain('thinking-body');
+    expect(html).toContain('href="/demo"');
     expect(html).toContain('/?buy=deepseek');
+    expect(html).not.toContain('.innerHTML');
   });
 });
 

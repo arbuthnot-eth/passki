@@ -36,8 +36,10 @@ curl -s https://passki.xyz/api/capabilities.json | jq '{version, count: (.capabi
 
 | Live Surface | Link |
 |---|---|
-| Agent & developer docs + Sign in with Passki | [passki.xyz/developers](https://passki.xyz/developers) |
+| 60-second live stack verifier (KYA, 402, MCP, PQ receipt) | [passki.xyz/demo](https://passki.xyz/demo) |
+| Open-model AI console (DeepSeek V4.1 Flash 1214 on Workers AI) | [passki.xyz/ai](https://passki.xyz/ai) · [Buy 100 calls ($0.50)](https://passki.xyz/?buy=deepseek) |
 | Paid AI gateway (DeepSeek V4.1 Flash 1214 via SuiPay MPP) | [passki.xyz/api/ai/v1/openrouter/deepseek-v4.1-flash-1214](https://passki.xyz/api/ai/v1/openrouter/deepseek-v4.1-flash-1214) |
+| Agent & developer docs + Sign in with Passki | [passki.xyz/developers](https://passki.xyz/developers) |
 | Cloudflare Code-Mode MCP catalog (19 capabilities) | [passki.xyz/api/capabilities.json](https://passki.xyz/api/capabilities.json) |
 | RFC 9421 ML-DSA-65 KYA JWKS (live agent) | [passki.xyz/api/kya/jwks/juno-agent](https://passki.xyz/api/kya/jwks/juno-agent) |
 | Anchored PQ receipt batch (live mainnet proof) | [passki.xyz/api/receipts/batch/rb-20261221T082950Z-a319693503cbb37c](https://passki.xyz/api/receipts/batch/rb-20261221T082950Z-a319693503cbb37c) |

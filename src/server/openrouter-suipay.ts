@@ -356,6 +356,8 @@ export async function handleOpenRouterDeepSeek(request: Request, env: OpenRouter
     network: 'sui:mainnet',
     payTo,
     model: DEEPSEEK_V41_FLASH_MODEL,
+    upstreamModel: CLOUDFLARE_DEEPSEEK_MODEL,
+    provider: 'cloudflare',
   };
 
   const authHeader = request.headers.get('authorization');

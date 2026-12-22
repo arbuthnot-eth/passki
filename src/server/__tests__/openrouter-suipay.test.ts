@@ -65,7 +65,10 @@ describe('OpenRouter DeepSeek V4.1 Flash SuiPay route', () => {
     expect(offer?.amount).toBe('5000');
     expect(offer?.payTo).toBe(PAYTO);
     expect(offer?.resource).toBe(RESOURCE);
-    expect((await res.json() as any).model).toBe(DEEPSEEK_V41_FLASH_MODEL);
+    const body = await res.json() as any;
+    expect(body.model).toBe(DEEPSEEK_V41_FLASH_MODEL);
+    expect(body.provider).toBe('cloudflare');
+    expect(body.upstreamModel).toBe(CLOUDFLARE_DEEPSEEK_MODEL);
   });
 
   test('paid POST verifies, claims once, calls OpenRouter with the fixed model, returns model + usage', async () => {

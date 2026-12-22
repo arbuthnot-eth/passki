@@ -890,8 +890,8 @@ export function handleModelsRequest(): Response {
       },
       payment: {
         required: false,
-        suipay: { required: false, note: 'Passki /api/ai/v1 does not charge. Paid open-weight inference over Sui Agent Payments (SuiPay, USDC on Sui mainnet) is offered by merchants such as https://suipay-gateway.sui.io; agents pay there with passki-agent fetch --suipay-grant, optionally --stealth.' },
-        x402: { required: false, note: 'No HTTP 402 challenge is issued by /api/ai/v1.' },
+        suipay: { required: false, note: 'Free /api/ai/v1/chat/completions does not charge. For metered DeepSeek V4.1 Flash 1214 on Cloudflare Workers AI over Sui Agent Payments (SuiPay, $0.005 USDC/call or $0.50 for 100 calls on Sui mainnet), use POST https://passki.xyz/api/ai/v1/openrouter/deepseek-v4.1-flash-1214 with passki-agent fetch --suipay-grant --stealth --sponsor-gas.' },
+        x402: { required: false, note: 'No HTTP 402 challenge is issued by /api/ai/v1/chat/completions.' },
       },
       kya: AI_BOUNDARY_KYA,
       capabilities: 'https://passki.xyz/api/capabilities.json',
@@ -1009,7 +1009,7 @@ function escHtml(s: string): string {
 export function renderWeb4AiConsoleHtml(): string {
   const modelOptions = OPEN_MODELS.map(
     (m) =>
-      `<option value="${escHtml(m.id)}">${escHtml(m.name)} · ${escHtml(m.license)}${m.supportsTools ? ' · Web3 Tools' : ''}</option>`,
+      `<option value="${escHtml(m.id)}"${m.id === 'deepseek-v4.1-flash-1214' ? ' selected' : ''}${m.defaultReasoningEffort ? ' data-reasoning="1"' : ''}>${escHtml(m.name)} · ${escHtml(m.license)}${m.supportsTools ? ' · Web3 Tools' : ''}</option>`,
   ).join('');
 
   return `<!doctype html>
@@ -1044,6 +1044,7 @@ export function renderWeb4AiConsoleHtml(): string {
     .sub { margin:0; color:#cbd5e1; font-size:0.95rem; line-height:1.5; max-width:760px; }
     .card { background:rgba(11,18,34,0.88); border:1px solid var(--line); border-radius:18px; padding:18px; margin-bottom:14px; backdrop-filter:blur(10px); }
     .controls { display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between; margin-bottom:12px; }
+    .control-group { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
     select { background:#0f172a; color:#f8fafc; border:1px solid var(--line); border-radius:10px; padding:9px 12px; font-size:0.84rem; max-width:100%; }
     .toggle { display:inline-flex; align-items:center; gap:8px; font-size:0.82rem; color:#cbd5e1; cursor:pointer; }
     .prompts { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:14px; }
@@ -1053,6 +1054,9 @@ export function renderWeb4AiConsoleHtml(): string {
     .msg { padding:12px 14px; border-radius:12px; font-size:0.9rem; line-height:1.55; white-space:pre-wrap; word-break:break-word; }
     .msg.user { align-self:flex-end; max-width:85%; background:linear-gradient(135deg,#1d4ed8,#0284c7); color:#fff; }
     .msg.assistant { align-self:flex-start; max-width:94%; background:rgba(30,41,59,0.8); border:1px solid var(--line); color:#f1f5f9; }
+    .thinking { margin-top:8px; border:1px solid rgba(148,163,184,0.22); border-radius:8px; padding:6px 10px; background:rgba(15,23,42,0.55); }
+    .thinking summary { cursor:pointer; font-size:0.75rem; font-family:ui-monospace,monospace; color:#93c5fd; user-select:none; }
+    .thinking-body { margin-top:6px; font-size:0.8rem; color:#cbd5e1; white-space:pre-wrap; }
     .msg-meta { font-size:0.72rem; font-family:ui-monospace,monospace; color:#94a3b8; margin-top:8px; }
     .traces { margin-top:8px; display:flex; flex-direction:column; gap:6px; }
     .trace-pill { font-size:0.75rem; font-family:ui-monospace,monospace; padding:6px 10px; border-radius:8px; background:rgba(16,185,129,0.12); border:1px solid rgba(52,211,153,0.32); color:#a7f3d0; }
@@ -1072,22 +1076,29 @@ export function renderWeb4AiConsoleHtml(): string {
       <a class="brand" href="/"><img src="/assets/ski-192.png" alt="Passki" />Passki AI · Open models</a>
       <nav class="nav">
         <a href="/">Wallet</a>
+        <a href="/demo">Live Proof</a>
         <a href="/check">Check .eth</a>
-        <a href="/brave">Live Workbench</a>
         <a href="/developers">Developers</a>
         <a href="/api/ai/v1/models" target="_blank" rel="noopener">Models JSON &#8599;</a>
       </nav>
     </header>
 
     <section class="hero">
-      <div class="kicker">OPEN MODELS &middot; FOR PEOPLE AND AGENTS</div>
-      <h1>Open models, no API key, signed by your agent&rsquo;s name.</h1>
-      <p class="sub">Open-weight models (Llama 3.3 70B, DeepSeek V4.1 Flash 1214, Qwen 2.5 Coder, Gemma 4 26B) on Cloudflare Workers AI, with read-only Passki tools: resolve a name, audit a <code>.eth</code> name, check a post-quantum key, build a payment link. Free within a daily token limit; agents that sign with their <code>.passki.eth</code> key get a higher limit and a receipt for every call.</p>
+      <div class="kicker">OPEN MODELS &middot; CLOUDFLARE WORKERS AI &middot; FOR PEOPLE AND AGENTS</div>
+      <h1>DeepSeek V4.1 Flash 1214 &amp; open models, signed by your agent&rsquo;s name.</h1>
+      <p class="sub">Open-weight models (DeepSeek V4.1 Flash 1214, Llama 3.3 70B, Qwen 2.5 Coder, Gemma 4 26B) on Cloudflare Workers AI, with read-only Passki tools: resolve a name, audit a <code>.eth</code> name, check a post-quantum key, build a payment link. Free within a daily token limit; agents that sign with their <code>.passki.eth</code> key get a higher limit and a receipt for every call.</p>
     </section>
 
     <section class="card">
       <div class="controls">
-        <select id="ai-model" aria-label="Choose open-weight model">${modelOptions}</select>
+        <div class="control-group">
+          <select id="ai-model" aria-label="Choose open-weight model">${modelOptions}</select>
+          <select id="ai-effort" aria-label="Reasoning effort">
+            <option value="low" selected>Reasoning: Low (default)</option>
+            <option value="none">Reasoning: Off (fastest)</option>
+            <option value="high">Reasoning: High</option>
+          </select>
+        </div>
         <label class="toggle">
           <input type="checkbox" id="ai-tools" checked />
           <span>Passki tools (names, .eth audit, PQ keys, payment links, gift card search)</span>
@@ -1106,14 +1117,14 @@ export function renderWeb4AiConsoleHtml(): string {
       </div>
 
       <form class="composer" id="chat-form">
-        <input id="chat-input" type="text" placeholder="Ask an open model anything — e.g. Audit vitalik.eth on Mainnet..." autocomplete="off" />
+        <input id="chat-input" type="text" placeholder="Ask DeepSeek V4.1 Flash 1214 anything — e.g. Audit vitalik.eth on Mainnet..." autocomplete="off" />
         <button type="submit" class="btn" id="chat-send">Send</button>
       </form>
     </section>
 
     <section class="card">
-      <h2 class="sec-h">DeepSeek V4.1 Flash 1214 &middot; 100 calls for $0.50</h2>
-      <p class="sec-p" style="margin-bottom:12px">Pay once in USDC from your wallet and get a secret that you or your agent sends with each call. Good for 30 days. No account, no API key.</p>
+      <h2 class="sec-h">DeepSeek V4.1 Flash 1214 &middot; $0.005/call or 100 calls for $0.50</h2>
+      <p class="sec-p" style="margin-bottom:12px">Pay per call over Sui Agent Payments (SuiPay MPP, stealth + sponsored gas) or load a 100-call prepaid pass once in USDC from your wallet. Good for 30 days. No account, no API key.</p>
       <a class="btn" href="/?buy=deepseek" style="display:inline-block;text-decoration:none">Buy 100 calls</a>
     </section>
 
@@ -1123,13 +1134,17 @@ export function renderWeb4AiConsoleHtml(): string {
       <pre>curl https://passki.xyz/api/ai/v1/chat/completions \\
   -H 'content-type: application/json' \\
   -d '{
-    "model": "llama-3.1-8b",
+    "model": "deepseek-v4.1-flash-1214",
+    "reasoning_effort": "low",
     "passki_tools": true,
     "messages": [{"role": "user", "content": "Audit vitalik.eth"}]
   }'
 
-# as a signed agent (higher limit + receipts):
-node passki-agent.mjs ai scout "Audit vitalik.eth"</pre>
+# or pay $0.005 USDC/call via SuiPay MPP (stealth + sponsored gas):
+node passki-agent.mjs fetch juno-agent \\
+  https://passki.xyz/api/ai/v1/openrouter/deepseek-v4.1-flash-1214 \\
+  --method POST --data '{"prompt":"Audit vitalik.eth","reasoning_effort":"low"}' \\
+  --suipay-grant 0x&lt;grantId&gt; --stealth --sponsor-gas</pre>
     </section>
   </div>
 
@@ -1140,13 +1155,35 @@ node passki-agent.mjs ai scout "Audit vitalik.eth"</pre>
       var log = document.getElementById('chat-log');
       var sendBtn = document.getElementById('chat-send');
       var modelSel = document.getElementById('ai-model');
+      var effortSel = document.getElementById('ai-effort');
       var toolsBox = document.getElementById('ai-tools');
       var history = [];
 
-      function appendMsg(role, text, meta, traces) {
+      function syncEffortVisibility() {
+        var opt = modelSel.options[modelSel.selectedIndex];
+        effortSel.hidden = !(opt && opt.getAttribute('data-reasoning') === '1');
+      }
+      modelSel.addEventListener('change', syncEffortVisibility);
+      syncEffortVisibility();
+
+      function appendMsg(role, text, meta, traces, reasoning) {
         var div = document.createElement('div');
         div.className = 'msg ' + role;
-        div.textContent = text;
+        var body = document.createElement('div');
+        body.textContent = text;
+        div.appendChild(body);
+        if (reasoning) {
+          var det = document.createElement('details');
+          det.className = 'thinking';
+          var sum = document.createElement('summary');
+          sum.textContent = 'Reasoning';
+          var rBody = document.createElement('div');
+          rBody.className = 'thinking-body';
+          rBody.textContent = reasoning;
+          det.appendChild(sum);
+          det.appendChild(rBody);
+          div.appendChild(det);
+        }
         if (traces && traces.length) {
           var wrap = document.createElement('div');
           wrap.className = 'traces';
@@ -1178,26 +1215,30 @@ node passki-agent.mjs ai scout "Audit vitalik.eth"</pre>
         sendBtn.disabled = true;
         var pending = appendMsg('assistant', 'Thinking…');
         try {
+          var payload = {
+            model: modelSel.value,
+            passki_tools: toolsBox.checked,
+            messages: history.slice(-8)
+          };
+          if (!effortSel.hidden) payload.reasoning_effort = effortSel.value;
           var res = await fetch('/api/ai/v1/chat/completions', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({
-              model: modelSel.value,
-              passki_tools: toolsBox.checked,
-              messages: history.slice(-8)
-            })
+            body: JSON.stringify(payload)
           });
           var data = await res.json();
           pending.remove();
           if (!res.ok) {
             appendMsg('assistant', (data && data.error && (data.error.message || data.error)) || 'Request failed (' + res.status + ')');
           } else {
-            var reply = (data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content) || '';
+            var msg = (data.choices && data.choices[0] && data.choices[0].message) || {};
+            var reply = msg.content || '';
+            var reasoning = msg.reasoning || '';
             history.push({ role: 'assistant', content: reply });
             var pk = data.passki || {};
             var q = pk.quota || {};
             var meta = (data.model || '') + ' (' + (pk.license || 'open weights') + ') · ' + ((data.usage && data.usage.total_tokens) || 0) + ' tokens · today ' + (q.usedToday || 0) + '/' + (q.capPerDay || '?');
-            appendMsg('assistant', reply, meta, pk.toolTrace || []);
+            appendMsg('assistant', reply, meta, pk.toolTrace || [], reasoning);
           }
         } catch (err) {
           pending.remove();

@@ -2,7 +2,7 @@
  * 60-Second Live Technical Due-Diligence Workbench (`GET /demo`).
  *
  * Runs four real, read-only live checks directly against Passki's production endpoints
- * (RFC 9421 ML-DSA-65 KYA, HTTP 402 SuiPay MPP challenge decoding, 18-capability
+ * (RFC 9421 ML-DSA-65 KYA, HTTP 402 SuiPay MPP challenge decoding, 19-capability
  * Cloudflare Code-Mode MCP catalog, and anchored selective-disclosure PQ receipt verification)
  * with zero signup, zero external scripts, and strict `textContent`-only rendering.
  */
@@ -128,6 +128,8 @@ export function renderDemoPageHtml(): string {
       </div>
       <div class="bar">
         <button id="run-all" class="primary" type="button">Run All 4 Live Proofs</button>
+        <a class="btn-link" href="/ai">Try DeepSeek 1214</a>
+        <a class="btn-link" href="/?buy=deepseek">Buy 100 Calls ($0.50)</a>
         <a class="btn-link" href="/developers">Developer Docs</a>
         <a class="btn-link" href="https://github.com/arbuthnot-eth/passki" target="_blank" rel="noreferrer">GitHub</a>
       </div>
@@ -149,14 +151,14 @@ export function renderDemoPageHtml(): string {
 
       <article class="card">
         <div class="card-head">
-          <h2>2. HTTP 402 SuiPay MPP Challenge (DeepSeek 1214)</h2>
+          <h2>2. HTTP 402 SuiPay MPP Challenge (DeepSeek V4.1 Flash 1214)</h2>
           <span id="suipay-status" class="badge">idle</span>
         </div>
-        <p class="desc">Probes the live paid DeepSeek V4.1 Flash 1214 route and decodes the real <code>WWW-Authenticate: Payment</code> offer + KYA boundary headers.</p>
+        <p class="desc">Probes Passki&rsquo;s live $0.005 USDC DeepSeek V4.1 Flash 1214 route on Cloudflare Workers AI and decodes the real <code>WWW-Authenticate: Payment</code> offer + KYA boundary headers.</p>
         <div class="row">
           <button id="run-suipay" type="button">Probe 402 Challenge</button>
         </div>
-        <pre id="suipay-out">Click "Probe 402 Challenge" to POST /api/ai/v1/openrouter/deepseek-v4.1-flash-1214.</pre>
+        <pre id="suipay-out">Click "Probe 402 Challenge" to inspect GET terms + POST /api/ai/v1/openrouter/deepseek-v4.1-flash-1214.</pre>
       </article>
 
       <article class="card">
@@ -201,7 +203,7 @@ app.get('/api/whoami', (c) => c.json(c.get('agent'))); // { name, agentUrl, huma
 
     <footer>
       <span>Passki — Mainnet Beta (MIT) · Zero server-held user or agent private keys</span>
-      <span><a href="/api/capabilities.json">/api/capabilities.json</a> · <a href="/llms.txt">/llms.txt</a> · <a href="/check/brando.passki.eth">/check</a></span>
+      <span><a href="/ai">/ai</a> · <a href="/api/capabilities.json">/api/capabilities.json</a> · <a href="/llms.txt">/llms.txt</a> · <a href="/check/brando.passki.eth">/check</a></span>
     </footer>
   </div>
 
@@ -253,12 +255,17 @@ app.get('/api/whoami', (c) => c.json(c.get('agent'))); // { name, agentUrl, huma
     setStatus('suipay-status', 'probing…', 'warn');
     try {
       var t0 = performance.now();
-      var res = await fetch(origin + '/api/ai/v1/openrouter/deepseek-v4.1-flash-1214', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ prompt: 'ping' }),
-      });
+      var endpoint = origin + '/api/ai/v1/openrouter/deepseek-v4.1-flash-1214';
+      var [termsRes, res] = await Promise.all([
+        fetch(endpoint),
+        fetch(endpoint, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ prompt: 'ping', reasoning_effort: 'low' }),
+        }),
+      ]);
       var ms = Math.round(performance.now() - t0);
+      var terms = await termsRes.json().catch(function () { return null; });
       var www = res.headers.get('www-authenticate') || '';
       var match = www.match(/request="([^"]+)"/);
       var decoded = match ? decodeBase64Url(match[1]) : null;
@@ -267,6 +274,13 @@ app.get('/api/whoami', (c) => c.json(c.get('agent'))); // { name, agentUrl, huma
       setStatus('suipay-status', ok ? ('402 LIVE · ' + ms + 'ms') : ('HTTP ' + res.status), ok ? 'pass' : 'warn');
       setOut('suipay-out', {
         httpStatus: res.status,
+        cloudflareProvider: terms && terms.passki ? {
+          provider: terms.passki.provider,
+          upstreamModel: terms.passki.upstreamModel,
+          license: terms.passki.license,
+          available: terms.available,
+          pass: terms.pass ? { calls: terms.pass.calls, priceUsd: terms.pass.priceUsd, validDays: terms.pass.validDays } : null,
+        } : null,
         kyaBoundary: {
           decision: res.headers.get('x-passki-kya-decision'),
           agent: res.headers.get('x-passki-kya-agent'),

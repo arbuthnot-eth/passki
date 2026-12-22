@@ -13,6 +13,9 @@ describe('/demo 60-second live due-diligence workbench', () => {
     expect(html).toContain('/api/receipts/batch/');
     expect(html).toContain('honoAgent');
     expect(html).toContain('Run All 4 Live Proofs');
+    expect(html).toContain('href="/ai"');
+    expect(html).toContain('href="/?buy=deepseek"');
+    expect(html).toContain('cloudflareProvider');
     // Never inject API responses via innerHTML.
     expect(html).not.toContain('.innerHTML');
   });
