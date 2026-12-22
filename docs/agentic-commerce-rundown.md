@@ -87,6 +87,8 @@ Package: [`packages/passki-agent`](../packages/passki-agent/README.md).
 
 Details: [docs/suipay-integration.md](./suipay-integration.md).
 
+Compared with x402's NEAR Intents scheme (live 1Click quotes, 2026-12-22): a $0.005 call is refused there (minimum about $0.15), a $0.50 pass needs a $0.5228 deposit (including a refundable slippage buffer) and about 52 s, and the swap service holds the funds until delivery. SuiPay settles the $0.005 call in one Sui transaction straight to Passki. See the [README comparison](../README.md#why-suipay-instead-of-a-cross-chain-swap-rail).
+
 ### 2.3 On-chain guardrails: AgentVault
 
 [`contracts/passki-alias/sources/agent_vault.move`](../contracts/passki-alias/sources/agent_vault.move) defines a
