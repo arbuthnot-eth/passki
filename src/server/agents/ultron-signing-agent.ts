@@ -603,7 +603,7 @@ export class UltronSigningAgent extends Agent<Env, UltronSigningState> {
       tx.setSender(ultronAddress);
       const ikaTx = new IkaTransaction({
         ikaClient: ika,
-        transaction: tx,
+        transaction: tx as never,
         userShareEncryptionKeys,
       });
       await ikaTx.acceptEncryptedUserShare({
@@ -783,7 +783,7 @@ export class UltronSigningAgent extends Agent<Env, UltronSigningState> {
 
       const ikaTx = new IkaTransaction({
         ikaClient: ika,
-        transaction: tx,
+        transaction: tx as never,
         userShareEncryptionKeys,
       });
       // Cast dwallet as never — the SDK's strict union type insists on a
@@ -796,7 +796,7 @@ export class UltronSigningAgent extends Agent<Env, UltronSigningState> {
         suiCoin: suiCoinArg,
       });
       // Persist the cap to ultron so Increment D can fetch it later.
-      tx.transferObjects([unverifiedPresignCap], tx.pure.address(ultronAddress));
+      tx.transferObjects([unverifiedPresignCap as never], tx.pure.address(ultronAddress));
 
       const txBytes = await tx.build({ client: sui as never });
       const { signature } = await keypair.signTransaction(txBytes);
@@ -1080,7 +1080,7 @@ export class UltronSigningAgent extends Agent<Env, UltronSigningState> {
 
       const ikaTx = new IkaTransaction({
         ikaClient: ika,
-        transaction: tx,
+        transaction: tx as never,
         userShareEncryptionKeys,
       });
 

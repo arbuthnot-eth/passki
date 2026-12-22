@@ -96,7 +96,7 @@ export async function quoteMint(
     await suins.calculatePrice({
       name: `${bareName}.sui`,
       years,
-      isRenewal: false,
+      isRegistration: true,
     }),
   );
   const nsDiscounted = (wholesale * NS_DISCOUNT_NUMERATOR) / NS_DISCOUNT_DENOMINATOR;

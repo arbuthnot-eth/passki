@@ -687,7 +687,7 @@ export function createPasskiMcpApp(deps: PasskiMcpDependencies = {}) {
       ultronStealthMetaAddress:
         deps.ultronStealthMetaAddress ?? c.env?.ULTRON_STEALTH_META_ADDRESS,
       ultronSuiReceiver: deps.ultronSuiReceiver ?? c.env?.ULTRON_SUI_RECEIVER,
-      ensHub,
+      ensHub: ensHub as EnsLookupHub | null,
       ethRpcUrl: deps.ethRpcUrl ?? c.env?.ALCHEMY_ETH_URL,
       heliusApiKey: deps.heliusApiKey ?? c.env?.HELIUS_API_KEY,
     });

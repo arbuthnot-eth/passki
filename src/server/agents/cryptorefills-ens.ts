@@ -670,8 +670,8 @@ export async function verifyCryptorefills402Attestation(params: {
     const valid = await crypto.subtle.verify(
       { name: 'ECDSA', hash: 'SHA-256' },
       key,
-      sigBytes,
-      signingInput,
+      sigBytes as BufferSource,
+      signingInput as BufferSource,
     );
     if (!valid) return { ok: false, error: 'Invalid ES256 signature' };
 

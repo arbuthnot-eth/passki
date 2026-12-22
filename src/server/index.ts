@@ -3001,7 +3001,7 @@ app.put('/api/aggron/publish', async (c) => {
     await initWalrusWasm({ module_or_path: walrusWasmModule as unknown as WebAssembly.Module });
     // GraphQL caps queries at 5000B; Walrus SDK's internal fetches
     // blow past that. JSON-RPC via PublicNode works in Workers.
-    const sui = new SuiJsonRpcClient({ url: 'https://sui-rpc.publicnode.com' });
+    const sui = new SuiJsonRpcClient({ url: 'https://sui-rpc.publicnode.com', network: 'mainnet' });
     const walrus = new WalrusClient({
       network: 'mainnet',
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -3864,7 +3864,7 @@ export default {
       message.setReject(`Passki inbox rejected message: ${result.reason}`);
     }
   },
-  async scheduled(_event: ScheduledEvent, env: Env, ctx: ExecutionContext) {
+  async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext) {
     ctx.waitUntil((async () => {
       try {
         const { sweepExpiredIous } = await import('./iou-sweeper.js');

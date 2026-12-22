@@ -793,7 +793,7 @@ export class TreasuryAgents extends Agent<Env, TreasuryAgentsState> {
    * Custodial until the user Rumbles themselves (then their own addresses overwrite).
    */
   @callable()
-  async preRumbleForName(params: { name: string; userAddress?: string; source?: string; geo?: { lat?: number; lon?: number; city?: string; country?: string }; callerAddress?: string }): Promise<{ digest?: string; error?: string }> {
+  async preRumbleForName(params: { name: string; userAddress?: string; source?: string; geo?: { lat?: number; lon?: number; city?: string; country?: string }; callerAddress?: string }): Promise<{ digest?: string; blobId?: string; error?: string }> {
     const authErr = this.requireUltronCaller(params?.callerAddress); if (authErr) return { error: authErr };
     if (!this.env.SHADE_KEEPER_PRIVATE_KEY) return { error: 'No ultron key' };
     const { name, source } = params;
