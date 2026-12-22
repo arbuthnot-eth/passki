@@ -814,6 +814,10 @@ app.get('/developers', async () => {
   const { renderDevelopersPageHtml } = await import('./developers-page.js');
   return new Response(renderDevelopersPageHtml(), { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'public, max-age=300' } });
 });
+app.get('/demo', async () => {
+  const { renderDemoPageHtml } = await import('./demo-page.js');
+  return new Response(renderDemoPageHtml(), { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'public, max-age=300' } });
+});
 
 app.get('/inbox', async () => {
   const { renderInboxPageHtml } = await import('./spend-inbox-pages.js');
