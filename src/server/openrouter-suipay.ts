@@ -32,6 +32,11 @@ export const CLOUDFLARE_DEEPSEEK_MODEL = '@cf/deepseek-ai/deepseek-v4.1-flash-12
 export const OPENROUTER_ROUTE_PATH = '/api/ai/v1/openrouter/deepseek-v4.1-flash-1214';
 /** $0.005 USDC per call (6 decimals), same as Sui Agent Payments' $0.005 AI calls. */
 export const OPENROUTER_PRICE_USDC_MICROS = 5_000;
+/** $0.004 for an agent that proves who it is (a verified Passki KYA identity): declaring is rewarded, not required. */
+export const DECLARED_AGENT_PRICE_USDC_MICROS = 4_000;
+const usd = (micros: number) => '$' + String(micros / 1e6);
+/** Told to anonymous callers in every offer, so the cheaper price is easy to find. */
+const DISCOUNT_HELP = 'Agents that prove who they are pay ' + usd(DECLARED_AGENT_PRICE_USDC_MICROS) + ': sign this request with RFC 9421 (Signature + Signature-Input, tag passki-kya-v1, ML-DSA-65 key bound to your .passki.eth name), or with the X-Passki-Name / -Address / -Timestamp / -Signature headers. passki-agent fetch does this for named agents.';
 export const PASS_CALLS = 100;
 export const PASS_PRICE_USDC_MICROS = 500_000;
 /** Cloudflare can retire a model within a few months, so calls aren't sold further ahead than this. */
@@ -115,6 +120,8 @@ export interface OpenRouterSuiPayEnv {
 
 export interface OpenRouterSuiPayDeps {
   resolveName: NameAddressResolver;
+  /** The caller's name when the KYA boundary verified its identity; such agents get the declared price. */
+  declaredAgent?: string | null;
   fetchSuiPayTx?: (digest: string) => Promise<SuiPayTxFacts | null>;
   fetch?: typeof fetch;
   now?: () => number;
@@ -140,7 +147,7 @@ export const OPENROUTER_MODEL_ENTRY = {
     upstreamModel: CLOUDFLARE_DEEPSEEK_MODEL,
     license: 'MIT',
     endpoint: `POST https://passki.xyz${OPENROUTER_ROUTE_PATH}`,
-    pricing: { priceUsd: 0.005, priceUsdFormatted: '$0.005', unit: 'per call', asset: 'USDC', network: 'sui:mainnet', rail: 'SuiPay MPP (delegate or direct)' },
+    pricing: { priceUsd: 0.005, priceUsdFormatted: '$0.005', declaredAgentPriceUsd: DECLARED_AGENT_PRICE_USDC_MICROS / 1e6, declaredAgentPriceUsdFormatted: usd(DECLARED_AGENT_PRICE_USDC_MICROS), unit: 'per call', asset: 'USDC', network: 'sui:mainnet', rail: 'SuiPay MPP (delegate or direct)' },
   },
 } as const;
 
@@ -318,22 +325,28 @@ export async function handleOpenRouterDeepSeek(request: Request, env: OpenRouter
 
   const url = new URL(request.url);
   const resource = `${url.origin}${url.pathname}`;
+  // The price is set by this request's own verified identity, and the payment is checked against it below, so a
+  // discounted offer can't be paid off by a caller who doesn't prove who it is.
+  const agent = deps.declaredAgent || null;
+  const price = agent ? DECLARED_AGENT_PRICE_USDC_MICROS : OPENROUTER_PRICE_USDC_MICROS;
   const { wwwAuthenticate } = await buildPasskiSuiPayChallenge({
     resource,
     description: 'DeepSeek V4.1 Flash 1214',
-    amount: OPENROUTER_PRICE_USDC_MICROS,
+    amount: price,
     payTo,
     now: deps.now?.(),
   });
   const challengeHeaders = { 'WWW-Authenticate': wwwAuthenticate };
   const offerBody = {
     error: 'Payment required',
-    price: '$0.005',
-    amount: String(OPENROUTER_PRICE_USDC_MICROS),
+    price: usd(price),
+    amount: String(price),
     asset: SUIPAY_USDC['sui:mainnet'],
     network: 'sui:mainnet',
     payTo,
     model: DEEPSEEK_V41_FLASH_MODEL,
+    declaredAgentPrice: usd(DECLARED_AGENT_PRICE_USDC_MICROS),
+    ...(agent ? { agent } : { discount: DISCOUNT_HELP }),
   };
 
   const authHeader = request.headers.get('authorization');
@@ -349,7 +362,7 @@ export async function handleOpenRouterDeepSeek(request: Request, env: OpenRouter
     authHeader,
     {
       payTo,
-      amount: BigInt(OPENROUTER_PRICE_USDC_MICROS),
+      amount: BigInt(price),
       asset: SUIPAY_USDC['sui:mainnet'],
       packageId: SUIPAY_MAINNET_PACKAGE,
       network: 'sui:mainnet',
@@ -399,10 +412,10 @@ export async function handleOpenRouterDeepSeek(request: Request, env: OpenRouter
     creator: `${OPENROUTER_PAYOUT_LABEL}.passki.eth`,
     item: 'deepseek-v4.1-flash-1214',
     title: 'DeepSeek V4.1 Flash 1214',
-    priceMist: String(OPENROUTER_PRICE_USDC_MICROS),
+    priceMist: String(price),
     paidMist: verified.paid.toString(),
     payer,
-    agentName: null,
+    agentName: agent,
     postQuantum: true,
     digest: verified.digest,
     network: 'sui:mainnet',

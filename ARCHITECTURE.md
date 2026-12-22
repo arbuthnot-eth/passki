@@ -19,7 +19,7 @@ It unifies five production subsystems:
 
 2. **Multi-Rail HTTP 402 Agentic Commerce (`src/suipay.ts`, `src/server/suipay-verify.ts`, `src/server/openrouter-suipay.ts`, `packages/passki-agent`):**
    - **SuiPay MPP (Sui Agent Payments Mainnet):** Budget-capped delegate grants and direct settlement in Sui mainnet USDC, with **app-scoped ML-DSA-65 stealth addresses** and **Passki-sponsored `$0`-SUI gas** (`POST /api/sponsor-gas`).
-   - **Paid AI Inference & Prepaid Call Passes:** Live `POST /api/ai/v1/openrouter/deepseek-v4.1-flash-1214` (`$0.005` USDC/call on Cloudflare Workers AI with OpenRouter fallback, plus `$0.50` 100-call prepaid passes via `GET .../pass` and `POST .../pass/:hash` in `src/server/call-passes.ts`) and crash-safe payment retry tracking (`src/server/payment-tries.ts`).
+   - **Paid AI Inference & Prepaid Call Passes:** Live `POST /api/ai/v1/openrouter/deepseek-v4.1-flash-1214` (`$0.005` USDC/call, `$0.004` for agents with a verified KYA identity, on Cloudflare Workers AI with OpenRouter fallback, plus `$0.50` 100-call prepaid passes via `GET .../pass` and `POST .../pass/:hash` in `src/server/call-passes.ts`) and crash-safe payment retry tracking (`src/server/payment-tries.ts`).
    - **Cross-Chain x402 v2:** Sui USDC/SUI and Base Mainnet EIP-3009 USDC signed via **IKA 2PC-MPC secp256k1 dWallets** (zero local EVM private keys).
 
 3. **Selective-Disclosure Post-Quantum Audit Trail (`src/server/receipt-batch-anchor.ts`, `packages/passki-agent/src/stealth-receipt-anchor.ts`, `packages/passki-agent/src/receipt-log.ts`):**
@@ -80,7 +80,7 @@ flowchart TB
 | Component | Identifier / Endpoint | Verification Status |
 |---|---|---|
 | **KYA & Web Bot Auth Verifier** | `POST /api/kya/verify` · `GET /api/kya/jwks/:name` · `packages/passki-verify` | Live on `passki.xyz`; checks Passki ML-DSA-65 + IETF Web Bot Auth + passkey human approval |
-| **Paid AI over SuiPay MPP** | `POST /api/ai/v1/openrouter/deepseek-v4.1-flash-1214` (`GET .../pass`, `POST .../pass/:hash`) | Live on `passki.xyz`; `$0.005` USDC/call or `$0.50` 100-call pass, fail-closed SuiPay verification |
+| **Paid AI over SuiPay MPP** | `POST /api/ai/v1/openrouter/deepseek-v4.1-flash-1214` (`GET .../pass`, `POST .../pass/:hash`) | Live on `passki.xyz`; `$0.005` USDC/call (`$0.004` for verified KYA agents) or `$0.50` 100-call pass, fail-closed SuiPay verification |
 | **Cloudflare Code-Mode MCP** | `GET /api/capabilities.json` · `POST /mcp` | Live; 19 capabilities, SSRF-guarded read execution, in-process `selfFetch` |
 | **Anchored Stealth PQ Receipts** | `POST /api/receipts/batch` · `GET /api/receipts/batch/:batchId` | Live on `passki.xyz`; mainnet proof `rb-20261221T082950Z-a319693503cbb37c` (`verified: true`) |
 | **SuiPay Sponsored Gas Policy** | `POST /api/sponsor-gas` · SuiPay pkg `0x7a7f4273…87e90e` | Live; co-signs delegate USDC settlements for `$0`-SUI stealth ML-DSA-65 addresses |

@@ -912,7 +912,7 @@ const withAiCors = (res: Response) => {
 app.options('/api/ai/v1/*', () => new Response(null, { status: 204, headers: AI_CORS }));
 // Boundary KYA: classify every /api/ai/v1 request at the edge and attach X-Passki-KYA-* headers (strict opt-in via
 // X-Passki-Require-KYA: strict). Nonce replay uses the existing PASSKI_X402_HUB store; no new bindings.
-async function _aiBoundary(c: { req: { raw: Request }; env: Env }, handler: () => Promise<Response>): Promise<Response> {
+async function _aiBoundary(c: { req: { raw: Request }; env: Env }, handler: (kya: import('./ai-boundary-kya.js').AiBoundaryOutcome | null) => Promise<Response>): Promise<Response> {
   const { withAiBoundaryKya } = await import('./ai-boundary-kya.js');
   const hub = c.env.PASSKI_X402_HUB;
   const stub = hub ? hub.get(hub.idFromName('kya-rfc9421-replay')) : null;
@@ -950,7 +950,9 @@ app.get('/api/ai/v1/openrouter/deepseek-v4.1-flash-1214', async (c) => {
 });
 app.post('/api/ai/v1/openrouter/deepseek-v4.1-flash-1214', async (c) => {
   const { handleOpenRouterDeepSeek } = await import('./openrouter-suipay.js');
-  return _aiBoundary(c, () => handleOpenRouterDeepSeek(c.req.raw, c.env, { resolveName: (label) => _loginNameAddresses(c.env, label) }));
+  // A verified agent identity gets the declared-agent price.
+  const { verifiedAgentName } = await import('./ai-boundary-kya.js');
+  return _aiBoundary(c, (kya) => handleOpenRouterDeepSeek(c.req.raw, c.env, { resolveName: (label) => _loginNameAddresses(c.env, label), declaredAgent: verifiedAgentName(kya) }));
 });
 app.get('/api/ai/v1/openrouter/deepseek-v4.1-flash-1214/pass', async (c) => {
   const { handlePassBalance } = await import('./openrouter-suipay.js');
