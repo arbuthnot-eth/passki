@@ -37,3 +37,4 @@ export function requireAgent<R extends unknown[]>(
   handler: (request: Request, agent: AgentCheck, ...rest: R) => Response | Promise<Response>, options: RequireOptions,
 ): (request: Request, ...rest: R) => Promise<Response>;
 export function expressAgent(options: RequireOptions): (req: any, res: any, next: (err?: unknown) => void) => Promise<void>;
+export function honoAgent(options: RequireOptions): (c: any, next: () => Promise<void | Response>) => Promise<void | Response>;
