@@ -70,4 +70,14 @@ describe('kyaSigningFetch', () => {
     await agent.fetchWithSuiPay(TARGET, { method: 'POST', body: '{}' }, { fetch: r.f, kya: false, suipay: { grantId: '0x' + '11'.repeat(32) } });
     expect(r.seen[0]!.headers.has('signature-input')).toBe(false);
   });
+
+  test('other sellers are not signed unless the agent asks, so its name stays with passki.xyz by default', async () => {
+    const other = 'https://seller.example/api/pay';
+    const r = recorder();
+    await agent.fetchWithSuiPay(other, { method: 'POST', body: '{}' }, { fetch: r.f, suipay: { grantId: '0x' + '11'.repeat(32) } });
+    expect(r.seen[0]!.headers.has('signature-input')).toBe(false);
+    const r2 = recorder();
+    await agent.fetchWithSuiPay(other, { method: 'POST', body: '{}' }, { fetch: r2.f, kya: true, suipay: { grantId: '0x' + '11'.repeat(32) } });
+    expect(r2.seen[0]!.headers.has('signature-input')).toBe(true);
+  });
 });

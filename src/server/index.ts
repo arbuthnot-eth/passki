@@ -951,7 +951,8 @@ app.get('/api/ai/v1/openrouter/deepseek-v4.1-flash-1214', async (c) => {
 app.post('/api/ai/v1/openrouter/deepseek-v4.1-flash-1214', async (c) => {
   const { handleOpenRouterDeepSeek } = await import('./openrouter-suipay.js');
   // A verified agent identity gets the declared-agent price.
-  return _aiBoundary(c, (kya) => handleOpenRouterDeepSeek(c.req.raw, c.env, { resolveName: (label) => _loginNameAddresses(c.env, label), declaredAgent: kya?.posture === 'declared_verified' && kya.agent !== 'undeclared' ? kya.agent : null }));
+  const { verifiedAgentName } = await import('./ai-boundary-kya.js');
+  return _aiBoundary(c, (kya) => handleOpenRouterDeepSeek(c.req.raw, c.env, { resolveName: (label) => _loginNameAddresses(c.env, label), declaredAgent: verifiedAgentName(kya) }));
 });
 app.get('/api/ai/v1/openrouter/deepseek-v4.1-flash-1214/pass', async (c) => {
   const { handlePassBalance } = await import('./openrouter-suipay.js');

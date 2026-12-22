@@ -8,6 +8,14 @@
  */
 import { signHttpRequestRfc9421, type Rfc9421Signer } from './rfc9421.js';
 
+/** Sellers that price declared agents. Elsewhere the agent signs only when asked (kya: true), so its name isn't shared by default. */
+export function isPasskiHost(url: string): boolean {
+  try {
+    const h = new URL(url).hostname.toLowerCase();
+    return h === 'passki.xyz' || h.endsWith('.passki.xyz');
+  } catch { return false; }
+}
+
 function sameTarget(a: URL, b: URL): boolean {
   return a.origin === b.origin && a.pathname === b.pathname;
 }

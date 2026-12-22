@@ -102,6 +102,11 @@ export async function evaluateAiBoundary(request: Request, bodyText: string, dep
   return out;
 }
 
+/** The caller's name, only when the boundary verified its identity (post-quantum); otherwise null. */
+export function verifiedAgentName(o: AiBoundaryOutcome | null): string | null {
+  return o && o.posture === 'declared_verified' && o.agent !== 'undeclared' ? o.agent : null;
+}
+
 export function boundaryHeaders(o: AiBoundaryOutcome): Record<string, string> {
   return {
     'x-passki-kya-decision': o.decision,

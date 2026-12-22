@@ -10,7 +10,7 @@ import {
   handleOpenRouterDeepSeek,
   handleOpenRouterTerms,
 } from '../openrouter-suipay.js';
-import { withAiBoundaryKya, type AiBoundaryOutcome } from '../ai-boundary-kya.js';
+import { verifiedAgentName, withAiBoundaryKya, type AiBoundaryOutcome } from '../ai-boundary-kya.js';
 import { PasskiAgent, kyaSigningFetch } from '../../../packages/passki-agent/src/index.js';
 
 // Agents that prove who they are (a verified Passki KYA identity) pay less than anonymous callers.
@@ -122,7 +122,7 @@ describe('end to end: a named agent signs, the boundary verifies it, and it is o
     const capture = (async (u: any, i: RequestInit) => { sent = new Request(u, i); return new Response(''); }) as unknown as typeof fetch;
     await kyaSigningFetch(bot, URL_, capture)(URL_, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ prompt: 'hi' }) });
     const res = await withAiBoundaryKya(sent!, boundary(bound), (kya) =>
-      handleOpenRouterDeepSeek(sent!, env, deps({ declaredAgent: kya?.posture === 'declared_verified' && kya.agent !== 'undeclared' ? kya.agent : null })));
+      handleOpenRouterDeepSeek(sent!, env, deps({ declaredAgent: verifiedAgentName(kya) })));
     return { res, j: await res.json() as any };
   };
 
@@ -137,5 +137,16 @@ describe('end to end: a named agent signs, the boundary verifies it, and it is o
   test('a key not bound to the name pays the public price', async () => {
     const { j } = await offerFor(false);
     expect(j.amount).toBe('5000');
+  });
+});
+
+describe('verifiedAgentName', () => {
+  const o = (over: Partial<AiBoundaryOutcome>): AiBoundaryOutcome => ({ decision: 'allow', posture: 'declared_verified', riskScore: 0, agent: 'a.passki.eth', identity: 'rfc9421', strict: false, reason: '', block: null, ...over });
+  test('names only an agent whose identity was verified', () => {
+    expect(verifiedAgentName(o({}))).toBe('a.passki.eth');
+    expect(verifiedAgentName(o({ posture: 'declared_unverified' }))).toBeNull();
+    expect(verifiedAgentName(o({ posture: 'undeclared_agent', agent: 'a.passki.eth' }))).toBeNull(); // named, signature not post-quantum
+    expect(verifiedAgentName(o({ agent: 'undeclared' }))).toBeNull();
+    expect(verifiedAgentName(null)).toBeNull(); // the check itself failed
   });
 });

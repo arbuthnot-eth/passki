@@ -6,7 +6,7 @@
  *
  * The key never leaves the machine. The server only ever sees signatures.
  */
-import { kyaSigningFetch } from './kya-fetch.js';
+import { isPasskiHost, kyaSigningFetch } from './kya-fetch.js';
 import { usdAmountInfo, normalizeMaxPriceUsd } from './usd.js';
 import { ml_dsa65 } from '@noble/post-quantum/ml-dsa.js';
 export * from './usd.js';
@@ -97,7 +97,7 @@ export * from './stealth-receipt-anchor.js';
 export * from './doctor.js';
 export * from './memory.js';
 export * from './rfc9421.js';
-export { kyaSigningFetch } from './kya-fetch.js';
+export { isPasskiHost, kyaSigningFetch } from './kya-fetch.js';
 export * from './agent-card.js'; // usdToMicroUsd (number) is the SDK name
 export * from './agent-recourse.js';
 export * from './agent-human.js';
@@ -815,14 +815,14 @@ export class PasskiAgent {
     maxPriceUsd?: number;
     /** SUI/USD price lookup override (tests). */
     getSuiUsdPrice?: () => Promise<number | null>;
-    /** Sign requests to `url` with the agent's RFC 9421 KYA identity (named .passki.eth agents only). Default on; never in stealth mode. */
+    /** Sign requests to `url` with the agent's RFC 9421 KYA identity (named .passki.eth agents only). Default: on for passki.xyz, off elsewhere; never in stealth mode. */
     kya?: boolean;
   } & StealthFetchOption): Promise<MultiChainX402Result & { suipayPaid?: SuiPayPaidUsd | null; retryAuthorization?: string; walrusReceipt?: WalrusReceiptRecord; stealth?: StealthPaymentInfo }> {
     normalizeMaxPriceUsd(opts.maxPriceUsd);
     const st = resolveStealthScope(opts, url);
     if (st) return this.#fetchStealthSuiPay(url, init, opts, st);
     // Not stealth, so the agent's name is already on the payment: prove it to the seller too, for its declared-agent price.
-    if (opts.kya !== false) opts = { ...opts, fetch: kyaSigningFetch(this, url, opts.fetch ?? fetch) };
+    if (opts.kya === true || (opts.kya !== false && isPasskiHost(url))) opts = { ...opts, fetch: kyaSigningFetch(this, url, opts.fetch ?? fetch) };
     const rc = resolveWalrusReceiptOption(opts.walrusReceipt);
     const cap = rc ? captureChallengeFetch(opts.fetch ?? fetch) : null;
     const inner = cap ? { ...opts, fetch: cap.fetch, walrusReceipt: false as WalrusReceiptOption } : opts;
