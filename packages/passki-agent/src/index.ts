@@ -1105,6 +1105,28 @@ export class PasskiAgent {
     return data.grant;
   }
 
+  /**
+   * Bind this agent's own ML-DSA-65 key to its name (passki.pq), so sellers can verify its RFC 9421 KYA signatures.
+   * Names claimed since claim-time binding start bound; older ones need this once. Signs as the name's owner and
+   * proves it holds the key being bound (both are this agent's key).
+   */
+  async bindPqKey(opts: { api?: string; fetch?: typeof fetch; now?: number } = {}): Promise<{ name: string; pq: string | null }> {
+    if (!this.name) throw new Error('This agent has no name to bind: claim one first (passki-agent claim)');
+    const fullName = `${this.name}.${this.parent}`.toLowerCase();
+    const ownerSui = this.address.toLowerCase();
+    const timestamp = opts.now ?? Date.now();
+    // Must match buildPqBindMessage on the server, byte for byte.
+    const message = ['Passki Post-Quantum Key Binding', `Name: ${fullName}`, `Owner: ${ownerSui}`, `PQ: ml-dsa-65:${ownerSui}`, `Timestamp: ${timestamp}`].join('\n');
+    // The owner and the key being bound are the same ML-DSA-65 key, so one signature serves as both.
+    const { signature } = this.signPersonalMessage(message);
+    const ownerSignature = signature, pqSignature = signature;
+    const api = (opts.api ?? DEFAULT_API).replace(/\/$/, '');
+    const data = await postJson<{ record?: { texts?: Record<string, string> } }>(opts.fetch ?? fetch, `${api}/api/ens/pq-bind`, {
+      label: this.name, parent: this.parent, ownerSui, pqAddress: ownerSui, timestamp, ownerSignature, pqSignature,
+    });
+    return { name: fullName, pq: data.record?.texts?.['passki.pq'] ?? null };
+  }
+
   /** Revoke one of this owner's grants. `cascade` also marks its persona names revoked. */
   async revokePersonaGrant(grantId: string, opts: { cascade?: boolean; api?: string; fetch?: typeof fetch } = {}): Promise<{ grant: PersonaGrant; revokedNames: number }> {
     const timestamp = Date.now();
