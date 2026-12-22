@@ -1117,8 +1117,9 @@ export class PasskiAgent {
     const timestamp = opts.now ?? Date.now();
     // Must match buildPqBindMessage on the server, byte for byte.
     const message = ['Passki Post-Quantum Key Binding', `Name: ${fullName}`, `Owner: ${ownerSui}`, `PQ: ml-dsa-65:${ownerSui}`, `Timestamp: ${timestamp}`].join('\n');
-    const ownerSignature = this.signPersonalMessage(message).signature;
-    const pqSignature = this.signPersonalMessage(message).signature;
+    // The owner and the key being bound are the same ML-DSA-65 key, so one signature serves as both.
+    const { signature } = this.signPersonalMessage(message);
+    const ownerSignature = signature, pqSignature = signature;
     const api = (opts.api ?? DEFAULT_API).replace(/\/$/, '');
     const data = await postJson<{ record?: { texts?: Record<string, string> } }>(opts.fetch ?? fetch, `${api}/api/ens/pq-bind`, {
       label: this.name, parent: this.parent, ownerSui, pqAddress: ownerSui, timestamp, ownerSignature, pqSignature,

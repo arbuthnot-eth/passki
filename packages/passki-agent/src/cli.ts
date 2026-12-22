@@ -1306,8 +1306,8 @@ async function main() {
       return;
     }
     case 'pq-bind': {
-      const agent = load(positional[1]);
       if (!positional[1]) die('usage: passki-agent pq-bind <agent>   (binds the agent\'s ML-DSA-65 key to its .passki.eth name, for KYA)');
+      const agent = load(positional[1]);
       const r = await agent.bindPqKey({ api });
       out({ ok: true, name: r.name, pq: r.pq });
       // The agent's key file is unchanged: the binding lives on the name.
