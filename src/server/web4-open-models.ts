@@ -57,22 +57,29 @@ export interface OpenModelSpec {
   contextWindow: number;
   supportsTools: boolean;
   defaultReasoningEffort?: ReasoningEffort;
+  /** Quota tokens charged per model token (default 1). */
+  quotaWeight?: number;
   tagline: string;
 }
 
-export const DEFAULT_OPEN_MODEL_ID = 'llama-3.3-70b';
+/** Quota tokens per model token for a model; never below 1. */
+export function quotaWeightOf(spec: OpenModelSpec): number {
+  const w = Number(spec.quotaWeight);
+  return Number.isFinite(w) && w >= 1 ? Math.ceil(w) : 1;
+}
 
+export const DEFAULT_OPEN_MODEL_ID = 'deepseek-v4.1-flash-1214';
+
+/**
+ * The free catalog: current open-weight models served by Cloudflare Workers AI,
+ * each checked on 2026-12-22 to answer an OpenAI-style chat with a tool call.
+ * The first entry is the default. Old ids stay as aliases so existing callers
+ * keep working when a model is retired.
+ *
+ * quotaWeight: how many quota tokens one model token uses, roughly in step with
+ * Workers AI's output price, so the daily caps limit spend, not just tokens.
+ */
 export const OPEN_MODELS: readonly OpenModelSpec[] = [
-  {
-    id: 'llama-3.3-70b',
-    cfModel: '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
-    name: 'Llama 3.3 70B (FP8 Fast)',
-    family: 'Meta Llama',
-    license: 'Llama 3.3 Community License',
-    contextWindow: 24000,
-    supportsTools: true,
-    tagline: 'Flagship open-weight model with native Web3 tool calling',
-  },
   {
     id: 'deepseek-v4.1-flash-1214',
     cfModel: '@cf/deepseek-ai/deepseek-v4.1-flash-1214',
@@ -88,27 +95,43 @@ export const OPEN_MODELS: readonly OpenModelSpec[] = [
     contextWindow: 1_048_576,
     supportsTools: true,
     defaultReasoningEffort: 'low',
+    quotaWeight: 1,
     tagline: 'MIT-licensed 552B MoE frontier open model with reasoning, vision & parallel tool calling',
   },
   {
-    id: 'llama-3.1-8b',
-    cfModel: '@cf/meta/llama-3.1-8b-instruct-fast',
-    name: 'Llama 3.1 8B Fast',
-    family: 'Meta Llama',
-    license: 'Llama 3.1 Community License',
-    contextWindow: 32000,
+    id: 'glm-5.3',
+    cfModel: '@cf/zai-org/glm-5.3',
+    aliases: ['glm-5', 'glm'],
+    name: 'GLM-5.3',
+    family: 'Z.ai GLM',
+    license: 'GLM-5.3 License',
+    contextWindow: 1_048_576,
     supportsTools: true,
-    tagline: 'Sub-second edge open model for rapid agent loops',
+    quotaWeight: 4,
+    tagline: 'Z.ai frontier open-weight model with 1M context and tool calling, for the hardest agent tasks',
   },
   {
-    id: 'qwen-2.5-coder-32b',
-    cfModel: '@cf/qwen/qwen2.5-coder-32b-instruct',
-    name: 'Qwen 2.5 Coder 32B',
+    id: 'gpt-oss-120b',
+    cfModel: '@cf/openai/gpt-oss-120b',
+    name: 'gpt-oss-120b',
+    family: 'OpenAI',
+    license: 'Apache 2.0',
+    contextWindow: 128_000,
+    supportsTools: true,
+    quotaWeight: 1,
+    tagline: 'OpenAI open-weight reasoning model with tool calling, Apache 2.0',
+  },
+  {
+    id: 'qwen3.8-27b',
+    cfModel: '@cf/qwen/qwen3.8-27b',
+    aliases: ['qwen3.8', 'qwen-2.5-coder-32b', '@cf/qwen/qwen2.5-coder-32b-instruct'],
+    name: 'Qwen 3.8 27B',
     family: 'Alibaba Qwen',
     license: 'Apache 2.0',
-    contextWindow: 32768,
-    supportsTools: false,
-    tagline: 'Apache 2.0 code specialist for Move, Solidity, TypeScript & C++',
+    contextWindow: 262_144,
+    supportsTools: true,
+    quotaWeight: 3,
+    tagline: 'Apache 2.0 Qwen with 256K context and tool calling, strong on code (Move, Solidity, TypeScript)',
   },
   {
     id: 'gemma-4-26b',
@@ -123,7 +146,31 @@ export const OPEN_MODELS: readonly OpenModelSpec[] = [
     license: 'Gemma Open Weights',
     contextWindow: 256_000,
     supportsTools: true,
+    quotaWeight: 1,
     tagline: 'Efficient 26B MoE (4B active) open model from Google with vision & tool calling',
+  },
+  {
+    id: 'gpt-oss-20b',
+    cfModel: '@cf/openai/gpt-oss-20b',
+    aliases: ['llama-3.1-8b', '@cf/meta/llama-3.1-8b-instruct-fast'],
+    name: 'gpt-oss-20b',
+    family: 'OpenAI',
+    license: 'Apache 2.0',
+    contextWindow: 128_000,
+    supportsTools: true,
+    quotaWeight: 1,
+    tagline: 'Small, fast OpenAI open-weight model for quick agent loops, Apache 2.0',
+  },
+  {
+    id: 'llama-3.3-70b',
+    cfModel: '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
+    name: 'Llama 3.3 70B (FP8 Fast)',
+    family: 'Meta Llama',
+    license: 'Llama 3.3 Community License',
+    contextWindow: 24000,
+    supportsTools: true,
+    quotaWeight: 2,
+    tagline: 'Meta open-weight model with tool calling',
   },
 ] as const;
 
@@ -657,7 +704,7 @@ export interface Web4ChatCompletionResponse {
     toolTrace: Web4ToolTraceEntry[];
     /** Set by the gateway handler once the call is metered. */
     receipt?: AiReceipt;
-    quota?: { scope: 'name' | 'ip'; usedToday: number; capPerDay: number; resetsAt: string };
+    quota?: { scope: 'name' | 'ip'; usedToday: number; capPerDay: number; resetsAt: string; quotaWeight?: number };
   };
 }
 
@@ -875,6 +922,8 @@ export function handleModelsRequest(): Response {
       owned_by: m.family,
       passki: {
         provider: 'cloudflare-workers-ai', upstreamModel: m.cfModel, license: m.license, contextWindow: m.contextWindow, tools: m.supportsTools,
+        quotaWeight: quotaWeightOf(m),
+        ...(m.aliases?.length ? { aliases: m.aliases } : {}),
         ...(m.defaultReasoningEffort ? { reasoning: true, defaultReasoningEffort: m.defaultReasoningEffort } : {}),
         pricing: { priceUsd: 0, priceUsdFormatted: '$0.00', unit: 'per call', note: 'Free within a daily token quota; no payment is required.' },
       },
@@ -927,7 +976,8 @@ export async function handleChatCompletionsRequest(request: Request, env: Web4Ga
   if (!plan.convo.some((m) => m.role === 'user')) return apiError(400, 'messages needs at least one user message', 'invalid_request_error');
 
   const { key, scope, cap, caps } = await callerScope(request, auth, env);
-  const estimate = estimateCallTokens(plan.promptChars, plan.maxTokens, plan.toolsEnabled);
+  const weight = quotaWeightOf(plan.spec);
+  const estimate = estimateCallTokens(plan.promptChars, plan.maxTokens, plan.toolsEnabled) * weight;
   const resetsAt = nextUtcMidnight();
   if (estimate > cap) {
     return apiError(400, `This request could use up to ${estimate} tokens, over the ${cap}-token daily limit. Lower max_tokens or shorten the messages.`, 'invalid_request_error');
@@ -956,7 +1006,7 @@ export async function handleChatCompletionsRequest(request: Request, env: Web4Ga
     return apiError(502, 'The model call failed; nothing was charged', 'upstream_error');
   }
 
-  const charged = chargedTokens(result.usage.total_tokens, estimate);
+  const charged = chargedTokens(result.usage.total_tokens * weight, estimate);
   const receipt: AiReceipt = {
     id: result.id,
     createdAt: Date.now(),
@@ -969,7 +1019,7 @@ export async function handleChatCompletionsRequest(request: Request, env: Web4Ga
   };
   const [settled] = await Promise.all([caller.settle(estimate, charged, receipt), global.settle(estimate, charged)]);
   result.passki.receipt = receipt;
-  result.passki.quota = { scope, usedToday: settled.usedToday, capPerDay: cap, resetsAt };
+  result.passki.quota = { scope, usedToday: settled.usedToday, capPerDay: cap, resetsAt, quotaWeight: weight };
   return jsonResponse(result, 200, { 'x-passki-tokens-remaining': String(Math.max(0, cap - settled.usedToday)) });
 }
 
