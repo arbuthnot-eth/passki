@@ -128,16 +128,16 @@ const r = await fetch('https://passki.xyz/api/auth/verify', {
 
 ## Why SuiPay Instead of a Cross-Chain Swap Rail
 
-x402 now has a NEAR Intents scheme (`exact` with `near-intents` delivery): the buyer pays a one-time deposit address on another chain, and a solver swaps and delivers to the seller. We priced it against Passki's rail on 2026-12-22 with live 1Click dry-run quotes (USDC on Base paying USDC on Sui):
+x402 now has a NEAR Intents scheme (`exact` with `near-intents` delivery): the buyer pays a one-time deposit address on its own chain, and a solver swaps and delivers to the seller on another chain. We priced it against Passki's rail on 2026-12-22 with live 1Click dry-run quotes (USDC on Base paying USDC on Sui). The Passki column is for a buyer that already holds USDC on Sui:
 
 | | Passki (SuiPay on Sui) | NEAR Intents |
 | --- | --- | --- |
 | One AI call ($0.005) | Settles in one Sui transaction | Refused: minimum is about $0.15 |
-| 100-call pass ($0.50) | Buyer pays $0.50 | Buyer pays $0.5228 (+4.5%), about 52 s |
-| Who holds the money in between | No one: the buyer's transaction pays Passki directly | The swap service; a KYT-flagged deposit is held, not refunded |
-| What the seller verifies | The payment on Sui itself, bound to this offer, used once | The swap service's status report |
+| 100-call pass ($0.50) | Buyer pays $0.50 | Buyer deposits $0.5228 (+4.6%, including a refundable 0.5% slippage buffer), about 52 s |
+| Who holds the money in between | No one: the buyer's transaction pays Passki directly | The swap service; a deposit blocked by KYT screening is held and not returned automatically |
+| What the seller verifies | The payment on Sui itself, bound to this offer, used once | The buyer's deposit, but delivery is confirmed only by the swap service's status report |
 
-Passki's rail is the one that works at per-call prices. For USDC on another chain, Passki uses Circle CCTP V2, which moves native USDC with no swap service in between.
+Passki's rail is the one that works at per-call prices. A buyer holding USDC on another chain first moves it to Sui with Circle CCTP V2, which moves native USDC with no swap service in between; that transfer has its own fee and wait, not priced here.
 
 ## Core API Surface (`https://passki.xyz`)
 
