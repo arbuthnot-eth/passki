@@ -136,7 +136,8 @@ export function boundaryBlockResponse(o: AiBoundaryOutcome): Response {
 export async function withAiBoundaryKya(
   request: Request,
   deps: AiBoundaryDeps,
-  handler: () => Promise<Response>,
+  /** Gets the verdict the request was judged by (null if judging failed), so it can act on a verified identity. */
+  handler: (outcome: AiBoundaryOutcome | null) => Promise<Response>,
 ): Promise<Response> {
   let bodyText = '';
   if (request.method !== 'GET' && request.method !== 'HEAD') {
@@ -148,10 +149,10 @@ export async function withAiBoundaryKya(
   } catch (err) {
     console.error('[ai-boundary-kya] evaluation failed:', err);
     // Enrichment must never break the gateway; strict callers fail closed.
-    if (!isStrictKya(request.headers)) return handler();
+    if (!isStrictKya(request.headers)) return handler(null);
     outcome = { decision: 'deny', posture: 'declared_unverified', riskScore: 100, agent: 'undeclared', identity: 'none', strict: true, reason: 'kya_evaluation_error', block: { status: 403, error: 'KYA evaluation failed', type: 'kya_error' } };
   }
-  const res = outcome.block ? boundaryBlockResponse(outcome) : await handler();
+  const res = outcome.block ? boundaryBlockResponse(outcome) : await handler(outcome);
   const h = new Headers(res.headers);
   for (const [k, v] of Object.entries(boundaryHeaders(outcome))) h.set(k, v);
   return new Response(res.body, { status: res.status, headers: h });
