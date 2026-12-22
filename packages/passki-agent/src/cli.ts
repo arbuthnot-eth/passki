@@ -1305,6 +1305,14 @@ async function main() {
       out({ status: r.status, paidWith: r.digest, ...r.data });
       return;
     }
+    case 'pq-bind': {
+      const agent = load(positional[1]);
+      if (!positional[1]) die('usage: passki-agent pq-bind <agent>   (binds the agent\'s ML-DSA-65 key to its .passki.eth name, for KYA)');
+      const r = await agent.bindPqKey({ api });
+      out({ ok: true, name: r.name, pq: r.pq });
+      // The agent's key file is unchanged: the binding lives on the name.
+      return;
+    }
     case 'persona':
       await persona();
       return;
@@ -1396,6 +1404,7 @@ async function main() {
   stealth-address <name> [--app A] [--fresh]    per-app unlinkable Sui + ERC-5564 EVM addresses (no --app: meta-address)
   stealth-address --meta st:eth:0x…             one-time stealth address for someone else
 
+  pq-bind <agent>                                  bind the agent's ML-DSA-65 key to its .passki.eth name (needed for KYA on names claimed before Dec 13)
   persona grant <owner> --delegate <0x…|agent> [--prefix p] [--max-claims N] [--expires-in 30d]
                                                 owner lets a delegate claim free names (10/day pool)
   persona grant --owner 0x… --delegate …        same, authorized by the operator token (Grok Build)
