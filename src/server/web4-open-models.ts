@@ -44,14 +44,19 @@ export interface Web4AiEnv {
   PASSKI_X402_HUB?: DurableObjectNamespace<PasskiX402Hub>;
 }
 
+export type ReasoningEffort = 'none' | 'low' | 'high' | 'max';
+const REASONING_EFFORTS: ReadonlySet<string> = new Set(['none', 'low', 'high', 'max']);
+
 export interface OpenModelSpec {
   id: string;
   cfModel: string;
+  aliases?: readonly string[];
   name: string;
   family: string;
   license: string;
   contextWindow: number;
   supportsTools: boolean;
+  defaultReasoningEffort?: ReasoningEffort;
   tagline: string;
 }
 
@@ -67,6 +72,23 @@ export const OPEN_MODELS: readonly OpenModelSpec[] = [
     contextWindow: 24000,
     supportsTools: true,
     tagline: 'Flagship open-weight model with native Web3 tool calling',
+  },
+  {
+    id: 'deepseek-v4.1-flash-1214',
+    cfModel: '@cf/deepseek-ai/deepseek-v4.1-flash-1214',
+    aliases: [
+      'deepseek-v4.1-flash',
+      'deepseek-r1-32b',
+      '@cf/deepseek-ai/deepseek-r1-distill-qwen-32b',
+      '@cf/deepseek-ai/deepseek-v4.1-flash-1017',
+    ],
+    name: 'DeepSeek V4.1 Flash 1214',
+    family: 'DeepSeek',
+    license: 'MIT',
+    contextWindow: 1_048_576,
+    supportsTools: true,
+    defaultReasoningEffort: 'low',
+    tagline: 'MIT-licensed 552B MoE frontier open model with reasoning, vision & parallel tool calling',
   },
   {
     id: 'llama-3.1-8b',
@@ -89,24 +111,19 @@ export const OPEN_MODELS: readonly OpenModelSpec[] = [
     tagline: 'Apache 2.0 code specialist for Move, Solidity, TypeScript & C++',
   },
   {
-    id: 'deepseek-r1-32b',
-    cfModel: '@cf/deepseek-ai/deepseek-r1-distill-qwen-32b',
-    name: 'DeepSeek-R1 Distill 32B',
-    family: 'DeepSeek',
-    license: 'MIT',
-    contextWindow: 32768,
-    supportsTools: false,
-    tagline: 'MIT-licensed open reasoning model for protocol & security analysis',
-  },
-  {
-    id: 'gemma-3-12b',
-    cfModel: '@cf/google/gemma-3-12b-it',
-    name: 'Gemma 3 12B Instruct',
+    id: 'gemma-4-26b',
+    cfModel: '@cf/google/gemma-4-26b-a4b-it',
+    aliases: [
+      'gemma-4-26b-a4b',
+      'gemma-3-12b',
+      '@cf/google/gemma-3-12b-it',
+    ],
+    name: 'Gemma 4 26B A4B',
     family: 'Google Gemma',
     license: 'Gemma Open Weights',
-    contextWindow: 32768,
-    supportsTools: false,
-    tagline: 'Compact multilingual open-weight model from Google',
+    contextWindow: 256_000,
+    supportsTools: true,
+    tagline: 'Efficient 26B MoE (4B active) open model from Google with vision & tool calling',
   },
 ] as const;
 
@@ -114,7 +131,10 @@ export function resolveOpenModel(requested?: string | null): OpenModelSpec {
   const raw = String(requested || '').trim().toLowerCase();
   if (!raw) return OPEN_MODELS[0];
   const found = OPEN_MODELS.find(
-    (m) => m.id.toLowerCase() === raw || m.cfModel.toLowerCase() === raw,
+    (m) =>
+      m.id.toLowerCase() === raw ||
+      m.cfModel.toLowerCase() === raw ||
+      Boolean(m.aliases?.some((a) => a.toLowerCase() === raw)),
   );
   return found ?? OPEN_MODELS[0];
 }
@@ -536,6 +556,8 @@ interface WorkersAiRawResponse {
   choices?: Array<{
     message?: {
       content?: string | null;
+      reasoning?: string | null;
+      reasoning_content?: string | null;
       tool_calls?: Array<{
         id?: string;
         function?: { name?: string; arguments?: string | Record<string, unknown> };
@@ -557,6 +579,7 @@ interface WorkersAiRawResponse {
 
 function extractAiTextAndToolCalls(raw: unknown): {
   text: string;
+  reasoning: string;
   toolCalls: Array<{ id: string; name: string; args: Record<string, unknown> }>;
   usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number };
 } {
@@ -565,6 +588,9 @@ function extractAiTextAndToolCalls(raw: unknown): {
   const text =
     (typeof r.response === 'string' ? r.response : '') ||
     (typeof choiceMsg?.content === 'string' ? choiceMsg.content : '');
+  const reasoning =
+    (typeof choiceMsg?.reasoning === 'string' ? choiceMsg.reasoning : '') ||
+    (typeof choiceMsg?.reasoning_content === 'string' ? choiceMsg.reasoning_content : '');
 
   const rawCalls = choiceMsg?.tool_calls || r.tool_calls || [];
   const toolCalls: Array<{ id: string; name: string; args: Record<string, unknown> }> = [];
@@ -595,7 +621,7 @@ function extractAiTextAndToolCalls(raw: unknown): {
     completion_tokens: Number(r.usage?.completion_tokens ?? 0),
     total_tokens: Number(r.usage?.total_tokens ?? 0),
   };
-  return { text, toolCalls, usage };
+  return { text, reasoning, toolCalls, usage };
 }
 
 export interface Web4ChatRequest {
@@ -604,6 +630,7 @@ export interface Web4ChatRequest {
   temperature?: number;
   max_tokens?: number;
   passki_tools?: boolean;
+  reasoning_effort?: ReasoningEffort;
 }
 
 export interface Web4ChatCompletionResponse {
@@ -613,7 +640,7 @@ export interface Web4ChatCompletionResponse {
   model: string;
   choices: Array<{
     index: number;
-    message: { role: 'assistant'; content: string };
+    message: { role: 'assistant'; content: string; reasoning?: string };
     finish_reason: 'stop';
   }>;
   usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number };
@@ -626,6 +653,7 @@ export interface Web4ChatCompletionResponse {
     verifiedHandle: string | null;
     postQuantum: boolean;
     toolsEnabled: boolean;
+    reasoningEffort?: ReasoningEffort;
     toolTrace: Web4ToolTraceEntry[];
     /** Set by the gateway handler once the call is metered. */
     receipt?: AiReceipt;
@@ -636,6 +664,7 @@ export interface Web4ChatCompletionResponse {
 export interface ChatPlan {
   spec: OpenModelSpec;
   toolsEnabled: boolean;
+  reasoningEffort?: ReasoningEffort;
   maxTokens: number;
   temperature: number;
   convo: Array<Record<string, unknown>>;
@@ -649,7 +678,12 @@ const CHAT_ROLES = new Set(['system', 'user', 'assistant']);
 export function planChat(req: Web4ChatRequest): ChatPlan {
   const spec = resolveOpenModel(req.model);
   const toolsEnabled = req.passki_tools !== false && spec.supportsTools;
-  const maxTokens = Math.min(Math.max(Math.floor(Number(req.max_tokens) || 768), 64), 2048);
+  const requestedEffort = typeof req.reasoning_effort === 'string' ? req.reasoning_effort.trim().toLowerCase() : '';
+  const reasoningEffort: ReasoningEffort | undefined = spec.defaultReasoningEffort
+    ? (REASONING_EFFORTS.has(requestedEffort) ? (requestedEffort as ReasoningEffort) : spec.defaultReasoningEffort)
+    : undefined;
+  const defaultMaxTokens = reasoningEffort !== undefined && reasoningEffort !== 'none' ? 1024 : 768;
+  const maxTokens = Math.min(Math.max(Math.floor(Number(req.max_tokens) || defaultMaxTokens), 64), 2048);
   const temperature = typeof req.temperature === 'number' && Number.isFinite(req.temperature)
     ? Math.min(Math.max(req.temperature, 0), 1.5)
     : 0.3;
@@ -666,7 +700,7 @@ export function planChat(req: Web4ChatRequest): ChatPlan {
   const promptChars = convo.reduce((n, m) => n + String(m.content).length, 0)
     + (toolsEnabled ? JSON.stringify(PASSKI_WEB3_TOOLS).length : 0);
 
-  return { spec, toolsEnabled, maxTokens, temperature, convo, promptChars };
+  return { spec, toolsEnabled, reasoningEffort, maxTokens, temperature, convo, promptChars };
 }
 
 /** Run an OpenAI-compatible chat completion on an open-weight model with optional live Passki tools. */
@@ -679,7 +713,7 @@ export async function runWeb4ChatCompletion(
     throw new Error('Workers AI binding is not configured on this worker');
   }
 
-  const { spec, toolsEnabled, maxTokens, temperature, convo } = planChat(req);
+  const { spec, toolsEnabled, reasoningEffort, maxTokens, temperature, convo } = planChat(req);
 
   const toolTrace: Web4ToolTraceEntry[] = [];
   let totalPrompt = 0;
@@ -690,6 +724,9 @@ export async function runWeb4ChatCompletion(
     max_tokens: maxTokens,
     temperature,
   };
+  if (reasoningEffort !== undefined) {
+    firstPayload.reasoning_effort = reasoningEffort;
+  }
   if (toolsEnabled) {
     firstPayload.tools = PASSKI_WEB3_TOOLS;
   }
@@ -700,6 +737,7 @@ export async function runWeb4ChatCompletion(
   totalCompletion += firstParsed.usage.completion_tokens;
 
   let finalContent = firstParsed.text.trim();
+  let finalReasoning = firstParsed.reasoning.trim();
 
   if (toolsEnabled && firstParsed.toolCalls.length > 0) {
     const calls = firstParsed.toolCalls.slice(0, 4);
@@ -727,15 +765,21 @@ export async function runWeb4ChatCompletion(
       },
     ];
 
-    const secondRaw = await env.AI.run(spec.cfModel, {
+    const secondPayload: Record<string, unknown> = {
       messages: followUpMessages,
       max_tokens: maxTokens,
       temperature,
-    });
+    };
+    if (reasoningEffort !== undefined) {
+      secondPayload.reasoning_effort = reasoningEffort;
+    }
+
+    const secondRaw = await env.AI.run(spec.cfModel, secondPayload);
     const secondParsed = extractAiTextAndToolCalls(secondRaw);
     totalPrompt += secondParsed.usage.prompt_tokens;
     totalCompletion += secondParsed.usage.completion_tokens;
     finalContent = secondParsed.text.trim() || traces.map((t) => `• ${t.summary}`).join('\n');
+    finalReasoning = secondParsed.reasoning.trim() || finalReasoning;
   }
 
   return {
@@ -746,7 +790,11 @@ export async function runWeb4ChatCompletion(
     choices: [
       {
         index: 0,
-        message: { role: 'assistant', content: finalContent || 'No response generated.' },
+        message: {
+          role: 'assistant',
+          content: finalContent || 'No response generated.',
+          ...(finalReasoning ? { reasoning: finalReasoning } : {}),
+        },
         finish_reason: 'stop',
       },
     ],
@@ -764,6 +812,7 @@ export async function runWeb4ChatCompletion(
       verifiedHandle: auth.verifiedHandle,
       postQuantum: auth.postQuantum,
       toolsEnabled,
+      ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
       toolTrace,
     },
   };
@@ -826,6 +875,7 @@ export function handleModelsRequest(): Response {
       owned_by: m.family,
       passki: {
         provider: 'cloudflare-workers-ai', upstreamModel: m.cfModel, license: m.license, contextWindow: m.contextWindow, tools: m.supportsTools,
+        ...(m.defaultReasoningEffort ? { reasoning: true, defaultReasoningEffort: m.defaultReasoningEffort } : {}),
         pricing: { priceUsd: 0, priceUsdFormatted: '$0.00', unit: 'per call', note: 'Free within a daily token quota; no payment is required.' },
       },
     })),
@@ -968,7 +1018,7 @@ export function renderWeb4AiConsoleHtml(): string {
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>Passki AI — open models for people and agents</title>
-  <meta name="description" content="Use open-weight models (Llama 3.3 70B, Qwen 2.5 Coder, DeepSeek-R1 Distill, Gemma 3) through an OpenAI-compatible API. No API key: agents sign requests with their .passki.eth post-quantum key." />
+  <meta name="description" content="Use open-weight models (Llama 3.3 70B, DeepSeek V4.1 Flash 1214, Qwen 2.5 Coder, Gemma 4 26B) through an OpenAI-compatible API. No API key: agents sign requests with their .passki.eth post-quantum key." />
   <link rel="canonical" href="https://passki.xyz/ai" />
   <meta property="og:title" content="Passki AI — open models for people and agents" />
   <meta property="og:description" content="OpenAI-compatible open-weight models. No API key: agents sign with their .passki.eth post-quantum key and get receipts for every call." />
@@ -1032,7 +1082,7 @@ export function renderWeb4AiConsoleHtml(): string {
     <section class="hero">
       <div class="kicker">OPEN MODELS &middot; FOR PEOPLE AND AGENTS</div>
       <h1>Open models, no API key, signed by your agent&rsquo;s name.</h1>
-      <p class="sub">Open-weight models (Llama 3.3 70B, Qwen 2.5 Coder, DeepSeek-R1 Distill, Gemma 3) on Cloudflare Workers AI, with read-only Passki tools: resolve a name, audit a <code>.eth</code> name, check a post-quantum key, build a payment link. Free within a daily token limit; agents that sign with their <code>.passki.eth</code> key get a higher limit and a receipt for every call.</p>
+      <p class="sub">Open-weight models (Llama 3.3 70B, DeepSeek V4.1 Flash 1214, Qwen 2.5 Coder, Gemma 4 26B) on Cloudflare Workers AI, with read-only Passki tools: resolve a name, audit a <code>.eth</code> name, check a post-quantum key, build a payment link. Free within a daily token limit; agents that sign with their <code>.passki.eth</code> key get a higher limit and a receipt for every call.</p>
     </section>
 
     <section class="card">
@@ -1059,6 +1109,12 @@ export function renderWeb4AiConsoleHtml(): string {
         <input id="chat-input" type="text" placeholder="Ask an open model anything — e.g. Audit vitalik.eth on Mainnet..." autocomplete="off" />
         <button type="submit" class="btn" id="chat-send">Send</button>
       </form>
+    </section>
+
+    <section class="card">
+      <h2 class="sec-h">DeepSeek V4.1 Flash 1214 &middot; 100 calls for $0.50</h2>
+      <p class="sec-p" style="margin-bottom:12px">Pay once in USDC from your wallet and get a secret that you or your agent sends with each call. Good for 30 days. No account, no API key.</p>
+      <a class="btn" href="/?buy=deepseek" style="display:inline-block;text-decoration:none">Buy 100 calls</a>
     </section>
 
     <section class="card">

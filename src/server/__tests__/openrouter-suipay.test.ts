@@ -247,6 +247,61 @@ describe('OpenRouter DeepSeek V4.1 Flash SuiPay route', () => {
         expect(backup).toBe(0);
       }
     });
+    test('sends reasoning_effort low by default, honors caller override, rejects invalid values, and probes with none', async () => {
+      const { header, challengeId } = await paidHeader();
+      const seen: Array<{ model: string; input: Record<string, unknown> }> = [];
+      const e = {
+        ...env,
+        AI: {
+          run: async (m: string, i: Record<string, unknown>) => {
+            seen.push({ model: m, input: i });
+            return reply('hello');
+          },
+        },
+      };
+      // Uncached health check probes with reasoning_effort: 'none'
+      const probe = await handleOpenRouterDeepSeek(post({ prompt: 'hi' }), e, baseDeps({ ...ledger(), health: { ok: false, until: 0 } }));
+      expect(probe.status).toBe(402);
+      expect(seen[0]?.input.reasoning_effort).toBe('none');
+
+      // Paid call defaults to reasoning_effort: 'low'
+      seen.length = 0;
+      const resDefault = await handleOpenRouterDeepSeek(post({ prompt: 'hi' }, { authorization: header }), e, baseDeps({ ...ledger(), fetchSuiPayTx: async () => makeTx(challengeId) }));
+      expect(resDefault.status).toBe(200);
+      expect(seen[0]?.input.reasoning_effort).toBe('low');
+
+      // Explicit reasoning_effort (case-insensitive) is forwarded
+      seen.length = 0;
+      const resHigh = await handleOpenRouterDeepSeek(post({ prompt: 'hi', reasoning_effort: ' HIGH ' }, { authorization: header }), e, baseDeps({ ...ledger(), fetchSuiPayTx: async () => makeTx(challengeId) }));
+      expect(resHigh.status).toBe(200);
+      expect(seen[0]?.input.reasoning_effort).toBe('high');
+
+      // OpenRouter fallback forwards reasoning.effort and extracts reasoning_content
+      const sentOr: Array<Record<string, unknown>> = [];
+      const resOr = await handleOpenRouterDeepSeek(
+        post({ prompt: 'hi', reasoning_effort: 'max' }, { authorization: header }),
+        { ...env, AI: { run: async () => { throw new Error('cf down'); } } },
+        baseDeps({
+          ...ledger(),
+          fetchSuiPayTx: async () => makeTx(challengeId),
+          fetch: (async (_u: string, init: RequestInit) => {
+            sentOr.push(JSON.parse(String(init.body)));
+            return Response.json({ model: DEEPSEEK_V41_FLASH_MODEL, choices: [{ message: { content: 'ok', reasoning_content: 'deep thought' }, finish_reason: 'stop' }] });
+          }) as any,
+        }),
+      );
+      expect(resOr.status).toBe(200);
+      expect((await resOr.json() as any).reasoning).toBe('deep thought');
+      expect(sentOr[0]?.reasoning).toEqual({ effort: 'max' });
+
+      // GET terms documents reasoning_effort
+      const terms = await (await handleOpenRouterTerms(e, 'https://passki.xyz', baseDeps())).json() as any;
+      expect(terms.request.reasoning_effort).toContain('low');
+
+      // Invalid reasoning_effort is refused with 400 before charging
+      const bad = await handleOpenRouterDeepSeek(post({ prompt: 'hi', reasoning_effort: 'extreme' }), e, baseDeps(ledger()));
+      expect(bad.status).toBe(400);
+    });
   });
 
   test('if the payment cannot be handed back, the caller is not told it can be reused', async () => {

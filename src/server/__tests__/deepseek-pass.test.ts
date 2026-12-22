@@ -86,6 +86,12 @@ describe('calling with a pass', () => {
     expect(await res.json()).toMatchObject({ completion: 'hello', pass: { callsLeft: 1 } });
     const bal = await handlePassBalance(new Request(CALL_URL + '/pass', { headers: { 'x-passki-pass': SECRET } }), env, b);
     expect((await bal.json() as any).pass.callsLeft).toBe(1);
+
+    let seenEffort: unknown;
+    const cfEnv = { ...env, AI: { run: async (_m: string, i: { reasoning_effort?: string }) => { seenEffort = i.reasoning_effort; return { choices: [{ message: { content: 'fast' }, finish_reason: 'stop' }] }; } } };
+    const passCall = new Request(CALL_URL, { method: 'POST', headers: { 'x-passki-pass': SECRET }, body: '{"prompt":"hi","reasoning_effort":"none"}' });
+    expect((await handleOpenRouterDeepSeek(passCall, cfEnv, deps(b))).status).toBe(200);
+    expect(seenEffort).toBe('none');
   });
 
   test('whatever secret was paid for can be spent, and the offer says how to make a safe one', async () => {

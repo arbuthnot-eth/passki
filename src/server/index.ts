@@ -72,6 +72,8 @@ interface Env {
   PASSKI_X402_HUB?: DurableObjectNamespace<PasskiX402Hub>;
   /** Open-model gateway: Workers AI + per-caller metering (Agents SDK DO). */
   AI?: import('./web4-open-models.js').WorkersAiBinding;
+  /** Anonymous sign-in method counter (Workers Analytics Engine dataset: passki_signin). */
+  SIGNIN_STATS?: AnalyticsEngineDataset;
   PASSKI_AI_AGENT?: DurableObjectNamespace<import('./agents/passki-ai-agent.js').PasskiAiAgent>;
   AI_DAILY_TOKENS_ANON?: string;
   AI_DAILY_TOKENS_NAMED?: string;
@@ -2126,7 +2128,7 @@ async function rpcRateCheck(c: Context, scope: string): Promise<Response | null>
 app.post('/api/signin-stat', async (c) => {
   const blocked = await rpcRateCheck(c, 'signin-stat');
   if (blocked) return blocked;
-  const { status } = handleSigninStat(await c.req.text(), (c.env as any).SIGNIN_STATS);
+  const { status } = handleSigninStat(await c.req.text(), c.env.SIGNIN_STATS);
   return c.body(null, status);
 });
 

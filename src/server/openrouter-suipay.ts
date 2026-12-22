@@ -60,19 +60,32 @@ const note = (h: UpstreamHealth, ok: boolean, now: number) => { h.ok = ok; h.unt
 
 type Completion = {
   id?: string; model?: string; provider?: string;
-  choices?: Array<{ message?: { content?: string | null; reasoning?: string | null }; finish_reason?: string }>;
+  choices?: Array<{ message?: { content?: string | null; reasoning?: string | null; reasoning_content?: string | null }; finish_reason?: string }>;
   usage?: unknown;
 };
 type Provider = 'cloudflare' | 'openrouter';
+export type DeepSeekReasoningEffort = 'none' | 'low' | 'high' | 'max';
+const REASONING_EFFORTS: ReadonlySet<string> = new Set(['none', 'low', 'high', 'max']);
+export const DEFAULT_DEEPSEEK_REASONING_EFFORT: DeepSeekReasoningEffort = 'low';
 
 /** Cloudflare first, then OpenRouter if there is a key and Cloudflare gave no completion at all. Throws when neither did. */
-async function askDeepSeek(env: OpenRouterSuiPayEnv, f: typeof fetch, messages: ChatMessage[], maxTokens: number, timeoutMs: number): Promise<{ data: Completion; provider: Provider }> {
+async function askDeepSeek(
+  env: OpenRouterSuiPayEnv,
+  f: typeof fetch,
+  messages: ChatMessage[],
+  maxTokens: number,
+  timeoutMs: number,
+  reasoningEffort: DeepSeekReasoningEffort = DEFAULT_DEEPSEEK_REASONING_EFFORT,
+): Promise<{ data: Completion; provider: Provider }> {
   let problem = 'DeepSeek returned no answer';
   if (env.AI) {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const late = new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error('timeout')), timeoutMs); });
-      const data = await Promise.race([env.AI.run(CLOUDFLARE_DEEPSEEK_MODEL, { messages, max_tokens: maxTokens }), late]) as Completion;
+      const data = await Promise.race([
+        env.AI.run(CLOUDFLARE_DEEPSEEK_MODEL, { messages, max_tokens: maxTokens, reasoning_effort: reasoningEffort }),
+        late,
+      ]) as Completion;
       if (data?.choices?.[0]) return { data, provider: 'cloudflare' };
     } catch { problem = 'DeepSeek could not be reached'; } finally { clearTimeout(timer); }
   }
@@ -80,7 +93,7 @@ async function askDeepSeek(env: OpenRouterSuiPayEnv, f: typeof fetch, messages: 
     const r = await f(OPENROUTER_CHAT_URL, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${env.OPENROUTER_API_KEY}`, 'HTTP-Referer': 'https://passki.xyz', 'X-Title': 'Passki' },
-      body: JSON.stringify({ model: DEEPSEEK_V41_FLASH_MODEL, messages, max_tokens: maxTokens }),
+      body: JSON.stringify({ model: DEEPSEEK_V41_FLASH_MODEL, messages, max_tokens: maxTokens, reasoning: { effort: reasoningEffort } }),
       signal: AbortSignal.timeout(timeoutMs),
     }).catch(() => null);
     const data = r?.ok ? await r.json().catch(() => null) as Completion | null : null;
@@ -99,8 +112,8 @@ async function upstreamReady(env: OpenRouterSuiPayEnv, deps: Pick<OpenRouterSuiP
   h.checkingUntil = now() + 20_000;
   let ok = false;
   try {
-    // It may still be thinking after 16 tokens, so any reply at all counts.
-    await askDeepSeek(env, deps.fetch ?? fetch, [{ role: 'user', content: 'Say OK.' }], 16, 9_000);
+    // Skip thinking on the health probe so it answers quickly without spending reasoning tokens.
+    await askDeepSeek(env, deps.fetch ?? fetch, [{ role: 'user', content: 'Say OK.' }], 16, 9_000, 'none');
     ok = true;
   } catch { /* neither answered */ }
   h.checkingUntil = 0;
@@ -108,7 +121,7 @@ async function upstreamReady(env: OpenRouterSuiPayEnv, deps: Pick<OpenRouterSuiP
 }
 
 export interface OpenRouterSuiPayEnv {
-  AI?: { run: (model: string, input: { messages: ChatMessage[]; max_tokens: number }) => Promise<unknown> };
+  AI?: { run: (model: string, input: { messages: ChatMessage[]; max_tokens: number; reasoning_effort?: DeepSeekReasoningEffort }) => Promise<unknown> };
   OPENROUTER_API_KEY?: string;
   PASSKI_LICENSE_LEDGER?: DurableObjectNamespace<PasskiLicenseLedger>;
 }
@@ -149,7 +162,7 @@ export async function handleOpenRouterTerms(env: OpenRouterSuiPayEnv, origin: st
     ...OPENROUTER_MODEL_ENTRY,
     url: `${origin}${OPENROUTER_ROUTE_PATH}`,
     available: Boolean((env.AI || env.OPENROUTER_API_KEY) && env.PASSKI_LICENSE_LEDGER && await upstreamReady(env, deps)),
-    request: { prompt: 'string (or messages: [{role, content}])', maxBytes: MAX_PROMPT_BYTES },
+    request: { prompt: 'string (or messages: [{role, content}])', reasoning_effort: 'none | low | high | max (optional, default: low)', maxBytes: MAX_PROMPT_BYTES },
     pass: {
       calls: PASS_CALLS, priceUsd: PASS_PRICE_USDC_MICROS / 1e6, validDays: PASS_DAYS,
       secret: PASS_SECRET_HELP,
@@ -163,12 +176,20 @@ export async function handleOpenRouterTerms(env: OpenRouterSuiPayEnv, origin: st
 
 type ChatMessage = { role: 'system' | 'user' | 'assistant'; content: string };
 
-function parsePrompt(bodyText: string): { messages: ChatMessage[] } | { error: string } {
+function parsePrompt(bodyText: string): { messages: ChatMessage[]; reasoningEffort: DeepSeekReasoningEffort } | { error: string } {
   let b: unknown;
   try { b = JSON.parse(bodyText); } catch { return { error: 'Body must be JSON' }; }
   if (!b || typeof b !== 'object' || Array.isArray(b)) return { error: 'Body must be a JSON object' };
   const o = b as Record<string, unknown>;
-  for (const k of Object.keys(o)) if (k !== 'prompt' && k !== 'messages') return { error: `Unknown field "${k}"; only prompt or messages are accepted` };
+  for (const k of Object.keys(o)) if (k !== 'prompt' && k !== 'messages' && k !== 'reasoning_effort') return { error: `Unknown field "${k}"; only prompt, messages, or reasoning_effort are accepted` };
+  let reasoningEffort: DeepSeekReasoningEffort = DEFAULT_DEEPSEEK_REASONING_EFFORT;
+  if (o.reasoning_effort !== undefined) {
+    const normalized = typeof o.reasoning_effort === 'string' ? o.reasoning_effort.trim().toLowerCase() : '';
+    if (!REASONING_EFFORTS.has(normalized)) {
+      return { error: 'reasoning_effort must be one of none, low, high, max' };
+    }
+    reasoningEffort = normalized as DeepSeekReasoningEffort;
+  }
   let messages: ChatMessage[];
   if (typeof o.prompt === 'string' && o.messages === undefined) {
     if (!o.prompt.trim()) return { error: 'prompt must be non-empty' };
@@ -188,7 +209,7 @@ function parsePrompt(bodyText: string): { messages: ChatMessage[] } | { error: s
   }
   const bytes = messages.reduce((n, m) => n + new TextEncoder().encode(m.content).length, 0);
   if (bytes > MAX_PROMPT_BYTES) return { error: `Prompt is too long (max ${MAX_PROMPT_BYTES} bytes)` };
-  return { messages };
+  return { messages, reasoningEffort };
 }
 
 async function payoutAddress(resolveName: NameAddressResolver): Promise<string | null> {
@@ -197,8 +218,8 @@ async function payoutAddress(resolveName: NameAddressResolver): Promise<string |
 }
 
 type Answer = Awaited<ReturnType<typeof askDeepSeek>>;
-const askFor = (env: OpenRouterSuiPayEnv, deps: OpenRouterSuiPayDeps, messages: ChatMessage[]) =>
-  askDeepSeek(env, deps.fetch ?? fetch, [{ role: 'system', content: DEEPSEEK_IDENTITY }, ...messages], MAX_OUTPUT_TOKENS, UPSTREAM_TIMEOUT_MS);
+const askFor = (env: OpenRouterSuiPayEnv, deps: OpenRouterSuiPayDeps, messages: ChatMessage[], reasoningEffort: DeepSeekReasoningEffort) =>
+  askDeepSeek(env, deps.fetch ?? fetch, [{ role: 'system', content: DEEPSEEK_IDENTITY }, ...messages], MAX_OUTPUT_TOKENS, UPSTREAM_TIMEOUT_MS, reasoningEffort);
 
 /** Makes the next caller check that DeepSeek is up. */
 function checkAgain(deps: OpenRouterSuiPayDeps) {
@@ -208,6 +229,7 @@ function checkAgain(deps: OpenRouterSuiPayDeps) {
 
 function completionBody({ data, provider }: Answer) {
   const choice = data.choices![0]!;
+  const reasoning = choice.message?.reasoning || choice.message?.reasoning_content || null;
   return {
     id: data.id ?? null,
     object: 'chat.completion',
@@ -215,7 +237,7 @@ function completionBody({ data, provider }: Answer) {
     provider,
     upstreamProvider: data.provider ?? null,
     completion: choice.message?.content ?? '',
-    ...(choice.message?.reasoning ? { reasoning: choice.message.reasoning } : {}),
+    ...(reasoning ? { reasoning } : {}),
     finishReason: choice.finish_reason ?? null,
     usage: data.usage ?? null,
   };
@@ -227,7 +249,7 @@ const passOk = (secret: string) => secret.length > 0 && secret.length <= 1024;
 const badPass = () => json({ error: { message: 'X-Passki-Pass must be your pass secret', type: 'invalid_request' } }, 400);
 const showPass = (b: { left: number; expiresAt: number }) => ({ callsLeft: b.left, expiresAt: new Date(b.expiresAt).toISOString() });
 
-async function answerWithPass(secret: string, messages: ChatMessage[], env: OpenRouterSuiPayEnv, deps: OpenRouterSuiPayDeps): Promise<Response> {
+async function answerWithPass(secret: string, messages: ChatMessage[], reasoningEffort: DeepSeekReasoningEffort, env: OpenRouterSuiPayEnv, deps: OpenRouterSuiPayDeps): Promise<Response> {
   if (!passOk(secret)) return badPass();
   const ledger = await (deps.getLedger ?? defaultLedgerLookup)(env.PASSKI_LICENSE_LEDGER!, LEDGER_NAME);
   const call = await ledger.takeCall(await passHash(secret), (deps.now ?? Date.now)());
@@ -237,7 +259,7 @@ async function answerWithPass(secret: string, messages: ChatMessage[], env: Open
     return json({ error: { message: `${message}. Load ${PASS_CALLS} calls at ${OPENROUTER_ROUTE_PATH}/pass/<sha256 of your secret>.`, type: 'pass_' + call.state } }, 403);
   }
   try {
-    const answer = await askFor(env, deps, messages);
+    const answer = await askFor(env, deps, messages, reasoningEffort);
     await Promise.resolve(ledger.callDone(call.token)).catch(() => {});
     return json({ ...completionBody(answer), pass: { callsLeft: call.left } });
   } catch (err) {
@@ -306,7 +328,7 @@ export async function handleOpenRouterDeepSeek(request: Request, env: OpenRouter
   if ('error' in parsed) return json({ error: { message: parsed.error, type: 'invalid_request' } }, 400);
 
   const pass = request.headers.get('x-passki-pass');
-  if (pass !== null) return answerWithPass(pass, parsed.messages, env, deps);
+  if (pass !== null) return answerWithPass(pass, parsed.messages, parsed.reasoningEffort, env, deps);
 
   // Before any offer and before any payment is used up.
   if (!(await upstreamReady(env, deps))) {
@@ -376,7 +398,7 @@ export async function handleOpenRouterDeepSeek(request: Request, env: OpenRouter
 
   let answer: Answer | null = null, problem = '';
   try {
-    answer = await askFor(env, deps, parsed.messages);
+    answer = await askFor(env, deps, parsed.messages, parsed.reasoningEffort);
     // All thinking, no words: one more try is free. A blank costs Passki as much as an answer, so after that it is delivered as it is.
     const text: unknown = answer.data.choices![0]!.message?.content;
     if (count < 2 && !(typeof text === 'string' && text.trim())) { answer = null; problem = 'DeepSeek used its whole limit thinking and gave no answer. A shorter question may help. You have one more try'; }
