@@ -10,6 +10,7 @@
  */
 
 // @ts-ignore — bun resolves JSON imports at build time
+import { BAT_ETH_DECIMALS, BAT_SOLANA_DECIMALS, BAT_TOKENS, batRawToNumber, buildEthereumBatEip681Uri, buildSolanaBatPayUri } from './bat-tokens.js';
 import { version as SKI_VERSION } from '../package.json';
 import { suiPaySettingsGroupHtml, bindSuiPaySettings } from './client/suipay-ui.js';
 import { agentVaultSettingsGroupHtml, bindAgentVaultSettings } from './client/agent-vault-ui.js';
@@ -309,6 +310,12 @@ export interface AppState {
   ethBalance: number;
   /** USDC (ERC-20 mainnet) balance for the user's dWallet-derived ETH address. */
   ethUsdc: number;
+  /** BAT (ERC-20 mainnet) balance for the user's dWallet-derived ETH address. */
+  ethBat: number;
+  /** USDC (SPL mainnet) balance for the user's dWallet-derived Solana address. */
+  solUsdc: number;
+  /** BAT (Wormhole SPL mainnet) balance for the user's dWallet-derived Solana address. */
+  solBat: number;
   /** USDT-TRC20 balance for the user's dWallet-derived TRON address. */
   tronUsdt: number;
   skiMenuOpen: boolean;
@@ -345,6 +352,9 @@ const app: AppState = {
   btcBalance: 0,
   ethBalance: 0,
   ethUsdc: 0,
+  ethBat: 0,
+  solUsdc: 0,
+  solBat: 0,
   tronUsdt: 0,
   skiMenuOpen: (() => { try { return localStorage.getItem('ski:lift') === '1'; } catch { return false; } })(),
   copied: false,
@@ -3577,10 +3587,10 @@ function _renderNetworkSelect() {
 
 // Token price cache — maps symbol → { price, fetchedAt }
 // CoinGecko IDs for known Sui tokens
-const _COINGECKO_IDS: Record<string, string> = { NS: 'suins-token', WAL: 'walrus-2', DEEP: 'deep', XAUM: 'matrixdock-gold', IKA: 'ika', SOL: 'solana', BTC: 'bitcoin', ETH: 'ethereum' };
+const _COINGECKO_IDS: Record<string, string> = { NS: 'suins-token', WAL: 'walrus-2', DEEP: 'deep', XAUM: 'matrixdock-gold', IKA: 'ika', SOL: 'solana', BTC: 'bitcoin', ETH: 'ethereum', BAT: BAT_TOKENS.ethereum.coingeckoId };
 // Conservative default prices so dust filtering works before live prices arrive.
 // These are intentionally LOW — better to undervalue and filter dust than overvalue and show it.
-const _DEFAULT_TOKEN_PRICES: Record<string, number> = { NS: 0.018, WAL: 0.069, DEEP: 0.026, XAUM: 4492, IKA: 0.003, SOL: 82, BTC: 100000, ETH: 3500 };
+const _DEFAULT_TOKEN_PRICES: Record<string, number> = { NS: 0.018, WAL: 0.069, DEEP: 0.026, XAUM: 4492, IKA: 0.003, SOL: 82, BTC: 100000, ETH: 3500, BAT: 0.15 };
 let tokenPriceCache: Record<string, { price: number; fetchedAt: number }> = (() => {
   try {
     const raw = localStorage.getItem('ski:token-prices');
@@ -3721,9 +3731,23 @@ const SOL_RPCS = [
   'https://solana-rpc.publicnode.com',
 ];
 
-/** Fetch SOL balance for the IKA dWallet Solana address. Races multiple Solana RPCs. */
+/** Fetch SOL + SPL-USDC + SPL-BAT balances for the IKA dWallet Solana address. */
 async function _fetchSolBalance(): Promise<void> {
   if (!app.solAddress) return;
+  try {
+    const r = await fetch(`/api/balance/sol/${encodeURIComponent(app.solAddress)}`);
+    if (r.ok) {
+      const j = await r.json() as { lamports?: number; usdcRaw?: string; batRaw?: string };
+      if (typeof j.lamports === 'number') app.solBalance = j.lamports / 1e9;
+      if (j.usdcRaw) {
+        try { app.solUsdc = Number(BigInt(j.usdcRaw)) / 1e6; } catch {}
+      }
+      if (j.batRaw) {
+        try { app.solBat = batRawToNumber(BigInt(j.batRaw), BAT_SOLANA_DECIMALS); } catch {}
+      }
+      return;
+    }
+  } catch { /* fall back to direct SOL RPC below */ }
   const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getBalance', params: [app.solAddress] });
   try {
     const result = await Promise.any(
@@ -3752,18 +3776,21 @@ async function _fetchBtcBalance(): Promise<void> {
   } catch { /* non-blocking */ }
 }
 
-/** Fetch ETH native + USDC ERC-20 balance via Alchemy proxy. */
+/** Fetch ETH native + USDC + BAT ERC-20 balances via Alchemy proxy. */
 async function _fetchEthBalance(): Promise<void> {
   if (!app.ethAddress) return;
   try {
     const r = await fetch(`/api/balance/eth/${encodeURIComponent(app.ethAddress)}`);
     if (!r.ok) return;
-    const j = await r.json() as { wei?: string; usdcRaw?: string };
+    const j = await r.json() as { wei?: string; usdcRaw?: string; batRaw?: string };
     if (j.wei) {
       try { app.ethBalance = Number(BigInt(j.wei)) / 1e18; } catch {}
     }
     if (j.usdcRaw) {
       try { app.ethUsdc = Number(BigInt(j.usdcRaw)) / 1e6; } catch {}
+    }
+    if (j.batRaw) {
+      try { app.ethBat = batRawToNumber(BigInt(j.batRaw), BAT_ETH_DECIMALS); } catch {}
     }
   } catch { /* non-blocking */ }
 }
@@ -3856,17 +3883,19 @@ export async function refreshPortfolio(force = false) {
       const tp = getTokenPrice(c.symbol);
       if (tp != null && tp > 0) tokensUsd += c.balance * tp;
     }
-    // Include Solana native SOL balance in total
+    // Include Solana native SOL + SPL-USDC + SPL-BAT in total
     const solPrice = getTokenPrice('SOL');
-    const solUsd = (solPrice && app.solBalance > 0) ? app.solBalance * solPrice : 0;
-    // Cross-chain: BTC + ETH native + ERC-20 USDC + USDT-TRC20 (each $1 peg).
+    const batPrice = getTokenPrice('BAT') ?? 0;
+    const solUsd = ((solPrice && app.solBalance > 0) ? app.solBalance * solPrice : 0) + (app.solUsdc > 0 ? app.solUsdc : 0) + (app.solBat > 0 ? app.solBat * batPrice : 0);
+    // Cross-chain: BTC + ETH native + ERC-20 USDC + ERC-20 BAT + USDT-TRC20.
     const btcPrice = getTokenPrice('BTC');
     const ethPrice = getTokenPrice('ETH');
     const btcUsd = (btcPrice && app.btcBalance > 0) ? app.btcBalance * btcPrice : 0;
     const ethUsd = (ethPrice && app.ethBalance > 0) ? app.ethBalance * ethPrice : 0;
     const ethUsdcUsd = app.ethUsdc > 0 ? app.ethUsdc : 0;
+    const ethBatUsd = app.ethBat > 0 ? app.ethBat * batPrice : 0;
     const tronUsdtUsd = app.tronUsdt > 0 ? app.tronUsdt : 0;
-    const crossChainUsd = btcUsd + ethUsd + ethUsdcUsd + tronUsdtUsd;
+    const crossChainUsd = btcUsd + ethUsd + ethUsdcUsd + ethBatUsd + tronUsdtUsd;
     if (suiUsd != null) {
       app.usd = suiUsd + app.stableUsd + tokensUsd + solUsd + crossChainUsd;
     } else if (app.usd == null) {
@@ -12295,6 +12324,9 @@ function bindEvents() {
             const ws = getState();
             if (ws.address && addr?.toLowerCase() === ws.address.toLowerCase()) {
               if (app.solBalance > 0) totalUsd += app.solBalance * (getTokenPrice('SOL') ?? 83);
+              if (app.solUsdc > 0) totalUsd += app.solUsdc;
+              if (app.solBat > 0) totalUsd += app.solBat * (getTokenPrice('BAT') ?? 0.15);
+              if (app.ethBat > 0) totalUsd += app.ethBat * (getTokenPrice('BAT') ?? 0.15);
             }
             // Cache the balance (memory + persisted)
             _cardBalCache = { addr, usd: totalUsd, ts: Date.now() };
@@ -13945,7 +13977,8 @@ function bindEvents() {
 
                 // Per-row USD balances
                 const _suiUsd2 = app.sui * (suiPriceCache?.price ?? 0) + app.stableUsd;
-                const _solUsd2 = app.solBalance > 0 ? app.solBalance * (getTokenPrice('SOL') ?? 83) : 0;
+                const _batPrice2 = getTokenPrice('BAT') ?? 0.15;
+                const _solUsd2 = (app.solBalance > 0 ? app.solBalance * (getTokenPrice('SOL') ?? 83) : 0) + (app.solUsdc > 0 ? app.solUsdc : 0) + (app.solBat > 0 ? app.solBat * _batPrice2 : 0);
                 const _fmtBal2 = (v: number) => {
                   if (!Number.isFinite(v) || v < 0) return '';
                   const num = v >= 0.50 ? Math.round(v).toLocaleString() : v > 0 ? v.toFixed(2) : '0';
@@ -14040,13 +14073,15 @@ function bindEvents() {
                 } else {
                   // Own wallet — show all addresses directly with USD balances
                   const _btcUsd2 = (getTokenPrice('BTC') ?? 0) * app.btcBalance;
-                  const _ethTotalUsd2 = ((getTokenPrice('ETH') ?? 0) * app.ethBalance) + app.ethUsdc;
+                  const _ethTotalUsd2 = ((getTokenPrice('ETH') ?? 0) * app.ethBalance) + app.ethUsdc + (app.ethBat > 0 ? app.ethBat * _batPrice2 : 0);
                   const _tronUsd2 = app.tronUsdt;
                   const _shortStr = (s: string) => `${s.slice(0, 6)}\u2026${s.slice(-6)}`;
                   const btcLine = _btc ? `<span class="ski-idle-addr-line ski-idle-addr-line--btc" title="${_btc}">${btcIcon} <span class="ski-idle-addr-hex">${_shortStr(_btc)}</span>${_fmtBal2(_btcUsd2)}</span>` : '';
-                  const solLine = _sol ? `<span class="ski-idle-addr-line ski-idle-addr-line--sol" title="${_sol}">${solIcon} <span class="ski-idle-addr-hex">${_shortStr(_sol)}</span>${_fmtBal2(_solUsd2)}</span>` : '';
+                  const solBatChip = (_sol && app.solBat > 0) ? `<a class="ski-idle-addr-bat" href="${buildSolanaBatPayUri(_sol, undefined, 'Send SPL-BAT')}" title="SPL-BAT (${BAT_TOKENS.solana.address}) — click to send" style="margin-left:6px;padding:1px 6px;border-radius:999px;background:rgba(255,80,0,0.18);color:#ffb28a;font-size:0.7rem;font-weight:700;text-decoration:none">${app.solBat.toFixed(2)} BAT</a>` : '';
+                  const ethBatChip = (_eth && app.ethBat > 0) ? `<a class="ski-idle-addr-bat" href="${buildEthereumBatEip681Uri(_eth)}" title="ERC-20 BAT (${BAT_TOKENS.ethereum.address}) — click to send via EIP-681" style="margin-left:6px;padding:1px 6px;border-radius:999px;background:rgba(255,80,0,0.18);color:#ffb28a;font-size:0.7rem;font-weight:700;text-decoration:none">${app.ethBat.toFixed(2)} BAT</a>` : '';
+                  const solLine = _sol ? `<span class="ski-idle-addr-line ski-idle-addr-line--sol" title="${_sol}">${solIcon} <span class="ski-idle-addr-hex">${_shortStr(_sol)}</span>${solBatChip}${_fmtBal2(_solUsd2)}</span>` : '';
                   const baseChip = _baseAddr ? `<span class="ski-idle-addr-l2-chip" data-l2="base" title="Base L2">${baseIcon}</span>` : '';
-                  const ethLine = _eth ? `<span class="ski-idle-addr-line ski-idle-addr-line--eth" title="${_eth}">${ethIcon} <span class="ski-idle-addr-hex">${_shortStr(_eth)}</span>${baseChip}${_fmtBal2(_ethTotalUsd2)}</span>` : '';
+                  const ethLine = _eth ? `<span class="ski-idle-addr-line ski-idle-addr-line--eth" title="${_eth}">${ethIcon} <span class="ski-idle-addr-hex">${_shortStr(_eth)}</span>${baseChip}${ethBatChip}${_fmtBal2(_ethTotalUsd2)}</span>` : '';
                   const baseLine = _baseAddr ? `<span class="ski-idle-addr-line ski-idle-addr-line--base" style="padding-left:1.2em;display:none" title="${_baseAddr}">${baseIcon} <span class="ski-idle-addr-hex">${_shortStr(_baseAddr)}</span></span>` : '';
                   const tronLine = _tronAddr ? `<span class="ski-idle-addr-line ski-idle-addr-line--tron" title="${_tronAddr}">${tronIcon} <span class="ski-idle-addr-hex">${_shortStr(_tronAddr)}</span>${_fmtBal2(_tronUsd2)}</span>` : '';
                   const suiamiLine = `<button class="ski-idle-addr-suiami ski-idle-addr-suiami--verified" type="button" title="Click to copy SUIAMI proof">\u2713 SUIAMI</button>`;
@@ -14295,9 +14330,10 @@ function bindEvents() {
                 const num = v >= 0.50 ? Math.round(v).toLocaleString() : v > 0 ? v.toFixed(2) : '0';
                 return `<span class="ski-idle-addr-bal"><span class="ski-idle-addr-bal-sign">$</span><span class="ski-idle-addr-bal-num">${num}</span></span>`;
               };
-              const _solUsd2Fb = (getTokenPrice('SOL') ?? 0) * app.solBalance;
+              const _batPriceFb = getTokenPrice('BAT') ?? 0.15;
+              const _solUsd2Fb = ((getTokenPrice('SOL') ?? 0) * app.solBalance) + app.solUsdc + (app.solBat * _batPriceFb);
               const _btcUsd2Fb = (getTokenPrice('BTC') ?? 0) * app.btcBalance;
-              const _ethUsd2Fb = ((getTokenPrice('ETH') ?? 0) * app.ethBalance) + app.ethUsdc;
+              const _ethUsd2Fb = ((getTokenPrice('ETH') ?? 0) * app.ethBalance) + app.ethUsdc + (app.ethBat * _batPriceFb);
               const _tronUsd2Fb = app.tronUsdt;
               const suiLine = `<span class="ski-idle-addr-line ski-idle-addr-line--sui" title="${addr}">${suiIcon} <span class="ski-idle-addr-hex">${short}</span></span>`;
               const btcLine = _btc ? `<span class="ski-idle-addr-line ski-idle-addr-line--btc" title="${_btc}">${btcIcon} <span class="ski-idle-addr-hex">${_btc.slice(0, 6)}\u2026${_btc.slice(-6)}</span>${_fmtBalFb(_btcUsd2Fb)}</span>` : '';
