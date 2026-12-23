@@ -984,6 +984,36 @@ app.post('/api/ai/v1/openrouter/deepseek-v4.1-flash-1214/pass/:hash', async (c) 
     resolveBasePayTo: () => _payoutBaseAddress(c.env),
   }));
 });
+app.get('/api/ai/v1/openrouter/chat/completions', async (c) => {
+  const { handlePaidSwitcherTerms } = await import('./openrouter-suipay.js');
+  return _aiBoundary(c, async () => handlePaidSwitcherTerms(c.env, new URL(c.req.url).origin));
+});
+app.post('/api/ai/v1/openrouter/chat/completions', async (c) => {
+  const { handlePaidChatCompletions } = await import('./openrouter-suipay.js');
+  const { verifiedAgentName } = await import('./ai-boundary-kya.js');
+  return _aiBoundary(c, (kya) => handlePaidChatCompletions(c.req.raw, c.env, {
+    resolveName: (label) => _loginNameAddresses(c.env, label),
+    resolveBasePayTo: () => _payoutBaseAddress(c.env),
+    declaredAgent: verifiedAgentName(kya),
+  }));
+});
+app.get('/api/ai/v1/openrouter/*', async (c) => {
+  const { handlePaidModelTerms, paidSlugFromPath, resolvePaidModel } = await import('./openrouter-suipay.js');
+  const slug = paidSlugFromPath(new URL(c.req.url).pathname);
+  const spec = slug ? resolvePaidModel(slug) : null;
+  if (!spec) return _aiBoundary(c, async () => new Response(JSON.stringify({ error: { message: `Unknown paid model "${slug ?? ''}"`, type: 'not_found' } }), { status: 404, headers: { 'content-type': 'application/json; charset=utf-8' } }));
+  return _aiBoundary(c, async () => handlePaidModelTerms(c.env, new URL(c.req.url).origin, spec));
+});
+app.post('/api/ai/v1/openrouter/*', async (c) => {
+  const { handlePaidModelBySlug, paidSlugFromPath } = await import('./openrouter-suipay.js');
+  const slug = paidSlugFromPath(new URL(c.req.url).pathname) ?? '';
+  const { verifiedAgentName } = await import('./ai-boundary-kya.js');
+  return _aiBoundary(c, (kya) => handlePaidModelBySlug(c.req.raw, c.env, {
+    resolveName: (label) => _loginNameAddresses(c.env, label),
+    resolveBasePayTo: () => _payoutBaseAddress(c.env),
+    declaredAgent: verifiedAgentName(kya),
+  }, slug));
+});
 app.get('/api/ai/v1/usage', async (c) => {
   const { handleUsageRequest } = await import('./web4-open-models.js');
   return _aiBoundary(c, () => handleUsageRequest(c.req.raw, c.env, (label) => _loginNameAddresses(c.env, label)));

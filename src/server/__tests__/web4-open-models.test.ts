@@ -382,7 +382,7 @@ describe('Workers AI open model catalog', () => {
   });
 });
 
-// Checked live on Workers AI on 2026-12-22: each answered an OpenAI-style chat with a tool call.
+// Original seven checked live on Workers AI on 2026-12-22. inkling-2-small and llama-4-scout IDs confirmed from Cloudflare docs.
 const LIVE_CHECKED_CF_MODELS = [
   '@cf/deepseek-ai/deepseek-v4.1-flash-1214',
   '@cf/zai-org/glm-5.3',
@@ -391,6 +391,8 @@ const LIVE_CHECKED_CF_MODELS = [
   '@cf/google/gemma-4-26b-a4b-it',
   '@cf/openai/gpt-oss-20b',
   '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
+  '@cf/thinkingmachines/inkling-2-small',
+  '@cf/meta/llama-4-scout-17b-16e-instruct',
 ];
 
 describe('Current open model catalog (2026-12)', () => {
@@ -402,7 +404,7 @@ describe('Current open model catalog (2026-12)', () => {
     expect(OPEN_MODELS[0].id).toBe('deepseek-v4.1-flash-1214');
     expect(DEFAULT_OPEN_MODEL_ID).toBe(OPEN_MODELS[0].id);
     expect(resolveOpenModel('').id).toBe('deepseek-v4.1-flash-1214');
-    for (const id of ['glm-5.3', 'gpt-oss-120b', 'qwen3.8-27b', 'gpt-oss-20b']) expect(resolveOpenModel(id).id).toBe(id);
+    for (const id of ['glm-5.3', 'gpt-oss-120b', 'qwen3.8-27b', 'gpt-oss-20b', 'inkling-2-small', 'llama-4-scout-17b-16e-instruct']) expect(resolveOpenModel(id).id).toBe(id);
   });
 
   test('ids and aliases are unique, so no request can match two models', () => {

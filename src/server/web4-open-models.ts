@@ -17,7 +17,7 @@
 import type { PasskiX402Hub } from './agents/passki-x402-hub.js';
 import type { PasskiLicenseLedger } from './agents/passki-license-ledger.js';
 import {
-  OPENROUTER_MODEL_ENTRY,
+  OPENROUTER_PAID_ENTRIES,
   OPENROUTER_ROUTE_PATH,
   PASS_CALLS,
   PASS_LEDGER_NAME,
@@ -125,6 +125,19 @@ export const OPEN_MODELS: readonly OpenModelSpec[] = [
     tagline: 'Z.ai frontier open-weight model with 1M context and tool calling, for the hardest agent tasks',
   },
   {
+    id: 'inkling-2-small',
+    cfModel: '@cf/thinkingmachines/inkling-2-small',
+    aliases: ['inkling', 'inkling-2'],
+    name: 'Inkling 2 Small',
+    family: 'Thinking Machines',
+    license: 'Apache 2.0',
+    contextWindow: 1_048_576,
+    supportsTools: true,
+    defaultReasoningEffort: 'high',
+    quotaWeight: 3,
+    tagline: 'Thinking Machines 594B/18B MoE with 1M context, reasoning, vision, and tool calling',
+  },
+  {
     id: 'gpt-oss-120b',
     cfModel: '@cf/openai/gpt-oss-120b',
     name: 'gpt-oss-120b',
@@ -185,6 +198,18 @@ export const OPEN_MODELS: readonly OpenModelSpec[] = [
     supportsTools: true,
     quotaWeight: 2,
     tagline: 'Meta open-weight model with tool calling',
+  },
+  {
+    id: 'llama-4-scout-17b-16e-instruct',
+    cfModel: '@cf/meta/llama-4-scout-17b-16e-instruct',
+    aliases: ['llama-4-scout', 'llama-4-scout-17b'],
+    name: 'Llama 4 Scout 17B 16E',
+    family: 'Meta Llama',
+    license: 'Llama 4 Community License',
+    contextWindow: 131_000,
+    supportsTools: true,
+    quotaWeight: 2,
+    tagline: 'Meta Llama 4 Scout MoE with vision and tool calling',
   },
 ] as const;
 
@@ -1311,7 +1336,7 @@ export function handleModelsRequest(): Response {
         pricing: { priceUsd: 0, priceUsdFormatted: '$0.00', unit: 'per call', note: 'Free within a daily token quota; no payment is required.' },
       },
     })),
-    paid: [OPENROUTER_MODEL_ENTRY],
+    paid: OPENROUTER_PAID_ENTRIES,
     passki: {
       gateway: 'https://passki.xyz/api/ai/v1',
       streaming: true,
@@ -1341,7 +1366,7 @@ export function handleModelsRequest(): Response {
       },
       payment: {
         required: false,
-        suipay: { required: false, note: 'Free /api/ai/v1/chat/completions does not charge. For metered DeepSeek V4.1 Flash 1214 on Cloudflare Workers AI over Sui Agent Payments (SuiPay, $0.005 USDC/call or $0.50 for 100 calls on Sui mainnet), use POST https://passki.xyz/api/ai/v1/openrouter/deepseek-v4.1-flash-1214 with passki-agent fetch --suipay-grant --stealth --sponsor-gas, or paste a $0.50 prepaid pass secret into Authorization: Bearer on /api/ai/v1/chat/completions.' },
+        suipay: { required: false, note: 'Free /api/ai/v1/chat/completions does not charge. For paid models over Sui Agent Payments (SuiPay) or Base x402, POST https://passki.xyz/api/ai/v1/openrouter/chat/completions with body.model (default deepseek-v4.1-flash-1214, $0.005 USDC/call) or POST https://passki.xyz/api/ai/v1/openrouter/deepseek-v4.1-flash-1214. DeepSeek also sells a $0.50 prepaid pass for 100 calls. Use passki-agent fetch --suipay-grant --stealth --sponsor-gas, or paste a prepaid pass secret into Authorization: Bearer on /api/ai/v1/chat/completions.' },
         x402: { required: false, note: 'No HTTP 402 challenge is issued by /api/ai/v1/chat/completions.' },
       },
       kya: AI_BOUNDARY_KYA,
@@ -1799,8 +1824,8 @@ API key:            &lt;optional: paste your $0.50 prepaid pass secret&gt;</pre>
     </section>
 
     <section class="card">
-      <h2 class="sec-h">DeepSeek V4.1 Flash 1214 &middot; $0.005 per call</h2>
-      <p class="sec-p" style="margin-bottom:12px">Pay per call in USDC on Base mainnet over x402 v2 (<code>eip155:8453</code>, same rail as Brave Search) or on Sui mainnet over Sui Agent Payments (SuiPay MPP) — or prepay $0.50 for 100 calls and paste the secret into Brave Leo&rsquo;s API key field. No account.</p>
+      <h2 class="sec-h">Paid models &middot; from $0.005 per call</h2>
+      <p class="sec-p" style="margin-bottom:12px">Pay per call in USDC on Base mainnet over x402 v2 (<code>eip155:8453</code>, same rail as Brave Search) or on Sui mainnet over Sui Agent Payments (SuiPay MPP). Switch models with <code>POST /api/ai/v1/openrouter/chat/completions</code> and <code>body.model</code> (DeepSeek V4.1 Flash 1214, GLM-5.3, Inkling 2 Small, Claude Sonnet 5.6, Grok 4.7, GPT-5.6 Terra, and more). DeepSeek also sells a $0.50 prepaid pass for 100 calls. No account, no API key.</p>
       <a class="btn" href="/demo" style="display:inline-block;text-decoration:none">See a live paid call</a>
     </section>
 
@@ -1825,10 +1850,10 @@ curl https://passki.xyz/api/ai/v1/chat/completions \\
     "messages": [{"role": "user", "content": "Summarize this page"}]
   }'
 
-# or pay $0.005 USDC/call via SuiPay MPP (stealth + sponsored gas):
+# or pay per call via SuiPay MPP (stealth + sponsored gas). Pick any paid model:
 node passki-agent.mjs fetch juno-agent \\
-  https://passki.xyz/api/ai/v1/openrouter/deepseek-v4.1-flash-1214 \\
-  --method POST --data '{"prompt":"Audit vitalik.eth","reasoning_effort":"low"}' \\
+  https://passki.xyz/api/ai/v1/openrouter/chat/completions \\
+  --method POST --data '{"model":"claude-sonnet-5.6","prompt":"Audit vitalik.eth"}' \\
   --suipay-grant 0x&lt;grantId&gt; --stealth --sponsor-gas</pre>
     </section>
   </div>
