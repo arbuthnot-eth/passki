@@ -41,6 +41,15 @@ import {
 import { sha256Hex } from '../passki-ai-message.js';
 import type { NameAddressResolver } from './web4-open-models.js';
 import type { PasskiLicenseLedger } from './agents/passki-license-ledger.js';
+import {
+  attachGroundingToResponse,
+  groundWithBraveSearch,
+  injectGroundingMessage,
+  parseWebSearchOption,
+  withRefundNote,
+  type GroundingResult,
+  type WebSearchOption,
+} from './brave-ai-grounding.js';
 
 export const OPENROUTER_CHAT_URL = 'https://openrouter.ai/api/v1/chat/completions';
 /** Zero-cost key metadata. Health checks use this instead of a paid completion probe. */
@@ -380,6 +389,8 @@ async function upstreamReady(env: OpenRouterSuiPayEnv, deps: Pick<OpenRouterSuiP
 }
 
 export interface OpenRouterSuiPayEnv {
+  /** Optional Brave Search subscription token; when set, web_search grounding is sponsored. */
+  BRAVE_SEARCH_API_KEY?: string;
   AI?: { run: (model: string, input: Record<string, unknown>) => Promise<unknown> };
   OPENROUTER_API_KEY?: string;
   PASSKI_LICENSE_LEDGER?: DurableObjectNamespace<PasskiLicenseLedger>;
@@ -402,6 +413,8 @@ export interface OpenRouterSuiPayDeps {
   now?: () => number;
   getLedger?: (ns: DurableObjectNamespace<PasskiLicenseLedger>, name: string) => Promise<OpenRouterLedger>;
   health?: UpstreamHealth;
+  /** Mockable fetch for Brave Search grounding (tests). */
+  braveSearchFetch?: typeof fetch;
 }
 
 const defaultLedgerLookup: NonNullable<OpenRouterSuiPayDeps['getLedger']> = async (ns, name) => (await import('agents')).getAgentByName(ns, name) as never;
@@ -471,7 +484,7 @@ type ChatMessage = {
   tool_call_id?: string;
   tool_calls?: unknown[];
 };
-type ParsedPrompt = { messages: ChatMessage[]; stream: boolean; tools?: unknown[]; tool_choice?: unknown };
+type ParsedPrompt = { messages: ChatMessage[]; stream: boolean; tools?: unknown[]; tool_choice?: unknown; webSearch?: WebSearchOption };
 
 function messageReasoningContent(mm: Record<string, unknown>): string {
   const fromContent = typeof mm.reasoning_content === 'string' ? mm.reasoning_content.trim() : '';
@@ -483,6 +496,8 @@ const ALLOWED_PROMPT_FIELDS = new Set([
   'prompt', 'messages', 'model', 'stream', 'stop', 'tools', 'tool_choice',
   'temperature', 'max_tokens', 'max_completion_tokens', 'top_p', 'stream_options',
   'n', 'presence_penalty', 'frequency_penalty',
+  // Brave Search grounding; read separately and never forwarded upstream.
+  'web_search',
 ]);
 const ALLOWED_DEEPSEEK_MODELS = allowedNamesFor(PAID_MODELS[0]!);
 
@@ -574,7 +589,9 @@ function parsePrompt(bodyText: string, allowedModels: Set<string> | 'any-paid' =
   const bytes = size(tools) + size(tool_choice)
     + messages.reduce((n, m) => n + size(m.content) + size(m.reasoning_content) + size(m.name) + size(m.tool_call_id) + size(m.tool_calls), 0);
   if (bytes > MAX_PROMPT_BYTES) return { error: `Prompt is too long (max ${MAX_PROMPT_BYTES} bytes)` };
-  return { messages, stream: o.stream === true, ...(tools ? { tools } : {}), ...(tool_choice !== undefined ? { tool_choice } : {}) };
+  const ws = parseWebSearchOption(o.web_search);
+  if (!ws.ok) return { error: ws.error };
+  return { messages, stream: o.stream === true, ...(tools ? { tools } : {}), ...(tool_choice !== undefined ? { tool_choice } : {}), ...(ws.option ? { webSearch: ws.option } : {}) };
 }
 
 async function payoutAddress(resolveName: NameAddressResolver): Promise<string | null> {
@@ -677,7 +694,32 @@ export function extractPassSecret(headers: Headers): { secret: string; source: '
 const badPass = () => json({ error: { message: 'Send your pass secret in X-Passki-Pass or Authorization: Bearer', type: 'invalid_request' } }, 400);
 const showPass = (b: { left: number; expiresAt: number }) => ({ callsLeft: b.left, expiresAt: new Date(b.expiresAt).toISOString() });
 
-async function answerWithPass(secret: string, parsed: ParsedPrompt, env: OpenRouterSuiPayEnv, deps: OpenRouterSuiPayDeps, spec: PaidModelSpec = PAID_MODELS[0]!): Promise<Response> {
+
+type Grounded = Extract<GroundingResult, { kind: 'grounded' }>;
+
+/**
+ * Brave Search grounding for a paid call, run only after the payment / pass is verified.
+ * Brave payment is read from `X-Brave-Search-Payment` only, since `PAYMENT-SIGNATURE`
+ * pays for the AI call itself on these routes.
+ */
+async function groundPaidCall(
+  request: Request,
+  env: OpenRouterSuiPayEnv,
+  deps: OpenRouterSuiPayDeps,
+  parsed: ParsedPrompt,
+): Promise<{ parsed: ParsedPrompt; grounded: Grounded | null } | { response: Response }> {
+  if (!parsed.webSearch) return { parsed, grounded: null };
+  const g = await groundWithBraveSearch(parsed.webSearch, { messages: parsed.messages }, request.headers, {
+    fetchFn: deps.braveSearchFetch ?? deps.fetch,
+    subscriptionApiKey: env.BRAVE_SEARCH_API_KEY,
+    allowStandardX402Headers: false,
+    now: deps.now,
+  });
+  if (g.kind === 'response') return { response: g.response };
+  return { parsed: { ...parsed, messages: injectGroundingMessage(parsed.messages, g.block) }, grounded: g };
+}
+
+async function answerWithPass(secret: string, parsedIn: ParsedPrompt, request: Request, env: OpenRouterSuiPayEnv, deps: OpenRouterSuiPayDeps, spec: PaidModelSpec = PAID_MODELS[0]!): Promise<Response> {
   if (!passOk(secret)) return badPass();
   if (spec.id !== DEFAULT_PAID_MODEL_ID) {
     return json({ error: { message: 'Prepaid passes currently cover DeepSeek V4.1 Flash 1214 only. Pay per call for other paid models.', type: 'invalid_request' } }, 400);
@@ -690,12 +732,23 @@ async function answerWithPass(secret: string, parsed: ParsedPrompt, env: OpenRou
     const message = { unknown: 'There is no pass for this secret. Send the secret itself, not its hash', expired: 'This pass has expired', empty: 'This pass has no calls left' }[call.state];
     return json({ error: { message: `${message}. Load ${PASS_CALLS} calls at ${OPENROUTER_ROUTE_PATH}/pass/<sha256 of your secret>.`, type: 'pass_' + call.state } }, 403);
   }
+  let parsed = parsedIn;
+  let grounded: Grounded | null = null;
+  if (parsed.webSearch) {
+    const g = await groundPaidCall(request, env, deps, parsed);
+    if ('response' in g) {
+      const back = await Promise.resolve(ledger.giveCallBack(call.token)).catch(() => false);
+      return withRefundNote(g.response, back ? 'This pass call was not counted.' : 'This pass call could not be refunded automatically.');
+    }
+    parsed = g.parsed;
+    grounded = g.grounded;
+  }
   try {
     const answer = await askFor(env, deps, parsed, spec);
     await Promise.resolve(ledger.callDone(call.token)).catch(() => {});
     recordUsage(env.USAGE_STATS, 'pass_call', spec.id);
-    if (parsed.stream) return completionSseResponse(answer, { 'x-passki-pass-calls-left': String(call.left) }, clock(), spec.id);
-    return json({ ...completionBody(answer), pass: { callsLeft: call.left } }, 200, { 'x-passki-pass-calls-left': String(call.left) });
+    if (parsed.stream) return attachGroundingToResponse(completionSseResponse(answer, { 'x-passki-pass-calls-left': String(call.left) }, clock(), spec.id), grounded);
+    return attachGroundingToResponse(json({ ...completionBody(answer), pass: { callsLeft: call.left } }, 200, { 'x-passki-pass-calls-left': String(call.left) }), grounded);
   } catch (err) {
     checkAgain(deps, spec);
     const back = await Promise.resolve(ledger.giveCallBack(call.token)).catch(() => false);
@@ -899,11 +952,11 @@ async function handlePaidCall(
   if (new TextEncoder().encode(bodyText).length > MAX_BODY_BYTES) {
     return json({ error: { message: `Request body exceeds maximum size (${MAX_BODY_BYTES} bytes)`, type: 'payload_too_large' } }, 413);
   }
-  const parsed = parsePrompt(bodyText, allowedModels);
+  let parsed = parsePrompt(bodyText, allowedModels);
   if ('error' in parsed) return json({ error: { message: parsed.error, type: 'invalid_request' } }, 400);
 
   const passCred = extractPassSecret(request.headers);
-  if (passCred !== null) return answerWithPass(passCred.secret, parsed, env, deps, spec);
+  if (passCred !== null) return answerWithPass(passCred.secret, parsed, request, env, deps, spec);
 
   // Before any offer and before any payment is used up.
   if (!(await upstreamReady(env, deps, spec))) {
@@ -1068,6 +1121,21 @@ async function handlePaidCall(
 
   const { token = '', count = 1 } = (attempt as { token?: string; count?: number } | null) ?? {};
 
+  let grounded: Grounded | null = null;
+  if (parsed.webSearch) {
+    const g = await groundPaidCall(request, env, deps, parsed);
+    if ('response' in g) {
+      // No answer was delivered, so hand the AI payment back for the retry with X-Brave-Search-Payment.
+      const released = await Promise.resolve(ledger.giveBack(paidCall.ledgerKey, token)).then(() => true, () => false);
+      const retryHint = paidCall.isBase
+        ? `send the same request again with the same Base payment headers plus X-PAYMENT-TX-HASH: ${paidCall.txId} within 24 hours of paying.`
+        : 'send the same request again, with the same Authorization header, within 24 hours of paying.';
+      return withRefundNote(g.response, released ? `Your AI payment was not used: ${retryHint}` : 'Your AI payment could not be released automatically.');
+    }
+    parsed = g.parsed;
+    grounded = g.grounded;
+  }
+
   let answer: Answer | null = null, problem = '';
   try {
     answer = await askFor(env, deps, parsed, spec);
@@ -1113,10 +1181,10 @@ async function handlePaidCall(
   recordUsage(env.USAGE_STATS, 'paid_call', spec.id, paidCall.isBase ? 'base-x402' : 'suipay', usdcMicrosToUsd(paidCall.paid));
 
   if (parsed.stream) {
-    return completionSseResponse(answer, paidCall.receiptHeaders, clock(), spec.id);
+    return attachGroundingToResponse(completionSseResponse(answer, paidCall.receiptHeaders, clock(), spec.id), grounded);
   }
 
-  return json({
+  return attachGroundingToResponse(json({
     ...completionBody(answer),
     paid: {
       rail: paidCall.rail,
@@ -1130,7 +1198,7 @@ async function handlePaidCall(
       explorer: paidCall.explorer,
     },
     ...(paidCall.receipt !== undefined ? { receipt: paidCall.receipt } : {}),
-  }, 200, paidCall.receiptHeaders);
+  }, 200, paidCall.receiptHeaders), grounded);
 }
 
 export async function handleOpenRouterDeepSeek(request: Request, env: OpenRouterSuiPayEnv, deps: OpenRouterSuiPayDeps): Promise<Response> {

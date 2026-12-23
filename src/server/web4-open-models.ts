@@ -14,6 +14,13 @@
  *   POST /api/ai/v1/chat/completions — chat completion (JSON or stream: true SSE; free quota, signed agent, or prepaid pass via Bearer/X-Passki-Pass)
  *   GET  /api/ai/v1/usage            — caller's usage today + receipts
  */
+import {
+  attachGroundingToResponse,
+  groundWithBraveSearch,
+  injectGroundingMessage,
+  parseWebSearchOption,
+  type GroundingResult,
+} from './brave-ai-grounding.js';
 import type { PasskiX402Hub } from './agents/passki-x402-hub.js';
 import type { PasskiLicenseLedger } from './agents/passki-license-ledger.js';
 import {
@@ -1281,6 +1288,8 @@ function normalizeWorkersAiSseStream(
 // ── HTTP handlers (wired in index.ts) ─────────────────────────────────
 
 export interface Web4GatewayEnv extends Web4AiEnv, AiCapEnv, BatHolderEnv {
+  /** Optional Brave Search subscription token; when set, web_search grounding is sponsored. */
+  BRAVE_SEARCH_API_KEY?: string;
   PASSKI_AI_AGENT?: DurableObjectNamespace<PasskiAiAgent>;
   PASSKI_LICENSE_LEDGER?: DurableObjectNamespace<PasskiLicenseLedger>;
   CF_IP_SALT?: string;
@@ -1290,6 +1299,8 @@ export interface ChatCompletionsDeps {
   getPassLedger?: PassLedgerLookup;
   resolveAliasChains?: AliasChainsResolver;
   batFetch?: typeof fetch;
+  /** Mockable fetch for Brave Search grounding (tests). */
+  braveSearchFetch?: typeof fetch;
   now?: () => number;
   waitUntil?: (p: Promise<unknown>) => void;
 }
@@ -1534,12 +1545,13 @@ async function runStreamingCall(
  *   2. Signed `.passki.eth` agent (`X-Passki-Name/-Address/-Timestamp/-Signature`): higher daily quota + receipts.
  *   3. Anonymous community tier: small daily token quota per salted IP hash.
  */
-export async function handleChatCompletionsRequest(
+async function handleChatCompletionsRequestInner(
   request: Request,
   env: Web4GatewayEnv,
   resolveName: NameAddressResolver,
   getAgentByName: AiAgentLookup = defaultAiAgentLookup,
   deps: ChatCompletionsDeps = {},
+  groundingSlot: GroundingSlot = {},
 ): Promise<Response> {
   if (!env.AI) return apiError(503, 'Open-model gateway is not configured', 'unavailable');
 
@@ -1553,6 +1565,23 @@ export async function handleChatCompletionsRequest(
   }
   if (!req || typeof req !== 'object' || Array.isArray(req)) {
     return apiError(400, 'Body must be a JSON object', 'invalid_request_error');
+  }
+
+  // ── Optional Brave Search web grounding (`web_search`) — runs before any quota or pass call is used ──
+  const wsParsed = parseWebSearchOption((req as Web4ChatRequest & { web_search?: unknown }).web_search);
+  if (!wsParsed.ok) return apiError(400, wsParsed.error, 'invalid_request_error');
+  let grounded: Extract<GroundingResult, { kind: 'grounded' }> | null = null;
+  if (wsParsed.option) {
+    const g = await groundWithBraveSearch(wsParsed.option, req, request.headers, {
+      fetchFn: deps.braveSearchFetch,
+      subscriptionApiKey: env.BRAVE_SEARCH_API_KEY,
+      allowStandardX402Headers: true,
+      now: deps.now,
+    });
+    if (g.kind === 'response') return g.response;
+    grounded = g;
+    groundingSlot.grounded = g;
+    req = { ...req, messages: injectGroundingMessage(Array.isArray(req.messages) ? req.messages : [], g.block) };
   }
 
   const passCred = extractPassSecret(request.headers);
@@ -1739,6 +1768,22 @@ export async function handleChatCompletionsRequest(
   return jsonResponse(result, 200, { 'x-passki-tokens-remaining': String(Math.max(0, cap - settled.usedToday)), ...batHeaders });
 }
 
+export async function handleChatCompletionsRequest(
+  request: Request,
+  env: Web4GatewayEnv,
+  resolveName: NameAddressResolver,
+  getAgentByName: AiAgentLookup = defaultAiAgentLookup,
+  deps: ChatCompletionsDeps = {},
+): Promise<Response> {
+  const grounding: GroundingSlot = {};
+  const response = await handleChatCompletionsRequestInner(request, env, resolveName, getAgentByName, deps, grounding);
+  return attachGroundingToResponse(response, grounding.grounded ?? null);
+}
+
+interface GroundingSlot {
+  grounded?: Extract<GroundingResult, { kind: 'grounded' }> | null;
+}
+
 /**
  * GET /api/ai/v1/usage — today's usage and recent receipts for the caller:
  * a signed agent (sign over an empty body) or, unsigned, the caller's IP bucket.
@@ -1858,6 +1903,15 @@ export function renderWeb4AiConsoleHtml(opts?: { batSolanaRecipient?: string | n
     .thinking summary { cursor:pointer; font-size:0.75rem; font-family:ui-monospace,monospace; color:#93c5fd; user-select:none; }
     .thinking-body { margin-top:6px; font-size:0.8rem; color:#cbd5e1; white-space:pre-wrap; }
     .msg-meta { font-size:0.72rem; font-family:ui-monospace,monospace; color:#94a3b8; margin-top:8px; }
+    .web-curl { margin:0 0 12px; font-size:0.74rem; white-space:pre-wrap; word-break:break-all; }
+    .sources { margin-top:8px; border-top:1px dashed rgba(148,163,184,0.25); padding-top:6px; }
+    .sources summary { cursor:pointer; font-size:0.75rem; font-family:ui-monospace,monospace; color:#fb923c; user-select:none; }
+    .sources ol { margin:6px 0 0; padding-left:20px; font-size:0.78rem; }
+    .sources li { margin:2px 0; }
+    .sources a { color:#93c5fd; text-decoration:none; }
+    .sources a:hover { text-decoration:underline; }
+    .web-note { margin-top:6px; font-size:0.82rem; color:#fdba74; }
+    .web-note a { color:#93c5fd; }
     .traces { margin-top:8px; display:flex; flex-direction:column; gap:6px; }
     .trace-pill { font-size:0.75rem; font-family:ui-monospace,monospace; padding:6px 10px; border-radius:8px; background:rgba(16,185,129,0.12); border:1px solid rgba(52,211,153,0.32); color:#a7f3d0; }
     .composer { display:flex; gap:8px; }
@@ -1924,7 +1978,12 @@ export function renderWeb4AiConsoleHtml(opts?: { batSolanaRecipient?: string | n
           <input type="checkbox" id="ai-tools" checked />
           <span>Passki tools (names, .eth audit, PQ keys, payment links, gift card search)</span>
         </label>
+        <label class="toggle">
+          <input type="checkbox" id="ai-web-search" />
+          <span>Web Search (Brave x402) &middot; ground answers in live Brave Search results</span>
+        </label>
       </div>
+      <pre id="ai-web-curl" class="web-curl" hidden></pre>
 
       <div class="prompts">
         <button type="button" class="chip" data-prompt="Audit vitalik.eth vs brando.passki.eth live on Ethereum Mainnet and compare their scores.">Compare vitalik.eth vs brando.passki.eth</button>
@@ -2061,6 +2120,8 @@ node passki-agent.mjs fetch juno-agent \\
       var modelSel = document.getElementById('ai-model');
       var effortSel = document.getElementById('ai-effort');
       var toolsBox = document.getElementById('ai-tools');
+      var webBox = document.getElementById('ai-web-search');
+      var webCurl = document.getElementById('ai-web-curl');
       var paidSel = document.getElementById('paid-model');
       var paidPrice = document.getElementById('paid-price');
       var paidKya = document.getElementById('paid-kya');
@@ -2099,6 +2160,56 @@ node passki-agent.mjs fetch juno-agent \\
       }
       modelSel.addEventListener('change', syncEffortVisibility);
       syncEffortVisibility();
+
+      function syncWebCurl() {
+        if (!webCurl || !webBox) return;
+        webCurl.hidden = !webBox.checked;
+        webCurl.textContent = [
+          "curl https://passki.xyz/api/ai/v1/chat/completions \\\\",
+          "  -H 'content-type: application/json' \\\\",
+          "  -H 'x-brave-search-payment: <signed Brave Search x402 payment>' \\\\",
+          "  -d '" + JSON.stringify({ model: modelSel.value, web_search: true, messages: [{ role: 'user', content: 'What happened in AI this week?' }] }) + "'",
+          "# Brave Search is ~$0.005 Base USDC per query via x402. Without a payment you get Brave's 402 challenge back; pay at https://passki.xyz/brave-pay#search.",
+          "# Paid frontier routes: POST /api/ai/v1/openrouter/chat/completions with web_search: true (web search runs after the AI payment is verified)."
+        ].join('\\n');
+      }
+      if (webBox) {
+        webBox.addEventListener('change', syncWebCurl);
+        modelSel.addEventListener('change', syncWebCurl);
+        syncWebCurl();
+      }
+
+      function safeHref(url) {
+        try { var u = new URL(url); return (u.protocol === 'https:' || u.protocol === 'http:') ? u.href : ''; } catch (e) { return ''; }
+      }
+
+      function appendSources(div, sources) {
+        if (!sources || !sources.length) return;
+        var det = document.createElement('details');
+        det.className = 'sources';
+        det.open = sources.length <= 3;
+        var sum = document.createElement('summary');
+        sum.textContent = 'Sources · Brave Search (' + sources.length + ')';
+        var ol = document.createElement('ol');
+        sources.forEach(function (src) {
+          var li = document.createElement('li');
+          var href = safeHref(src && src.url);
+          if (href) {
+            var a = document.createElement('a');
+            a.href = href;
+            a.target = '_blank';
+            a.rel = 'noopener noreferrer';
+            a.textContent = (src.title || src.url);
+            li.appendChild(a);
+          } else {
+            li.textContent = (src && src.title) || '';
+          }
+          ol.appendChild(li);
+        });
+        det.appendChild(sum);
+        det.appendChild(ol);
+        div.appendChild(det);
+      }
 
       function appendMsg(role, text, meta, traces, reasoning) {
         var div = document.createElement('div');
@@ -2155,6 +2266,7 @@ node passki-agent.mjs fetch juno-agent \\
             messages: history.slice(-8)
           };
           if (!effortSel.hidden) payload.reasoning_effort = effortSel.value;
+          if (webBox && webBox.checked) payload.web_search = true;
           var reqHeaders = { 'content-type': 'application/json' };
           if (activeBatAddress) reqHeaders['x-passki-bat-address'] = activeBatAddress;
           if (activeBatAlias) reqHeaders['x-passki-alias'] = activeBatAlias;
@@ -2165,7 +2277,23 @@ node passki-agent.mjs fetch juno-agent \\
           });
           var data = await res.json();
           pending.remove();
-          if (!res.ok) {
+          if (res.status === 402 && data && data.source === 'brave-x402') {
+            var note = appendMsg('assistant', '');
+            var nd = document.createElement('div');
+            nd.className = 'web-note';
+            var acc = data.challenge && data.challenge.accepts && data.challenge.accepts[0];
+            var price = acc && acc.amount ? ('$' + (Number(acc.amount) / 1e6).toFixed(3).replace(/0+$/, '').replace(/\\.$/, '')) : '$0.005';
+            var net = acc && acc.network === 'eip155:8453' ? 'Base USDC' : ((acc && acc.network) || 'Base USDC');
+            nd.appendChild(document.createTextNode('Web search needs a Brave Search x402 payment (' + price + ' ' + net + ' per query). Agents sign Brave\\'s challenge and retry with the X-Brave-Search-Payment header. Or pay with Brave Wallet or Passkey at '));
+            var link = document.createElement('a');
+            link.href = '/brave-pay#search';
+            link.target = '_blank';
+            link.rel = 'noopener noreferrer';
+            link.textContent = '/brave-pay#search';
+            nd.appendChild(link);
+            nd.appendChild(document.createTextNode(', or untick Web Search to ask without live results.'));
+            note.appendChild(nd);
+          } else if (!res.ok) {
             appendMsg('assistant', (data && data.error && (data.error.message || data.error)) || 'Request failed (' + res.status + ')');
           } else {
             var msg = (data.choices && data.choices[0] && data.choices[0].message) || {};
@@ -2177,7 +2305,9 @@ node passki-agent.mjs fetch juno-agent \\
             var pk = data.passki || {};
             var q = pk.quota || {};
             var meta = (data.model || '') + ' (' + (pk.license || 'open weights') + ') · ' + ((data.usage && data.usage.total_tokens) || 0) + ' tokens · today ' + (q.usedToday || 0) + '/' + (q.capPerDay || '?');
-            appendMsg('assistant', reply, meta, pk.toolTrace || [], reasoning);
+            var aDiv = appendMsg('assistant', reply, meta, pk.toolTrace || [], reasoning);
+            var ws = data.passki_web_search;
+            if (ws && ws.grounded) appendSources(aDiv, ws.sources || []);
           }
         } catch (err) {
           pending.remove();
