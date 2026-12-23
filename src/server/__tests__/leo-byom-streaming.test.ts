@@ -2,7 +2,7 @@ import { Database } from 'bun:sqlite';
 import { describe, expect, test } from 'bun:test';
 import { CallPasses } from '../call-passes.js';
 import { renderPrivacyHtml } from '../handle-profile.js';
-import { handlePassBalance, OPENROUTER_ROUTE_PATH } from '../openrouter-suipay.js';
+import { handlePassBalance, OPENROUTER_ROUTE_PATH, PASS_MAX_PROMPT_BYTES } from '../openrouter-suipay.js';
 import {
   handleChatCompletionsRequest,
   handleModelsRequest,
@@ -661,6 +661,71 @@ describe('Brave Leo BYOM compatibility', () => {
     const sse = await readSse(res);
     expect(sse.done).toBe(true);
     expect((sse.frames[0]?.choices as Array<{ delta?: { content?: string } }>)?.[0]?.delta?.content).toBe('fallback json reply');
+    expect(book.passes.balance(HASH)?.left).toBe(1);
+  });
+
+  test('streaming BYOM forwards assistant reasoning_content and counts it toward PASS_MAX_PROMPT_BYTES', async () => {
+    const seenPayloads: Array<Record<string, unknown>> = [];
+    const book = makePassBook();
+    book.seed(2);
+    const envStream: any = {
+      AI: {
+        async run(_model: string, input: Record<string, unknown>) {
+          seenPayloads.push(input);
+          return {
+            choices: [{ message: { content: 'second answer', reasoning_content: 'second thought' } }],
+            usage: { prompt_tokens: 12, completion_tokens: 8, total_tokens: 20 },
+          };
+        },
+      },
+      PASSKI_LICENSE_LEDGER: {},
+    };
+
+    const okRes = await handleChatCompletionsRequest(
+      postChat({
+        model: 'deepseek-v4.1-flash-1214',
+        stream: true,
+        messages: [
+          { role: 'user', content: [{ type: 'text', text: 'first question' }] },
+          { role: 'assistant', content: [{ type: 'text', text: 'first answer' }], reasoning_content: 'prior chain of thought' },
+          { role: 'user', content: 'follow up' },
+        ],
+      }, { authorization: `Bearer ${SECRET}` }),
+      envStream,
+      async () => [],
+      undefined,
+      { getPassLedger: book.getPassLedger, now: () => NOW },
+    );
+    expect(okRes.status).toBe(200);
+    const sse = await readSse(okRes);
+    expect(sse.done).toBe(true);
+    const firstDelta = (sse.frames[0]?.choices as Array<{ delta?: { content?: string; reasoning_content?: string } }>)?.[0]?.delta;
+    expect(firstDelta?.content).toBe('second answer');
+    expect(firstDelta?.reasoning_content).toBe('second thought');
+    const sentMessages = seenPayloads[0]?.messages as Array<Record<string, unknown>>;
+    expect(sentMessages.find((m) => m.role === 'assistant')).toEqual({
+      role: 'assistant',
+      content: 'first answer',
+      reasoning_content: 'prior chain of thought',
+    });
+
+    // Oversized reasoning_content cannot bypass the 16,000-byte prepaid pass cap (no call charged).
+    const bigRes = await handleChatCompletionsRequest(
+      postChat({
+        model: 'deepseek-v4.1-flash-1214',
+        stream: true,
+        messages: [
+          { role: 'user', content: 'short' },
+          { role: 'assistant', content: 'ok', reasoning_content: 'x'.repeat(PASS_MAX_PROMPT_BYTES + 1) },
+          { role: 'user', content: 'next' },
+        ],
+      }, { authorization: `Bearer ${SECRET}` }),
+      envStream,
+      async () => [],
+      undefined,
+      { getPassLedger: book.getPassLedger, now: () => NOW },
+    );
+    expect(bigRes.status).toBe(413);
     expect(book.passes.balance(HASH)?.left).toBe(1);
   });
 });

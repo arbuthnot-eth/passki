@@ -84,7 +84,7 @@ const note = (h: UpstreamHealth, ok: boolean, now: number) => { h.ok = ok; h.unt
 
 type Completion = {
   id?: string; model?: string; provider?: string;
-  choices?: Array<{ message?: { content?: string | null; reasoning?: string | null }; finish_reason?: string }>;
+  choices?: Array<{ message?: { content?: string | null; reasoning?: string | null; reasoning_content?: string | null }; finish_reason?: string }>;
   usage?: unknown;
 };
 type Provider = 'cloudflare' | 'openrouter';
@@ -204,7 +204,13 @@ export async function handleOpenRouterTerms(env: OpenRouterSuiPayEnv, origin: st
   });
 }
 
-type ChatMessage = { role: 'system' | 'user' | 'assistant'; content: string };
+type ChatMessage = { role: 'system' | 'user' | 'assistant'; content: string; reasoning_content?: string };
+
+function messageReasoningContent(mm: Record<string, unknown>): string {
+  const fromContent = typeof mm.reasoning_content === 'string' ? mm.reasoning_content.trim() : '';
+  if (fromContent) return fromContent;
+  return typeof mm.reasoning === 'string' ? mm.reasoning.trim() : '';
+}
 
 const ALLOWED_PROMPT_FIELDS = new Set([
   'prompt', 'messages', 'model', 'stream', 'stop', 'tools', 'tool_choice',
@@ -260,12 +266,17 @@ function parsePrompt(bodyText: string): { messages: ChatMessage[]; stream: boole
       if (!mm || typeof mm !== 'object' || text === null || !['system', 'user', 'assistant'].includes(String(mm.role))) {
         return { error: 'each message needs role system|user|assistant and string content' };
       }
-      messages.push({ role: mm.role as ChatMessage['role'], content: text });
+      const msg: ChatMessage = { role: mm.role as ChatMessage['role'], content: text };
+      if (msg.role === 'assistant') {
+        const reasoning = messageReasoningContent(mm);
+        if (reasoning) msg.reasoning_content = reasoning;
+      }
+      messages.push(msg);
     }
   } else {
     return { error: 'Send exactly one of prompt or messages' };
   }
-  const bytes = messages.reduce((n, m) => n + new TextEncoder().encode(m.content).length, 0);
+  const bytes = messages.reduce((n, m) => n + new TextEncoder().encode(m.content).length + new TextEncoder().encode(m.reasoning_content || '').length, 0);
   if (bytes > MAX_PROMPT_BYTES) return { error: `Prompt is too long (max ${MAX_PROMPT_BYTES} bytes)` };
   return { messages, stream: o.stream === true };
 }
@@ -310,6 +321,7 @@ function checkAgain(deps: OpenRouterSuiPayDeps) {
 
 function completionBody({ data, provider }: Answer) {
   const choice = data.choices![0]!;
+  const reasoning = messageReasoningContent((choice.message ?? {}) as Record<string, unknown>);
   return {
     id: data.id ?? null,
     object: 'chat.completion',
@@ -317,7 +329,7 @@ function completionBody({ data, provider }: Answer) {
     provider,
     upstreamProvider: data.provider ?? null,
     completion: choice.message?.content ?? '',
-    ...(choice.message?.reasoning ? { reasoning: choice.message.reasoning } : {}),
+    ...(reasoning ? { reasoning, reasoning_content: reasoning } : {}),
     finishReason: choice.finish_reason ?? null,
     usage: data.usage ?? null,
   };
@@ -325,11 +337,12 @@ function completionBody({ data, provider }: Answer) {
 
 function completionSseResponse({ data }: Answer, headers: Record<string, string> = {}, nowMs = Date.now()): Response {
   const choice = data.choices![0]!;
+  const reasoning = messageReasoningContent((choice.message ?? {}) as Record<string, unknown>);
   const id = data.id || `chatcmpl-passki-${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
   const created = Math.floor(nowMs / 1000);
   const model = 'deepseek-v4.1-flash-1214';
   const delta: Record<string, string> = { role: 'assistant', content: choice.message?.content ?? '' };
-  if (choice.message?.reasoning) delta.reasoning_content = choice.message.reasoning;
+  if (reasoning) delta.reasoning_content = reasoning;
   const finishReason = choice.finish_reason ?? 'stop';
   const sseBody =
     `data: ${JSON.stringify({ id, object: 'chat.completion.chunk', created, model, choices: [{ index: 0, delta, finish_reason: null }] })}\n\n` +
