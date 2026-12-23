@@ -259,6 +259,10 @@ export interface VerifyBaseX402Deps {
   fetchBaseTx?: (txHash: Hex) => Promise<BaseTxReceiptFacts | null>;
   /** Returns true when this exact ledgerKey was already bound to this route (e.g. post-502 retry in tries or idempotent pass_buys). */
   isKnownRetry?: (ledgerKey: string) => Promise<boolean>;
+  /** The transaction that already settled this signed payment for this exact request, if any. */
+  findSettlement?: (auth: string) => Promise<string | null>;
+  /** Called as soon as the facilitator reports a settlement, before anything else can fail. */
+  saveSettlement?: (auth: string, txHash: Hex) => Promise<void>;
   consumeDigest: (ledgerKey: string, check: { paid: bigint; payer: Address; txHash: Hex }) => Promise<boolean>;
   /** Override backoff delay (ms) between receipt polls after facilitator settlement (defaults to 400ms; 0 when fetchBaseTx is mocked). */
   receiptRetryDelayMs?: number;
@@ -389,7 +393,17 @@ export async function verifyBaseX402Payment(
       ? deps.fetchBaseTx(hash)
       : fetchBaseTxReceipt(hash, deps.rpcUrl || DEFAULT_BASE_RPC_URL, fetchImpl);
 
-  let txHash: Hex | null = decoded.txHash;
+  // The same signed request sent again after we settled it: use that transaction, never settle twice.
+  const authKey = `${decoded.authorization.from}:${decoded.authorization.nonce}`.toLowerCase();
+  let settledBefore: string | null;
+  try {
+    settledBefore = (await deps.findSettlement?.(authKey)) ?? null;
+  } catch {
+    return { ok: false, status: 503, error: 'Payment ledger unavailable. Send the same request again shortly.' };
+  }
+
+  let txHash: Hex | null = decoded.txHash ?? (settledBefore as Hex | null);
+  const isOwnSettlement = txHash !== null && txHash === settledBefore;
   let settledByFacilitator = false;
   let receipt: BaseTxReceiptFacts | null = null;
   let verifiedAuth: VerifiedBaseEip3009Payment;
@@ -425,6 +439,8 @@ export async function verifyBaseX402Payment(
     if (!settled.ok) return settled;
     txHash = settled.txHash;
     settledByFacilitator = true;
+    // If this fails the payment still counts; only a resend without the transaction hash would not find it.
+    await deps.saveSettlement?.(authKey, txHash).catch(() => undefined);
 
     // Poll Base RPC briefly to absorb normal 1-3s indexing lag behind the facilitator.
     const baseDelay = deps.receiptRetryDelayMs ?? (deps.fetchBaseTx ? 0 : DEFAULT_FACILITATOR_RETRY_DELAY_MS);
@@ -449,7 +465,7 @@ export async function verifyBaseX402Payment(
         ok: false,
         status: 503,
         txHash,
-        error: `Facilitator settled payment ${txHash}, but Base RPC has not indexed it yet. Retry shortly with X-PAYMENT-TX-HASH: ${txHash} (and X-PAYMENT-BINDING signed by ${verifiedAuth.buyer} if needed).`,
+        error: `Facilitator settled payment ${txHash}, but Base RPC has not indexed it yet. Send the same request again shortly; you will not be charged twice.`,
       };
     }
   } else {
@@ -458,6 +474,9 @@ export async function verifyBaseX402Payment(
       receipt = await loadReceipt(txHash);
     } catch (err) {
       return { ok: false, status: 503, error: `Base RPC unavailable: ${err instanceof Error ? err.message : 'fetch failed'}` };
+    }
+    if (!receipt && isOwnSettlement) {
+      return { ok: false, status: 503, txHash, error: `Your payment ${txHash} settled, but Base RPC has not indexed it yet. Send the same request again shortly.` };
     }
     if (!receipt) {
       return { ok: false, status: 402, error: 'Base transaction not found or not yet confirmed on mainnet' };
@@ -500,9 +519,9 @@ export async function verifyBaseX402Payment(
     }
 
     const priorBound =
-      !saltBound && !sigBound && deps.isKnownRetry
+      isOwnSettlement || (!saltBound && !sigBound && deps.isKnownRetry
         ? await deps.isKnownRetry(baseLedgerKey(txHash))
-        : false;
+        : false);
 
     if (!saltBound && !sigBound && !priorBound) {
       return {

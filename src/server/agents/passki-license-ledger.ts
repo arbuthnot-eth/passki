@@ -47,6 +47,8 @@ export class PasskiLicenseLedger extends Agent<Record<string, unknown>> {
   async finish(receipt: LicenseReceipt, token: string) { return this.#tries.finish(receipt, token); }
   async giveBack(digest: string, token: string) { this.#tries.giveBack(digest, token); }
   async hasTry(digest: string) { return this.#tries.has(digest); }
+  async saveSettlement(auth: string, request: string, txHash: string) { this.#tries.saveSettlement(auth, request, txHash); }
+  async findSettlement(auth: string, request: string) { return this.#tries.findSettlement(auth, request); }
 
   // ── Prepaid calls (src/server/call-passes.ts) ──
 

@@ -16,6 +16,19 @@ export type TryResult = { state: 'go'; token: string; count: number } | { state:
 export class PaymentTries {
   constructor(private readonly sql: Sql) {
     sql`CREATE TABLE IF NOT EXISTS tries (digest TEXT PRIMARY KEY, token TEXT NOT NULL, busy_until INTEGER NOT NULL, count INTEGER NOT NULL)`;
+    sql`CREATE TABLE IF NOT EXISTS settlements (auth TEXT PRIMARY KEY, request TEXT NOT NULL, tx_hash TEXT NOT NULL)`;
+  }
+
+  /**
+   * Remember which transaction settled a signed Base payment, so the buyer can send the same request again. The
+   * request hash is part of the match because the signature is public once it is on chain, but the prompt is not.
+   */
+  saveSettlement(auth: string, request: string, txHash: string): void {
+    this.sql`INSERT OR IGNORE INTO settlements (auth, request, tx_hash) VALUES (${auth}, ${request}, ${txHash})`;
+  }
+
+  findSettlement(auth: string, request: string): string | null {
+    return this.sql<{ tx_hash: string }>`SELECT tx_hash FROM settlements WHERE auth = ${auth} AND request = ${request}`[0]?.tx_hash ?? null;
   }
 
   /** Reserve a payment for one try. */

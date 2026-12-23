@@ -35,6 +35,7 @@ import {
   verifyBaseX402Payment,
   type BaseTxReceiptFacts,
 } from './base-x402-verify.js';
+import { sha256Hex } from '../passki-ai-message.js';
 import type { NameAddressResolver } from './web4-open-models.js';
 import type { PasskiLicenseLedger } from './agents/passki-license-ledger.js';
 
@@ -74,7 +75,7 @@ const UPSTREAM_TIMEOUT_MS = 60_000;
 
 export type PassLedger = Pick<PasskiLicenseLedger, 'passBalance' | 'takeCall' | 'callDone' | 'giveCallBack'>;
 type OpenRouterLedger = Pick<PasskiLicenseLedger, 'begin' | 'finish' | 'giveBack' | 'buyPass'> &
-  Partial<Pick<PasskiLicenseLedger, 'hasTry' | 'hasPassBuy'>> &
+  Partial<Pick<PasskiLicenseLedger, 'hasTry' | 'hasPassBuy' | 'findSettlement' | 'saveSettlement'>> &
   PassLedger;
 
 /** Whether DeepSeek answered lately. Kept per Worker instance. Only the result: a Worker can't wait on another request's fetch. */
@@ -404,6 +405,12 @@ export async function handlePassBalance(request: Request, env: OpenRouterSuiPayE
   return b ? json({ pass: showPass(b) }) : json({ error: { message: 'There is no pass for this secret', type: 'pass_unknown' } }, 404);
 }
 
+/** Lets a buyer finish a paid request by sending exactly the same one again. */
+const settlementStore = (ledger: OpenRouterLedger, requestHash: string) => ({
+  findSettlement: async (auth: string) => (ledger.findSettlement ? await ledger.findSettlement(auth, requestHash) : null),
+  saveSettlement: async (auth: string, txHash: string) => { await ledger.saveSettlement?.(auth, requestHash, txHash); },
+});
+
 /** POST …/pass/<hash>: pay $0.50 (SuiPay or Base USDC x402), load 100 calls. */
 export async function handleBuyPass(request: Request, env: OpenRouterSuiPayEnv, deps: OpenRouterSuiPayDeps): Promise<Response> {
   if (!env.PASSKI_LICENSE_LEDGER) return json({ error: { message: 'Payment ledger unavailable', type: 'unavailable' } }, 503);
@@ -464,6 +471,7 @@ export async function handleBuyPass(request: Request, env: OpenRouterSuiPayEnv, 
     if ('error' in baseInput) return ask(baseInput.error);
     const ledger = await (deps.getLedger ?? defaultLedgerLookup)(env.PASSKI_LICENSE_LEDGER, LEDGER_NAME);
     let balance = null as { left: number; expiresAt: number } | null;
+    const requestHash = await sha256Hex(resource);
     const verified = await verifyBaseX402Payment(
       baseInput,
       { payTo: basePayTo, amount: BigInt(PASS_PRICE_USDC_MICROS), resource, maxAgeMs: MAX_PAYMENT_AGE_MS, requirement: baseRequirement, now: deps.now?.() },
@@ -473,6 +481,7 @@ export async function handleBuyPass(request: Request, env: OpenRouterSuiPayEnv, 
         facilitatorApiKey: env.X402_FACILITATOR_API_KEY,
         fetch: deps.fetch,
         fetchBaseTx: deps.fetchBaseTx,
+        ...settlementStore(ledger, requestHash),
         isKnownRetry: async (ledgerKey) => (ledger.hasPassBuy ? Boolean(await ledger.hasPassBuy(ledgerKey, hash)) : false),
         consumeDigest: async (ledgerKey, check) => {
           balance = await ledger.buyPass({
@@ -647,6 +656,7 @@ export async function handleOpenRouterDeepSeek(request: Request, env: OpenRouter
   let paidCall: VerifiedPaidCall;
 
   if (baseInput !== null) {
+    const requestHash = await sha256Hex(`${resource}\n${bodyText}`);
     const verified = await verifyBaseX402Payment(
       baseInput,
       { payTo: basePayTo!, amount: BigInt(price), resource, maxAgeMs: MAX_PAYMENT_AGE_MS, requirement: baseRequirement!, now: deps.now?.() },
@@ -656,6 +666,7 @@ export async function handleOpenRouterDeepSeek(request: Request, env: OpenRouter
         facilitatorApiKey: env.X402_FACILITATOR_API_KEY,
         fetch: deps.fetch,
         fetchBaseTx: deps.fetchBaseTx,
+        ...settlementStore(ledger, requestHash),
         isKnownRetry: async (ledgerKey) => (ledger.hasTry ? Boolean(await ledger.hasTry(ledgerKey)) : false),
         consumeDigest: async (ledgerKey) => {
           attempt = await ledger.begin(ledgerKey, clock());
