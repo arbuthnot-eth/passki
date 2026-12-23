@@ -3946,6 +3946,7 @@ body::before {
   align-items: center;
   justify-content: center;
 }
+.ski-eth-x-btn[hidden] { display: none; }
 .ski-eth-x-btn {
   display: inline-flex;
   align-items: center;
