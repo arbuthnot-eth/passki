@@ -2996,8 +2996,7 @@ async function raceNsQuotes(usdcAmount: bigint): Promise<NsQuoteResult> {
   // Try Aftermath aggregator — it races 15+ DEXes internally
   try {
     const { Aftermath } = await import('aftermath-ts-sdk');
-    const af = new Aftermath('MAINNET');
-    await af.init();
+    const af = await Aftermath.create({ network: 'MAINNET' });
     const router = af.Router();
 
     const route = await router.getCompleteTradeRouteGivenAmountIn({
