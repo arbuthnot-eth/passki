@@ -2152,37 +2152,8 @@ app.get('/', async (c) => {
   });
 });
 
-// ── Squids spec (Walrus-hosted markdown, edge-cached) ──
-const SQUIDS_BLOB = 'Cplsr0QVx14gd7bkdBW2zSyCCdz0TmXKlMfTDOm9L50';
-app.get('/squids', async (c) => {
-  // Serve from CF edge cache — Walrus fetch only on cache miss
-  // Version in cache key — bump to bust cache on content changes
-  const cacheKey = new Request('https://passki.xyz/squids?v=3');
-  const cache = caches.default;
-  const cached = await cache.match(cacheKey);
-  if (cached) return cached;
-
-  const md = await fetch(`https://aggregator.walrus-mainnet.walrus.space/v1/blobs/${SQUIDS_BLOB}`).then(r => r.text());
-  const html = `<!DOCTYPE html>
-<html lang="en"><head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Rumble Your Squids — Keyless IKA-Native Agents</title>
-<meta property="og:title" content="Rumble Your Squids — Keyless IKA-Native Agents">
-<meta property="og:description" content="Zero private keys on Cloudflare Workers. Agents sign via IKA 2PC-MPC. Cross-chain DeFi from the edge.">
-<meta property="og:url" content="https://passki.xyz/squids">
-<meta property="og:site_name" content="passki.xyz">
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/github-markdown-css/5.5.1/github-markdown-dark.min.css">
-<style>body{background:#0d1117;padding:2rem;display:flex;justify-content:center}.markdown-body{max-width:900px;width:100%;padding:2rem}</style>
-<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"><\/script>
-</head><body>
-<article class="markdown-body" id="content"></article>
-<script>document.getElementById('content').innerHTML=marked.parse(${JSON.stringify(md)});<\/script>
-<script src="/dist/embed.js"><\/script>
-</body></html>`;
-  const res = new Response(html, { headers: { 'content-type': 'text/html;charset=utf-8', 'cache-control': 'public, max-age=3600' } });
-  c.executionCtx.waitUntil(cache.put(cacheKey, res.clone()));
-  return res;
-});
+// /squids rendered a Walrus blob that has since expired; its subject (keyless agents) lives on /demo.
+app.get('/squids', (c) => c.redirect('/demo', 301));
 
 // ── JSON-RPC proxy (same-origin, avoids CORS for browser-side IKA SDK) ──
 // Forwards to multiple Sui fullnodes with fallback.

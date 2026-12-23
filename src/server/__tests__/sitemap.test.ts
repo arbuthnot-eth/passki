@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'bun:test';
 import { Hono } from 'hono';
 import {
@@ -21,9 +22,16 @@ describe('passki.xyz sitemap and robots.txt', () => {
     const xml = sitemapXml();
     expect(SITEMAP_PATHS).toEqual([
       '/',
+      '/ai',
+      '/developers',
+      '/check',
+      '/pay-per-use',
+      '/demo',
+      '/partners',
       '/brave-pay',
-      '/squids',
       '/embed',
+      '/privacy',
+      '/manifesto',
     ]);
     for (const path of SITEMAP_PATHS) {
       expect(xml).toContain(`<loc>${SITEMAP_ORIGIN}${path}</loc>`);
@@ -55,7 +63,8 @@ describe('passki.xyz sitemap and robots.txt', () => {
     expect(res.headers.get('content-type') || '').toMatch(/^application\/xml\b/);
     const body = await res.text();
     expect(body).toBe(sitemapXml());
-    expect(body).toContain(`${SITEMAP_ORIGIN}/squids`);
+    expect(body).toContain(`${SITEMAP_ORIGIN}/ai`);
+    expect(body).not.toContain('/squids');
   });
 
   test('GET /robots.txt returns 200 and references the sitemap', async () => {
@@ -67,5 +76,12 @@ describe('passki.xyz sitemap and robots.txt', () => {
     expect(body).toContain(`Sitemap: ${SITEMAP_ORIGIN}/sitemap.xml`);
     expect(body).toContain('Disallow: /api/');
     expect(body).toContain('Disallow: /agents/');
+  });
+
+  // /squids rendered a Walrus blob that has expired; it showed the raw BLOB_NOT_FOUND error as the page.
+  test('/squids is retired with a permanent redirect to /demo', () => {
+    const src = readFileSync(new URL('../index.ts', import.meta.url), 'utf8');
+    expect(src).toContain("app.get('/squids', (c) => c.redirect('/demo', 301));");
+    expect(src).not.toContain('SQUIDS_BLOB');
   });
 });
