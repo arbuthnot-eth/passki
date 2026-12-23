@@ -65,19 +65,35 @@ const note = (h: UpstreamHealth, ok: boolean, now: number) => { h.ok = ok; h.unt
 
 type Completion = {
   id?: string; model?: string; provider?: string;
-  choices?: Array<{ message?: { content?: string | null; reasoning?: string | null; reasoning_content?: string | null }; finish_reason?: string }>;
+  choices?: Array<{ message?: { content?: string | null; reasoning?: string | null; reasoning_content?: string | null; tool_calls?: unknown }; finish_reason?: string }>;
+  tool_calls?: unknown;
   usage?: unknown;
 };
 type Provider = 'cloudflare' | 'openrouter';
+type AskOptions = { tools?: unknown[]; tool_choice?: unknown };
+
+function completionToolCalls(data: Completion): unknown[] {
+  const fromMessage = data.choices?.[0]?.message?.tool_calls;
+  if (Array.isArray(fromMessage) && fromMessage.length) return fromMessage;
+  return Array.isArray(data.tool_calls) && data.tool_calls.length ? data.tool_calls : [];
+}
+
+function askPayload(messages: ChatMessage[], maxTokens: number, extra?: AskOptions): Record<string, unknown> {
+  const payload: Record<string, unknown> = { messages, max_tokens: maxTokens };
+  if (extra?.tools) payload.tools = extra.tools;
+  if (extra?.tool_choice !== undefined) payload.tool_choice = extra.tool_choice;
+  return payload;
+}
 
 /** Cloudflare first, then OpenRouter if there is a key and Cloudflare gave no completion at all. Throws when neither did. */
-async function askDeepSeek(env: OpenRouterSuiPayEnv, f: typeof fetch, messages: ChatMessage[], maxTokens: number, timeoutMs: number): Promise<{ data: Completion; provider: Provider }> {
+async function askDeepSeek(env: OpenRouterSuiPayEnv, f: typeof fetch, messages: ChatMessage[], maxTokens: number, timeoutMs: number, extra?: AskOptions): Promise<{ data: Completion; provider: Provider }> {
   let problem = 'DeepSeek returned no answer';
+  const payload = askPayload(messages, maxTokens, extra);
   if (env.AI) {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const late = new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error('timeout')), timeoutMs); });
-      const data = await Promise.race([env.AI.run(CLOUDFLARE_DEEPSEEK_MODEL, { messages, max_tokens: maxTokens }), late]) as Completion;
+      const data = await Promise.race([env.AI.run(CLOUDFLARE_DEEPSEEK_MODEL, payload), late]) as Completion;
       if (data?.choices?.[0]) return { data, provider: 'cloudflare' };
     } catch { problem = 'DeepSeek could not be reached'; } finally { clearTimeout(timer); }
   }
@@ -85,7 +101,7 @@ async function askDeepSeek(env: OpenRouterSuiPayEnv, f: typeof fetch, messages: 
     const r = await f(OPENROUTER_CHAT_URL, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${env.OPENROUTER_API_KEY}`, 'HTTP-Referer': 'https://passki.xyz', 'X-Title': 'Passki' },
-      body: JSON.stringify({ model: DEEPSEEK_V41_FLASH_MODEL, messages, max_tokens: maxTokens }),
+      body: JSON.stringify({ model: DEEPSEEK_V41_FLASH_MODEL, ...payload }),
       signal: AbortSignal.timeout(timeoutMs),
     }).catch(() => null);
     const data = r?.ok ? await r.json().catch(() => null) as Completion | null : null;
@@ -113,7 +129,7 @@ async function upstreamReady(env: OpenRouterSuiPayEnv, deps: Pick<OpenRouterSuiP
 }
 
 export interface OpenRouterSuiPayEnv {
-  AI?: { run: (model: string, input: { messages: ChatMessage[]; max_tokens: number }) => Promise<unknown> };
+  AI?: { run: (model: string, input: Record<string, unknown>) => Promise<unknown> };
   OPENROUTER_API_KEY?: string;
   PASSKI_LICENSE_LEDGER?: DurableObjectNamespace<PasskiLicenseLedger>;
 }
@@ -156,7 +172,7 @@ export async function handleOpenRouterTerms(env: OpenRouterSuiPayEnv, origin: st
     ...OPENROUTER_MODEL_ENTRY,
     url: `${origin}${OPENROUTER_ROUTE_PATH}`,
     available: Boolean((env.AI || env.OPENROUTER_API_KEY) && env.PASSKI_LICENSE_LEDGER && await upstreamReady(env, deps)),
-    request: { prompt: 'string (or messages: [{role, content}])', maxBytes: MAX_PROMPT_BYTES },
+    request: { prompt: 'string (or messages: [{role, content, reasoning_content?, tool_calls?, tool_call_id?, name?}])', tools: 'optional OpenAI-style tools array', tool_choice: 'optional tool_choice', maxBytes: MAX_PROMPT_BYTES },
     pass: {
       calls: PASS_CALLS, priceUsd: PASS_PRICE_USDC_MICROS / 1e6, validDays: PASS_DAYS,
       secret: PASS_SECRET_HELP,
@@ -168,7 +184,15 @@ export async function handleOpenRouterTerms(env: OpenRouterSuiPayEnv, origin: st
   });
 }
 
-type ChatMessage = { role: 'system' | 'user' | 'assistant'; content: string; reasoning_content?: string };
+type ChatMessage = {
+  role: 'system' | 'user' | 'assistant' | 'tool';
+  content: string;
+  reasoning_content?: string;
+  name?: string;
+  tool_call_id?: string;
+  tool_calls?: unknown[];
+};
+type ParsedPrompt = { messages: ChatMessage[]; tools?: unknown[]; tool_choice?: unknown };
 
 function messageReasoningContent(mm: Record<string, unknown>): string {
   const fromContent = typeof mm.reasoning_content === 'string' ? mm.reasoning_content.trim() : '';
@@ -176,12 +200,26 @@ function messageReasoningContent(mm: Record<string, unknown>): string {
   return typeof mm.reasoning === 'string' ? mm.reasoning.trim() : '';
 }
 
-function parsePrompt(bodyText: string): { messages: ChatMessage[] } | { error: string } {
+function parsePrompt(bodyText: string): ParsedPrompt | { error: string } {
   let b: unknown;
   try { b = JSON.parse(bodyText); } catch { return { error: 'Body must be JSON' }; }
   if (!b || typeof b !== 'object' || Array.isArray(b)) return { error: 'Body must be a JSON object' };
   const o = b as Record<string, unknown>;
-  for (const k of Object.keys(o)) if (k !== 'prompt' && k !== 'messages') return { error: `Unknown field "${k}"; only prompt or messages are accepted` };
+  for (const k of Object.keys(o)) if (k !== 'prompt' && k !== 'messages' && k !== 'tools' && k !== 'tool_choice') {
+    return { error: `Unknown field "${k}"; only prompt, messages, tools, or tool_choice are accepted` };
+  }
+  let tools: unknown[] | undefined;
+  if (o.tools !== undefined) {
+    if (!Array.isArray(o.tools)) return { error: 'tools must be an array' };
+    tools = o.tools;
+  }
+  let tool_choice: unknown;
+  if (o.tool_choice !== undefined) {
+    if (typeof o.tool_choice !== 'string' && (typeof o.tool_choice !== 'object' || o.tool_choice === null || Array.isArray(o.tool_choice))) {
+      return { error: 'tool_choice must be a string or object' };
+    }
+    tool_choice = o.tool_choice;
+  }
   let messages: ChatMessage[];
   if (typeof o.prompt === 'string' && o.messages === undefined) {
     if (!o.prompt.trim()) return { error: 'prompt must be non-empty' };
@@ -191,22 +229,40 @@ function parsePrompt(bodyText: string): { messages: ChatMessage[] } | { error: s
     messages = [];
     for (const m of o.messages as unknown[]) {
       const mm = m as Record<string, unknown>;
-      if (!mm || typeof mm !== 'object' || typeof mm.content !== 'string' || !['system', 'user', 'assistant'].includes(String(mm.role))) {
-        return { error: 'each message needs role system|user|assistant and string content' };
+      const role = String(mm?.role ?? '');
+      if (!mm || typeof mm !== 'object' || !['system', 'user', 'assistant', 'tool'].includes(role)) {
+        return { error: 'each message needs role system|user|assistant|tool and string content' };
       }
-      const msg: ChatMessage = { role: mm.role as ChatMessage['role'], content: mm.content };
+      if (role === 'tool') {
+        if (typeof mm.content !== 'string' || typeof mm.tool_call_id !== 'string' || !mm.tool_call_id) {
+          return { error: 'tool messages need string content and tool_call_id' };
+        }
+        const toolMsg: ChatMessage = { role: 'tool', content: mm.content, tool_call_id: mm.tool_call_id };
+        if (typeof mm.name === 'string' && mm.name) toolMsg.name = mm.name;
+        messages.push(toolMsg);
+        continue;
+      }
+      const toolCalls = role === 'assistant' && Array.isArray(mm.tool_calls) ? mm.tool_calls : undefined;
+      const content = typeof mm.content === 'string' ? mm.content : (mm.content == null && toolCalls ? '' : null);
+      if (content === null) return { error: 'each message needs role system|user|assistant|tool and string content' };
+      const msg: ChatMessage = { role: role as ChatMessage['role'], content };
       if (msg.role === 'assistant') {
         const reasoning = messageReasoningContent(mm);
         if (reasoning) msg.reasoning_content = reasoning;
+        if (toolCalls?.length) msg.tool_calls = toolCalls;
       }
       messages.push(msg);
     }
   } else {
     return { error: 'Send exactly one of prompt or messages' };
   }
-  const bytes = messages.reduce((n, m) => n + new TextEncoder().encode(m.content).length + new TextEncoder().encode(m.reasoning_content || '').length, 0);
+  const bytes = messages.reduce((n, m) => n
+    + new TextEncoder().encode(m.content).length
+    + new TextEncoder().encode(m.reasoning_content || '').length
+    + new TextEncoder().encode(m.tool_call_id || '').length
+    + new TextEncoder().encode(m.tool_calls ? JSON.stringify(m.tool_calls) : '').length, 0);
   if (bytes > MAX_PROMPT_BYTES) return { error: `Prompt is too long (max ${MAX_PROMPT_BYTES} bytes)` };
-  return { messages };
+  return { messages, ...(tools ? { tools } : {}), ...(tool_choice !== undefined ? { tool_choice } : {}) };
 }
 
 async function payoutAddress(resolveName: NameAddressResolver): Promise<string | null> {
@@ -215,8 +271,8 @@ async function payoutAddress(resolveName: NameAddressResolver): Promise<string |
 }
 
 type Answer = Awaited<ReturnType<typeof askDeepSeek>>;
-const askFor = (env: OpenRouterSuiPayEnv, deps: OpenRouterSuiPayDeps, messages: ChatMessage[]) =>
-  askDeepSeek(env, deps.fetch ?? fetch, [{ role: 'system', content: DEEPSEEK_IDENTITY }, ...messages], MAX_OUTPUT_TOKENS, UPSTREAM_TIMEOUT_MS);
+const askFor = (env: OpenRouterSuiPayEnv, deps: OpenRouterSuiPayDeps, parsed: ParsedPrompt) =>
+  askDeepSeek(env, deps.fetch ?? fetch, [{ role: 'system', content: DEEPSEEK_IDENTITY }, ...parsed.messages], MAX_OUTPUT_TOKENS, UPSTREAM_TIMEOUT_MS, { tools: parsed.tools, tool_choice: parsed.tool_choice });
 
 /** Makes the next caller check that DeepSeek is up. */
 function checkAgain(deps: OpenRouterSuiPayDeps) {
@@ -227,6 +283,7 @@ function checkAgain(deps: OpenRouterSuiPayDeps) {
 function completionBody({ data, provider }: Answer) {
   const choice = data.choices![0]!;
   const reasoning = messageReasoningContent((choice.message ?? {}) as Record<string, unknown>);
+  const toolCalls = completionToolCalls(data);
   return {
     id: data.id ?? null,
     object: 'chat.completion',
@@ -235,6 +292,7 @@ function completionBody({ data, provider }: Answer) {
     upstreamProvider: data.provider ?? null,
     completion: choice.message?.content ?? '',
     ...(reasoning ? { reasoning, reasoning_content: reasoning } : {}),
+    ...(toolCalls.length ? { tool_calls: toolCalls } : {}),
     finishReason: choice.finish_reason ?? null,
     usage: data.usage ?? null,
   };
@@ -246,7 +304,7 @@ const passOk = (secret: string) => secret.length > 0 && secret.length <= 1024;
 const badPass = () => json({ error: { message: 'X-Passki-Pass must be your pass secret', type: 'invalid_request' } }, 400);
 const showPass = (b: { left: number; expiresAt: number }) => ({ callsLeft: b.left, expiresAt: new Date(b.expiresAt).toISOString() });
 
-async function answerWithPass(secret: string, messages: ChatMessage[], env: OpenRouterSuiPayEnv, deps: OpenRouterSuiPayDeps): Promise<Response> {
+async function answerWithPass(secret: string, parsed: ParsedPrompt, env: OpenRouterSuiPayEnv, deps: OpenRouterSuiPayDeps): Promise<Response> {
   if (!passOk(secret)) return badPass();
   const ledger = await (deps.getLedger ?? defaultLedgerLookup)(env.PASSKI_LICENSE_LEDGER!, LEDGER_NAME);
   const call = await ledger.takeCall(await passHash(secret), (deps.now ?? Date.now)());
@@ -256,7 +314,7 @@ async function answerWithPass(secret: string, messages: ChatMessage[], env: Open
     return json({ error: { message: `${message}. Load ${PASS_CALLS} calls at ${OPENROUTER_ROUTE_PATH}/pass/<sha256 of your secret>.`, type: 'pass_' + call.state } }, 403);
   }
   try {
-    const answer = await askFor(env, deps, messages);
+    const answer = await askFor(env, deps, parsed);
     await Promise.resolve(ledger.callDone(call.token)).catch(() => {});
     return json({ ...completionBody(answer), pass: { callsLeft: call.left } });
   } catch (err) {
@@ -325,7 +383,7 @@ export async function handleOpenRouterDeepSeek(request: Request, env: OpenRouter
   if ('error' in parsed) return json({ error: { message: parsed.error, type: 'invalid_request' } }, 400);
 
   const pass = request.headers.get('x-passki-pass');
-  if (pass !== null) return answerWithPass(pass, parsed.messages, env, deps);
+  if (pass !== null) return answerWithPass(pass, parsed, env, deps);
 
   // Before any offer and before any payment is used up.
   if (!(await upstreamReady(env, deps))) {
@@ -401,10 +459,11 @@ export async function handleOpenRouterDeepSeek(request: Request, env: OpenRouter
 
   let answer: Answer | null = null, problem = '';
   try {
-    answer = await askFor(env, deps, parsed.messages);
+    answer = await askFor(env, deps, parsed);
     // All thinking, no words: one more try is free. A blank costs Passki as much as an answer, so after that it is delivered as it is.
+    // A tool call with empty content is a real answer for agent callers.
     const text: unknown = answer.data.choices![0]!.message?.content;
-    if (count < 2 && !(typeof text === 'string' && text.trim())) { answer = null; problem = 'DeepSeek used its whole limit thinking and gave no answer. A shorter question may help. You have one more try'; }
+    if (count < 2 && !completionToolCalls(answer.data).length && !(typeof text === 'string' && text.trim())) { answer = null; problem = 'DeepSeek used its whole limit thinking and gave no answer. A shorter question may help. You have one more try'; }
   } catch (err) { problem = (err as Error).message; }
   if (!answer) {
     // It may be down to this prompt, so it only makes the next caller check again.

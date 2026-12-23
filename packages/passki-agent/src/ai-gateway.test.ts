@@ -117,7 +117,7 @@ describe('metering rules', () => {
 describe('planChat', () => {
   test('drops unknown roles and empty messages, clamps max_tokens', () => {
     const p = planChat({ model: 'nope', max_tokens: 99999, messages: [
-      { role: 'tool', content: 'x' }, { role: 'user', content: '  ' }, { role: 'user', content: 'hi' },
+      { role: 'function', content: 'x' }, { role: 'user', content: '  ' }, { role: 'user', content: 'hi' },
     ] } as never);
     expect(p.spec.id).toBe('deepseek-v4.1-flash-1214');
     expect(p.maxTokens).toBe(2048);

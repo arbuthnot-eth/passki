@@ -7,6 +7,7 @@ import {
   handleModelsRequest,
   planChat,
   renderWeb4AiConsoleHtml,
+  PASSKI_WEB3_TOOLS,
   resolveOpenModel,
   runWeb4ChatCompletion,
 } from '../web4-open-models.js';
@@ -237,6 +238,121 @@ describe('Workers AI open model catalog', () => {
     const secondMessages = seen[1]?.input.messages as Array<Record<string, unknown>>;
     const followUpAssistant = secondMessages.find((m) => m.role === 'assistant');
     expect(followUpAssistant?.reasoning_content).toBe('need pay link');
+    expect(seen[1]?.input.tools).toEqual(PASSKI_WEB3_TOOLS);
+  });
+
+  test('Web3 tool-calling follow-up keeps tools so DeepSeek retains reasoning_content, and replays native tool messages', async () => {
+    const seen: Array<{ model: string; input: Record<string, unknown> }> = [];
+    let callNum = 0;
+    const env = {
+      AI: {
+        async run(model: string, input: Record<string, unknown>) {
+          seen.push({ model, input });
+          callNum++;
+          if (callNum === 1) {
+            return {
+              choices: [
+                {
+                  message: {
+                    content: '',
+                    reasoning_content: 'need pay link',
+                    tool_calls: [{ id: 'c1', function: { name: 'create_pay_link', arguments: JSON.stringify({ handle: 'brando', amountUsd: 10 }) } }],
+                  },
+                },
+              ],
+              usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+            };
+          }
+          return {
+            choices: [{ message: { content: 'Here is the $10 link for brando.', reasoning_content: 'formatted verified link' }, finish_reason: 'stop' }],
+            usage: { prompt_tokens: 20, completion_tokens: 8, total_tokens: 28 },
+          };
+        },
+      },
+    };
+    const res = await runWeb4ChatCompletion(
+      { model: 'deepseek-v4.1-flash-1214', passki_tools: true, messages: [{ role: 'user', content: 'Pay link for brando $10' }] },
+      { mode: 'community', label: null, verifiedHandle: null, verifiedAddress: null, postQuantum: false },
+      env,
+    );
+    expect(seen).toHaveLength(2);
+    expect(seen[1]?.input.tools).toEqual(PASSKI_WEB3_TOOLS);
+    const secondMessages = seen[1]?.input.messages as Array<Record<string, unknown>>;
+    const followUpAssistant = secondMessages.find((m) => m.role === 'assistant' && m.reasoning_content === 'need pay link');
+    expect(followUpAssistant?.tool_calls).toEqual([
+      { id: 'c1', type: 'function', function: { name: 'create_pay_link', arguments: JSON.stringify({ handle: 'brando', amountUsd: 10 }) } },
+    ]);
+    const toolMsg = secondMessages.find((m) => m.role === 'tool');
+    expect(toolMsg?.tool_call_id).toBe('c1');
+    expect(toolMsg?.name).toBe('create_pay_link');
+    expect(String(toolMsg?.content || '')).toContain('brando');
+    expect(res.choices[0]?.message.content).toBe('Here is the $10 link for brando.');
+  });
+
+  test('Web3 tool-calling follow-up falls back to tool summaries when the second turn is empty or another tool call', async () => {
+    for (const second of [
+      { choices: [{ message: { content: '' }, finish_reason: 'stop' }] },
+      { choices: [{ message: { content: '', tool_calls: [{ id: 'c2', function: { name: 'create_pay_link', arguments: '{}' } }] }, finish_reason: 'tool_calls' }] },
+    ]) {
+      let callNum = 0;
+      const env = {
+        AI: {
+          async run() {
+            callNum++;
+            if (callNum === 1) {
+              return {
+                choices: [{
+                  message: {
+                    content: '',
+                    reasoning_content: 'need pay link',
+                    tool_calls: [{ id: 'c1', function: { name: 'create_pay_link', arguments: JSON.stringify({ handle: 'brando', amountUsd: 10 }) } }],
+                  },
+                }],
+                usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+              };
+            }
+            return { ...second, usage: { prompt_tokens: 20, completion_tokens: 8, total_tokens: 28 } };
+          },
+        },
+      };
+      const res = await runWeb4ChatCompletion(
+        { model: 'deepseek-v4.1-flash-1214', passki_tools: true, messages: [{ role: 'user', content: 'Pay link for brando $10' }] },
+        { mode: 'community', label: null, verifiedHandle: null, verifiedAddress: null, postQuantum: false },
+        env,
+      );
+      expect(res.choices[0]?.message.content).toContain('Created');
+      expect(res.choices[0]?.message.content).toContain('brando');
+      expect(res.passki.toolTrace).toHaveLength(1);
+    }
+  });
+
+  test('planChat preserves caller-supplied assistant tool_calls and role tool messages', () => {
+    const plan = planChat({
+      model: 'deepseek-v4.1-flash-1214',
+      messages: [
+        { role: 'user', content: 'Pay link for brando $10' },
+        {
+          role: 'assistant',
+          content: '',
+          reasoning_content: 'need pay link',
+          tool_calls: [{ id: 'c1', type: 'function', function: { name: 'create_pay_link', arguments: '{"handle":"brando","amountUsd":10}' } }],
+        } as never,
+        { role: 'tool', content: '{"ok":true}', tool_call_id: 'c1', name: 'create_pay_link' },
+        { role: 'user', content: 'Make it $20 instead' },
+      ],
+    });
+    expect(plan.convo.find((m) => m.role === 'assistant')).toEqual({
+      role: 'assistant',
+      content: '',
+      reasoning_content: 'need pay link',
+      tool_calls: [{ id: 'c1', type: 'function', function: { name: 'create_pay_link', arguments: '{"handle":"brando","amountUsd":10}' } }],
+    });
+    expect(plan.convo.find((m) => m.role === 'tool')).toEqual({
+      role: 'tool',
+      content: '{"ok":true}',
+      tool_call_id: 'c1',
+      name: 'create_pay_link',
+    });
   });
 
   test('GET /api/ai/v1/models and GET /ai reflect updated models, and reasoning controls', async () => {

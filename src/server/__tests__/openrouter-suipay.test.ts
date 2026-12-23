@@ -277,6 +277,60 @@ describe('OpenRouter DeepSeek V4.1 Flash SuiPay route', () => {
       expect(orBody.reasoning).toBe('backup thought');
       expect(orBody.reasoning_content).toBe('backup thought');
     });
+    test('paid DeepSeek forwards caller-supplied tools and tool_choice to Cloudflare and OpenRouter', async () => {
+      const tools = [{ type: 'function', function: { name: 'lookup_order', parameters: { type: 'object', properties: { order_id: { type: 'string' } } } } }];
+      const body = { messages: [{ role: 'user', content: 'Where is order A1234?' }], tools, tool_choice: 'auto' };
+
+      const { header, challengeId } = await paidHeader();
+      let cfInput: Record<string, unknown> | undefined;
+      const cfEnv = { ...env, AI: { run: async (_: string, i: Record<string, unknown>) => { cfInput = i; return reply('on cloudflare'); } } };
+      const cfRes = await handleOpenRouterDeepSeek(post(body, { authorization: header }), cfEnv, baseDeps({ ...ledger(), fetchSuiPayTx: async () => makeTx(challengeId) }));
+      expect(cfRes.status).toBe(200);
+      expect(cfInput?.tools).toEqual(tools);
+      expect(cfInput?.tool_choice).toBe('auto');
+
+      const { header: header2, challengeId: challengeId2 } = await paidHeader();
+      let orBody: Record<string, unknown> | undefined;
+      const orEnv = { ...env, AI: { run: async () => { throw new Error('capacity'); } } };
+      const fakeFetch = (async (_url: unknown, init: RequestInit) => {
+        orBody = JSON.parse(String(init.body));
+        return Response.json({ model: DEEPSEEK_V41_FLASH_MODEL, choices: [{ message: { content: 'from backup' }, finish_reason: 'stop' }] });
+      }) as typeof fetch;
+      const orRes = await handleOpenRouterDeepSeek(post(body, { authorization: header2 }), orEnv, baseDeps({ ...ledger(), fetchSuiPayTx: async () => makeTx(challengeId2), fetch: fakeFetch }));
+      expect(orRes.status).toBe(200);
+      expect(orBody?.tools).toEqual(tools);
+      expect(orBody?.tool_choice).toBe('auto');
+    });
+    test('paid DeepSeek preserves tool_calls and role tool messages, and returns model tool_calls', async () => {
+      const toolCalls = [{ id: 'c1', type: 'function', function: { name: 'lookup_order', arguments: '{"order_id":"A1234"}' } }];
+      const mine = [
+        { role: 'user', content: 'Where is order A1234?' },
+        { role: 'assistant', content: '', reasoning_content: 'need lookup', tool_calls: toolCalls },
+        { role: 'tool', content: '{"status":"shipped"}', tool_call_id: 'c1', name: 'lookup_order' },
+      ];
+      const { header, challengeId } = await paidHeader();
+      let sent: unknown;
+      const e = {
+        ...env,
+        AI: {
+          run: async (_: string, i: { messages: unknown }) => {
+            sent = i.messages;
+            return { model: 'm', choices: [{ message: { content: '', reasoning_content: 'calling again', tool_calls: toolCalls }, finish_reason: 'tool_calls' }] };
+          },
+        },
+      };
+      const res = await handleOpenRouterDeepSeek(post({ messages: mine, tools: [{ type: 'function', function: { name: 'lookup_order' } }] }, { authorization: header }), e, baseDeps({ ...ledger(), fetchSuiPayTx: async () => makeTx(challengeId) }));
+      expect(res.status).toBe(200);
+      expect(sent).toEqual([
+        { role: 'system', content: DEEPSEEK_IDENTITY },
+        { role: 'user', content: 'Where is order A1234?' },
+        { role: 'assistant', content: '', reasoning_content: 'need lookup', tool_calls: toolCalls },
+        { role: 'tool', content: '{"status":"shipped"}', tool_call_id: 'c1', name: 'lookup_order' },
+      ]);
+      const body = await res.json() as any;
+      expect(body.tool_calls).toEqual(toolCalls);
+      expect(body.finishReason).toBe('tool_calls');
+    });
     test('if Cloudflare fails, OpenRouter answers', async () => {
       const r = await buy(async () => { throw new Error('capacity'); }, () => Response.json(reply('from backup')));
       expect([r.status, r.body.completion, r.body.provider, r.sold]).toEqual([200, 'from backup', 'openrouter', 1]);
