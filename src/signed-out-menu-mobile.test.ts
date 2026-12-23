@@ -11,3 +11,13 @@ describe('signed-out sign-in menu on phones', () => {
     expect(mobile).toMatch(/body:not\(\.ski-has-wallet\) \.ski-modal-overlay \{ position: absolute; \}/);
   });
 });
+
+describe('page dock on phones, signed out', () => {
+  // Floating over the bottom of the screen, the dock covered the "Get your name" button on first load.
+  test('sits at the end of the page like a footer instead of floating over the pitch', () => {
+    const mobile = css.match(/@media \(max-width: 900px\) \{\s*\/\* The sign-in menu sits at the top; the pitch follows below it\. \*\/[\s\S]*?\n\}/)?.[0] ?? '';
+    expect(mobile).toMatch(/body:not\(\.ski-has-wallet\) \.passki-quick-dock \{ position: static;/);
+    const shipped = css.match(/@media \(max-width: 900px\) \{\s*\.passki-shipped \{[\s\S]*?\n\}/)?.[0] ?? '';
+    expect(shipped).toMatch(/body:not\(\.ski-has-wallet\) \.passki-shipped \{ padding-bottom: 24px; \}/);
+  });
+});
