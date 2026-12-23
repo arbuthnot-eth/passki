@@ -39,9 +39,7 @@ its balance is its limit. Then `passki-agent dwallet create scout` gives it BTC/
 claude mcp add passki-scout -- node /path/passki-agent.mjs mcp --as scout
 ```
 
-Tools: `passki_agent_whoami`, `passki_sign_in` (`stealth: true` for a per-app pseudonym),
-`passki_sign_in_challenge`, `passki_verify_sign_in`, `passki_x402_fetch` (pays 402s in Sui USDC),
-`passki_stealth_address`. The key stays on the machine; the server only signs what a tool call asks for.
+Tools (29 total): identity & KYA (`passki_agent_whoami`, `passki_sign_in`, `passki_sign_in_challenge`, `passki_verify_sign_in`, `passki_kya_sign_request`, `passki_stealth_address`, `passki_human_request`, `passki_human_status`), payments (`passki_x402_fetch`, `passki_suipay_fetch`, `passki_suipay_stealth_address`, `passki_suipay_create_grant`, `passki_suipay_grant_status`, `passki_dwallet_sign`, `passki_dwallet_fetch`), vault/card/disputes (`passki_agent_vault_status`, `passki_agent_card_status`, `passki_dispute_open`, `passki_dispute_status`), Walrus memory & selective-disclosure receipts (`passki_memory_key`, `passki_remember`, `passki_recall`, `passki_verify_receipt`, `passki_receipt_batch_status`, `passki_flush_receipt_batch`, `passki_anchor_stealth_receipts`, `passki_stealth_receipt_reveal`, `passki_verify_stealth_disclosure`), and diagnostics (`passki_doctor`). The key stays on the machine; the server only signs what a tool call asks for.
 
 ## x402 auto-pay (Sui USDC)
 
@@ -70,8 +68,8 @@ paying $0.005 USDC to 0x… on sui:mainnet…
 paying ~$0.003 (0.005 SUI) to 0x… on sui:mainnet…
 ```
 
-`--max-price-usd <dollars>` (in code `maxPriceUsd`, MCP `maxPriceUsd` on `passki_x402_fetch` and
-`passki_suipay_fetch`) sets a per-request ceiling in dollars on top of the base-unit ceilings:
+`--max-price-usd <dollars>` (in code `maxPriceUsd`, MCP `maxPriceUsd` on `passki_x402_fetch`, `passki_suipay_fetch`,
+and `passki_dwallet_fetch`) sets a per-request ceiling in dollars on top of the base-unit ceilings:
 
 ```sh
 node passki-agent.mjs fetch scout https://api.example.com/report --max-price-usd 0.01   # refuse anything over $0.01
@@ -82,9 +80,58 @@ SUI/USD price; if a USD cap was requested and the price cannot be fetched, the a
 Helpers are exported from `@passki/agent`: `formatUsd`, `usdcBaseUnitsToUsd`, `usdToUsdcBaseUnits`, `suiMistToUsd`,
 `usdToSuiMist`, `fetchSuiUsdPrice`, `formatPaymentAmountUsd`.
 
-## x402 auto-pay on Base (EIP-3009 USDC)
+## Keyless HTTP 402 Payer: Tempo MPP + Base x402 (`--dwallet`)
 
-With an EVM key configured, `fetch` (CLI `passki-agent fetch`, MCP `passki_x402_fetch`) can also pay x402
+One **keyless Ika 2PC-MPC `secp256k1` dWallet** (zero local EVM or Tempo private keys on disk) lets an agent pay both:
+
+- **Tempo MPP (`method="tempo", intent="charge"`)** — e.g. OpenRouter programmatic credit purchases (`POST /api/v1/credits/purchases`), Stripe MPP services, Quicknode, and any `mppx` endpoint.
+- **Base Mainnet / Base Sepolia x402 v1 & v2 (`exact` EIP-3009 USDC)** — e.g. Brave Search (`$0.005`/query) and Passki's AI gateway (`$0.005` / `$0.004` KYA calls and `$0.50` 100-call prepaid passes).
+
+```sh
+# 1. Create a keyless secp256k1 Ika dWallet (same EVM address works on Base AND Tempo)
+node passki-agent.mjs dwallet create scout --curve secp256k1
+
+# 2. Pay a Tempo MPP endpoint (e.g. OpenRouter credits, preserving Authorization: Bearer via Payment-Authorization)
+node passki-agent.mjs fetch scout https://openrouter.ai/api/v1/credits/purchases \
+  --method POST \
+  --header "Authorization: Bearer $OPENROUTER_MANAGEMENT_KEY" \
+  --header 'content-type: application/json' \
+  --data '{"amount":5}' \
+  --dwallet --prefer-protocol mpp --tempo-chain-id 4217 --max-price-usd 5.50
+
+# 3. Pay a Base Mainnet USDC x402 endpoint with zero local EVM private keys
+node passki-agent.mjs fetch scout https://passki.xyz/api/ai/v1/openrouter/deepseek-v4.1-flash-1214 \
+  --method POST --header 'content-type: application/json' \
+  --data '{"prompt":"Summarize EIP-3009 in one sentence."}' \
+  --dwallet --prefer-protocol x402 --max-price-usd 0.01
+
+# 4. Enforce an on-chain Sui Move spend policy before Ika signs
+node passki-agent.mjs fetch scout https://api.example.com/paid \
+  --dwallet --max-price-usd 0.05 \
+  --policy-id 0x<policyId> --card-id 1 --origin https://api.example.com
+```
+
+### CLI flags (`fetch --dwallet`)
+
+- `--dwallet` — sign HTTP 402 challenges with the agent's `secp256k1` Ika dWallet (`<agent>.dwallet-secp256k1.json`).
+- `--prefer-protocol mpp|x402` — choose which protocol wins when a 402 response advertises both `WWW-Authenticate: Payment` (Tempo MPP) and `PAYMENT-REQUIRED` (x402).
+- `--max-price-usd <dollars>` / `--max-price <base units>` — per-request spend ceiling (MCP `passki_dwallet_fetch` also enforces a `$1.00` default backstop).
+- `--tempo-chain-id <id>` — pin expected Tempo chain (`4217` mainnet, `42431` Moderato testnet).
+- `--tempo-mode pull|push` — `pull` (default: server/facilitator submits signed `0x76` tx, supports `feePayer: true` sponsored gas) or `push` (agent broadcasts via Tempo RPC and retries with `hash`).
+- `--tempo-currency <0x...>` — prefer a specific canonical TIP-20 USD token (`OUSD`, `USDC.e`, `pathUSD`).
+- `--tempo-rpc <url>` — custom Tempo JSON-RPC endpoint (SSRF-checked against private/loopback/link-local hosts; gas capped at `500 gwei`).
+- `--policy-id <id> --card-id <n> --origin <origin> [--policy-package <id>]` — require on-chain Sui Move spend-policy approval prior to Ika 2PC-MPC signing.
+
+### Protocol & security details
+
+- **Tempo `0x76` compatibility:** Uses fresh random 192-bit 2D parallel nonce lanes (`nonce = 0n`) so signing needs zero sequential nonce RPC queries and cleanly survives Ika's ~10–20s 2PC-MPC ceremony; supports `feePayer: true` (magic byte `0x78`), multi-recipient `splits`, TIP-20 `transferWithMemo` with official IETF `draft-tempo-charge-00` attribution memos, zero-dollar EIP-712 v3 proofs (`type: "proof"`), `header="Payment-Authorization"`, `202 Accepted` async responses, and `Payment-Receipt` decoding.
+- **Fail-closed USD guard:** Accepts only canonical 6-decimal USD TIP-20 tokens on Tempo `4217` / `42431` by default (custom non-USD tokens fail closed whenever `maxPriceUsd` or a Move USD policy is set).
+- **MCP (`passki_dwallet_fetch`):** Confines dWallet metadata paths inside the agent key directory, pins Move policy `origin` to the target URL's exact origin, enforces a `$1.00` default cap, and accepts custom Tempo RPC URLs only from operator env `PASSKI_TEMPO_RPC_URL` (never model-controlled tool arguments).
+- **SDK exports:** `createDWalletEvmX402Signer`, `dwalletX402Fetch`, `tempoMppFetch`, `parseMppChallenges`, `selectTempoChargeChallenge`, `encodeTempoAttributionMemo`, `buildTempoTxSigningPayload`, `serializeSignedTempoTx`, `buildTempoProofSigningDigest`, `encodeMppCredential`, `decodeMppReceipt`, `validateTempoRpcUrl`, `randomTempoNonceKey`. See [`docs/brave-leo-and-mpp.md`](../../docs/brave-leo-and-mpp.md).
+
+## x402 auto-pay on Base (local EVM key, EIP-3009 USDC)
+
+With a local EVM key configured (instead of `--dwallet`), `fetch` (CLI `passki-agent fetch`, MCP `passki_x402_fetch`) can also pay x402
 `exact` options on Base mainnet (`eip155:8453` / `base`) and Base Sepolia (`eip155:84532` / `base-sepolia`).
 It signs a gasless EIP-3009 `transferWithAuthorization` (EIP-712, random 32-byte nonce, validity window bounded
 by the server's `maxTimeoutSeconds` and at most 1 hour) and retries with `X-PAYMENT` (x402 v1) or
