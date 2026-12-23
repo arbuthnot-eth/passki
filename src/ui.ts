@@ -11226,7 +11226,7 @@ function bindEvents() {
               <span class="ski-np-subbadge">$0 gas · CCIP-Read</span>
               <button class="ski-eth-sheet-x" id="ski-eth-sheet-close" type="button" aria-label="Close">&times;</button>
             </div>
-            <button class="ski-eth-x-btn" id="ski-eth-x-claim" type="button">
+            <button class="ski-eth-x-btn" id="ski-eth-x-claim" type="button" hidden>
               <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></svg>
               <span>Claim with X (verify @handle)</span>
             </button>
@@ -17450,7 +17450,15 @@ function bindEvents() {
             return { chains, texts, clear };
           };
 
-          ethSheet.querySelector('#ski-eth-x-claim')?.addEventListener('click', async (ev) => {
+          // "Claim with X" only shows where the server has an X sign-in client.
+          const xBtn = ethSheet.querySelector('#ski-eth-x-claim') as HTMLButtonElement | null;
+          if (xBtn) {
+            fetch('/api/ens/status')
+              .then((r) => r.json() as Promise<{ xOAuthConfigured?: boolean }>)
+              .then((st) => { xBtn.hidden = !st.xOAuthConfigured; })
+              .catch(() => { /* stays hidden */ });
+          }
+          xBtn?.addEventListener('click', async (ev) => {
             ev.stopPropagation();
             const ws = getState();
             if (!ws.address) {
@@ -17458,19 +17466,6 @@ function bindEvents() {
               openModal();
               return;
             }
-            const statusEl = ethSheet.querySelector('#ski-eth-status') as HTMLElement | null;
-            try {
-              const stRes = await fetch('/api/ens/status');
-              const st = (await stRes.json()) as { xOAuthConfigured?: boolean };
-              if (!st.xOAuthConfigured) {
-                if (statusEl) {
-                  statusEl.textContent = 'X OAuth client not configured yet — type your @handle below & click Claim Free (works right now with 1 Passki signature!).';
-                }
-                showToast('Type your handle & click Claim Free (or add X_CLIENT_ID secret for 1-click X OAuth)');
-                (ethSheet.querySelector('#ski-eth-label') as HTMLInputElement | null)?.focus();
-                return;
-              }
-            } catch {}
             window.location.href = `/api/x/auth?address=${encodeURIComponent(ws.address)}&parent=passki.eth`;
           });
 
