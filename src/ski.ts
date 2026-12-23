@@ -3537,6 +3537,19 @@ import('./waap.js').then(async ({ registerWaaP, purgeWaaPState, reinitWaaP }) =>
   });
 })();
 
+// Buy link: passki.xyz/?buy=deepseek opens the "Buy 100 calls" dialog once a wallet is connected.
+(async () => {
+  const url = new URL(location.href);
+  if (url.searchParams.get('buy') !== 'deepseek') return;
+  url.searchParams.delete('buy');
+  history.replaceState(null, '', url.pathname + url.search + url.hash);
+  try { sessionStorage.setItem('ski:buy-intent', 'deepseek'); } catch {}
+  const { runPendingBuy } = await import('./ui.js');
+  if (getState().status === 'connected') { await runPendingBuy(); return; }
+  showToast('Connect a wallet to buy 100 DeepSeek calls');
+  const unsub = subscribeWallet((ws) => { if (ws.status === 'connected' && ws.address) { unsub(); void runPendingBuy(); } });
+})();
+
 // Restore the sponsor wallet silently after extensions have had time to register.
 // 3 s matches the autoReconnect timeout in wallet.ts.
 setTimeout(() => {

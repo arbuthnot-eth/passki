@@ -20,7 +20,7 @@ export function isCancelled(err: unknown): boolean {
   return (err as { code?: number } | null)?.code === 4001 || (/reject|cancel|denied|declined/i.test(m) && !/promise/i.test(m));
 }
 
-async function lookupOnSui(digest: string): Promise<SuiOutcome> {
+export async function lookupOnSui(digest: string): Promise<SuiOutcome> {
   const { grpcClient } = await import('../rpc.js');
   const r = await grpcClient.core.getTransaction({ digest }).catch((err: unknown) => {
     if (/not(\s|%20|_)?found/i.test(String(err))) return null; // Sui answered: no such transaction (yet)

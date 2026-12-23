@@ -164,12 +164,13 @@ function harness() {
     ensListPersonas: async (o: string) => store.listPersonas(o),
     ensClaimViaPersona: async (p: Parameters<typeof store.claimViaPersonaGrant>[0]) => store.claimViaPersonaGrant(p),
   };
-  const env = { PASSKI_X402_HUB: { idFromName: () => 'ens-registry', get: () => stub }, PASSKI_OPERATOR_TOKEN: OPERATOR } as never;
+  const usage: { blobs: string[] }[] = [];
+  const env = { PASSKI_X402_HUB: { idFromName: () => 'ens-registry', get: () => stub }, PASSKI_OPERATOR_TOKEN: OPERATOR, USAGE_STATS: { writeDataPoint: (p: { blobs: string[] }) => { usage.push(p); } } } as never;
   const app = createEnsSubnameApp();
   const post = (path: string, body: unknown, headers: Record<string, string> = {}) =>
     app.request('https://passki.xyz' + path, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) }, env);
   const get = (path: string) => app.request('https://passki.xyz' + path, {}, env);
-  return { store, post, get };
+  return { store, post, get, usage };
 }
 
 const enc = new TextEncoder();
@@ -309,5 +310,15 @@ describe('persona grants — HTTP routes', () => {
     const { post } = harness();
     const solo = mldsa(0x61);
     expect((await claimAsDelegate(post, solo, 'zqs-plain')).status).toBe(200);
+  });
+
+  test('each name claimed is counted once, with its parent and no label or address', async () => {
+    const { post, usage } = harness();
+    const solo = mldsa(0x62);
+    expect((await post('/claim', { label: 'zqs-bad', parent: 'passki.eth', ownerSui: solo.address, timestamp: Date.now(), signature: 'x' })).status).not.toBe(200);
+    expect(usage).toHaveLength(0);
+    expect((await claimAsDelegate(post, solo, 'zqs-counted')).status).toBe(200);
+    expect(usage.map((p) => p.blobs)).toEqual([['name_claim', 'passki.eth', '']]);
+    expect(JSON.stringify(usage)).not.toContain(solo.address);
   });
 });

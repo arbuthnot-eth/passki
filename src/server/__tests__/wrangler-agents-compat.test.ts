@@ -41,19 +41,21 @@ function stripJsoncComments(raw: string): string {
 describe('wrangler.jsonc compatibility with Cloudflare Agents SDK', () => {
   test('enables WeakRef (compatibility_date >= 2025-05-05 or enable_weak_ref) required by agents >= 0.30', () => {
     const root = resolve(import.meta.dir, '../../..');
-    const wrangler = JSON.parse(stripJsoncComments(readFileSync(resolve(root, 'wrangler.jsonc'), 'utf8'))) as {
-      compatibility_date?: string;
-      compatibility_flags?: string[];
-    };
-    const date = String(wrangler.compatibility_date || '');
-    const flags = Array.isArray(wrangler.compatibility_flags) ? wrangler.compatibility_flags : [];
+    for (const file of ['wrangler.jsonc', 'wrangler.devnet.jsonc']) {
+      const wrangler = JSON.parse(stripJsoncComments(readFileSync(resolve(root, file), 'utf8'))) as {
+        compatibility_date?: string;
+        compatibility_flags?: string[];
+      };
+      const date = String(wrangler.compatibility_date || '');
+      const flags = Array.isArray(wrangler.compatibility_flags) ? wrangler.compatibility_flags : [];
 
-    // Cloudflare Workers enables WeakRef/FinalizationRegistry by default starting 2025-05-05.
-    // agents@0.38+ calls `new WeakRef(root)` on every Agent DO init (markLiveRoot); without it,
-    // every getAgentByName() call crashes in production with `ReferenceError: WeakRef is not defined`.
-    const hasWeakRef = date >= '2025-05-05' || flags.includes('enable_weak_ref');
-    expect(hasWeakRef).toBe(true);
-    expect(flags).toContain('nodejs_compat');
+      // Cloudflare Workers enables WeakRef/FinalizationRegistry by default starting 2025-05-05.
+      // agents@0.38+ calls `new WeakRef(root)` on every Agent DO init (markLiveRoot); without it,
+      // every getAgentByName() call crashes in production with `ReferenceError: WeakRef is not defined`.
+      const hasWeakRef = date >= '2025-05-05' || flags.includes('enable_weak_ref');
+      expect(hasWeakRef).toBe(true);
+      expect(flags).toContain('nodejs_compat');
+    }
   });
 
   test('renderLlmsTxt and /.well-known/x402.json advertise Passki AI gateway, Brave Leo BYOM, and paid x402 rails', async () => {

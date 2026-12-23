@@ -11,6 +11,7 @@ import {
   resolveOpenModel,
   runWeb4ChatCompletion,
 } from '../web4-open-models.js';
+import { PAID_MODELS } from '../openrouter-suipay.js';
 
 const RETIRED_CF_MODELS = [
   '@cf/deepseek-ai/deepseek-r1-distill-qwen-32b',
@@ -377,7 +378,34 @@ describe('Workers AI open model catalog', () => {
     expect(html).toContain('reasoning_content');
     expect(html).toContain('msg.reasoning_content || msg.reasoning');
     expect(html).toContain('href="/demo"');
-    expect(html).not.toContain('/?buy=deepseek'); // the buy dialog is not on master
+    expect(html).toContain('href="/?buy=deepseek"'); // the Buy 100 calls dialog
+    expect(html).not.toContain('.innerHTML');
+  });
+
+  test('GET /ai lists every free and paid model, with prices and a paid switcher snippet', () => {
+    const html = renderWeb4AiConsoleHtml();
+    expect(OPEN_MODELS).toHaveLength(9);
+    expect(PAID_MODELS).toHaveLength(14);
+    for (const m of OPEN_MODELS) {
+      expect(html).toContain(`value="${m.id}"`);
+      expect(html).toContain(m.name);
+    }
+    expect(html).toContain('inkling-2-small');
+    expect(html).toContain('llama-4-scout-17b-16e-instruct');
+    expect(html).toContain('Cloudflare Open Frontier');
+    expect(html).toContain('OpenRouter Frontier');
+    for (const m of PAID_MODELS) {
+      expect(html).toContain(m.id);
+      expect(html).toContain(m.name);
+      expect(html).toContain('$' + String(m.priceUsdcMicros / 1e6));
+      expect(html).toContain('$' + String(m.declaredAgentPriceUsdcMicros / 1e6));
+    }
+    expect(html).toContain('POST /api/ai/v1/openrouter/chat/completions');
+    expect(html).toContain('id="paid-curl"');
+    expect(html).toContain('id="paid-model"');
+    expect(html).toContain('class="table-wrap"');
+    expect(html).toContain('max-width:100%');
+    expect(html).toContain('/api/ai/v1/chat/completions');
     expect(html).not.toContain('.innerHTML');
   });
 });

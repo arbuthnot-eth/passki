@@ -2222,7 +2222,7 @@ async function rpcRateCheck(c: Context, scope: string): Promise<Response | null>
 app.post('/api/signin-stat', async (c) => {
   const blocked = await rpcRateCheck(c, 'signin-stat');
   if (blocked) return blocked;
-  const { status } = handleSigninStat(await c.req.text(), (c.env as any).SIGNIN_STATS);
+  const { status } = handleSigninStat(await c.req.text(), (c.env as any).USAGE_STATS);
   return c.body(null, status);
 });
 

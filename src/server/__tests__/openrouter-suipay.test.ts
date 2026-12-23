@@ -19,6 +19,9 @@ import {
   OPENROUTER_ROUTE_PATH,
   handleOpenRouterDeepSeek,
   handleOpenRouterTerms,
+  handlePaidChatCompletions,
+  handlePaidModelTerms,
+  resolvePaidModel,
 } from '../openrouter-suipay.js';
 import { handleModelsRequest } from '../web4-open-models.js';
 import { withAiBoundaryKya } from '../ai-boundary-kya.js';
@@ -136,7 +139,13 @@ describe('OpenRouter DeepSeek V4.1 Flash SuiPay route', () => {
     const l = ledger(), health = { ok: true, until: NOW + 1 };
     let now = NOW, status = 402, calls = 0;
     const answer = { model: DEEPSEEK_V41_FLASH_MODEL, choices: [{ message: { content: 'hello' } }] };
-    const f = (async () => { calls++; return status === 200 ? Response.json(answer) : Response.json({}, { status }); }) as any;
+    const f = (async (url: unknown) => {
+      calls++;
+      if (String(url).includes('/api/v1/key')) {
+        return status === 200 ? Response.json({ data: { limit_remaining: null, is_free_tier: false } }) : new Response('no credit', { status: 402 });
+      }
+      return status === 200 ? Response.json(answer) : Response.json({}, { status });
+    }) as any;
     const go = () => handleOpenRouterDeepSeek(post({ prompt: 'hi' }, { authorization: header }), env, baseDeps({ ...l, health, now: () => now, fetch: f, fetchSuiPayTx: async () => makeTx(challengeId) }));
     const failed = await go();
     expect(failed.status).toBe(502);
@@ -170,7 +179,7 @@ describe('OpenRouter DeepSeek V4.1 Flash SuiPay route', () => {
     const { header, challengeId } = await paidHeader();
     for (const bad of [() => new Response('', { status: 403 }), () => new Response('', { status: 429 }), () => Response.json({ error: { message: 'moderated' } }), () => { throw new Error('timeout'); }]) {
       const health = { ok: true, until: NOW + 600_000 };
-      const deps = baseDeps({ ...ledger(), health, fetchSuiPayTx: async () => makeTx(challengeId), fetch: (async (_: string, i: RequestInit) => (String(i.body).includes('Say OK') ? Response.json({ choices: [{ message: { content: '' }, finish_reason: 'length' }] }) : bad())) as any });
+      const deps = baseDeps({ ...ledger(), health, fetchSuiPayTx: async () => makeTx(challengeId), fetch: (async (url: string, i: RequestInit) => (String(url).includes('/api/v1/key') ? Response.json({ data: { limit_remaining: null, is_free_tier: false } }) : String(i?.body ?? '').includes('Say OK') ? Response.json({ choices: [{ message: { content: '' }, finish_reason: 'length' }] }) : bad())) as any });
       expect((await handleOpenRouterDeepSeek(post({ prompt: 'odd' }, { authorization: header }), env, deps)).status).toBe(502);
       expect((await handleOpenRouterDeepSeek(post({ prompt: 'hi' }), env, deps)).status).toBe(402); // still selling
     }
@@ -178,7 +187,7 @@ describe('OpenRouter DeepSeek V4.1 Flash SuiPay route', () => {
 
   test('a burst when the last check expires makes one new check', async () => {
     let calls = 0;
-    const deps = baseDeps({ ...ledger(), health: { ok: true, until: NOW - 1 }, fetch: (async () => { calls++; await Bun.sleep(5); return Response.json({ choices: [{ message: { content: 'OK' } }] }); }) as any });
+    const deps = baseDeps({ ...ledger(), health: { ok: true, until: NOW - 1 }, fetch: (async () => { calls++; await Bun.sleep(5); return Response.json({ data: { limit_remaining: null, is_free_tier: false } }); }) as any });
     const all = await Promise.all(Array.from({ length: 20 }, () => handleOpenRouterDeepSeek(post({ prompt: 'hi' }), env, deps)));
     expect(all.map((r) => r.status)).toEqual(Array(20).fill(402));
     expect(calls).toBe(1);
@@ -372,5 +381,102 @@ describe('OpenRouter DeepSeek V4.1 Flash SuiPay route', () => {
     expect(ok.headers.get('x-passki-kya-decision')).toBeTruthy();
     const strict = await withAiBoundaryKya(new Request(URL_, { headers: { 'x-passki-require-kya': 'strict' } }), deps, async () => handleOpenRouterTerms(env, 'https://passki.xyz', baseDeps()));
     expect(strict.status).toBe(401);
+  });
+});
+
+const OPENROUTER_KEY_URL = 'https://openrouter.ai/api/v1/key';
+const SWITCHER = 'https://passki.xyz/api/ai/v1/openrouter/chat/completions';
+const keyEnv = { OPENROUTER_API_KEY: 'test-key-not-real', PASSKI_LICENSE_LEDGER: {} as never };
+const unpaidClaude = () => new Request(SWITCHER, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ model: 'claude-sonnet-5.6', prompt: 'hi' }) });
+const keyBody = (limit_remaining: number | null) => ({ data: { limit_remaining, is_free_tier: false } });
+
+describe('OpenRouter GET /api/v1/key preflight', () => {
+  test('an unlimited key (limit_remaining: null) is ready, and the probe never posts a completion', async () => {
+    const calls: Array<{ url: string; method: string; auth: string }> = [];
+    const fakeFetch = (async (url: unknown, init?: RequestInit) => {
+      calls.push({ url: String(url), method: String(init?.method ?? 'GET'), auth: String((init?.headers as Record<string, string> | undefined)?.authorization ?? (init?.headers as Headers | undefined)?.get?.('authorization') ?? '') });
+      return Response.json(keyBody(null));
+    }) as typeof fetch;
+    const res = await handlePaidChatCompletions(unpaidClaude(), keyEnv, baseDeps({ ...ledger(), health: { ok: false, until: 0 }, fetch: fakeFetch }));
+    expect(res.status).toBe(402);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({ url: OPENROUTER_KEY_URL, method: 'GET' });
+    expect(calls[0]!.auth).toBe('Bearer test-key-not-real');
+    expect(calls.some((c) => c.url === OPENROUTER_CHAT_URL)).toBe(false);
+  });
+
+  test('a key with remaining credit (limit_remaining: 5.0) is ready', async () => {
+    const fakeFetch = (async (url: unknown) => {
+      expect(String(url)).toBe(OPENROUTER_KEY_URL);
+      return Response.json(keyBody(5.0));
+    }) as typeof fetch;
+    const res = await handlePaidChatCompletions(unpaidClaude(), keyEnv, baseDeps({ ...ledger(), health: { ok: false, until: 0 }, fetch: fakeFetch }));
+    expect(res.status).toBe(402);
+    expect(res.headers.get('www-authenticate')).toBeTruthy();
+  });
+
+  test('limit_remaining: 0 is not ready, so buyers are never offered a payable challenge', async () => {
+    const warns: string[] = [];
+    const orig = console.warn;
+    console.warn = (...args: unknown[]) => { warns.push(args.map(String).join(' ')); };
+    try {
+      const fakeFetch = (async () => Response.json(keyBody(0))) as typeof fetch;
+      const res = await handlePaidChatCompletions(unpaidClaude(), keyEnv, baseDeps({ ...ledger(), health: { ok: false, until: 0 }, fetch: fakeFetch }));
+      expect(res.status).toBe(503);
+      expect(res.headers.get('www-authenticate')).toBeNull();
+      expect(warns.join('\n')).toMatch(/limit_remaining/);
+      expect(warns.join('\n')).not.toContain('test-key-not-real');
+    } finally {
+      console.warn = orig;
+    }
+  });
+
+  test('HTTP 401 is not ready, and the warning names the status without the API key', async () => {
+    const warns: string[] = [];
+    const orig = console.warn;
+    console.warn = (...args: unknown[]) => { warns.push(args.map(String).join(' ')); };
+    try {
+      const fakeFetch = (async () => new Response('unauthorized', { status: 401 })) as typeof fetch;
+      const spec = resolvePaidModel('claude-sonnet-5.6')!;
+      const terms = await handlePaidModelTerms(keyEnv, 'https://passki.xyz', spec, { fetch: fakeFetch, now: () => NOW, health: { ok: false, until: 0 } });
+      expect(((await terms.json()) as { available: boolean }).available).toBe(false);
+      const res = await handlePaidChatCompletions(unpaidClaude(), keyEnv, baseDeps({ ...ledger(), health: { ok: false, until: 0 }, fetch: fakeFetch }));
+      expect(res.status).toBe(503);
+      expect(res.headers.get('www-authenticate')).toBeNull();
+      expect(warns.join('\n')).toMatch(/401/);
+      expect(warns.join('\n')).not.toContain('test-key-not-real');
+    } finally {
+      console.warn = orig;
+    }
+  });
+
+  test('Cloudflare-primary models keep the Cloudflare probe, and fall back to the OpenRouter key check', async () => {
+    const unpaid = () => new Request(URL_, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ prompt: 'hi' }) });
+    let cfRuns = 0, keyCalls = 0, chatCalls = 0;
+    const cfEnv = {
+      ...keyEnv,
+      AI: { run: async () => { cfRuns++; return { choices: [{ message: { content: 'OK' } }] }; } },
+    };
+    const fetchKey = (async (url: unknown) => {
+      if (String(url) === OPENROUTER_KEY_URL) { keyCalls++; return Response.json(keyBody(null)); }
+      chatCalls++;
+      return Response.json({ choices: [{ message: { content: 'nope' } }] });
+    }) as typeof fetch;
+    const ready = await handleOpenRouterDeepSeek(unpaid(), cfEnv, baseDeps({ ...ledger(), health: { ok: false, until: 0 }, fetch: fetchKey }));
+    expect(ready.status).toBe(402);
+    expect(cfRuns).toBe(1);
+    expect(keyCalls).toBe(0);
+    expect(chatCalls).toBe(0);
+
+    cfRuns = 0;
+    const downEnv = {
+      ...keyEnv,
+      AI: { run: async () => { cfRuns++; throw new Error('capacity'); } },
+    };
+    const fallback = await handleOpenRouterDeepSeek(unpaid(), downEnv, baseDeps({ ...ledger(), health: { ok: false, until: 0 }, fetch: fetchKey }));
+    expect(fallback.status).toBe(402);
+    expect(cfRuns).toBe(1);
+    expect(keyCalls).toBe(1);
+    expect(chatCalls).toBe(0);
   });
 });

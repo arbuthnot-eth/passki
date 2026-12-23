@@ -16,6 +16,7 @@
  * The upstream URL and model are constants; nothing in the request can redirect them.
  * Both routes sit behind the /api/ai/v1 RFC 9421 KYA boundary (see index.ts).
  */
+import { recordUsage, usdcMicrosToUsd, type UsageDataset } from './usage-stat.js';
 import { normalizeSuiAddress } from '@mysten/sui/utils';
 import { getAddress, isAddress, type Address, type Hex } from 'viem';
 import { SUIPAY_MAINNET_PACKAGE, SUIPAY_USDC } from '../suipay.js';
@@ -42,6 +43,8 @@ import type { NameAddressResolver } from './web4-open-models.js';
 import type { PasskiLicenseLedger } from './agents/passki-license-ledger.js';
 
 export const OPENROUTER_CHAT_URL = 'https://openrouter.ai/api/v1/chat/completions';
+/** Zero-cost key metadata. Health checks use this instead of a paid completion probe. */
+export const OPENROUTER_KEY_URL = 'https://openrouter.ai/api/v1/key';
 export const DEEPSEEK_V41_FLASH_MODEL = 'deepseek/deepseek-v4.1-flash-1214';
 /** The same model on Workers AI, billed to the Cloudflare account Passki already runs on. */
 export const CLOUDFLARE_DEEPSEEK_MODEL = '@cf/deepseek-ai/deepseek-v4.1-flash-1214';
@@ -294,7 +297,74 @@ async function askPaidModel(spec: PaidModelSpec, env: OpenRouterSuiPayEnv, f: ty
   throw new Error(problem);
 }
 
-/** Asks the selected model for a few words when it hasn't answered lately, so nobody is asked to pay for a call that can't run. */
+const HEALTH_PROBE_TIMEOUT_MS = 9_000;
+
+function warnOpenRouterPreflight(status: number | 'error', limitRemaining: unknown) {
+  const remaining = limitRemaining === undefined ? 'missing' : String(limitRemaining);
+  console.warn(`OpenRouter preflight failed: HTTP ${status}, limit_remaining=${remaining}`);
+}
+
+/** Cloudflare-primary models still get a cheap Workers AI ping. Any reply counts. */
+async function cloudflareProbeReady(spec: PaidModelSpec, env: OpenRouterSuiPayEnv): Promise<boolean> {
+  if (!(spec.cfModel && env.AI)) return false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const late = new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error('timeout')), HEALTH_PROBE_TIMEOUT_MS); });
+    const data = await Promise.race([
+      env.AI.run(spec.cfModel, { messages: [{ role: 'user', content: 'Say OK.' }], max_tokens: 16 }),
+      late,
+    ]) as Completion;
+    return Boolean(data?.choices?.[0]);
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * GET /api/v1/key is free and fast. Ready when the key is valid and either unlimited
+ * (`limit_remaining: null`) or still has credit (`limit_remaining > 0`).
+ */
+async function openRouterKeyReady(env: OpenRouterSuiPayEnv, f: typeof fetch): Promise<boolean> {
+  if (!env.OPENROUTER_API_KEY) {
+    warnOpenRouterPreflight('error', 'no-key');
+    return false;
+  }
+  let r: Response | null = null;
+  try {
+    r = await f(OPENROUTER_KEY_URL, {
+      method: 'GET',
+      headers: { authorization: `Bearer ${env.OPENROUTER_API_KEY}`, 'HTTP-Referer': 'https://passki.xyz', 'X-Title': 'Passki' },
+      signal: AbortSignal.timeout(HEALTH_PROBE_TIMEOUT_MS),
+    });
+  } catch {
+    warnOpenRouterPreflight('error', 'unreachable');
+    return false;
+  }
+  if (r.status === 401 || r.status === 402 || r.status === 403 || !r.ok) {
+    warnOpenRouterPreflight(r.status, 'n/a');
+    await r.body?.cancel();
+    return false;
+  }
+  const body = await r.json().catch(() => null) as { data?: { limit_remaining?: number | null } } | null;
+  const remaining = body?.data?.limit_remaining;
+  if (remaining === null || (typeof remaining === 'number' && remaining > 0)) return true;
+  warnOpenRouterPreflight(r.status, remaining ?? 'missing');
+  return false;
+}
+
+async function probeUpstream(env: OpenRouterSuiPayEnv, f: typeof fetch, spec: PaidModelSpec): Promise<boolean> {
+  if (spec.cfModel) {
+    if (await cloudflareProbeReady(spec, env)) return true;
+    if (spec.openRouterModel && env.OPENROUTER_API_KEY) return openRouterKeyReady(env, f);
+    return false;
+  }
+  if (spec.openRouterModel) return openRouterKeyReady(env, f);
+  return false;
+}
+
+/** Checks that the selected model can run, so nobody is asked to pay for a call that can't. Cached per Worker instance. */
 async function upstreamReady(env: OpenRouterSuiPayEnv, deps: Pick<OpenRouterSuiPayDeps, 'fetch' | 'now' | 'health'>, spec: PaidModelSpec = PAID_MODELS[0]!): Promise<boolean> {
   const h = healthSlot(spec, deps), now = deps.now ?? Date.now;
   if (now() < h.until) return h.ok;
@@ -303,9 +373,7 @@ async function upstreamReady(env: OpenRouterSuiPayEnv, deps: Pick<OpenRouterSuiP
   h.checkingUntil = now() + 20_000;
   let ok = false;
   try {
-    // It may still be thinking after 16 tokens, so any reply at all counts.
-    await askPaidModel(spec, env, deps.fetch ?? fetch, [{ role: 'user', content: 'Say OK.' }], 16, 9_000);
-    ok = true;
+    ok = await probeUpstream(env, deps.fetch ?? fetch, spec);
   } catch { /* neither answered */ }
   h.checkingUntil = 0;
   return note(h, ok, now());
@@ -319,6 +387,7 @@ export interface OpenRouterSuiPayEnv {
   X402_FACILITATOR_URL?: string;
   X402_FACILITATOR_API_KEY?: string;
   AI_BASE_PAYOUT_ADDRESS?: string;
+  USAGE_STATS?: UsageDataset;
 }
 
 export interface OpenRouterSuiPayDeps {
@@ -624,6 +693,7 @@ async function answerWithPass(secret: string, parsed: ParsedPrompt, env: OpenRou
   try {
     const answer = await askFor(env, deps, parsed, spec);
     await Promise.resolve(ledger.callDone(call.token)).catch(() => {});
+    recordUsage(env.USAGE_STATS, 'pass_call', spec.id);
     if (parsed.stream) return completionSseResponse(answer, { 'x-passki-pass-calls-left': String(call.left) }, clock(), spec.id);
     return json({ ...completionBody(answer), pass: { callsLeft: call.left } }, 200, { 'x-passki-pass-calls-left': String(call.left) });
   } catch (err) {
@@ -721,6 +791,7 @@ export async function handleBuyPass(request: Request, env: OpenRouterSuiPayEnv, 
         ...settlementStore(ledger, requestHash),
         isKnownRetry: async (ledgerKey) => (ledger.hasPassBuy ? Boolean(await ledger.hasPassBuy(ledgerKey, hash)) : false),
         consumeDigest: async (ledgerKey, check) => {
+          const repeat = ledger.hasPassBuy ? Boolean(await ledger.hasPassBuy(ledgerKey, hash)) : false;
           balance = await ledger.buyPass({
             id: `pass_${check.txHash.slice(2, 18)}`,
             createdAt: clock(),
@@ -736,6 +807,7 @@ export async function handleBuyPass(request: Request, env: OpenRouterSuiPayEnv, 
             network: CAIP2_BASE_MAINNET,
             explorer: `https://basescan.org/tx/${check.txHash}`,
           }, hash, PASS_CALLS, clock() + PASS_DAYS * 86_400_000);
+          if (balance !== null && !repeat) recordUsage(env.USAGE_STATS, 'pass_buy', DEFAULT_PAID_MODEL_ID, 'base-x402', usdcMicrosToUsd(check.paid));
           return balance !== null;
         },
       },
@@ -780,11 +852,13 @@ export async function handleBuyPass(request: Request, env: OpenRouterSuiPayEnv, 
   }, {
     fetchTx: deps.fetchSuiPayTx,
     consumeDigest: async (digest, check) => {
+      const repeat = ledger.hasPassBuy ? Boolean(await ledger.hasPassBuy(digest, hash)) : false;
       balance = await ledger.buyPass({
         id: `pass_${digest.slice(0, 16)}`, createdAt: clock(), creator: `${OPENROUTER_PAYOUT_LABEL}.passki.eth`, item: 'deepseek-v4.1-flash-1214-pass', title,
         priceMist: String(PASS_PRICE_USDC_MICROS), paidMist: check.paid.toString(), payer: check.payer, agentName: null, postQuantum: true,
         digest, network: 'sui:mainnet', explorer: `https://suiscan.xyz/mainnet/tx/${digest}`,
       }, hash, PASS_CALLS, clock() + PASS_DAYS * 86_400_000);
+      if (balance !== null && !repeat) recordUsage(env.USAGE_STATS, 'pass_buy', DEFAULT_PAID_MODEL_ID, 'suipay', usdcMicrosToUsd(check.paid));
       return balance !== null;
     },
   });
@@ -1036,6 +1110,7 @@ async function handlePaidCall(
     network: paidCall.network,
     explorer: paidCall.explorer,
   }, token)).catch(() => {});
+  recordUsage(env.USAGE_STATS, 'paid_call', spec.id, paidCall.isBase ? 'base-x402' : 'suipay', usdcMicrosToUsd(paidCall.paid));
 
   if (parsed.stream) {
     return completionSseResponse(answer, paidCall.receiptHeaders, clock(), spec.id);

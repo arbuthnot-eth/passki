@@ -3,7 +3,7 @@
   "account_id": "6a10ee79fe9d21b5e2c3155ce8690742",
   "main": "src/server/index.ts",
   "limits": { "cpu_ms": 300000 }, // IKA signing in the UltronSigningAgent DO needs minutes of CPU (see src/server/cpu-limit.test.ts)
-  "compatibility_date": "2026-01-01",
+  "compatibility_date": "2026-12-17",
   "compatibility_flags": ["nodejs_compat"],
 
   // Tell the bundler that .wasm files should be built as
@@ -40,9 +40,9 @@
   },
 
   // Cloudflare Workers AI — open-weight models for /api/ai/v1 (metered by PasskiAiAgent)
-  // Anonymous sign-in method counts (method name only) — src/server/signin-stat.ts
-  // TODO enable Analytics Engine in the CF dashboard (one-time), then uncomment:
-  // "analytics_engine_datasets": [{ "binding": "SIGNIN_STATS", "dataset": "passki_signin" }],
+  // Usage counts (sign-ins, name claims, paid calls; no addresses or IPs) — src/server/usage-stat.ts
+  // Read with `node scripts/usage-stats.ts`.
+  "analytics_engine_datasets": [{ "binding": "USAGE_STATS", "dataset": "passki_usage" }],
 
   "ai": {
     "binding": "AI"
