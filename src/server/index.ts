@@ -110,6 +110,19 @@ interface Env {
 
 const app = new Hono<{ Bindings: Env }>();
 
+app.onError((err, c) => {
+  console.error(`[passki] unhandled error on ${c.req.method} ${c.req.path}:`, err);
+  const path = c.req.path;
+  if (path.startsWith('/api/') || path === '/mcp' || path.startsWith('/.well-known/')) {
+    return c.json(
+      { error: { message: 'Internal server error', type: 'internal_error' } },
+      500,
+      { 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' },
+    );
+  }
+  return c.text('Internal Server Error', 500, { 'Cache-Control': 'no-store' });
+});
+
 // ── zkLogin prover proxy + Encrypt FHE bridge ───────────────────────
 // Mounted early so rate-limit middleware still applies via /api/* prefix.
 // zkLogin: vampire Mysten's free devnet prover, self-host for mainnet later.
@@ -434,6 +447,35 @@ app.get('/.well-known/x402.json', (c) => {
     networks: ['eip155:8453', 'sui:mainnet'],
     keylessServer: true,
     endpoints: [
+      {
+        id: 'paid-ai-multi-model',
+        method: 'POST',
+        url: `${origin}/api/ai/v1/openrouter/chat/completions`,
+        termsUrl: `${origin}/api/ai/v1/openrouter/chat/completions`,
+        modelsUrl: `${origin}/api/ai/v1/models`,
+        description:
+          'Multi-model OpenAI-compatible AI gateway (DeepSeek V4.1 Flash 1214, GLM-5.3, Inkling 2 Small, Gemma 4, Claude, Grok, GPT) over Base Mainnet USDC x402 v2 or SuiPay MPP (from $0.005/call, $0.004 with RFC 9421 KYA; JSON & SSE streaming).',
+        networks: ['eip155:8453', 'sui:mainnet'],
+      },
+      {
+        id: 'paid-ai-deepseek',
+        method: 'POST',
+        url: `${origin}/api/ai/v1/openrouter/deepseek-v4.1-flash-1214`,
+        termsUrl: `${origin}/api/ai/v1/openrouter/deepseek-v4.1-flash-1214`,
+        description:
+          'Metered DeepSeek V4.1 Flash 1214 completion ($0.005 USDC/call, $0.004 with RFC 9421 KYA) over Base Mainnet USDC x402 v2 (EIP-3009) or SuiPay MPP (zero server keys).',
+        networks: ['eip155:8453', 'sui:mainnet'],
+      },
+      {
+        id: 'paid-ai-prepaid-pass',
+        method: 'POST',
+        url: `${origin}/api/ai/v1/openrouter/deepseek-v4.1-flash-1214/pass/{sha256}`,
+        balanceUrl: `${origin}/api/ai/v1/openrouter/deepseek-v4.1-flash-1214/pass`,
+        redeemUrl: `${origin}/api/ai/v1/chat/completions`,
+        description:
+          'Prepaid 100-call DeepSeek V4.1 Flash pass ($0.50 USDC via Base x402 v2 or SuiPay MPP). Paste the secret into Authorization: Bearer (including Brave Leo BYOM) for 100 streaming calls with zero prompt retention.',
+        networks: ['eip155:8453', 'sui:mainnet'],
+      },
       {
         id: 'brave-search-x402',
         method: 'POST',

@@ -2106,7 +2106,12 @@ export function renderLlmsTxt(): string {
 - Express Apple Pay / Google Pay -> Sui USDC guest onramp ($0 gas-sponsored Sui transfers; Base optional): \`POST https://passki.xyz/api/onramp/guest-order\`
 - Multi-tenant partner domains (\`*.yourapp.eth\`): \`https://passki.xyz/partners\`, \`POST https://passki.xyz/api/partners/register\`, \`GET https://passki.xyz/api/partners/verify/{domain}\`
 - Privacy & Passkey Co-Recovery Architecture: \`https://passki.xyz/privacy\`
-- Passki MCP Server endpoint: \`POST https://passki.xyz/mcp\` (or standalone stdio \`packages/passki-mcp\`)
+- Passki MCP Server endpoint: \`POST https://passki.xyz/mcp\` (Code-Mode capabilities: \`GET https://passki.xyz/api/capabilities.json\`, or local stdio \`passki-agent.mjs mcp --as <agent>\`)
+- Open-weight AI gateway & Brave Leo BYOM (JSON + SSE \`stream: true\`, optional \`$0.50\` prepaid pass via \`Authorization: Bearer\`): \`GET https://passki.xyz/api/ai/v1/models\`, \`POST https://passki.xyz/api/ai/v1/chat/completions\`
+- Multi-model paid AI over Base Mainnet USDC x402 v2 (\`eip155:8453\`) & SuiPay MPP (\`sui:mainnet\`, from \`$0.005\`/call, \`$0.004\` with RFC 9421 KYA): \`POST https://passki.xyz/api/ai/v1/openrouter/chat/completions\`, \`POST https://passki.xyz/api/ai/v1/openrouter/deepseek-v4.1-flash-1214\`, and 100-call prepaid passes at \`POST https://passki.xyz/api/ai/v1/openrouter/deepseek-v4.1-flash-1214/pass/{sha256}\`
+- Keyless agent CLI/SDK/MCP (\`@passki/agent\`, pays Tempo MPP + Base x402 + SuiPay via Ika 2PC-MPC dWallets with zero local EVM/Tempo keys): \`https://passki.xyz/passki-agent.mjs\`
+- Zero-dependency RFC 9421 ML-DSA-65 KYA + Web Bot Auth verifier (\`@passki/verify\`): \`https://passki.xyz/passki-verify.mjs\`
+- x402 auto-discovery manifest: \`GET https://passki.xyz/.well-known/x402.json\`
 - Paid x402 inbox: \`{handle}@passki.xyz\`
 - Manifesto & Roadmap: \`https://passki.xyz/manifesto\`
 
