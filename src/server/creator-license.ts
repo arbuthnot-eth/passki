@@ -15,6 +15,7 @@
  *   GET /api/license/:creator/:item           — 402 challenge, or the item when paid
  *   GET /api/license/:creator/ledger          — the creator's receipts
  */
+import { recordUsage, usdcMicrosToUsd, type UsageDataset } from './usage-stat.js';
 import { normalizeStructTag, normalizeSuiAddress } from '@mysten/sui/utils';
 // 'agents' is loaded lazily in the default lookup: it pulls in Workers-only modules.
 export type LedgerLookup = (ns: DurableObjectNamespace<PasskiLicenseLedger>, name: string) => Promise<Pick<PasskiLicenseLedger, 'claim' | 'list'>>;
@@ -237,6 +238,7 @@ export interface LicenseEnv {
   PASSKI_LICENSE_LEDGER?: DurableObjectNamespace<PasskiLicenseLedger>;
   /** "testnet" to run the demo on Sui testnet; mainnet otherwise. */
   LICENSE_SUI_NETWORK?: string;
+  USAGE_STATS?: UsageDataset;
 }
 
 export interface LicenseDeps {
@@ -366,7 +368,10 @@ export async function handleLicenseRequest(request: Request, creator: string, it
             explorer: `${n.explorer}${digest}`,
           };
           const claimed = await ledger.claim(receipt);
-          if (claimed.ok) claimedReceipt = receipt;
+          if (claimed.ok) {
+            claimedReceipt = receipt;
+            if (n.caip === 'sui:mainnet') recordUsage(env.USAGE_STATS, 'license', item.id, 'suipay', usdcMicrosToUsd(check.paid));
+          }
           return claimed.ok;
         },
       },
@@ -432,6 +437,8 @@ export async function handleLicenseRequest(request: Request, creator: string, it
   const ledger = await (deps.getLedger ?? defaultLedgerLookup)(env.PASSKI_LICENSE_LEDGER, `creator:${creator}`);
   const claimed = await ledger.claim(receipt);
   if (!claimed.ok) return json({ error: 'This payment was already used for a license' }, 409);
+  // Paid in SUI, so no dollar amount; testnet demo payments are not counted.
+  if (n.caip === 'sui:mainnet') recordUsage(env.USAGE_STATS, 'license', item.id, 'sui-x402');
 
   return json({ item: { creator: receipt.creator, id: item.id, title: item.title, kind: item.kind, content: item.content }, receipt }, 200, {
     'PAYMENT-RESPONSE': b64encode(JSON.stringify({ success: true, network: n.caip, transaction: payment.digest, payer: receipt.payer })),

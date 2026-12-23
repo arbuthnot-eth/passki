@@ -1,10 +1,9 @@
 /**
- * Anonymous sign-in method counter. One Workers Analytics Engine data point per
- * choice on the sign-in pad, carrying ONLY the method name — no address, no IP,
- * no user agent. Query with the Analytics Engine SQL API:
- *   SELECT blob1 AS method, SUM(_sample_interval) AS n FROM passki_signin
- *   WHERE timestamp > NOW() - INTERVAL '30' DAY GROUP BY method ORDER BY n DESC
+ * Anonymous sign-in method counter. One `signin` usage event per choice on the
+ * sign-in pad, carrying ONLY the method name — no address, no IP, no user agent.
+ * See usage-stat.ts for the dataset and `node scripts/usage-stats.ts` to read it.
  */
+import { recordUsage, type UsageDataset } from './usage-stat.js';
 
 export const SIGNIN_METHODS = ['passkey', 'google', 'twitter', 'discord', 'github', 'email', 'phone', 'wallet', 'import'] as const;
 export type SigninMethod = typeof SIGNIN_METHODS[number];
@@ -19,13 +18,13 @@ export function parseSigninMethod(body: unknown): SigninMethod | null {
 
 export function handleSigninStat(
   rawBody: string,
-  ds?: { writeDataPoint(p: { blobs: string[]; indexes: string[] }): void },
+  ds?: UsageDataset,
 ): { status: 204 | 400 } {
   if (rawBody.length > MAX_BODY_BYTES) return { status: 400 };
   let parsed: unknown;
   try { parsed = JSON.parse(rawBody); } catch { return { status: 400 }; }
   const method = parseSigninMethod(parsed);
   if (!method) return { status: 400 };
-  try { ds?.writeDataPoint({ blobs: [method], indexes: [method] }); } catch { /* stats never fail a request */ }
+  recordUsage(ds, 'signin', method);
   return { status: 204 };
 }

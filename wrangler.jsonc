@@ -40,9 +40,9 @@
   },
 
   // Cloudflare Workers AI — open-weight models for /api/ai/v1 (metered by PasskiAiAgent)
-  // Anonymous sign-in method counts (method name only) — src/server/signin-stat.ts
-  // TODO enable Analytics Engine in the CF dashboard (one-time), then uncomment:
-  // "analytics_engine_datasets": [{ "binding": "SIGNIN_STATS", "dataset": "passki_signin" }],
+  // Usage counts (sign-ins, name claims, paid calls; no addresses or IPs) — src/server/usage-stat.ts
+  // Read with `node scripts/usage-stats.ts`.
+  "analytics_engine_datasets": [{ "binding": "USAGE_STATS", "dataset": "passki_usage" }],
 
   "ai": {
     "binding": "AI"

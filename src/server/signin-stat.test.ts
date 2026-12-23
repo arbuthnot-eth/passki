@@ -2,8 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import { handleSigninStat, parseSigninMethod } from './signin-stat.js';
 
 const sink = () => {
-  const points: { blobs: string[]; indexes: string[] }[] = [];
-  return { points, ds: { writeDataPoint: (p: { blobs: string[]; indexes: string[] }) => { points.push(p); } } };
+  const points: { blobs: string[]; doubles: number[]; indexes: string[] }[] = [];
+  return { points, ds: { writeDataPoint: (p: (typeof points)[number]) => { points.push(p); } } };
 };
 
 describe('anonymous sign-in method counter', () => {
@@ -34,7 +34,7 @@ describe('anonymous sign-in method counter', () => {
   test('valid body → 204 and exactly one data point (method only)', () => {
     const { points, ds } = sink();
     expect(handleSigninStat('{"method":"passkey"}', ds).status).toBe(204);
-    expect(points).toEqual([{ blobs: ['passkey'], indexes: ['passkey'] }]);
+    expect(points).toEqual([{ blobs: ['signin', 'passkey', ''], doubles: [0], indexes: ['signin'] }]);
   });
 
   test('missing dataset binding → 204, no throw', () => {
