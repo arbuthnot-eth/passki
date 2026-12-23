@@ -27,7 +27,7 @@ export class BattleworldArena extends Agent<Record<string, unknown>> {
 
   async listArenas(): Promise<string[]> {
     this.#init();
-    const rows = this.sql`SELECT json FROM arenas ORDER BY updated_at DESC LIMIT 50` as Array<{ json: string }>;
+    const rows = this.sql`SELECT json FROM arenas ORDER BY updated_at DESC LIMIT 200` as Array<{ json: string }>;
     return rows.map((r) => r.json);
   }
 
