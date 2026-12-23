@@ -85,7 +85,7 @@ export const CAPABILITIES: readonly Capability[] = [
   },
   {
     id: 'suipay.deepseek-v41-flash', category: 'suipay', title: 'Paid AI models (SuiPay or Base x402)',
-    summary: 'Paid chat completions for deepseek-v4.1-flash-1214, glm-5.3, inkling-2-small, qwen3.8-27b, gpt-oss-120b, claude-haiku-5.5, claude-sonnet-5.6, claude-opus-5.6, gpt-5.6-luna, gpt-5.6-terra, grok-4.7, gemini-3.8-flash, and glm-5.4. Switch with body.model on POST /api/ai/v1/openrouter/chat/completions. Gated by SuiPay MPP (Sui mainnet) and x402 v2 (Base mainnet USDC eip155:8453).',
+    summary: 'Paid chat completions for deepseek-v4.1-flash-1214, glm-5.3, inkling-2-small, qwen3.8-27b, gpt-oss-120b, claude-haiku-5.5, claude-sonnet-5.6, claude-opus-5.6, gpt-5.6-luna, gpt-5.6-terra, grok-4.7, gemma-4-26b-a4b-it, gemma-4-31b-it, and glm-5.4. Switch with body.model on POST /api/ai/v1/openrouter/chat/completions. Gated by SuiPay MPP (Sui mainnet) and x402 v2 (Base mainnet USDC eip155:8453).',
     endpoints: [
       { method: 'GET', path: '/api/ai/v1/openrouter/deepseek-v4.1-flash-1214', execute: 'read', note: 'Terms, availability, and SuiPay / Base x402 payment instructions.' },
       { method: 'POST', path: '/api/ai/v1/openrouter/deepseek-v4.1-flash-1214', execute: 'plan', note: 'Body { prompt } or { messages, model?, stream? }; 402 advertises SuiPay (WWW-Authenticate) and Base USDC x402 v2 (PAYMENT-REQUIRED, $0.005 USDC). Retry with Authorization: Payment <proof> (Sui), PAYMENT-SIGNATURE (Base x402), or X-Passki-Pass / Bearer <secret>.' },
@@ -99,7 +99,7 @@ export const CAPABILITIES: readonly Capability[] = [
     priceUsd: '$0.005–$0.06 per call by model, or $0.50 for 100 prepaid DeepSeek calls (USDC on Sui mainnet or Base mainnet eip155:8453)',
     auth: 'SuiPay Authorization: Payment <proof> (Sui), x402 PAYMENT-SIGNATURE (Base USDC), or prepaid DeepSeek pass; GET terms public',
     kya: 'RFC 9421 Signature/Signature-Input boundary headers on every response; strict via X-Passki-Require-KYA: strict. Verified agents pay the declared-agent price.',
-    keywords: ['deepseek', 'deepseek-v4.1-flash-1214', 'claude-sonnet-5.6', 'grok-4.7', 'gpt-5.6-terra', 'inkling-2-small', 'glm-5.3', 'openrouter', 'suipay', 'x402', 'base', 'eip155:8453', 'ai', 'chat', 'completions', 'paid', 'stealth', 'usdc'],
+    keywords: ['deepseek', 'deepseek-v4.1-flash-1214', 'claude-sonnet-5.6', 'grok-4.7', 'gpt-5.6-terra', 'inkling-2-small', 'glm-5.3', 'gemma-4-26b-a4b-it', 'gemma-4-31b-it', 'openrouter', 'suipay', 'x402', 'base', 'eip155:8453', 'ai', 'chat', 'completions', 'paid', 'stealth', 'usdc'],
   },
   {
     id: 'suipay.stealth', category: 'stealth', title: 'Stealth SuiPay',

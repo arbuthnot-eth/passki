@@ -1825,7 +1825,7 @@ API key:            &lt;optional: paste your $0.50 prepaid pass secret&gt;</pre>
 
     <section class="card">
       <h2 class="sec-h">Paid models &middot; from $0.005 per call</h2>
-      <p class="sec-p" style="margin-bottom:12px">Pay per call in USDC on Base mainnet over x402 v2 (<code>eip155:8453</code>, same rail as Brave Search) or on Sui mainnet over Sui Agent Payments (SuiPay MPP). Switch models with <code>POST /api/ai/v1/openrouter/chat/completions</code> and <code>body.model</code> (DeepSeek V4.1 Flash 1214, GLM-5.3, Inkling 2 Small, Claude Sonnet 5.6, Grok 4.7, GPT-5.6 Terra, and more). DeepSeek also sells a $0.50 prepaid pass for 100 calls. No account, no API key.</p>
+      <p class="sec-p" style="margin-bottom:12px">Pay per call in USDC on Base mainnet over x402 v2 (<code>eip155:8453</code>, same rail as Brave Search) or on Sui mainnet over Sui Agent Payments (SuiPay MPP). Switch models with <code>POST /api/ai/v1/openrouter/chat/completions</code> and <code>body.model</code> (DeepSeek V4.1 Flash 1214, GLM-5.3, Inkling 2 Small, Gemma 4 26B, Gemma 4 31B, Claude Sonnet 5.6, Grok 4.7, GPT-5.6 Terra, and more). DeepSeek also sells a $0.50 prepaid pass for 100 calls. No account, no API key.</p>
       <a class="btn" href="/demo" style="display:inline-block;text-decoration:none">See a live paid call</a>
     </section>
 

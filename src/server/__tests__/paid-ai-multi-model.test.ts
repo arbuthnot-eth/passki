@@ -44,7 +44,8 @@ const EXPECTED_PAID = [
   { id: 'gpt-5.6-luna', price: 10_000, kya: 8_000, maxTokens: 2048, or: 'openai/gpt-5.6-luna' },
   { id: 'gpt-5.6-terra', price: 30_000, kya: 24_000, maxTokens: 4096, or: 'openai/gpt-5.6-terra' },
   { id: 'grok-4.7', price: 20_000, kya: 16_000, maxTokens: 4096, or: 'x-ai/grok-4.7' },
-  { id: 'gemini-3.8-flash', price: 15_000, kya: 12_000, maxTokens: 2048, or: 'google/gemini-3.8-flash' },
+  { id: 'gemma-4-26b-a4b-it', price: 5_000, kya: 4_000, maxTokens: 2048, cf: '@cf/google/gemma-4-26b-a4b-it', or: 'google/gemma-4-26b-a4b-it' },
+  { id: 'gemma-4-31b-it', price: 10_000, kya: 8_000, maxTokens: 2048, or: 'google/gemma-4-31b-it' },
   { id: 'glm-5.4', price: 20_000, kya: 16_000, maxTokens: 4096, or: 'z-ai/glm-5.4' },
 ] as const;
 
@@ -88,7 +89,13 @@ describe('Paid multi-model SuiPay catalog', () => {
     }
     expect(resolvePaidModel('anthropic/claude-sonnet-5.6')?.id).toBe('claude-sonnet-5.6');
     expect(resolvePaidModel('@cf/zai-org/glm-5.3')?.id).toBe('glm-5.3');
+    expect(resolvePaidModel('google/gemma-4-26b-a4b-it')?.id).toBe('gemma-4-26b-a4b-it');
+    expect(resolvePaidModel('@cf/google/gemma-4-26b-a4b-it')?.id).toBe('gemma-4-26b-a4b-it');
+    expect(resolvePaidModel('google/gemma-4-31b-it')?.id).toBe('gemma-4-31b-it');
+    expect(resolvePaidModel('gemini-3.8-flash')).toBeNull();
+    expect(resolvePaidModel('google/gemini-3.8-flash')).toBeNull();
     expect(resolvePaidModel('no-such-model')).toBeNull();
+    expect(PAID_MODELS.some((m) => m.id === 'gemini-3.8-flash' || m.openRouterModel === 'google/gemini-3.8-flash')).toBe(false);
   });
 
   test('GET /api/ai/v1/models paid[] lists every paid model with exact pricing and KYA discounts', async () => {
@@ -105,6 +112,21 @@ describe('Paid multi-model SuiPay catalog', () => {
     expect(j.paid[0].id).toBe('deepseek-v4.1-flash-1214');
     expect(j.paid[0].passki.upstreamModel).toBe(CLOUDFLARE_DEEPSEEK_MODEL);
     expect(j.paid[0].passki.pricing.priceUsdFormatted).toBe('$0.005');
+    expect(j.paid.some((m: any) => m.id === 'gemini-3.8-flash' || m.passki?.openRouterModel === 'google/gemini-3.8-flash')).toBe(false);
+    const gemma26 = j.paid.find((m: any) => m.id === 'gemma-4-26b-a4b-it');
+    expect(gemma26.passki.upstreamModel).toBe('@cf/google/gemma-4-26b-a4b-it');
+    expect(gemma26.passki.openRouterModel).toBe('google/gemma-4-26b-a4b-it');
+    expect(gemma26.passki.contextWindow).toBe(256_000);
+    expect(gemma26.passki.maxOutputTokens).toBe(2048);
+    expect(gemma26.passki.pricing.priceUsdFormatted).toBe('$0.005');
+    expect(gemma26.passki.pricing.declaredAgentPriceUsdFormatted).toBe('$0.004');
+    const gemma31 = j.paid.find((m: any) => m.id === 'gemma-4-31b-it');
+    expect(gemma31.passki.upstreamModel).toBe('google/gemma-4-31b-it');
+    expect(gemma31.passki.openRouterModel).toBe('google/gemma-4-31b-it');
+    expect(gemma31.passki.contextWindow).toBe(256_000);
+    expect(gemma31.passki.maxOutputTokens).toBe(2048);
+    expect(gemma31.passki.pricing.priceUsdFormatted).toBe('$0.01');
+    expect(gemma31.passki.pricing.declaredAgentPriceUsdFormatted).toBe('$0.008');
   });
 
   test('free catalog includes docs-verified inkling-2-small and llama-4-scout', () => {
@@ -124,6 +146,9 @@ describe('Paid multi-model SuiPay catalog', () => {
     expect(paths).toContain('POST /api/ai/v1/openrouter/chat/completions');
     expect(paths).toContain('POST /api/ai/v1/openrouter/:model');
     expect(cap!.summary.toLowerCase()).toContain('claude-sonnet-5.6');
+    expect(cap!.summary.toLowerCase()).toContain('gemma-4-26b-a4b-it');
+    expect(cap!.summary.toLowerCase()).toContain('gemma-4-31b-it');
+    expect(cap!.summary.toLowerCase()).not.toContain('gemini-3.8-flash');
   });
 });
 
@@ -138,7 +163,7 @@ describe('POST /api/ai/v1/openrouter/chat/completions paid switcher', () => {
   });
 
   test('switches Cloudflare-primary and OpenRouter-only models with model-specific 402 pricing', async () => {
-    for (const id of ['deepseek-v4.1-flash-1214', 'glm-5.3', 'claude-sonnet-5.6', 'grok-4.7', 'gpt-5.6-terra'] as const) {
+    for (const id of ['deepseek-v4.1-flash-1214', 'glm-5.3', 'claude-sonnet-5.6', 'grok-4.7', 'gpt-5.6-terra', 'gemma-4-26b-a4b-it', 'gemma-4-31b-it'] as const) {
       const want = EXPECTED_PAID.find((m) => m.id === id)!;
       const res = await handlePaidChatCompletions(post(SWITCHER, { model: id, prompt: 'hi' }), env, deps());
       expect(res.status).toBe(402);
@@ -154,6 +179,14 @@ describe('POST /api/ai/v1/openrouter/chat/completions paid switcher', () => {
     const res = await handlePaidChatCompletions(post(SWITCHER, { model: 'not-a-model', prompt: 'hi' }), env, deps());
     expect(res.status).toBe(400);
     expect(res.headers.get('www-authenticate')).toBeNull();
+  });
+
+  test('removed gemini-3.8-flash is rejected by the paid switcher', async () => {
+    for (const model of ['gemini-3.8-flash', 'google/gemini-3.8-flash']) {
+      const res = await handlePaidChatCompletions(post(SWITCHER, { model, prompt: 'hi' }), env, deps());
+      expect(res.status).toBe(400);
+      expect(res.headers.get('www-authenticate')).toBeNull();
+    }
   });
 
   test('paid switcher call runs the selected Cloudflare model and preserves reasoning_content and tools', async () => {
@@ -235,6 +268,28 @@ describe('POST /api/ai/v1/openrouter/:model', () => {
     const res = await handlePaidModelBySlug(post('https://passki.xyz/api/ai/v1/openrouter/not-a-model', { prompt: 'hi' }), env, deps(), 'not-a-model');
     expect(res.status).toBe(404);
     expect(res.headers.get('www-authenticate')).toBeNull();
+  });
+
+  test('removed gemini-3.8-flash slugs return 404', async () => {
+    for (const slug of ['gemini-3.8-flash', 'google/gemini-3.8-flash']) {
+      const res = await handlePaidModelBySlug(post('https://passki.xyz/api/ai/v1/openrouter/' + slug, { prompt: 'hi' }), env, deps(), slug);
+      expect(res.status).toBe(404);
+      expect(res.headers.get('www-authenticate')).toBeNull();
+    }
+  });
+
+  test('Gemma 4 paid slugs and aliases return model-specific 402s', async () => {
+    for (const [slug, price] of [
+      ['gemma-4-26b-a4b-it', '5000'],
+      ['google/gemma-4-26b-a4b-it', '5000'],
+      ['@cf/google/gemma-4-26b-a4b-it', '5000'],
+      ['gemma-4-31b-it', '10000'],
+      ['google/gemma-4-31b-it', '10000'],
+    ] as const) {
+      const res = await handlePaidModelBySlug(post('https://passki.xyz/api/ai/v1/openrouter/' + slug, { prompt: 'hi' }), env, deps(), slug);
+      expect(res.status).toBe(402);
+      expect(decodeSuiPayChallenge(res.headers.get('www-authenticate'))?.amount).toBe(price);
+    }
   });
 
   test('path parser accepts short ids and slash aliases, and ignores the switcher and pass routes', () => {
