@@ -39,7 +39,9 @@ function braveFetch(mode: 'ok' | '402' | '500' | 'throw', calls: Call[] = []) {
     if (mode === 'throw') throw new Error('network down');
     if (mode === '402') return new Response('', { status: 402, headers: { 'PAYMENT-REQUIRED': b64(CHALLENGE) } });
     if (mode === '500') return Response.json({ error: 'boom' }, { status: 500 });
-    if (String(url).startsWith('https://api.search.brave.com')) {
+    let host = '';
+    try { host = new URL(String(url)).hostname; } catch { host = ''; }
+    if (host === 'api.search.brave.com') {
       return Response.json({ web: { results: [{ url: 'https://brave.com/', title: 'Brave', description: 'The browser.' }] } });
     }
     return Response.json(LLM_CONTEXT);
