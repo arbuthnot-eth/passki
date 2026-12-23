@@ -2140,6 +2140,8 @@ export function createPasskiX402Fetch(
     }
 
     let coSignAuthorization: CoSignAuthorization | undefined;
+    // Once the seller has the signature it can still settle, whatever it answers, so the amount stays reserved.
+    let signatureSent = false;
 
     try {
       // 3. Auto-approve threshold check → escalate to Cloudflare Email Passkey approval if exceeded.
@@ -2213,13 +2215,10 @@ export function createPasskiX402Fetch(
         headers: baseHeaders,
       };
 
-      const retryResponse = await fetchFn(input, retryInit);
-      if (retryResponse.status === 402 || retryResponse.status >= 500) {
-        refundDaily(origin, amountUsdc);
-      }
-      return retryResponse;
+      signatureSent = true;
+      return await fetchFn(input, retryInit);
     } catch (err) {
-      refundDaily(origin, amountUsdc);
+      if (!signatureSent) refundDaily(origin, amountUsdc);
       throw err;
     }
   };

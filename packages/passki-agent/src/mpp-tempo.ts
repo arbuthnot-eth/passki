@@ -20,7 +20,7 @@
  * Crypto uses only `@noble/hashes/sha3.js` (already bundled by `passki-agent`).
  */
 import { keccak_256 } from '@noble/hashes/sha3.js';
-import { bytesToHex } from './x402-evm.js';
+import { X402PaymentUnsettledError, bytesToHex, encodeRetryPayment, requestFingerprint, type RetryPayment } from './x402-evm.js';
 import { DEFAULT_MAX_PRICE } from './x402.js';
 import { enforceUsdCap, normalizeMaxPriceUsd } from './usd.js';
 
@@ -953,6 +953,8 @@ export interface TempoMppFetchResult {
   headers: Record<string, string>;
   paid: TempoMppPaidInfo | null;
   receipt: Record<string, unknown> | null;
+  /** Set when the payment was sent but the request failed: retry with it instead of paying again. Keep it private. */
+  retryPayment?: string;
 }
 
 async function bodyOf(res: Response): Promise<unknown> {
@@ -996,6 +998,8 @@ export async function tempoMppFetch(
   });
   if (!ch) return null;
 
+  // Also refuses a body that could not be sent again, before anything is signed.
+  const request = requestFingerprint(url, init);
   const targetUrl = new URL(url);
   const nowMs = nowFn();
   const nowSec = Math.floor(nowMs / 1000);
@@ -1035,10 +1039,9 @@ export async function tempoMppFetch(
   }
 
   // 3. Guard against clobbering an existing non-Payment Authorization header (e.g. Bearer token).
-  const retryHeaders = new Headers(init.headers);
   const usesAlternateHeader = Boolean(ch.header && ch.header.toLowerCase() === 'payment-authorization');
   if (!usesAlternateHeader) {
-    const existingAuth = retryHeaders.get('authorization');
+    const existingAuth = new Headers(init.headers).get('authorization');
     if (existingAuth && !/^payment\s+/i.test(existingAuth.trim())) {
       throw new TempoMppError(
         'Refusing to overwrite existing Authorization header because the Tempo MPP challenge did not specify header="Payment-Authorization"',
@@ -1054,6 +1057,9 @@ export async function tempoMppFetch(
   let payload: TempoCredentialPayload;
   let usedMode: TempoSubmissionMode | 'proof';
   let digestRef: string;
+  let validUntil: number | null = ch.expires ? Math.floor(Date.parse(ch.expires) / 1000) : null;
+  let rawTx: string | undefined;
+  let broadcastError: unknown;
 
   if (ch.amount === 0n) {
     // ── Zero-dollar identity proof (EIP-712 v3) ──
@@ -1152,55 +1158,83 @@ export async function tempoMppFetch(
       origin: targetUrl.origin,
     });
     const signedRawTx = serializeSignedTempoTx(builtTx, signed.evmSignature);
+    const localHash = bytesToHex(keccak_256(hexToBytes(signedRawTx)));
 
     if (mode === 'push') {
       const rpcUrl = tOpts.rpcUrl ?? TEMPO_RPC_URL[ch.chainId];
       if (!rpcUrl) throw new TempoMppError(`No Tempo RPC URL configured for chainId ${ch.chainId}`, 'missing_rpc');
-      const txHash = await tempoJsonRpc(rpcUrl, 'eth_sendRawTransaction', [signedRawTx], f, allowLocalRpc);
-      if (typeof txHash !== 'string' || !BYTES32_RE.test(txHash)) {
-        throw new TempoMppError('Tempo RPC returned invalid transaction hash', 'rpc_error');
-      }
-      payload = { type: 'hash', hash: txHash.toLowerCase() };
+      rawTx = signedRawTx;
+      validUntil = null;
+      let txHash = localHash;
+      try {
+        const answer = await tempoJsonRpc(rpcUrl, 'eth_sendRawTransaction', [signedRawTx], f, allowLocalRpc);
+        if (typeof answer !== 'string' || !BYTES32_RE.test(answer)) throw new TempoMppError('Tempo RPC returned invalid transaction hash', 'rpc_error');
+        txHash = answer.toLowerCase();
+      } catch (e) { broadcastError = e; } // It may have been broadcast anyway, so keep the payment for a retry.
+      payload = { type: 'hash', hash: txHash };
       usedMode = 'push';
-      digestRef = txHash.toLowerCase();
+      digestRef = txHash;
     } else {
       payload = { type: 'transaction', signature: signedRawTx };
       usedMode = 'pull';
-      digestRef = ch.feePayer ? builtTx.digestHex : bytesToHex(keccak_256(hexToBytes(signedRawTx)));
+      validUntil = validBefore;
+      digestRef = ch.feePayer ? builtTx.digestHex : localHash;
     }
   }
 
   const { headerName, headerValue } = encodeMppCredential({ challenge: ch, source, payload });
-  retryHeaders.set(headerName, headerValue);
+  const payment: RetryPayment = {
+    v: 1, request, validBefore: validUntil, headers: { [headerName]: headerValue }, ...(rawTx ? { rawTx } : {}),
+    paid: {
+      digest: digestRef,
+      network: `eip155:${ch.chainId}`,
+      asset: knownUsd ? 'USDC' : ch.currency,
+      coinType: ch.currency,
+      amount: ch.amount.toString(),
+      payTo: ch.recipient,
+      rail: 'tempo-mpp',
+      payer,
+      mode: usedMode,
+      challengeId: ch.id,
+      headerName,
+    },
+  };
+  if (broadcastError !== undefined) throw new X402PaymentUnsettledError(encodeRetryPayment(payment), broadcastError);
 
   // Drain initial 402 body before retrying.
   await res0.arrayBuffer().catch(() => undefined);
-  const res = await f(url, { ...init, headers: retryHeaders });
+  return sendTempoPayment(f, url, init, payment);
+}
+
+/** Send an earlier Tempo payment again. Signs nothing; a pushed transaction is broadcast again first (same nonce, so it runs once). */
+export async function retryTempoPayment(
+  url: string, init: RequestInit, payment: RetryPayment, opts: { fetch?: typeof fetch; tempo?: TempoMppOptions } = {},
+): Promise<TempoMppFetchResult> {
+  const f = opts.fetch ?? fetch;
+  if (payment.rawTx) {
+    const rpcUrl = opts.tempo?.rpcUrl ?? TEMPO_RPC_URL[Number(payment.paid.network.split(':')[1])];
+    // Usually refused as already known; the seller checks the transaction hash either way.
+    if (rpcUrl) await tempoJsonRpc(rpcUrl, 'eth_sendRawTransaction', [payment.rawTx], f, opts.tempo?.allowLocalRpc === true).catch(() => undefined);
+  }
+  return sendTempoPayment(f, url, init, payment);
+}
+
+/** Unless the request succeeds, the result (or error) carries the payment as retryPayment. */
+async function sendTempoPayment(f: typeof fetch, url: string, init: RequestInit, payment: RetryPayment): Promise<TempoMppFetchResult> {
+  const retryPayment = encodeRetryPayment(payment);
+  const headers = new Headers(init.headers);
+  for (const [k, v] of Object.entries(payment.headers)) headers.set(k, v);
+  let res: Response;
+  try { res = await f(url, { ...init, headers }); } catch (e) { throw new X402PaymentUnsettledError(retryPayment, e); }
   const data = await bodyOf(res);
   const receipt = decodeMppReceipt(res.headers.get('payment-receipt'));
-  const receiptRef =
-    receipt && typeof receipt.reference === 'string' && receipt.reference
-      ? receipt.reference
-      : digestRef;
-
+  const reference = receipt && typeof receipt.reference === 'string' && receipt.reference ? receipt.reference : null;
   const outHeaders: Record<string, string> = {};
   res.headers.forEach((v, k) => { outHeaders[k] = v; });
-
-  const paid: TempoMppPaidInfo | null = res.ok
-    ? {
-        digest: receiptRef,
-        network: `eip155:${ch.chainId}`,
-        asset: knownUsd ? 'USDC' : ch.currency,
-        coinType: ch.currency,
-        amount: ch.amount.toString(),
-        payTo: ch.recipient,
-        rail: 'tempo-mpp',
-        payer,
-        mode: usedMode,
-        challengeId: ch.id,
-        headerName,
-      }
-    : null;
-
-  return { status: res.status, ok: res.ok, data, headers: outHeaders, paid, receipt };
+  const paid = payment.paid as TempoMppPaidInfo;
+  const settled = res.ok || (receipt?.status === 'success' && reference !== null);
+  return {
+    status: res.status, ok: res.ok, data, headers: outHeaders, paid: settled ? { ...paid, digest: reference ?? paid.digest } : null, receipt,
+    ...(res.ok ? {} : { retryPayment }),
+  };
 }

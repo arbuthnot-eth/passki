@@ -1,4 +1,5 @@
 import { enforceUsdCap } from './usd.js';
+import type { TempoMppPaidInfo } from './mpp-tempo.js';
 /**
  * Base (EVM) x402 buyer support for Passki agents: the x402 "exact" scheme on Base mainnet (eip155:8453 / "base")
  * and Base Sepolia (eip155:84532 / "base-sepolia"), paid with a gasless EIP-3009 transferWithAuthorization that the
@@ -279,6 +280,56 @@ export type X402PaidInfo =
     authorization: Eip3009Authorization;
   };
 
+/**
+ * The seller received a signed payment but the connection failed, so it may or may not have been charged.
+ * Fetch again with `retryPayment` to send the same signature, which can only settle once.
+ */
+export class X402PaymentUnsettledError extends Error {
+  readonly retryPayment: string;
+  constructor(retryPayment: string, cause: unknown) {
+    super('The connection failed after the payment was sent, so it may still settle. Retry the same request with retryPayment to avoid paying twice.', { cause });
+    this.name = 'X402PaymentUnsettledError';
+    this.retryPayment = retryPayment;
+  }
+}
+
+type BasePaidInfo = Extract<X402PaidInfo, { rail: 'base-eip3009' }>;
+/** What a retryPayment string holds: one signed payment, tied to the request it was made for. */
+export interface RetryPayment {
+  v: 1;
+  request: string;
+  /** Unix seconds after which the signature cannot settle; null when it is already broadcast. */
+  validBefore: number | null;
+  headers: Record<string, string>;
+  /** Tempo push mode: the signed transaction, so a retry can broadcast it again (same nonce, so it runs once). */
+  rawTx?: string;
+  paid: BasePaidInfo | TempoMppPaidInfo;
+}
+
+/** Fingerprint of url + method + body, so a payment can only be retried for the request it was made for. */
+export function requestFingerprint(url: string, init: RequestInit): string {
+  const b = init.body;
+  const body = b == null ? new Uint8Array(0) : typeof b === 'string' ? enc.encode(b)
+    : b instanceof Uint8Array ? b : b instanceof ArrayBuffer ? new Uint8Array(b) : null;
+  if (!body) throw new Error('A paid request body must be a string or bytes, so it can be sent again');
+  const head = enc.encode(JSON.stringify([new URL(url).href, (init.method ?? 'GET').toUpperCase()]));
+  return bytesToHex(keccak_256(concat(keccak_256(head), keccak_256(body))));
+}
+
+export function encodeRetryPayment(p: RetryPayment): string { return b64encode(JSON.stringify(p)); }
+
+export function readRetryPayment(token: string, url: string, init: RequestInit, now: number): RetryPayment {
+  let p: RetryPayment | null = null;
+  try { p = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(token), (c) => c.charCodeAt(0)))) as RetryPayment; } catch { /* reported below */ }
+  if (p?.v !== 1 || typeof p.request !== 'string' || !p.headers || !Object.keys(p.headers).length || !p.paid?.rail
+    || !(p.validBefore === null || Number.isFinite(p.validBefore))) throw new Error('retryPayment is not valid');
+  if (p.request !== requestFingerprint(url, init)) throw new Error('retryPayment was made for a different request (url, method or body)');
+  if (p.validBefore !== null && now >= p.validBefore * 1000) {
+    throw new Error('retryPayment has expired. Check whether payment ' + p.paid.digest + ' from ' + p.paid.payer + ' settled on ' + p.paid.network + ' before paying again');
+  }
+  return p;
+}
+
 export interface MultiChainX402Options {
   pay: (choice: X402Choice) => Promise<string>;
   fetch?: typeof fetch;
@@ -301,6 +352,10 @@ export interface MultiChainX402Options {
    * When set it signs instead of evmAccount.signDigest; evmAccount is still needed for rail selection.
    */
   signBaseAuthorization?: (choice: BaseX402Choice) => Promise<SignedBaseAuthorization> | SignedBaseAuthorization;
+  /** From an earlier result or X402PaymentUnsettledError: send that same payment again and sign nothing new. */
+  retryPayment?: string;
+  /** Clock override in ms (tests). */
+  now?: () => number;
 }
 
 export interface MultiChainX402Result {
@@ -310,6 +365,11 @@ export interface MultiChainX402Result {
   headers: Record<string, string>;
   paid: X402PaidInfo | null;
   receipt: Record<string, unknown> | null;
+  /**
+   * Set when a signed payment was sent but the request failed. The seller can still charge it, so repeat the
+   * request with this value instead of paying again. Keep it private: whoever has it can use the payment.
+   */
+  retryPayment?: string;
 }
 
 async function bodyOf(res: Response): Promise<unknown> {
@@ -339,6 +399,11 @@ export function chooseX402Rail(required: X402PaymentRequired, opts: { prefer?: X
  */
 export async function x402FetchMultiChain(url: string, init: RequestInit, opts: MultiChainX402Options): Promise<MultiChainX402Result> {
   const f = opts.fetch ?? fetch;
+  if (opts.retryPayment !== undefined) {
+    const p = readRetryPayment(opts.retryPayment, url, init, (opts.now ?? Date.now)());
+    if (p.paid.rail !== 'base-eip3009') throw new Error('This retryPayment is for Tempo; retry it with the dWallet fetch (--dwallet or passki_dwallet_fetch)');
+    return sendBasePayment(f, url, init, opts, p);
+  }
   const first = await f(url, init);
   if (first.status !== 402) return toResult(first, await bodyOf(first), null);
   const required = await readPaymentRequired(first);
@@ -359,25 +424,37 @@ export async function x402FetchMultiChain(url: string, init: RequestInit, opts: 
   const max = opts.maxPrice?.USDC ?? DEFAULT_MAX_PRICE.USDC;
   if (choice.amount > max) throw new Error('Price ' + choice.amount + ' (USDC base units) is over the ceiling of ' + max + ' for this request');
   await enforceUsdCap({ asset: 'USDC', amount: choice.amount, maxPriceUsd: opts.maxPriceUsd });
+  const request = requestFingerprint(url, init);
   await opts.onPayingBase?.(choice);
   if (!opts.onPayingBase && opts.onPaying) {
     await opts.onPaying({ accept: choice.accept, kind: 'USDC', network: choice.network as never, amount: choice.amount, payTo: choice.payTo, coinType: choice.asset });
   }
   const signed = opts.signBaseAuthorization ? await opts.signBaseAuthorization(choice) : signBaseAuthorization(choice, opts.evmAccount!);
-  const payHeaders = encodeBasePaymentHeaders({ x402Version: required.x402Version, choice, signed });
-  const primary = payHeaders['payment-signature'] ?? payHeaders['x-payment'];
+  return sendBasePayment(f, url, init, opts, {
+    v: 1, request, validBefore: Number(signed.authorization.validBefore), headers: encodeBasePaymentHeaders({ x402Version: required.x402Version, choice, signed }),
+    paid: {
+      digest: signed.authorization.nonce, network: choice.network, asset: 'USDC', coinType: choice.asset,
+      amount: choice.amount.toString(), payTo: choice.payTo, rail: 'base-eip3009', payer: signed.payer,
+      nonce: signed.authorization.nonce, authorization: signed.authorization,
+    },
+  });
+}
+
+/** Send a signed Base payment. Unless the request succeeds, the result (or error) carries it as retryPayment. */
+async function sendBasePayment(f: typeof fetch, url: string, init: RequestInit, opts: MultiChainX402Options, payment: RetryPayment): Promise<MultiChainX402Result> {
+  const retryPayment = encodeRetryPayment(payment);
   const headers = new Headers(init.headers);
-  for (const [k, v] of Object.entries(payHeaders)) headers.set(k, v);
-  if (opts.signHeaders) for (const [k, v] of Object.entries(await opts.signHeaders(primary))) headers.set(k, v);
-  const res = await f(url, { ...init, headers });
+  for (const [k, v] of Object.entries(payment.headers)) headers.set(k, v);
+  const primary = payment.headers['payment-signature'] ?? payment.headers['x-payment'];
+  let res: Response;
+  try {
+    if (opts.signHeaders) for (const [k, v] of Object.entries(await opts.signHeaders(primary))) headers.set(k, v);
+    res = await f(url, { ...init, headers });
+  } catch (e) { throw new X402PaymentUnsettledError(retryPayment, e); }
   const data = await bodyOf(res);
   const receipt = readPaymentResponse(res);
   const tx = receipt && typeof receipt.transaction === 'string' && /^0x[0-9a-fA-F]{64}$/.test(receipt.transaction) ? receipt.transaction.toLowerCase() : null;
-  const settled = res.ok;
-  const paid: X402PaidInfo | null = settled ? {
-    digest: tx ?? signed.authorization.nonce, network: choice.network, asset: 'USDC', coinType: choice.asset,
-    amount: choice.amount.toString(), payTo: choice.payTo, rail: 'base-eip3009', payer: signed.payer,
-    nonce: signed.authorization.nonce, authorization: signed.authorization,
-  } : null;
-  return toResult(res, data, paid);
+  const settled = res.ok || (receipt?.success === true && tx !== null);
+  const result = toResult(res, data, settled ? { ...(payment.paid as BasePaidInfo), digest: tx ?? payment.paid.digest } : null);
+  return res.ok ? result : { ...result, retryPayment };
 }
