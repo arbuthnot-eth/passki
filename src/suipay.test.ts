@@ -283,5 +283,27 @@ describe('Settings UI helpers', () => {
     expect(fmtUsdc(1_250_000n)).toBe('1.25');
     expect(suiPayAgentSnippet(ACCOUNT, GRANT)).toContain('PASSKI_SUIPAY_GRANT=' + GRANT);
   });
+
+  test('DirectSettle custom coin builder is used by both settle and settle_direct_to_refund_vault', () => {
+    const CUSTOM_COIN = '0x' + '99'.repeat(32);
+    const direct = buildSettleDirectTx({
+      sender: OWNER, recipient: PAYTO, amount: 500_000, challengeId: 'ch_custom', recipientRegistryId: REGISTRY, expiresAtMs: Date.now() + 60_000,
+      coin: (tx) => tx.object(CUSTOM_COIN),
+    });
+    const d1 = data(direct);
+    const c1 = calls(d1);
+    expect(c1[0].fn).toBe('settle');
+    expect(objId(d1, c1[0].args[2])).toBe(CUSTOM_COIN);
+
+    const refund = buildSettleDirectToRefundVaultTx({
+      sender: OWNER, recipient: PAYTO, amount: 500_000, challengeId: 'ch_custom', recipientRegistryId: REGISTRY, expiresAtMs: Date.now() + 60_000,
+      coin: (tx) => tx.object(CUSTOM_COIN),
+      refund: { chainId: 1, decideWindowMs: 30_000, refundWindowMs: 300_000, paymentSalt: 'salt' },
+    });
+    const d2 = data(refund);
+    const c2 = calls(d2);
+    expect(c2[0].fn).toBe('settle_direct_to_refund_vault');
+    expect(objId(d2, c2[0].args[2])).toBe(CUSTOM_COIN);
+  });
 });
 

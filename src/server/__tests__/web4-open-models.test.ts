@@ -377,7 +377,7 @@ describe('Workers AI open model catalog', () => {
     expect(html).toContain('reasoning_content');
     expect(html).toContain('msg.reasoning_content || msg.reasoning');
     expect(html).toContain('href="/demo"');
-    expect(html).not.toContain('/?buy=deepseek'); // the buy dialog is not on master
+    expect(html).toContain('href="/?buy=deepseek"'); // the Buy 100 calls dialog
     expect(html).not.toContain('.innerHTML');
   });
 });
