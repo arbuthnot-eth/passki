@@ -4,13 +4,12 @@
 Every rule here is yes/no. A rule that needs "unless" or "use judgment" gets rewritten or deleted, because nuance leads to slop.
 
 1. **Prove it, don't claim it.** Every change ships with a test that failed first and passes now. Then it gets seen working for real: build, deploy, and a live check (curl or browser).
-2. **The author never approves its own work.** A fresh reviewer, in a separate context, checks each branch before it merges.
-3. **Corrections become checks, not longer prompts.** When the same mistake happens twice, add a test or lint rule that turns the build red.
-4. **Loops need a score.** Never retry without a pass/fail measure.
-5. **The easy path is the only path.** There is one obvious place and one way for each thing. Never add a second way.
-6. **Every intervention is a missing tool.** When the user has to step in, build the tool, context or check that makes it unnecessary next time.
-7. **Irreversible means the user signs off.** Mainnet publishes, moving funds, deletes and pushes need a yes first. Everything else: decide, do it, report.
-8. **Plain commit messages.** Say what changed and why, in plain English. No Pokémon names, levels or "evolved".
+2. **Corrections become checks, not longer prompts.** When the same mistake happens twice, add a test or lint rule that turns the build red.
+3. **Loops need a score.** Never retry without a pass/fail measure.
+4. **The easy path is the only path.** There is one obvious place and one way for each thing. Never add a second way.
+5. **Every intervention is a missing tool.** When the user has to step in, build the tool, context or check that makes it unnecessary next time.
+6. **Irreversible means the user signs off.** Mainnet publishes, moving funds, deletes and pushes need a yes first. Everything else: decide, do it, report.
+7. **Plain commit messages.** Say what changed and why, in plain English. No Pokémon names, levels or "evolved".
 
 ## First Commandment: IKA-Native, Keyless Agents
 - **Every wallet, agent, and cross-chain address MUST be IKA-native**

@@ -8,7 +8,7 @@ import { verifySignIn } from './index.js';
 import { createSignInChallenge, verifySignInLocally } from './sign-in.js';
 import { generateStealthAddress } from '../../../src/stealth-eip5564.js';
 import type { X402AssetKind, X402Choice } from './x402.js';
-import type { X402NetworkPreference } from './x402-evm.js';
+import { X402PaymentUnsettledError, type X402NetworkPreference } from './x402-evm.js';
 import type { SuiPayAgentConfig } from './suipay.js';
 import { fetchWalrusBlobJson, isWalrusBlobId, type WalrusReceiptOption } from './walrus-receipts.js';
 import { fetchAnchoredReceiptBatch, flushReceiptBatch, isReceiptBatchId, receiptQueuePaths, receiptQueueStatus, verifyAnchoredReceiptBatch, verifyAnyReceiptEnvelope } from './receipt-batch.js';
@@ -23,12 +23,13 @@ import { runAgentDoctor } from './doctor.js';
 import type { AgentMemoryConfig, MemoryClientFactory } from './memory.js';
 import { isKyaCardId, signHttpRequestRfc9421 } from './rfc9421.js';
 import {
+  createDWalletEvmX402Signer, normalizeObjectId,
   signWithAgentDWallet, normalizeDWalletCurve, parseSignMessageHex, usdToMicroUsd as dwalletUsdToMicroUsd, type DWalletPolicyApproval,
 } from './dwallet-sign.js';
 
 import { closeSync, fstatSync, openSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve, sep } from 'node:path';
 import { authorizeAgentCardSpend, fetchAgentCard, fetchStepUp, usdToMicroUsd as cardUsdToMicroUsd } from './agent-card.js';
 import { DISPUTE_REASON_CODES, fetchDispute, fetchLossLimits, listAgentDisputes, openDispute, type DisputeReasonCode } from './agent-recourse.js';
 import { fetchHumanLink, requestHumanLink } from './agent-human.js';
@@ -56,6 +57,11 @@ function walrusArg(v: unknown): WalrusReceiptOption | undefined {
 /** Queue directory for batch tools: explicit queueDir, or PASSKI_RECEIPT_QUEUE_DIR / ~/.passki/receipts. */
 function queueOpts(args: Json): { queueDir?: string } {
   return typeof args.queueDir === 'string' && args.queueDir ? { queueDir: args.queueDir } : {};
+}
+
+/** Tells the model how to finish a payment that was sent but failed, without paying twice. */
+function retryPaymentNote(retryPayment: string | undefined, tool = 'passki_x402_fetch') {
+  return retryPayment ? { retry: 'The seller can still charge this payment. Call ' + tool + ' with the same url, method and body and this retryPayment so you do not pay twice. Keep it private: whoever has it can use the payment.', retryPayment } : {};
 }
 
 export interface AgentSuiPayDefaults extends SuiPayAgentConfig {}
@@ -131,6 +137,7 @@ const AGENT_BASE_MCP_TOOLS = [
         preferNetwork: { type: 'string', enum: ['sui', 'base'], description: 'Rail to try first when the 402 offers both Sui and Base (default sui)' },
         maxPriceUsd: { type: 'number', description: 'Per-request ceiling in US dollars ($). USDC is compared exactly; SUI uses the live SUI/USD price and is refused if that price is unavailable' },
         maxPrice: { type: 'string', description: 'Per-request ceiling in base units of the chosen asset (default 1 USDC / 0.1 SUI)' },
+        retryPayment: { type: 'string', description: 'After a failed Base payment: the retryPayment value it returned, to send that same payment again without paying twice' },
         walrusReceipt: { description: 'Opt-in: after paying, sign an ML-DSA-65 Walrus receipt for this payment and store it on Walrus (true, or { publisherUrl, publisherToken, uploadRelayUrl, maxTipUsd, aggregatorUrl, epochs }). Returns walrusReceipt.blobId. Use { mode: "queue" } to sign and queue it locally at $0 for a later batched flush (passki_flush_receipt_batch).' },
       },
       required: ['url'],
@@ -304,6 +311,30 @@ const AGENT_BASE_MCP_TOOLS = [
         amountUsd: { type: ['number', 'string'], description: 'Spend in US dollars ($) recorded by the policy, e.g. 0.003' },
       },
       required: ['digest'],
+    },
+  },
+  {
+    name: 'passki_dwallet_fetch',
+    description: 'Fetch a URL and, on HTTP 402, automatically pay either a Tempo MPP challenge (method="tempo", intent="charge" — e.g. OpenRouter credits, Stripe MPP, Quicknode) or a Base USDC x402 challenge (e.g. Brave Search, Passki AI) using this agent\'s keyless Ika secp256k1 dWallet. Zero local EVM/Tempo private keys. Supports Payment-Authorization (preserving Authorization: Bearer), server-sponsored Tempo gas (feePayer: true), zero-dollar EIP-712 v3 proofs, per-request maxPriceUsd caps ($1.00 default backstop), and optional x402_dwallet_policy Move spend policies.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        url: { type: 'string' },
+        method: { type: 'string', description: 'HTTP method (default GET)' },
+        body: { type: 'string', description: 'Request body (string)' },
+        headers: { type: 'object', additionalProperties: { type: 'string' } },
+        maxPriceUsd: { type: 'number', description: 'Per-request ceiling in US dollars ($; default $1.00 backstop). Refused before signing if exceeded.' },
+        preferProtocol: { type: 'string', enum: ['x402', 'mpp'], description: 'Protocol to prefer when a 402 offers both Base x402 and Tempo MPP' },
+        tempoChainId: { type: 'number', description: 'Pin expected Tempo chainId (4217 mainnet, 42431 Moderato testnet)' },
+        tempoMode: { type: 'string', enum: ['pull', 'push'], description: 'Tempo submission mode (default pull)' },
+        tempoCurrency: { type: 'string', description: 'Preferred TIP-20 token address when multiple Tempo options are offered (e.g. OUSD or USDC.e)' },
+        policyId: { type: 'string', description: 'Optional shared x402_dwallet_policy object id for on-chain Move spend caps' },
+        policyPackage: { type: 'string', description: 'Published package id of x402_dwallet_policy (or PASSKI_X402_DWALLET_POLICY_PACKAGE)' },
+        cardId: { type: 'string', description: 'Agent card id inside the policy (required with policyId)' },
+        origin: { type: 'string', description: 'Optional origin check (must match the target URL origin)' },
+        retryPayment: { type: 'string', description: 'After a failed payment: the retryPayment value it returned, to send that same payment again without paying twice' },
+      },
+      required: ['url'],
     },
   },
   {
@@ -496,8 +527,10 @@ export function createAgentMcpServer(agent: PasskiAgent, opts: AgentMcpOptions =
         if (args.headers && typeof args.headers === 'object') init.headers = args.headers as Record<string, string>;
         const pn = args.preferNetwork ?? (typeof process !== 'undefined' ? process.env?.PASSKI_X402_PREFER_NETWORK : undefined);
         if (pn != null && pn !== 'sui' && pn !== 'base') throw new Error('preferNetwork must be "sui" or "base"');
-        const r = await agent.fetch(str(args.url, 'url'), init, { prefer, preferNetwork: pn as X402NetworkPreference | undefined, maxPrice, maxPriceUsd: usdArg(args.maxPriceUsd), fetch: opts.fetch, pay: opts.pay, retryDelayMs: opts.retryDelayMs, walrusReceipt: walrusArg(args.walrusReceipt) });
-        return { status: r.status, ok: r.ok, paid: r.paid, receipt: r.receipt, data: r.data, ...(r.walrusReceipt ? { walrusReceipt: r.walrusReceipt } : {}) };
+        const r = await agent.fetch(str(args.url, 'url'), init, { retryPayment: typeof args.retryPayment === 'string' && args.retryPayment ? args.retryPayment : undefined, prefer, preferNetwork: pn as X402NetworkPreference | undefined, maxPrice, maxPriceUsd: usdArg(args.maxPriceUsd), fetch: opts.fetch, pay: opts.pay, retryDelayMs: opts.retryDelayMs, walrusReceipt: walrusArg(args.walrusReceipt) })
+          .catch((e) => { if (e instanceof X402PaymentUnsettledError) return { error: e.message, retryPayment: e.retryPayment }; throw e; });
+        if ('error' in r) return { ok: false, error: r.error, ...retryPaymentNote(r.retryPayment) };
+        return { status: r.status, ok: r.ok, paid: r.paid, receipt: r.receipt, data: r.data, ...retryPaymentNote(r.retryPayment), ...(r.walrusReceipt ? { walrusReceipt: r.walrusReceipt } : {}) };
       }
       case 'passki_suipay_fetch': {
         const env = typeof process !== 'undefined' ? process.env : {};
@@ -526,8 +559,9 @@ export function createAgentMcpServer(agent: PasskiAgent, opts: AgentMcpOptions =
           fresh: args.stealthFresh === true,
           ...(freshScope ? { freshScope } : {}),
           revealPalias: args.revealPalias === true,
-        });
-        return { status: r.status, ok: r.ok, suipayPaid: r.suipayPaid ?? null, paid: r.paid, receipt: r.receipt, data: r.data, ...(r.retryAuthorization ? { retry: 'The seller failed after payment. To try again without paying twice, call passki_x402_fetch with the same url, method and body and the header authorization set to retryAuthorization. Keep it private: whoever has it can use the payment.', retryAuthorization: r.retryAuthorization } : {}), ...(r.stealth ? { stealth: r.stealth } : {}), ...(r.walrusReceipt ? { walrusReceipt: r.walrusReceipt } : {}) };
+        }).catch((e) => { if (e instanceof X402PaymentUnsettledError) return { error: e.message, retryPayment: e.retryPayment }; throw e; });
+        if ('error' in r) return { ok: false, error: r.error, ...retryPaymentNote(r.retryPayment) };
+        return { status: r.status, ok: r.ok, suipayPaid: r.suipayPaid ?? null, paid: r.paid, receipt: r.receipt, data: r.data, ...retryPaymentNote(r.retryPayment), ...(r.retryAuthorization ? { retry: 'The seller failed after payment. To try again without paying twice, call passki_x402_fetch with the same url, method and body and the header authorization set to retryAuthorization. Keep it private: whoever has it can use the payment.', retryAuthorization: r.retryAuthorization } : {}), ...(r.stealth ? { stealth: r.stealth } : {}), ...(r.walrusReceipt ? { walrusReceipt: r.walrusReceipt } : {}) };
       }
       case 'passki_suipay_stealth_address': {
         const scope = str(args.scope, 'scope');
@@ -651,9 +685,11 @@ export function createAgentMcpServer(agent: PasskiAgent, opts: AgentMcpOptions =
       case 'passki_dwallet_sign': {
         const curve = normalizeDWalletCurve(args.curve);
         const message = parseSignMessageHex(args.digest);
-        const label = agent.name ?? agent.address;
-        const keyDir = typeof process !== 'undefined' && process.env?.PASSKI_AGENT_DIR ? process.env.PASSKI_AGENT_DIR : join(homedir(), '.passki', 'agents');
-        const metaPath = join(keyDir, label + '.json.dwallet-' + curve + '.json');
+        const rawLabel = agent.name ?? agent.address;
+        if (!/^[a-zA-Z0-9._-]+$/.test(rawLabel) || rawLabel.includes('..')) throw new Error('invalid agent label for dWallet metadata lookup');
+        const keyDir = resolve(typeof process !== 'undefined' && process.env?.PASSKI_AGENT_DIR ? process.env.PASSKI_AGENT_DIR : join(homedir(), '.passki', 'agents'));
+        const metaPath = resolve(keyDir, rawLabel + '.json.dwallet-' + curve + '.json');
+        if (!metaPath.startsWith(keyDir + sep)) throw new Error('dWallet metadata path escapes key directory');
         // One open + fstat + read on the same descriptor: no check-then-use race (CodeQL js/file-system-race).
         let metadata: unknown;
         let fd: number | null = null;
@@ -662,7 +698,7 @@ export function createAgentMcpServer(agent: PasskiAgent, opts: AgentMcpOptions =
           if (!fstatSync(fd).isFile()) throw new Error('not a file');
           metadata = JSON.parse(readFileSync(fd, 'utf8'));
         } catch {
-          throw new Error('no ' + curve + ' dWallet for this agent (or unreadable metadata); run: passki-agent dwallet create ' + label + ' --curve ' + curve);
+          throw new Error('no ' + curve + ' dWallet for this agent (or unreadable metadata); run: passki-agent dwallet create ' + rawLabel + ' --curve ' + curve);
         } finally { if (fd !== null) closeSync(fd); }
         let policy: DWalletPolicyApproval | null = null;
         if (typeof args.policyId === 'string' && args.policyId) {
@@ -672,8 +708,8 @@ export function createAgentMcpServer(agent: PasskiAgent, opts: AgentMcpOptions =
           const micro = dwalletUsdToMicroUsd(t);
           if (micro === null) throw new Error('amountUsd must be a dollar amount with at most 6 decimals');
           policy = {
-            policyId: args.policyId,
-            ...(typeof args.policyPackage === 'string' && args.policyPackage ? { packageId: args.policyPackage } : {}),
+            policyId: normalizeObjectId(args.policyId, 'policyId'),
+            ...(typeof args.policyPackage === 'string' && args.policyPackage ? { packageId: normalizeObjectId(args.policyPackage, 'policyPackage') } : {}),
             cardId: String(args.cardId), origin: args.origin,
             amountMicroUsd: micro!,
           };
@@ -681,6 +717,116 @@ export function createAgentMcpServer(agent: PasskiAgent, opts: AgentMcpOptions =
         const signer = agent as unknown as { address: string; ikaEncryptionSeed(): Uint8Array; executeTransaction(tx: unknown): Promise<string>; fullName: string | null };
         const r = await signWithAgentDWallet(signer, { curve, metadata, message, policy });
         return { palias: signer.fullName, ...r };
+      }
+      case 'passki_dwallet_fetch': {
+        const targetUrl = str(args.url, 'url');
+        let parsedTarget: URL;
+        try {
+          parsedTarget = new URL(targetUrl);
+        } catch {
+          throw new Error('url must be a valid http(s) URL');
+        }
+        if (parsedTarget.protocol !== 'https:' && parsedTarget.protocol !== 'http:') {
+          throw new Error('url must use http or https protocol');
+        }
+
+        const preferProtocol = args.preferProtocol;
+        if (preferProtocol != null && preferProtocol !== 'x402' && preferProtocol !== 'mpp') {
+          throw new Error('preferProtocol must be "x402" or "mpp"');
+        }
+        const tempoMode = args.tempoMode;
+        if (tempoMode != null && tempoMode !== 'pull' && tempoMode !== 'push') {
+          throw new Error('tempoMode must be "pull" or "push"');
+        }
+        let expectedChainId: number | undefined;
+        if (args.tempoChainId != null) {
+          const cid = Number(args.tempoChainId);
+          if (!Number.isSafeInteger(cid) || cid <= 0) throw new Error('tempoChainId must be a positive integer');
+          expectedChainId = cid;
+        }
+        let preferCurrency: string | undefined;
+        if (args.tempoCurrency != null && args.tempoCurrency !== '') {
+          if (typeof args.tempoCurrency !== 'string' || !/^0x[0-9a-fA-F]{40}$/.test(args.tempoCurrency)) {
+            throw new Error('tempoCurrency must be a 0x-prefixed 20-byte EVM address');
+          }
+          preferCurrency = args.tempoCurrency;
+        }
+        if (args.headers !== undefined) {
+          if (!args.headers || typeof args.headers !== 'object' || Array.isArray(args.headers)) {
+            throw new Error('headers must be a plain object of string values');
+          }
+          for (const v of Object.values(args.headers as Record<string, unknown>)) {
+            if (typeof v !== 'string') throw new Error('headers values must be strings');
+          }
+        }
+
+        let policy: DWalletPolicyApproval | null = null;
+        if (typeof args.policyId === 'string' && args.policyId) {
+          if (args.cardId == null) throw new Error('policyId needs cardId');
+          if (!/^\d+$/.test(String(args.cardId))) throw new Error('cardId must be a non-negative integer');
+          if (typeof args.origin === 'string' && args.origin && args.origin !== parsedTarget.origin) {
+            throw new Error(`origin "${args.origin}" does not match target URL origin "${parsedTarget.origin}"`);
+          }
+          policy = {
+            policyId: normalizeObjectId(args.policyId, 'policyId'),
+            ...(typeof args.policyPackage === 'string' && args.policyPackage ? { packageId: normalizeObjectId(args.policyPackage, 'policyPackage') } : {}),
+            cardId: String(args.cardId),
+            origin: parsedTarget.origin,
+          };
+        }
+
+        const rawLabel = agent.name ?? agent.address;
+        if (!/^[a-zA-Z0-9._-]+$/.test(rawLabel) || rawLabel.includes('..')) throw new Error('invalid agent label for dWallet metadata lookup');
+        const keyDir = resolve(typeof process !== 'undefined' && process.env?.PASSKI_AGENT_DIR ? process.env.PASSKI_AGENT_DIR : join(homedir(), '.passki', 'agents'));
+        const metaPath = resolve(keyDir, rawLabel + '.json.dwallet-secp256k1.json');
+        if (!metaPath.startsWith(keyDir + sep)) throw new Error('dWallet metadata path escapes key directory');
+        let metadata: unknown;
+        let fd: number | null = null;
+        try {
+          fd = openSync(metaPath, 'r');
+          if (!fstatSync(fd).isFile()) throw new Error('not a file');
+          metadata = JSON.parse(readFileSync(fd, 'utf8'));
+        } catch {
+          throw new Error('no secp256k1 dWallet for this agent (or unreadable metadata); run: passki-agent dwallet create ' + rawLabel + ' --curve secp256k1');
+        } finally { if (fd !== null) closeSync(fd); }
+
+        const operatorTempoRpc = typeof process !== 'undefined' ? process.env?.PASSKI_TEMPO_RPC_URL : undefined;
+        const tempo = {
+          ...(expectedChainId !== undefined ? { expectedChainId } : {}),
+          ...(tempoMode ? { mode: tempoMode as 'pull' | 'push' } : {}),
+          ...(preferCurrency ? { preferCurrency } : {}),
+          ...(operatorTempoRpc ? { rpcUrl: operatorTempoRpc } : {}),
+        };
+        const init: RequestInit = { method: typeof args.method === 'string' ? args.method.toUpperCase() : 'GET' };
+        if (typeof args.body === 'string') init.body = args.body;
+        if (args.headers && typeof args.headers === 'object') init.headers = args.headers as Record<string, string>;
+
+        const dwalletAgent = agent as unknown as { address: string; ikaEncryptionSeed(): Uint8Array; executeTransaction(tx: unknown): Promise<string> };
+        const signer = createDWalletEvmX402Signer({
+          agent: dwalletAgent,
+          metadata,
+          policy,
+          maxPriceUsd: usdArg(args.maxPriceUsd),
+        });
+        await signer.ready();
+        const r = await signer.fetch(targetUrl, init, {
+          fetch: opts.fetch,
+          pay: opts.pay,
+          retryDelayMs: opts.retryDelayMs,
+          ...(preferProtocol ? { preferProtocol: preferProtocol as 'x402' | 'mpp' } : {}),
+          ...(Object.keys(tempo).length ? { tempo } : {}),
+          ...(typeof args.retryPayment === 'string' && args.retryPayment ? { retryPayment: args.retryPayment } : {}),
+        }).catch((e) => { if (e instanceof X402PaymentUnsettledError) return { error: e.message, retryPayment: e.retryPayment }; throw e; });
+        if ('error' in r) return { ok: false, error: r.error, ...retryPaymentNote(r.retryPayment, 'passki_dwallet_fetch') };
+        return {
+          ...retryPaymentNote(r.retryPayment, 'passki_dwallet_fetch'),
+          status: r.status,
+          ok: r.ok,
+          paid: r.paid,
+          receipt: r.receipt,
+          data: r.data,
+          signedBy: { kind: 'ika-dwallet', dwalletId: signer.dwalletId, payer: signer.address },
+        };
       }
       case 'passki_human_request':
       case 'passki_human_status': {

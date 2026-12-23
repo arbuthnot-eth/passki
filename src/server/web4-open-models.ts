@@ -11,11 +11,22 @@
  * Routes:
  *   GET  /ai                         — browser console
  *   GET  /api/ai/v1/models           — model catalog
- *   POST /api/ai/v1/chat/completions — chat completion (stream: false)
+ *   POST /api/ai/v1/chat/completions — chat completion (JSON or stream: true SSE; free quota, signed agent, or prepaid pass via Bearer/X-Passki-Pass)
  *   GET  /api/ai/v1/usage            — caller's usage today + receipts
  */
 import type { PasskiX402Hub } from './agents/passki-x402-hub.js';
-import { OPENROUTER_MODEL_ENTRY } from './openrouter-suipay.js';
+import type { PasskiLicenseLedger } from './agents/passki-license-ledger.js';
+import {
+  OPENROUTER_MODEL_ENTRY,
+  OPENROUTER_ROUTE_PATH,
+  PASS_CALLS,
+  PASS_LEDGER_NAME,
+  PASS_MAX_PROMPT_BYTES,
+  extractPassSecret,
+  hashPassSecret,
+  isPassSecretValid,
+  type PassLedger,
+} from './openrouter-suipay.js';
 import { resolveHandleProfile, normalizeHandleLabel, parsePaymentAmountUsd } from './handle-profile.js';
 import { auditEnsNameLive, normalizeAuditName } from './ens-audit-page.js';
 import { parsePqRecord, pqNameLabel } from './pq-names.js';
@@ -25,6 +36,9 @@ import { verifyPersonalMessageSignaturePQ, MLDSA65_FLAG } from '../sui-pq.js';
 /** How handlers reach a metering Durable Object; injectable so tests needn't mock 'agents'. */
 export type AiAgentLookup = (ns: DurableObjectNamespace<PasskiAiAgent>, name: string) => Promise<Pick<PasskiAiAgent, 'reserve' | 'settle' | 'refund' | 'usage'>>;
 const defaultAiAgentLookup: AiAgentLookup = async (ns, name) => (await import('agents')).getAgentByName(ns, name) as never;
+/** How handlers reach the prepaid pass ledger Durable Object; injectable for tests. */
+export type PassLedgerLookup = (ns: DurableObjectNamespace<PasskiLicenseLedger>, name: string) => Promise<PassLedger>;
+const defaultPassLedgerLookup: PassLedgerLookup = async (ns, name) => (await import('agents')).getAgentByName(ns, name) as never;
 import type { PasskiAiAgent, AiReceipt } from './agents/passki-ai-agent.js';
 import {
   chargedTokens,
@@ -187,7 +201,7 @@ export function resolveOpenModel(requested?: string | null): OpenModelSpec {
 }
 
 export interface Web4AuthResult {
-  mode: 'passki-name' | 'community';
+  mode: 'passki-name' | 'prepaid-pass' | 'community';
   /** Bare label of a verified .passki.eth name, e.g. "scout". */
   label: string | null;
   verifiedHandle: string | null;
@@ -204,6 +218,7 @@ export type Web4AuthOutcome =
 export type NameAddressResolver = (label: string) => Promise<string[]>;
 
 const COMMUNITY_AUTH: Web4AuthResult = { mode: 'community', label: null, verifiedHandle: null, verifiedAddress: null, postQuantum: false };
+const PREPAID_PASS_AUTH: Web4AuthResult = { mode: 'prepaid-pass', label: null, verifiedHandle: null, verifiedAddress: null, postQuantum: false };
 
 /**
  * Authenticate a gateway request.
@@ -253,9 +268,15 @@ export async function resolveWeb4Auth(
   };
 }
 
+export interface ChatMessageContentPart {
+  type?: string;
+  text?: unknown;
+  [key: string]: unknown;
+}
+
 export interface ChatMessageInput {
   role: 'system' | 'user' | 'assistant' | 'tool';
-  content: string;
+  content: string | ChatMessageContentPart[];
   name?: string;
   tool_call_id?: string;
   tool_calls?: Array<{
@@ -275,6 +296,24 @@ export function assistantReasoningContent(message: { reasoning_content?: unknown
   const fromContent = typeof message.reasoning_content === 'string' ? message.reasoning_content.trim() : '';
   if (fromContent) return fromContent;
   return typeof message.reasoning === 'string' ? message.reasoning.trim() : '';
+}
+
+/**
+ * Flatten OpenAI-style message content (either a string or an array of content
+ * blocks like Brave Leo's `[{ type: "text", text: "..." }]`) into plain text.
+ */
+export function extractMessageText(content: unknown): string {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  const parts: string[] = [];
+  for (const block of content) {
+    if (!block || typeof block !== 'object') continue;
+    const b = block as ChatMessageContentPart;
+    if (b.type === 'text' && typeof b.text === 'string' && b.text.length > 0) {
+      parts.push(b.text);
+    }
+  }
+  return parts.join('\n\n');
 }
 
 export interface Web4ToolTraceEntry {
@@ -615,6 +654,8 @@ Passki gives people and AI agents one name across chains (<name>.passki.eth, res
 You have read-only tools: resolve a handle's addresses, audit a .eth name, check whether a name has a post-quantum key, build a payment link, and search the CryptoRefills gift card catalog.
 When a question needs one of those facts, call the tool instead of guessing. You cannot send funds or sign anything. Be concise and honest, and cite the exact links the tools return.`;
 
+const WEB4_PLAIN_SYSTEM_PROMPT = 'You are a concise, helpful open-weight AI assistant served by passki.xyz.';
+
 interface WorkersAiRawResponse {
   response?: string;
   choices?: Array<{
@@ -693,6 +734,8 @@ export interface Web4ChatRequest {
   messages: ChatMessageInput[];
   temperature?: number;
   max_tokens?: number;
+  stream?: boolean;
+  stream_options?: { include_usage?: boolean };
   passki_tools?: boolean;
   reasoning_effort?: ReasoningEffort;
 }
@@ -722,6 +765,7 @@ export interface Web4ChatCompletionResponse {
     /** Set by the gateway handler once the call is metered. */
     receipt?: AiReceipt;
     quota?: { scope: 'name' | 'ip'; usedToday: number; capPerDay: number; resetsAt: string; quotaWeight?: number };
+    pass?: { callsLeft: number };
   };
 }
 
@@ -734,6 +778,8 @@ export interface ChatPlan {
   convo: Array<Record<string, unknown>>;
   /** Characters sent to the model on the first call; drives the token estimate. */
   promptChars: number;
+  /** UTF-8 bytes across all valid caller messages before per-message slicing. */
+  rawPromptBytes: number;
 }
 
 const CHAT_ROLES = new Set(['system', 'user', 'assistant', 'tool']);
@@ -744,10 +790,16 @@ function assistantToolCalls(message: ChatMessageInput | null | undefined): ChatM
     : undefined;
 }
 
+/** Size of a message's tool_calls / tool_call_id / name, so they count toward the prompt limit like its text does. */
+const toolFieldBytes = (tool: Record<string, unknown>) => (Object.keys(tool).length ? new TextEncoder().encode(JSON.stringify(tool)).length : 0);
+
 /** Normalize a request into exactly what will be sent to the model. */
 export function planChat(req: Web4ChatRequest): ChatPlan {
   const spec = resolveOpenModel(req.model);
-  const toolsEnabled = req.passki_tools !== false && spec.supportsTools;
+  const streaming = req.stream === true;
+  // Standard OpenAI streaming clients (e.g. Brave Leo BYOM) don't expect Passki's
+  // custom Web3 tool loop unless they explicitly opt in with passki_tools: true.
+  const toolsEnabled = (streaming ? req.passki_tools === true : req.passki_tools !== false) && spec.supportsTools;
   const requestedEffort = typeof req.reasoning_effort === 'string' ? req.reasoning_effort.trim().toLowerCase() : '';
   const reasoningEffort: ReasoningEffort | undefined = spec.defaultReasoningEffort
     ? (REASONING_EFFORTS.has(requestedEffort) ? (requestedEffort as ReasoningEffort) : spec.defaultReasoningEffort)
@@ -758,36 +810,47 @@ export function planChat(req: Web4ChatRequest): ChatPlan {
     ? Math.min(Math.max(req.temperature, 0), 1.5)
     : 0.3;
 
-  const userMessages = (Array.isArray(req.messages) ? req.messages : [])
-    .filter((m) => {
-      if (!m || !CHAT_ROLES.has(m.role) || typeof m.content !== 'string') return false;
-      if (m.role === 'tool' || assistantToolCalls(m)) return true;
-      return m.content.trim().length > 0;
-    })
-    .slice(-12)
+  const enc = new TextEncoder();
+  const extracted = (Array.isArray(req.messages) ? req.messages : [])
+    .filter((m) => m && CHAT_ROLES.has(m.role))
     .map((m) => {
-      const out: Record<string, unknown> = { role: m.role, content: m.content.slice(0, 6000) };
-      if (m.role === 'assistant') {
-        const reasoning = assistantReasoningContent(m);
-        if (reasoning) out.reasoning_content = reasoning;
-        const toolCalls = assistantToolCalls(m);
-        if (toolCalls) out.tool_calls = toolCalls;
-      }
+      const content = extractMessageText(m.content);
+      const reasoning = m.role === 'assistant' ? assistantReasoningContent(m) : '';
+      const tool: Record<string, unknown> = {};
+      const toolCalls = assistantToolCalls(m);
+      if (toolCalls) tool.tool_calls = toolCalls;
       if (m.role === 'tool') {
-        if (typeof m.tool_call_id === 'string' && m.tool_call_id) out.tool_call_id = m.tool_call_id;
-        if (typeof m.name === 'string' && m.name) out.name = m.name;
+        if (typeof m.tool_call_id === 'string' && m.tool_call_id) tool.tool_call_id = m.tool_call_id;
+        if (typeof m.name === 'string' && m.name) tool.name = m.name;
       }
-      return out;
-    });
+      return { role: m.role, content, reasoning, tool };
+    })
+    .filter((m) => m.role === 'tool' || m.tool.tool_calls || m.content.trim().length > 0);
+  const rawPromptBytes = extracted.reduce(
+    (n, m) => n + enc.encode(m.content).length + (m.reasoning ? enc.encode(m.reasoning).length : 0) + toolFieldBytes(m.tool),
+    0,
+  );
 
-  const hasSystem = userMessages.some((m) => m.role === 'system');
-  const convo: Array<Record<string, unknown>> = hasSystem
+  // Preserve the caller's system prompt (e.g. Brave Leo's instructions) even on long multi-turn chats.
+  const systemIdx = extracted.findIndex((m) => m.role === 'system');
+  const systemMsg = systemIdx >= 0 ? extracted[systemIdx]! : null;
+  const nonSystem = systemIdx >= 0 ? extracted.filter((_, i) => i !== systemIdx) : extracted;
+  const kept = systemMsg ? [systemMsg, ...nonSystem.slice(-11)] : nonSystem.slice(-12);
+  const userMessages = kept.map((m) => {
+    const out: Record<string, unknown> = { role: m.role, content: m.content.slice(0, PASS_MAX_PROMPT_BYTES), ...m.tool };
+    if (m.role === 'assistant' && m.reasoning) {
+      out.reasoning_content = m.reasoning.slice(0, PASS_MAX_PROMPT_BYTES);
+    }
+    return out;
+  });
+
+  const convo: Array<Record<string, unknown>> = systemMsg
     ? [...userMessages]
-    : [{ role: 'system', content: WEB4_SYSTEM_PROMPT }, ...userMessages];
+    : [{ role: 'system', content: toolsEnabled ? WEB4_SYSTEM_PROMPT : WEB4_PLAIN_SYSTEM_PROMPT }, ...userMessages];
   const promptChars = convo.reduce((n, m) => n + String(m.content).length + String(m.reasoning_content || '').length + (m.tool_calls ? JSON.stringify(m.tool_calls).length : 0), 0)
     + (toolsEnabled ? JSON.stringify(PASSKI_WEB3_TOOLS).length : 0);
 
-  return { spec, toolsEnabled, reasoningEffort, maxTokens, temperature, convo, promptChars };
+  return { spec, toolsEnabled, reasoningEffort, maxTokens, temperature, convo, promptChars, rawPromptBytes };
 }
 
 /** Run an OpenAI-compatible chat completion on an open-weight model with optional live Passki tools. */
@@ -795,12 +858,13 @@ export async function runWeb4ChatCompletion(
   req: Web4ChatRequest,
   auth: Web4AuthResult,
   env: Web4AiEnv,
+  precomputedPlan?: ChatPlan,
 ): Promise<Web4ChatCompletionResponse> {
   if (!env.AI) {
     throw new Error('Workers AI binding is not configured on this worker');
   }
 
-  const { spec, toolsEnabled, reasoningEffort, maxTokens, temperature, convo } = planChat(req);
+  const { spec, toolsEnabled, reasoningEffort, maxTokens, temperature, convo } = precomputedPlan ?? planChat(req);
 
   const toolTrace: Web4ToolTraceEntry[] = [];
   let totalPrompt = 0;
@@ -908,19 +972,295 @@ export async function runWeb4ChatCompletion(
   };
 }
 
+// ── SSE streaming helpers ─────────────────────────────────────────────
+
+interface StreamUsage {
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+}
+
+interface StreamSettlementHooks {
+  onComplete: (usage: StreamUsage, id: string) => Promise<void>;
+  onFailure: () => Promise<boolean | void>;
+  waitUntil?: (p: Promise<unknown>) => void;
+}
+
+const sseEnc = new TextEncoder();
+
+function coerceDeltaText(v: unknown): string {
+  if (typeof v === 'string') return v;
+  if (typeof v === 'number' || typeof v === 'boolean') return String(v);
+  return '';
+}
+
+function isReadableStream(v: unknown): v is ReadableStream<Uint8Array> {
+  return Boolean(v && typeof v === 'object' && typeof (v as ReadableStream).getReader === 'function');
+}
+
+function extractUpstreamStreamError(parsed: Record<string, unknown>): string | null {
+  if (parsed.error) {
+    if (typeof parsed.error === 'string') return parsed.error;
+    if (typeof parsed.error === 'object' && typeof (parsed.error as Record<string, unknown>).message === 'string') {
+      return (parsed.error as Record<string, unknown>).message as string;
+    }
+    return 'Upstream model stream error';
+  }
+  if (parsed.success === false && Array.isArray(parsed.errors) && parsed.errors.length > 0) {
+    const first = parsed.errors[0] as Record<string, unknown> | string;
+    if (typeof first === 'string') return first;
+    if (first && typeof first === 'object' && typeof first.message === 'string') return first.message;
+    return 'Upstream model stream error';
+  }
+  return null;
+}
+
+function encodeSseChunk(
+  id: string,
+  created: number,
+  model: string,
+  delta: Record<string, string>,
+  finishReason: string | null,
+): Uint8Array {
+  return sseEnc.encode(
+    `data: ${JSON.stringify({
+      id,
+      object: 'chat.completion.chunk',
+      created,
+      model,
+      choices: [{ index: 0, delta, finish_reason: finishReason }],
+    })}\n\n`,
+  );
+}
+
+function createStaticSseStream(
+  id: string,
+  created: number,
+  model: string,
+  content: string,
+  reasoning: string,
+  usage: StreamUsage,
+  includeUsage: boolean,
+): ReadableStream<Uint8Array> {
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      const delta: Record<string, string> = { role: 'assistant', content: content || 'No response generated.' };
+      if (reasoning) delta.reasoning_content = reasoning;
+      controller.enqueue(encodeSseChunk(id, created, model, delta, null));
+      controller.enqueue(encodeSseChunk(id, created, model, {}, 'stop'));
+      if (includeUsage && usage.total_tokens > 0) {
+        controller.enqueue(sseEnc.encode(`data: ${JSON.stringify({ id, object: 'chat.completion.chunk', created, model, choices: [], usage })}\n\n`));
+      }
+      controller.enqueue(sseEnc.encode('data: [DONE]\n\n'));
+      controller.close();
+    },
+  });
+}
+
+/**
+ * Normalize a Workers AI SSE ReadableStream (either OpenAI `choices[0].delta` or
+ * legacy `{ response }` chunks, including numeric deltas) into standard OpenAI
+ * `chat.completion.chunk` SSE events, settling or refunding before `[DONE]`.
+ */
+function normalizeWorkersAiSseStream(
+  upstream: ReadableStream<Uint8Array>,
+  opts: { id: string; created: number; model: string; includeUsage: boolean },
+  hooks: StreamSettlementHooks,
+): ReadableStream<Uint8Array> {
+  const reader = upstream.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let sentRole = false;
+  let emittedAnyOutput = false;
+  let lastFinishReason: string | null = null;
+  let settlePromise: Promise<void> | null = null;
+  let cancelled = false;
+  let upstreamErrorMessage: string | null = null;
+  let seenUsage: StreamUsage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
+
+  const settleOnce = (ok: boolean): Promise<void> => {
+    if (settlePromise) return settlePromise;
+    settlePromise = (async () => {
+      try {
+        if (ok) await hooks.onComplete(seenUsage, opts.id);
+        else await hooks.onFailure();
+      } catch (err) {
+        console.error('[ai-gateway] stream settlement failed:', err);
+      }
+    })();
+    return settlePromise;
+  };
+
+  const handleDataLine = (line: string, controller: ReadableStreamDefaultController<Uint8Array>): 'done' | 'emitted' | 'error' | 'continue' => {
+    if (!line.startsWith('data:')) return 'continue';
+    const payload = line.slice(5).trim();
+    if (!payload) return 'continue';
+    // Only stop when the entire SSE data payload is literally [DONE] (never substring match).
+    if (payload === '[DONE]') return 'done';
+
+    let parsed: Record<string, unknown>;
+    try {
+      parsed = JSON.parse(payload) as Record<string, unknown>;
+    } catch {
+      return 'continue';
+    }
+
+    const inBandError = extractUpstreamStreamError(parsed);
+    if (inBandError) {
+      upstreamErrorMessage = inBandError;
+      return 'error';
+    }
+
+    if (parsed.usage && typeof parsed.usage === 'object') {
+      const u = parsed.usage as Record<string, unknown>;
+      const prompt = Number(u.prompt_tokens ?? 0);
+      const completion = Number(u.completion_tokens ?? 0);
+      const total = Number(u.total_tokens ?? (prompt + completion));
+      if (Number.isFinite(total) && total > 0) {
+        seenUsage = {
+          prompt_tokens: Number.isFinite(prompt) ? prompt : 0,
+          completion_tokens: Number.isFinite(completion) ? completion : 0,
+          total_tokens: total,
+        };
+      }
+    }
+
+    const choices = Array.isArray(parsed.choices) ? (parsed.choices as Array<Record<string, unknown>>) : null;
+    const choice0 = choices?.[0];
+    const deltaObj = choice0?.delta && typeof choice0.delta === 'object' ? (choice0.delta as Record<string, unknown>) : null;
+    const finish = typeof choice0?.finish_reason === 'string' && choice0.finish_reason ? choice0.finish_reason : null;
+    if (finish) lastFinishReason = finish;
+
+    let textDelta = '';
+    if (deltaObj && 'content' in deltaObj) {
+      textDelta = coerceDeltaText(deltaObj.content);
+    } else if (!choices && 'response' in parsed) {
+      textDelta = coerceDeltaText(parsed.response);
+    }
+    const reasoningDelta = deltaObj
+      ? coerceDeltaText(deltaObj.reasoning_content ?? deltaObj.reasoning)
+      : '';
+
+    if (textDelta || reasoningDelta) {
+      const outDelta: Record<string, string> = {};
+      if (!sentRole) {
+        outDelta.role = 'assistant';
+        sentRole = true;
+      }
+      if (textDelta) outDelta.content = textDelta;
+      if (reasoningDelta) outDelta.reasoning_content = reasoningDelta;
+      controller.enqueue(encodeSseChunk(opts.id, opts.created, opts.model, outDelta, null));
+      emittedAnyOutput = true;
+      return 'emitted';
+    }
+    return 'continue';
+  };
+
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        while (true) {
+          const { value, done } = await reader.read();
+          if (cancelled) return;
+          if (value) {
+            buffer += decoder.decode(value, { stream: true });
+          }
+          if (done) {
+            buffer += decoder.decode();
+          }
+          const lines = buffer.split(/\r?\n/);
+          buffer = done ? '' : (lines.pop() ?? '');
+
+          let sawDoneMarker = false;
+          let enqueuedThisPull = false;
+          for (const line of lines) {
+            const status = handleDataLine(line, controller);
+            if (status === 'error') {
+              await reader.cancel().catch(() => {});
+              await settleOnce(emittedAnyOutput);
+              if (!cancelled) controller.error(new Error(upstreamErrorMessage || 'Upstream model stream error'));
+              return;
+            }
+            if (status === 'done') {
+              sawDoneMarker = true;
+              break;
+            }
+            if (status === 'emitted') enqueuedThisPull = true;
+          }
+
+          if (sawDoneMarker || done) {
+            if (sawDoneMarker && !done) {
+              await reader.cancel().catch(() => {});
+            }
+            if (!emittedAnyOutput && !lastFinishReason) {
+              await settleOnce(false);
+              if (!cancelled) controller.error(new Error('Upstream model returned an empty stream'));
+              return;
+            }
+            // Settle BEFORE emitting [DONE] so clients closing immediately on [DONE] cannot race DO completion.
+            await settleOnce(true);
+            if (cancelled) return;
+            controller.enqueue(encodeSseChunk(opts.id, opts.created, opts.model, {}, lastFinishReason || 'stop'));
+            if (opts.includeUsage && seenUsage.total_tokens > 0) {
+              controller.enqueue(
+                sseEnc.encode(
+                  `data: ${JSON.stringify({ id: opts.id, object: 'chat.completion.chunk', created: opts.created, model: opts.model, choices: [], usage: seenUsage })}\n\n`,
+                ),
+              );
+            }
+            controller.enqueue(sseEnc.encode('data: [DONE]\n\n'));
+            controller.close();
+            return;
+          }
+
+          // WHATWG Streams requires pull() to enqueue or close before returning, otherwise the stream stalls.
+          if (enqueuedThisPull) return;
+        }
+      } catch (err) {
+        if (cancelled) return;
+        await settleOnce(emittedAnyOutput);
+        controller.error(err);
+      }
+    },
+    async cancel() {
+      cancelled = true;
+      await reader.cancel().catch(() => {});
+      // Client-initiated abort still settles the reservation/call so pre-TTFT aborts cannot bypass quotas.
+      const p = settleOnce(true);
+      hooks.waitUntil?.(p);
+      await p;
+    },
+  });
+}
+
 // ── HTTP handlers (wired in index.ts) ─────────────────────────────────
 
 export interface Web4GatewayEnv extends Web4AiEnv, AiCapEnv {
   PASSKI_AI_AGENT?: DurableObjectNamespace<PasskiAiAgent>;
+  PASSKI_LICENSE_LEDGER?: DurableObjectNamespace<PasskiLicenseLedger>;
   CF_IP_SALT?: string;
 }
 
+export interface ChatCompletionsDeps {
+  getPassLedger?: PassLedgerLookup;
+  now?: () => number;
+  waitUntil?: (p: Promise<unknown>) => void;
+}
+
 const MAX_BODY_BYTES = 128 * 1024;
+const PASS_ELIGIBLE_MODELS = OPEN_MODELS.filter((m) => quotaWeightOf(m) === 1).map((m) => m.id);
 
 function jsonResponse(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers },
+  });
+}
+
+function sseResponse(stream: ReadableStream<Uint8Array>, headers: Record<string, string> = {}): Response {
+  return new Response(stream, {
+    status: 200,
+    headers: { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store', ...headers },
   });
 }
 
@@ -974,6 +1314,25 @@ export function handleModelsRequest(): Response {
     paid: [OPENROUTER_MODEL_ENTRY],
     passki: {
       gateway: 'https://passki.xyz/api/ai/v1',
+      streaming: true,
+      prepaidPass: {
+        header: 'Authorization: Bearer <pass-secret> (or X-Passki-Pass)',
+        braveLeoByom: 'Paste your $0.50 prepaid pass secret into Brave Leo BYOM API key with endpoint https://passki.xyz/api/ai/v1/chat/completions and model deepseek-v4.1-flash-1214 (Context size: 4000).',
+        buyEndpoint: `POST https://passki.xyz${OPENROUTER_ROUTE_PATH}/pass/<sha256-of-secret>`,
+        calls: PASS_CALLS,
+        priceUsd: 0.5,
+        maxPromptBytes: PASS_MAX_PROMPT_BYTES,
+        eligibleModels: PASS_ELIGIBLE_MODELS,
+      },
+      privacy: {
+        storesPrompts: false,
+        storesPageContent: false,
+        storesReplies: false,
+        upstreamProvider: 'Cloudflare Workers AI',
+        freeTierStored: 'Daily token counter per salted IP hash (or .passki.eth name) plus receipt metadata (model, token counts, SHA-256 hash of request body).',
+        prepaidPassStored: 'Pass secret SHA-256 hash and remaining call count only (no secret, no IP, no prompts).',
+        policyUrl: 'https://passki.xyz/privacy',
+      },
       pricing: {
         priceUsd: 0,
         priceUsdFormatted: '$0.00',
@@ -982,7 +1341,7 @@ export function handleModelsRequest(): Response {
       },
       payment: {
         required: false,
-        suipay: { required: false, note: 'Free /api/ai/v1/chat/completions does not charge. For metered DeepSeek V4.1 Flash 1214 on Cloudflare Workers AI over Sui Agent Payments (SuiPay, $0.005 USDC/call or $0.50 for 100 calls on Sui mainnet), use POST https://passki.xyz/api/ai/v1/openrouter/deepseek-v4.1-flash-1214 with passki-agent fetch --suipay-grant --stealth --sponsor-gas.' },
+        suipay: { required: false, note: 'Free /api/ai/v1/chat/completions does not charge. For metered DeepSeek V4.1 Flash 1214 on Cloudflare Workers AI over Sui Agent Payments (SuiPay, $0.005 USDC/call or $0.50 for 100 calls on Sui mainnet), use POST https://passki.xyz/api/ai/v1/openrouter/deepseek-v4.1-flash-1214 with passki-agent fetch --suipay-grant --stealth --sponsor-gas, or paste a $0.50 prepaid pass secret into Authorization: Bearer on /api/ai/v1/chat/completions.' },
         x402: { required: false, note: 'No HTTP 402 challenge is issued by /api/ai/v1/chat/completions.' },
       },
       kya: AI_BOUNDARY_KYA,
@@ -991,15 +1350,109 @@ export function handleModelsRequest(): Response {
   });
 }
 
+async function runStreamingCall(
+  req: Web4ChatRequest,
+  plan: ChatPlan,
+  auth: Web4AuthResult,
+  env: Web4GatewayEnv,
+  hooks: StreamSettlementHooks,
+  extraHeaders: Record<string, string>,
+  formatFailure?: (refunded: boolean) => { message: string; extra?: Record<string, unknown> },
+): Promise<Response> {
+  const id = `chatcmpl-passki-${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
+  const created = Math.floor(Date.now() / 1000);
+  const includeUsage = req.stream_options?.include_usage === true;
+
+  const safeComplete = async (usage: StreamUsage, completionId: string) => {
+    try {
+      await hooks.onComplete(usage, completionId);
+    } catch (err) {
+      console.error('[ai-gateway] stream settlement failed:', err);
+    }
+  };
+
+  const fail502 = async (label: string, err: unknown) => {
+    let refunded = true;
+    try {
+      const res = await hooks.onFailure();
+      if (typeof res === 'boolean') refunded = res;
+    } catch (refundErr) {
+      refunded = false;
+      console.error('[ai-gateway] stream refund failed:', refundErr);
+    }
+    console.error(`[ai-gateway] ${label}:`, err);
+    if (formatFailure) {
+      const { message, extra } = formatFailure(refunded);
+      return apiError(502, message, 'upstream_error', extra);
+    }
+    return apiError(502, `The model call failed${refunded ? '; nothing was charged' : ''}`, 'upstream_error');
+  };
+
+  if (plan.toolsEnabled) {
+    let result: Web4ChatCompletionResponse;
+    try {
+      result = await runWeb4ChatCompletion(req, auth, env, plan);
+    } catch (err) {
+      return fail502('streaming tool call failed', err);
+    }
+    await safeComplete(result.usage, result.id);
+    const msg = result.choices[0]?.message;
+    return sseResponse(
+      createStaticSseStream(result.id, result.created, result.model, msg?.content || '', msg?.reasoning_content || msg?.reasoning || '', result.usage, includeUsage),
+      extraHeaders,
+    );
+  }
+
+  const payload: Record<string, unknown> = {
+    messages: plan.convo,
+    max_tokens: plan.maxTokens,
+    temperature: plan.temperature,
+    stream: true,
+  };
+  if (plan.reasoningEffort !== undefined) {
+    payload.reasoning_effort = plan.reasoningEffort;
+  }
+
+  let raw: unknown;
+  try {
+    raw = await env.AI!.run(plan.spec.cfModel, payload);
+  } catch (err) {
+    return fail502('streaming model call failed', err);
+  }
+
+  if (isReadableStream(raw)) {
+    return sseResponse(
+      normalizeWorkersAiSseStream(raw, { id, created, model: plan.spec.id, includeUsage }, hooks),
+      extraHeaders,
+    );
+  }
+
+  const parsed = extractAiTextAndToolCalls(raw);
+  await safeComplete(parsed.usage, id);
+  return sseResponse(
+    createStaticSseStream(id, created, plan.spec.id, parsed.text.trim(), parsed.reasoning.trim(), parsed.usage, includeUsage),
+    extraHeaders,
+  );
+}
+
 /**
  * POST /api/ai/v1/chat/completions
  *
- * Reserve a worst-case token estimate against the caller's and the global
- * daily caps, run the model, then settle to the real count and keep a receipt.
- * Fails closed: without the metering Durable Object nothing runs.
+ * Supports both JSON (`stream: false`) and OpenAI SSE (`stream: true`, including Brave Leo BYOM).
+ * Auth modes:
+ *   1. Prepaid $0.50 pass (`Authorization: Bearer <secret>` or `X-Passki-Pass`): 100 calls,
+ *      16 KB prompt cap, 1x models, no Passki tool loop, no daily IP quota.
+ *   2. Signed `.passki.eth` agent (`X-Passki-Name/-Address/-Timestamp/-Signature`): higher daily quota + receipts.
+ *   3. Anonymous community tier: small daily token quota per salted IP hash.
  */
-export async function handleChatCompletionsRequest(request: Request, env: Web4GatewayEnv, resolveName: NameAddressResolver, getAgentByName: AiAgentLookup = defaultAiAgentLookup): Promise<Response> {
-  if (!env.AI || !env.PASSKI_AI_AGENT) return apiError(503, 'Open-model gateway is not configured', 'unavailable');
+export async function handleChatCompletionsRequest(
+  request: Request,
+  env: Web4GatewayEnv,
+  resolveName: NameAddressResolver,
+  getAgentByName: AiAgentLookup = defaultAiAgentLookup,
+  deps: ChatCompletionsDeps = {},
+): Promise<Response> {
+  if (!env.AI) return apiError(503, 'Open-model gateway is not configured', 'unavailable');
 
   const bodyText = await request.text();
   if (new TextEncoder().encode(bodyText).length > MAX_BODY_BYTES) return apiError(413, 'Request body over 128 KB', 'invalid_request_error');
@@ -1009,17 +1462,104 @@ export async function handleChatCompletionsRequest(request: Request, env: Web4Ga
   } catch {
     return apiError(400, 'Body must be JSON', 'invalid_request_error');
   }
-  if ((req as { stream?: unknown }).stream === true) return apiError(400, 'Streaming is not supported yet; send stream: false', 'invalid_request_error');
+  if (!req || typeof req !== 'object' || Array.isArray(req)) {
+    return apiError(400, 'Body must be a JSON object', 'invalid_request_error');
+  }
+
+  const passCred = extractPassSecret(request.headers);
+  const streaming = req.stream === true;
+
+  // ── Prepaid $0.50 pass path (Authorization: Bearer <secret> or X-Passki-Pass) ──
+  if (passCred !== null) {
+    if (!isPassSecretValid(passCred.secret)) {
+      return apiError(401, 'Invalid API key / pass secret. Paste your prepaid pass secret (not its SHA-256 hash), or leave the API key blank for the free daily quota.', 'invalid_api_key');
+    }
+    if (!env.PASSKI_LICENSE_LEDGER) {
+      return apiError(503, 'Payment ledger unavailable', 'unavailable');
+    }
+    if (req.passki_tools === true) {
+      return apiError(400, 'Prepaid pass calls are bounded to 1 model call ($0.005) and do not support passki_tools. Omit passki_tools or send passki_tools: false.', 'invalid_request_error');
+    }
+
+    // Prepaid pass calls never attach Passki's multi-pass tool loop (strictly 1 model call).
+    const passReq: Web4ChatRequest = { ...req, passki_tools: false };
+    const plan = planChat(passReq);
+    if (!plan.convo.some((m) => m.role === 'user')) return apiError(400, 'messages needs at least one user message', 'invalid_request_error');
+    const weight = quotaWeightOf(plan.spec);
+
+    if (plan.rawPromptBytes > PASS_MAX_PROMPT_BYTES) {
+      return apiError(
+        413,
+        `Prompt is too long for a $0.005 prepaid pass call (max ${PASS_MAX_PROMPT_BYTES} bytes). Shorten the message or lower Context size in your client (e.g. 4000 in Brave Leo).`,
+        'invalid_request_error',
+      );
+    }
+    if (weight > 1) {
+      return apiError(
+        400,
+        `Prepaid passes cover 1x models (${PASS_ELIGIBLE_MODELS.join(', ')}). ${plan.spec.id} counts ${weight}x against inference cost.`,
+        'invalid_request_error',
+      );
+    }
+
+    const ledger = await (deps.getPassLedger ?? defaultPassLedgerLookup)(env.PASSKI_LICENSE_LEDGER, PASS_LEDGER_NAME);
+    const call = await ledger.takeCall(await hashPassSecret(passCred.secret), (deps.now ?? Date.now)());
+    if (call.state !== 'go') {
+      // Map pass errors to OpenAI/Brave Leo status codes: 401 -> InvalidAPIKey, 429 -> RateLimitReached.
+      if (call.state === 'empty') {
+        return apiError(429, `This prepaid pass has no calls left. Load ${PASS_CALLS} calls ($0.50) at ${OPENROUTER_ROUTE_PATH}/pass/<sha256 of your secret>.`, 'insufficient_quota');
+      }
+      const message = call.state === 'expired'
+        ? 'This prepaid pass has expired'
+        : 'There is no pass for this key. Paste the pass secret itself, not its SHA-256 hash';
+      return apiError(401, `${message}. Load ${PASS_CALLS} calls ($0.50) at ${OPENROUTER_ROUTE_PATH}/pass/<sha256 of your secret>.`, call.state === 'expired' ? 'pass_expired' : 'invalid_api_key');
+    }
+
+    const passHeaders = { 'x-passki-pass-calls-left': String(call.left) };
+    if (streaming) {
+      return runStreamingCall(
+        passReq,
+        plan,
+        PREPAID_PASS_AUTH,
+        env,
+        {
+          onComplete: async () => { await Promise.resolve(ledger.callDone(call.token)).catch(() => {}); },
+          onFailure: async () => Promise.resolve(ledger.giveCallBack(call.token)).catch(() => false),
+          waitUntil: deps.waitUntil,
+        },
+        passHeaders,
+        (back) => ({
+          message: `The model call failed${back ? '; this call was not counted' : ''}`,
+          extra: { pass: { callsLeft: call.left + (back ? 1 : 0) } },
+        }),
+      );
+    }
+
+    let result: Web4ChatCompletionResponse;
+    try {
+      result = await runWeb4ChatCompletion(passReq, PREPAID_PASS_AUTH, env, plan);
+    } catch (err) {
+      const back = await Promise.resolve(ledger.giveCallBack(call.token)).catch(() => false);
+      console.error('[ai-gateway] prepaid pass model call failed:', err);
+      return apiError(502, `The model call failed${back ? '; this call was not counted' : ''}`, 'upstream_error', { pass: { callsLeft: call.left + (back ? 1 : 0) } });
+    }
+    await Promise.resolve(ledger.callDone(call.token)).catch(() => {});
+    result.passki.pass = { callsLeft: call.left };
+    return jsonResponse(result, 200, passHeaders);
+  }
+
+  // ── Free / signed .passki.eth daily quota path ──
+  if (!env.PASSKI_AI_AGENT) return apiError(503, 'Open-model gateway is not configured', 'unavailable');
+
+  const plan = planChat(req);
+  if (!plan.convo.some((m) => m.role === 'user')) return apiError(400, 'messages needs at least one user message', 'invalid_request_error');
+  const weight = quotaWeightOf(plan.spec);
 
   const authOutcome = await resolveWeb4Auth(request.headers, bodyText, resolveName);
   if (!authOutcome.ok) return apiError(authOutcome.status, authOutcome.error, 'authentication_error');
   const { auth, signatureHash } = authOutcome;
 
-  const plan = planChat(req);
-  if (!plan.convo.some((m) => m.role === 'user')) return apiError(400, 'messages needs at least one user message', 'invalid_request_error');
-
   const { key, scope, cap, caps } = await callerScope(request, auth, env);
-  const weight = quotaWeightOf(plan.spec);
   const estimate = estimateCallTokens(plan.promptChars, plan.maxTokens, plan.toolsEnabled) * weight;
   const resetsAt = nextUtcMidnight();
   if (estimate > cap) {
@@ -1033,7 +1573,7 @@ export async function handleChatCompletionsRequest(request: Request, env: Web4Ga
   const mine = await caller.reserve(estimate, cap, signatureHash ?? undefined);
   if (!mine.ok) {
     if (mine.reason === 'replay') return apiError(409, 'This signature was already used; sign each request once', 'authentication_error');
-    const hint = scope === 'ip' ? ' Sign requests with a .passki.eth agent key for a higher limit.' : '';
+    const hint = scope === 'ip' ? ' Sign requests with a .passki.eth agent key for a higher limit, or paste a $0.50 prepaid pass into Authorization: Bearer.' : '';
     return apiError(429, `Daily token limit reached (${mine.usedToday}/${cap}). Resets ${resetsAt}.${hint}`, 'rate_limit_error', { usedToday: mine.usedToday, capPerDay: cap, resetsAt });
   }
   const all = await global.reserve(estimate, caps.globalTokensPerDay);
@@ -1042,9 +1582,40 @@ export async function handleChatCompletionsRequest(request: Request, env: Web4Ga
     return apiError(503, `The gateway's shared daily capacity is used up. Resets ${resetsAt}.`, 'rate_limit_error', { resetsAt });
   }
 
+  if (streaming) {
+    const requestSha256 = await sha256Hex(bodyText);
+    return runStreamingCall(
+      req,
+      plan,
+      auth,
+      env,
+      {
+        onComplete: async (usage, completionId) => {
+          const charged = chargedTokens(usage.total_tokens * weight, estimate);
+          const receipt: AiReceipt = {
+            id: completionId,
+            createdAt: Date.now(),
+            model: plan.spec.id,
+            provider: 'cloudflare-workers-ai',
+            promptTokens: usage.prompt_tokens,
+            completionTokens: usage.completion_tokens,
+            chargedTokens: charged,
+            requestSha256,
+          };
+          await Promise.all([caller.settle(estimate, charged, receipt), global.settle(estimate, charged)]);
+        },
+        onFailure: async () => {
+          await Promise.allSettled([caller.refund(estimate), global.refund(estimate)]);
+        },
+        waitUntil: deps.waitUntil,
+      },
+      { 'x-passki-tokens-remaining': String(Math.max(0, cap - mine.usedToday)) },
+    );
+  }
+
   let result: Web4ChatCompletionResponse;
   try {
-    result = await runWeb4ChatCompletion(req, auth, env);
+    result = await runWeb4ChatCompletion(req, auth, env, plan);
   } catch (err) {
     await Promise.allSettled([caller.refund(estimate), global.refund(estimate)]);
     console.error('[ai-gateway] model call failed:', err);
@@ -1218,21 +1789,40 @@ export function renderWeb4AiConsoleHtml(): string {
     </section>
 
     <section class="card">
+      <h2 class="sec-h">Use in Brave Leo (Bring Your Own Model)</h2>
+      <p class="sec-p" style="margin-bottom:10px">Open <code>brave://settings/leo-ai</code> &rarr; <strong>Bring your own model</strong> &rarr; <strong>Add new model</strong>. Works with streaming out of the box — leave the API key blank for the free daily limit, or paste a <code>$0.50</code> prepaid pass secret (100 calls, no account).</p>
+      <pre>Server endpoint:    https://passki.xyz/api/ai/v1/chat/completions
+Model request name: deepseek-v4.1-flash-1214
+Context size:       4000   (16 KB prompt cap per prepaid pass call)
+API key:            &lt;optional: paste your $0.50 prepaid pass secret&gt;</pre>
+      <p class="sec-p" style="margin-top:10px"><strong>Privacy &amp; what Passki stores:</strong> Prompts and webpage text sent from Brave Leo pass through Passki&rsquo;s Cloudflare Worker to Cloudflare Workers AI to generate the reply. Passki does not store prompts, webpage content, or model replies. Free calls store a daily token count per salted IP hash (or <code>.passki.eth</code> name) plus receipt metadata (model, token counts, SHA-256 of the request body). Prepaid pass calls store only the pass&rsquo;s SHA-256 hash and remaining call count — not the secret, not your IP, and not your prompts. See <a href="/privacy">/privacy</a>.</p>
+    </section>
+
+    <section class="card">
       <h2 class="sec-h">DeepSeek V4.1 Flash 1214 &middot; $0.005 per call</h2>
-      <p class="sec-p" style="margin-bottom:12px">Pay per call in USDC over Sui Agent Payments (SuiPay MPP), from a stealth address with sponsored gas. No account, no API key.</p>
+      <p class="sec-p" style="margin-bottom:12px">Pay per call in USDC on Base mainnet over x402 v2 (<code>eip155:8453</code>, same rail as Brave Search) or on Sui mainnet over Sui Agent Payments (SuiPay MPP) — or prepay $0.50 for 100 calls and paste the secret into Brave Leo&rsquo;s API key field. No account.</p>
       <a class="btn" href="/demo" style="display:inline-block;text-decoration:none">See a live paid call</a>
     </section>
 
     <section class="card">
       <h2 class="sec-h">OpenAI-compatible API</h2>
-      <p class="sec-p">Base URL <code>https://passki.xyz/api/ai/v1</code> (<code>/models</code>, <code>/chat/completions</code> without streaming, <code>/usage</code>). Unsigned calls share a small daily limit per IP. An agent made with <code>@passki/agent</code> signs each request with its <code>.passki.eth</code> ML-DSA-65 key (<code>X-Passki-Name</code>, <code>-Address</code>, <code>-Timestamp</code>, <code>-Signature</code> over the body hash) for a higher limit and receipts at <code>/usage</code>.</p>
+      <p class="sec-p">Base URL <code>https://passki.xyz/api/ai/v1</code> (<code>/models</code>, <code>/chat/completions</code> with JSON or <code>stream: true</code> SSE, <code>/usage</code>). Unsigned calls share a small daily limit per IP. Paste a prepaid pass secret into <code>Authorization: Bearer</code> (16 KB prompt cap, 1x models) or sign requests with a <code>.passki.eth</code> ML-DSA-65 key (<code>X-Passki-Name</code>, <code>-Address</code>, <code>-Timestamp</code>, <code>-Signature</code>) for a higher limit and receipts at <code>/usage</code>.</p>
       <pre>curl https://passki.xyz/api/ai/v1/chat/completions \\
   -H 'content-type: application/json' \\
   -d '{
     "model": "deepseek-v4.1-flash-1214",
-    "reasoning_effort": "low",
-    "passki_tools": true,
-    "messages": [{"role": "user", "content": "Audit vitalik.eth"}]
+    "stream": true,
+    "messages": [{"role": "user", "content": "Hello from Brave Leo"}]
+  }'
+
+# or use a $0.50 prepaid pass (100 calls, 16 KB prompt cap):
+curl https://passki.xyz/api/ai/v1/chat/completions \\
+  -H 'content-type: application/json' \\
+  -H 'authorization: Bearer &lt;your-pass-secret&gt;' \\
+  -d '{
+    "model": "deepseek-v4.1-flash-1214",
+    "stream": true,
+    "messages": [{"role": "user", "content": "Summarize this page"}]
   }'
 
 # or pay $0.005 USDC/call via SuiPay MPP (stealth + sponsored gas):

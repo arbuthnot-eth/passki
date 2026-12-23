@@ -2524,6 +2524,11 @@ export function renderPrivacyHtml(): string {
         <h2>NIST FIPS 204 ML-DSA-65 Passkeys</h2>
         <p>Hardware WebAuthn PRF deterministically seeds Sui Protocol 145 (<code>0x07</code>) ML-DSA-65 post-quantum signatures, live on Sui mainnet — defending long-lived identities against harvest-now, decrypt-later attacks.</p>
       </div>
+      <div class="card">
+        <div class="c-tag">AI Gateway &amp; Brave Leo (BYOM)</div>
+        <h2>What <code>/api/ai/v1</code> stores (and doesn&rsquo;t)</h2>
+        <p>Prompts and webpage text sent through <code>/api/ai/v1/chat/completions</code> (including from Brave Leo) pass through Passki&rsquo;s Cloudflare Worker to Cloudflare Workers AI to generate the reply. Passki does not store prompts, webpage content, or model replies. Free calls store a daily token counter per salted IP hash (or <code>.passki.eth</code> name) plus receipt metadata (model, token counts, SHA-256 of the request body). Prepaid pass calls store only the pass&rsquo;s SHA-256 hash and remaining call count — never the secret, your IP, or your prompts.</p>
+      </div>
     </section>
 
     <section class="guarantee">

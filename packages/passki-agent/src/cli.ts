@@ -103,6 +103,7 @@ import {
   computeContentDigest,
   signWithAgentDWallet,
   createDWalletEvmX402Signer,
+  X402PaymentUnsettledError,
   normalizeDWalletCurve,
   parseSignMessageHex,
   type DWalletPolicyApproval,
@@ -301,6 +302,18 @@ async function bridge() {
     default:
       die('usage: passki-agent bridge <quote|status|complete> …   (run passki-agent with no arguments for help)');
   }
+}
+
+/** Printed when a payment was sent but the request failed, so the next try does not pay twice. */
+function retryPaymentNote(retryPayment: string | undefined) {
+  return retryPayment ? { retry: 'The request failed after the payment was signed, and the seller can still charge it. Send the same request again with --retry-payment <retryPayment> so you do not pay twice. Keep it private: whoever has it can use the payment.', retryPayment } : {};
+}
+
+function reportUnsettled(e: unknown, rethrow?: true): never;
+function reportUnsettled(e: unknown, rethrow: false): void;
+function reportUnsettled(e: unknown, rethrow = true): void {
+  if (e instanceof X402PaymentUnsettledError) out({ error: e.message, ...retryPaymentNote(e.retryPayment) });
+  if (rethrow) throw e;
 }
 
 /** Stored dWallet metadata path written by 'dwallet create': <key file>.dwallet-<curve>.json. */
@@ -650,7 +663,7 @@ async function main() {
     case 'pay-x402': {
       const agent = withEvmKey(load(positional[1]), positional[1]);
       const url = positional[2];
-      if (!url) die('usage: passki-agent fetch <name> <url> [--method POST] [--data <body>] [--header "k: v"]… [--prefer USDC|SUI] [--max-price <base units>] [--max-price-usd <dollars>] [--suipay-grant <id>] [--sponsor-gas] [--walrus-receipt] [--walrus-publisher URL] [--walrus-publisher-token TOKEN] [--walrus-upload-relay [URL]] [--walrus-max-tip-usd <$> ] [--walrus-aggregator URL] [--walrus-epochs N]');
+      if (!url) die('usage: passki-agent fetch <name> <url> [--method POST] [--data <body>] [--header "k: v"]… [--prefer USDC|SUI] [--max-price <base units>] [--max-price-usd <dollars>] [--retry-payment <value>] [--suipay-grant <id>] [--sponsor-gas] [--walrus-receipt] [--walrus-publisher URL] [--walrus-publisher-token TOKEN] [--walrus-upload-relay [URL]] [--walrus-max-tip-usd <$> ] [--walrus-aggregator URL] [--walrus-epochs N]');
       const headers: Record<string, string> = {};
       for (const h of flagAll('header')) { const i = h.indexOf(':'); if (i <= 0) die(`bad --header "${h}" (use "name: value")`); headers[h.slice(0, i).trim()] = h.slice(i + 1).trim(); }
       const prefer = flag('prefer')?.toUpperCase();
@@ -694,7 +707,8 @@ async function main() {
             ...(walrusMaxTipUsd !== undefined ? { maxTipUsd: walrusMaxTipUsd } : {}),
           }
         : undefined;
-      if (grantId || allowDirect) {
+      // A retry re-sends an existing Base payment, so it must never start a new SuiPay one.
+      if ((grantId || allowDirect) && flag('retry-payment') === undefined) {
         const maxAmount = flag('max-price');
         const stealthScope = flag('stealth-scope');
         const r = await agent.fetchWithSuiPay(url, reqInit, {
@@ -708,39 +722,60 @@ async function main() {
           maxPriceUsd,
           onPaying: (c) => payingLine(c.kind, c.amount, c.payTo, c.network),
           walrusReceipt,
-        });
-        out({ status: r.status, paid: r.suipayPaid ?? r.paid, receipt: r.receipt, data: r.data, ...(r.retryAuthorization ? { retry: 'The seller failed after you paid. Send the same request again with --header "authorization: <retryAuthorization>" and without --suipay options, so you do not pay twice. Keep it private: whoever has it can use the payment.', retryAuthorization: r.retryAuthorization } : {}), ...(r.stealth ? { stealth: r.stealth } : {}), ...(r.walrusReceipt ? { walrusReceipt: r.walrusReceipt } : {}) });
+        }).catch((e) => reportUnsettled(e));
+        out({ status: r.status, paid: r.suipayPaid ?? r.paid, receipt: r.receipt, data: r.data, ...retryPaymentNote(r.retryPayment), ...(r.retryAuthorization ? { retry: 'The seller failed after you paid. Send the same request again with --header "authorization: <retryAuthorization>" and without --suipay options, so you do not pay twice. Keep it private: whoever has it can use the payment.', retryAuthorization: r.retryAuthorization } : {}), ...(r.stealth ? { stealth: r.stealth } : {}), ...(r.walrusReceipt ? { walrusReceipt: r.walrusReceipt } : {}) });
         return;
       }
       if (args.includes('--dwallet')) {
-        // Zero-local-key Base x402: the agent's Ika secp256k1 dWallet signs the EIP-3009 authorization.
+        // Zero-local-key Base x402 + Tempo MPP: the agent's Ika secp256k1 dWallet signs EIP-3009 or Tempo 0x76/proof.
         const metadata = readDWalletMetadata(positional[1], agent, 'secp256k1');
         const policy = dwalletPolicyFromFlags();
         if (policy && (policy.cardId === undefined || policy.origin === undefined)) die('--policy-id on fetch --dwallet needs --card-id <n> and --origin <x402 origin>');
+        const tempoChainRaw = flag('tempo-chain-id');
+        let expectedChainId: number | undefined;
+        if (tempoChainRaw !== undefined) {
+          if (!/^\d+$/.test(tempoChainRaw) || Number(tempoChainRaw) <= 0) die('--tempo-chain-id must be a positive integer (e.g. 4217 for Tempo mainnet, 42431 for Moderato testnet)');
+          expectedChainId = Number(tempoChainRaw);
+        }
+        const tempoModeRaw = flag('tempo-mode');
+        if (tempoModeRaw !== undefined && tempoModeRaw !== 'pull' && tempoModeRaw !== 'push') die('--tempo-mode must be pull or push');
+        const preferProtoRaw = flag('prefer-protocol');
+        if (preferProtoRaw !== undefined && preferProtoRaw !== 'x402' && preferProtoRaw !== 'mpp') die('--prefer-protocol must be x402 or mpp');
+        const tempoOpts = {
+          ...(expectedChainId !== undefined ? { expectedChainId } : {}),
+          ...(tempoModeRaw ? { mode: tempoModeRaw as 'pull' | 'push' } : {}),
+          ...(flag('tempo-rpc') ? { rpcUrl: flag('tempo-rpc') } : {}),
+          ...(flag('tempo-currency') ? { preferCurrency: flag('tempo-currency') } : {}),
+        };
         const signer = createDWalletEvmX402Signer({ agent, metadata, policy, ...(maxPriceUsd !== undefined ? { maxPriceUsd } : {}), onStatus: (m) => process.stderr.write(m + '\n') });
         try {
           await signer.ready();
           const r = await signer.fetch(url, reqInit, {
             prefer: prefer as X402AssetKind | undefined,
             preferNetwork: preferNetworkOpt() ?? 'base',
+            ...(preferProtoRaw ? { preferProtocol: preferProtoRaw as 'x402' | 'mpp' } : {}),
+            ...(Object.keys(tempoOpts).length ? { tempo: tempoOpts } : {}),
+            retryPayment: flag('retry-payment'),
             maxPrice: max != null ? { USDC: max, SUI: max } : undefined,
             pay: (c) => agent.sendX402Payment(c),
             onPaying: (c) => payingLine(c.kind, c.amount, c.payTo, c.network),
+            onPayingTempo: (ch) => payingLine('USDC', ch.amount, ch.recipient, `eip155:${ch.chainId}`),
             signHeaders: agent.name ? (payment) => agent.aiHeaders(payment) : undefined,
           });
-          out({ status: r.status, paid: r.paid, receipt: r.receipt, data: r.data, signedBy: { kind: 'ika-dwallet', dwalletId: signer.dwalletId, payer: signer.address } });
-        } catch (e) { die(e instanceof Error ? e.message : String(e)); }
+          out({ status: r.status, paid: r.paid, receipt: r.receipt, data: r.data, ...retryPaymentNote(r.retryPayment), signedBy: { kind: 'ika-dwallet', dwalletId: signer.dwalletId, payer: signer.address } });
+        } catch (e) { reportUnsettled(e, false); die(e instanceof Error ? e.message : String(e)); }
         return;
       }
       const r = await agent.fetch(url, reqInit, {
+        retryPayment: flag('retry-payment'),
         prefer: prefer as X402AssetKind | undefined,
         preferNetwork: preferNetworkOpt(),
         maxPrice: max != null ? { USDC: max, SUI: max } : undefined,
         maxPriceUsd,
         onPaying: (c) => payingLine(c.kind, c.amount, c.payTo, c.network),
         walrusReceipt,
-      });
-      out({ status: r.status, paid: r.paid, receipt: r.receipt, data: r.data, ...(r.walrusReceipt ? { walrusReceipt: r.walrusReceipt } : {}) });
+      }).catch((e) => reportUnsettled(e));
+      out({ status: r.status, paid: r.paid, receipt: r.receipt, data: r.data, ...retryPaymentNote(r.retryPayment), ...(r.walrusReceipt ? { walrusReceipt: r.walrusReceipt } : {}) });
       return;
     }
     case 'kya': {
@@ -1417,8 +1452,8 @@ async function main() {
   dwallet sign <agent> --digest <hex> [--curve secp256k1|ed25519] [--policy-id <id> --card-id <n> --origin <o> --amount-usd <$>]
                                                 sign with the agent's Ika dWallet (2PC-MPC, no EVM/Solana key); secp256k1 --digest is the
                                                 message Ika hashes with keccak256 (for EIP-3009: the EIP-712 preimage)
-  fetch <name> <url> --dwallet [--max-price-usd <$>] [--policy-id <id> --card-id <n> --origin <o>]
-                                                pay Base x402 with the agent's Ika secp256k1 dWallet (no local EVM private key)
+  fetch <name> <url> --dwallet [--max-price-usd <$>] [--retry-payment <value>] [--prefer-protocol x402|mpp] [--tempo-chain-id <n>] [--tempo-mode pull|push] [--tempo-currency <0x…>] [--tempo-rpc <https://…>] [--policy-id <id> --card-id <n> --origin <o>]
+                                                pay Base x402 or Tempo MPP (OpenRouter, Stripe MPP, Brave Search) with the agent's Ika secp256k1 dWallet (no local EVM/Tempo private key)
                                                 the agent creates (and pays for) its own dWallet from its locally prepared DKG:
                                                 ~0.06 SUI gas plus 4 IKA or a few cents of USDC (bought in the same tx)
 

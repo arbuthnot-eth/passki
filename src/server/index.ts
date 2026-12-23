@@ -103,6 +103,10 @@ interface Env {
   PEER_API_KEY?: string; // Optional Peer (peer.xyz / ZKP2P) Pay API key for zero-KYC Cash App/Venmo/Zelle zkTLS orders
   WALRUS_PUBLISHER_URL?: string; // Optional private authenticated Walrus mainnet publisher base URL
   WALRUS_PUBLISHER_TOKEN?: string; // Optional Bearer token for WALRUS_PUBLISHER_URL
+  BASE_RPC_URL?: string; // Optional Base mainnet JSON-RPC URL for on-chain x402 USDC verification
+  X402_FACILITATOR_URL?: string; // Optional HTTPS x402 v2 facilitator base URL (zero server wallet keys)
+  X402_FACILITATOR_API_KEY?: string; // Optional Bearer token for X402_FACILITATOR_URL
+  AI_BASE_PAYOUT_ADDRESS?: string; // Optional dedicated Base mainnet USDC payout address for AI gateway
 }
 
 const app = new Hono<{ Bindings: Env }>();
@@ -902,8 +906,8 @@ app.post('/api/auth/verify', async (c) => {
 const AI_CORS = {
   'access-control-allow-origin': '*',
   'access-control-allow-methods': 'GET, POST, OPTIONS',
-  'access-control-allow-headers': 'content-type, authorization, x-passki-name, x-passki-address, x-passki-timestamp, x-passki-signature, signature, signature-input, content-digest, x-passki-agent, x-passki-amount-usd, x-passki-require-kya, x-passki-pass',
-  'access-control-expose-headers': 'x-passki-tokens-remaining, x-passki-kya-decision, x-passki-kya-agent, x-passki-kya-risk-score, x-passki-kya-posture, www-authenticate',
+  'access-control-allow-headers': 'content-type, authorization, payment-signature, x-payment, x-payment-tx-hash, x-payment-salt, x-payment-binding, x-passki-name, x-passki-address, x-passki-timestamp, x-passki-signature, signature, signature-input, content-digest, x-passki-agent, x-passki-amount-usd, x-passki-require-kya, x-passki-pass',
+  'access-control-expose-headers': 'x-passki-tokens-remaining, x-passki-pass-calls-left, x-passki-kya-decision, x-passki-kya-agent, x-passki-kya-risk-score, x-passki-kya-posture, www-authenticate, payment-required, payment-response, payment-receipt',
 };
 const withAiCors = (res: Response) => {
   const h = new Headers(res.headers);
@@ -933,6 +937,12 @@ async function _aiBoundary(c: { req: { raw: Request }; env: Env }, handler: (kya
   }, handler);
   return withAiCors(res);
 }
+async function _payoutBaseAddress(env: Env, label = 'brando'): Promise<string | null> {
+  if (!env.PASSKI_X402_HUB) return null;
+  const hub = env.PASSKI_X402_HUB.get(env.PASSKI_X402_HUB.idFromName('ens-registry'));
+  const rec = await hub.ensLookupSubname('passki.eth', label);
+  return rec?.chains?.base || rec?.chains?.eth || null;
+}
 app.get('/api/capabilities.json', async () => {
   const { handleCapabilitiesRequest } = await import('./capabilities.js');
   return handleCapabilitiesRequest();
@@ -943,7 +953,12 @@ app.get('/api/ai/v1/models', async (c) => {
 });
 app.post('/api/ai/v1/chat/completions', async (c) => {
   const { handleChatCompletionsRequest } = await import('./web4-open-models.js');
-  return _aiBoundary(c, () => handleChatCompletionsRequest(c.req.raw, c.env, (label) => _loginNameAddresses(c.env, label)));
+  let waitUntil: ((p: Promise<unknown>) => void) | undefined;
+  try {
+    const ctx = c.executionCtx;
+    if (ctx && typeof ctx.waitUntil === 'function') waitUntil = (p) => ctx.waitUntil(p);
+  } catch { /* test env without ExecutionContext */ }
+  return _aiBoundary(c, () => handleChatCompletionsRequest(c.req.raw, c.env, (label) => _loginNameAddresses(c.env, label), undefined, { waitUntil }));
 });
 app.get('/api/ai/v1/openrouter/deepseek-v4.1-flash-1214', async (c) => {
   const { handleOpenRouterTerms } = await import('./openrouter-suipay.js');
@@ -953,7 +968,11 @@ app.post('/api/ai/v1/openrouter/deepseek-v4.1-flash-1214', async (c) => {
   const { handleOpenRouterDeepSeek } = await import('./openrouter-suipay.js');
   // A verified agent identity gets the declared-agent price.
   const { verifiedAgentName } = await import('./ai-boundary-kya.js');
-  return _aiBoundary(c, (kya) => handleOpenRouterDeepSeek(c.req.raw, c.env, { resolveName: (label) => _loginNameAddresses(c.env, label), declaredAgent: verifiedAgentName(kya) }));
+  return _aiBoundary(c, (kya) => handleOpenRouterDeepSeek(c.req.raw, c.env, {
+    resolveName: (label) => _loginNameAddresses(c.env, label),
+    resolveBasePayTo: () => _payoutBaseAddress(c.env),
+    declaredAgent: verifiedAgentName(kya),
+  }));
 });
 app.get('/api/ai/v1/openrouter/deepseek-v4.1-flash-1214/pass', async (c) => {
   const { handlePassBalance } = await import('./openrouter-suipay.js');
@@ -961,7 +980,10 @@ app.get('/api/ai/v1/openrouter/deepseek-v4.1-flash-1214/pass', async (c) => {
 });
 app.post('/api/ai/v1/openrouter/deepseek-v4.1-flash-1214/pass/:hash', async (c) => {
   const { handleBuyPass } = await import('./openrouter-suipay.js');
-  return _aiBoundary(c, () => handleBuyPass(c.req.raw, c.env, { resolveName: (label) => _loginNameAddresses(c.env, label) }));
+  return _aiBoundary(c, () => handleBuyPass(c.req.raw, c.env, {
+    resolveName: (label) => _loginNameAddresses(c.env, label),
+    resolveBasePayTo: () => _payoutBaseAddress(c.env),
+  }));
 });
 app.get('/api/ai/v1/usage', async (c) => {
   const { handleUsageRequest } = await import('./web4-open-models.js');
