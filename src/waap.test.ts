@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { readFileSync } from 'node:fs';
 import { buildWaapLoginConfig } from './waap.js';
 
 describe('buildWaapLoginConfig', () => {
@@ -48,5 +49,15 @@ describe('buildWaapLoginConfig', () => {
     expect(all.locked).toBe(false);
     expect(all.tag).toBeNull();
     expect(all.config.authenticationMethods).toEqual(['social', 'email', 'phone']);
+  });
+});
+
+describe('WaaP SDK 2 login path', () => {
+  it('imports SocialProvider types from @human.tech/waap-sdk and targets production', () => {
+    const src = readFileSync(new URL('./waap.ts', import.meta.url), 'utf8');
+    expect(src).toContain("from '@human.tech/waap-sdk'");
+    expect(src).not.toContain('@human.tech/waap-interface-core');
+    expect(src).toContain("environment: 'production'");
+    expect(src).not.toContain('useStaging:');
   });
 });
