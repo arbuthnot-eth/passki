@@ -41,7 +41,6 @@ import {
   BAT_PASS_CALLS,
   BAT_PASS_DAYS,
   BAT_SOLANA_MINT,
-  buildSolanaBatPayUri,
 } from '../bat-tokens.js';
 import {
   checkBatHolder,
@@ -1796,7 +1795,6 @@ function paidCurlSnippet(modelId: string): string {
 /** Interactive Web4 Open-Model Console HTML (`GET /ai`). */
 export function renderWeb4AiConsoleHtml(opts?: { batSolanaRecipient?: string | null }): string {
   const batRecipient = opts?.batSolanaRecipient?.trim() || '';
-  const batPayUri = batRecipient ? buildSolanaBatPayUri(batRecipient, BAT_PASS_AMOUNT, 'Passki AI 100-Call BAT Pass') : '';
   const modelOptions = OPEN_MODELS.map(
     (m) =>
       `<option value="${escHtml(m.id)}"${m.id === 'deepseek-v4.1-flash-1214' ? ' selected' : ''}${m.defaultReasoningEffort ? ' data-reasoning="1"' : ''}>${escHtml(m.name)} · ${escHtml(m.license)}${m.supportsTools ? ' · Web3 Tools' : ''}</option>`,
@@ -2044,7 +2042,7 @@ node passki-agent.mjs fetch juno-agent \\
       <div class="bat-row">
         <input id="bat-pass-secret" class="bat-input" type="text" placeholder="Your pass secret (auto-generated or custom)" aria-label="Pass secret" />
         <button id="bat-pass-gen" class="bat-btn secondary" type="button">Generate Secret</button>
-        ${batPayUri ? `<a id="bat-pay-uri" class="bat-btn secondary" href="${escHtml(batPayUri)}">Open Solana Pay</a>` : `<a id="bat-pay-uri" class="bat-btn secondary" href="#" style="display:none;">Open Solana Pay</a>`}
+        <a id="bat-pay-uri" class="bat-btn secondary" href="#" style="display:none;">Open Solana Pay</a>
       </div>
       <div class="bat-row">
         <input id="bat-pass-sig" class="bat-input" type="text" placeholder="Paste Solana transaction signature after sending ${BAT_PASS_AMOUNT} BAT" aria-label="Solana transaction signature" />
@@ -2258,22 +2256,27 @@ node passki-agent.mjs fetch juno-agent \\
         return Array.from(new Uint8Array(buf), function (x) { return x.toString(16).padStart(2, '0'); }).join('');
       }
       if (passSecret && !passSecret.value) passSecret.value = randomHex32();
-      if (passGen && passSecret) {
-        passGen.addEventListener('click', function () { passSecret.value = randomHex32(); });
-      }
-      if (passRecipient && passRecipient.textContent === 'Loading…') {
-        fetch('/api/ai/v1/bat/pass').then(function (r) { return r.json(); }).then(function (d) {
-          if (d && d.recipient) {
-            passRecipient.textContent = d.recipient;
-            if (payUriBtn && d.solanaPayUri) {
-              payUriBtn.setAttribute('href', d.solanaPayUri);
-              payUriBtn.style.display = 'inline-flex';
-            }
-          } else {
-            passRecipient.textContent = 'Not configured';
+      // The Solana Pay link carries a reference made from this secret's hash, so the payment
+      // can only load this pass. Refresh it whenever the secret changes.
+      async function refreshPayLink() {
+        var secret = passSecret ? (passSecret.value || '').trim() : '';
+        if (payUriBtn) payUriBtn.style.display = 'none';
+        if (!secret) return;
+        try {
+          var hash = await sha256HexClient(secret);
+          var d = await (await fetch('/api/ai/v1/bat/pass?hash=' + hash)).json();
+          if (passRecipient) passRecipient.textContent = (d && d.recipient) || 'Not configured';
+          if (payUriBtn && d && d.solanaPayUri && (passSecret.value || '').trim() === secret) {
+            payUriBtn.setAttribute('href', d.solanaPayUri);
+            payUriBtn.style.display = 'inline-flex';
           }
-        }).catch(function () { passRecipient.textContent = 'Unavailable'; });
+        } catch (e) { if (passRecipient) passRecipient.textContent = 'Unavailable'; }
       }
+      if (passGen && passSecret) {
+        passGen.addEventListener('click', function () { passSecret.value = randomHex32(); refreshPayLink(); });
+      }
+      if (passSecret) passSecret.addEventListener('change', refreshPayLink);
+      refreshPayLink();
       if (passClaim && passSecret && passSig && passResult) {
         passClaim.addEventListener('click', async function () {
           var secret = (passSecret.value || '').trim();

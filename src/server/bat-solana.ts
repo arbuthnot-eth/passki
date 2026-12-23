@@ -18,6 +18,8 @@ import {
   formatBatAmount,
   isValidSolanaAddress,
 } from '../bat-tokens.js';
+import { sha256 } from '@noble/hashes/sha2.js';
+import { base58 } from '@scure/base';
 import type { PasskiLicenseLedger } from './agents/passki-license-ledger.js';
 import { DEFAULT_PAID_MODEL_ID, OPENROUTER_PAYOUT_LABEL, OPENROUTER_ROUTE_PATH } from './openrouter-suipay.js';
 import { recordUsage, type UsageDataset } from './usage-stat.js';
@@ -27,6 +29,17 @@ export const BAT_SOLANA_PASS_LEDGER = `creator:${OPENROUTER_PAYOUT_LABEL}`;
 
 const SOLANA_SIG_RE = /^[1-9A-HJ-NP-Za-km-z]{64,96}$/;
 const PASS_HASH_RE = /^[0-9a-f]{64}$/;
+/** A BAT payment must be claimed within a day of landing on chain. */
+export const BAT_PASS_MAX_AGE_MS = 24 * 3_600_000;
+
+/**
+ * The Solana Pay `reference` for one pass: a key derived from its SHA-256 hash.
+ * The payer's wallet adds it to the transfer as a read-only account, so the transfer can
+ * only load that pass. Anyone who copies the signature can at most load the payer's own pass.
+ */
+export function batPassReference(passHash: string): string {
+  return base58.encode(sha256(new TextEncoder().encode(`passki-bat-pass:v1:${passHash.toLowerCase()}`)));
+}
 
 export interface SolanaTokenBalanceEntry {
   accountIndex: number;
@@ -58,6 +71,11 @@ export interface BatSolanaVerifyOptions {
   recipient: string;
   requiredRawAmount?: bigint;
   mint?: string;
+  /** Solana Pay reference the transfer must carry as an account key. */
+  reference?: string;
+  /** Oldest accepted transfer, by its block time. */
+  maxAgeMs?: number;
+  now?: number;
 }
 
 export interface BatSolanaVerifyDeps {
@@ -196,6 +214,24 @@ export async function verifySolanaSplBatPayment(
   if (tx.meta.err !== null && tx.meta.err !== undefined) {
     return { ok: false, status: 402, error: 'Solana transaction failed on-chain (meta.err is non-null)' };
   }
+  if (opts.reference) {
+    const keys = (tx.transaction?.message?.accountKeys ?? []).map((k) => (typeof k === 'string' ? k : k.pubkey));
+    if (!keys.includes(opts.reference)) {
+      return {
+        ok: false,
+        status: 402,
+        error: `This transfer was not made for this pass: it must include the Solana Pay reference ${opts.reference}. Pay with the solanaPayUri for this pass.`,
+      };
+    }
+  }
+  if (opts.maxAgeMs !== undefined) {
+    if (typeof tx.blockTime !== 'number') {
+      return { ok: false, status: 402, error: 'Solana transaction is not finalized yet; retry in a few seconds' };
+    }
+    if ((opts.now ?? Date.now()) - tx.blockTime * 1000 > opts.maxAgeMs) {
+      return { ok: false, status: 402, error: 'This transfer is more than 24 hours old; BAT passes must be claimed within a day of paying' };
+    }
+  }
 
   const preBalances = new Map<number, bigint>();
   for (const entry of tx.meta.preTokenBalances ?? []) {
@@ -300,7 +336,11 @@ export async function handleBatPassTerms(
   env: BatPassEnv,
   origin: string,
   deps: Pick<BatPassDeps, 'resolveSolanaPayTo'> = {},
+  /** SHA-256 of the pass secret (?hash=). Only with it is there a payable, pass-bound link. */
+  passHash?: string | null,
 ): Promise<Response> {
+  const hash = passHash && PASS_HASH_RE.test(passHash.toLowerCase()) ? passHash.toLowerCase() : null;
+  const reference = hash ? batPassReference(hash) : null;
   let recipientInfo: { recipient: string | null; source: 'env' | 'ens' | 'none' };
   try {
     recipientInfo = await resolveBatSolanaRecipient(env, deps.resolveSolanaPayTo);
@@ -323,9 +363,12 @@ export async function handleBatPassTerms(
     validDays: BAT_PASS_DAYS,
     claimEndpoint: `${origin}${OPENROUTER_ROUTE_PATH}/pass/{sha256}/bat`,
     redeemEndpoint: `${origin}/api/ai/v1/chat/completions`,
-    solanaPayUri: recipientInfo.recipient
-      ? buildSolanaBatPayUri(recipientInfo.recipient, BAT_PASS_AMOUNT, 'Passki AI 100-Call BAT Pass')
+    passHash: hash,
+    reference,
+    solanaPayUri: recipientInfo.recipient && reference
+      ? buildSolanaBatPayUri(recipientInfo.recipient, BAT_PASS_AMOUNT, 'Passki AI 100-Call BAT Pass', reference)
       : null,
+    ...(reference ? {} : { howToPay: `Add ?hash=<sha256 of your pass secret> for a Solana Pay link bound to your pass.` }),
   });
 }
 
@@ -381,7 +424,8 @@ export async function handleBuyPassWithBat(
       recipient: recipientInfo.recipient,
       calls: BAT_PASS_CALLS,
       validDays: BAT_PASS_DAYS,
-      solanaPayUri: buildSolanaBatPayUri(recipientInfo.recipient, BAT_PASS_AMOUNT, 'Passki AI 100-Call BAT Pass'),
+      reference: batPassReference(hash),
+      solanaPayUri: buildSolanaBatPayUri(recipientInfo.recipient, BAT_PASS_AMOUNT, 'Passki AI 100-Call BAT Pass', batPassReference(hash)),
     }, 402);
   }
 
@@ -391,6 +435,9 @@ export async function handleBuyPassWithBat(
       recipient: recipientInfo.recipient,
       requiredRawAmount: BAT_PASS_RAW_AMOUNT,
       mint: BAT_SOLANA_MINT,
+      reference: batPassReference(hash),
+      maxAgeMs: BAT_PASS_MAX_AGE_MS,
+      now: (deps.now ?? Date.now)(),
     },
     {
       rpcUrl: resolveSolanaRpcUrl(env),
@@ -445,7 +492,8 @@ export async function handleBuyPassWithBat(
   }
 
   if (!repeat) {
-    recordUsage(env.USAGE_STATS, 'pass_buy', DEFAULT_PAID_MODEL_ID, 'solana-bat', 0.5);
+    // Paid in BAT, not USDC: counted without a dollar amount, like other non-USDC sales.
+    recordUsage(env.USAGE_STATS, 'pass_buy', DEFAULT_PAID_MODEL_ID, 'solana-bat');
   }
 
   return json({
