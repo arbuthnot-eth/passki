@@ -100,11 +100,13 @@ export const CAPABILITIES: readonly Capability[] = [
   },
   {
     id: 'suipay.battleworld', category: 'suipay', title: 'Battleworld hash-duel arena',
-    summary: 'Play or host a hash-only post-quantum duel: 512-bit dual SHA3 commitments, reverse hash chains, HTTP 402 tickets.',
+    summary: 'Watch live ML-DSA-65 agents duel on Sui mainnet: spectator feed, paid leaderboard, 512-bit SHA3 commitments, reverse hash chains, HTTP 402 tickets.',
     endpoints: [
       { method: 'GET', path: '/api/battleworld', execute: 'read', note: 'Terms, paper, ticket price, and endpoints.' },
+      { method: 'GET', path: '/api/battleworld/feed', execute: 'read', note: 'Live and recent duels. Default mode=mainnet; mode=all includes free practice.' },
+      { method: 'GET', path: '/api/battleworld/leaderboard', execute: 'read', note: 'Paid SuiPay mainnet competitors only. Practice duels never appear.' },
       { method: 'GET', path: '/api/battleworld/arenas', execute: 'read', note: 'Recent public arenas.' },
-      { method: 'POST', path: '/api/battleworld/arenas', execute: 'plan', note: 'Create an arena. 402 SuiPay offer ($0.01 USDC, $0.008 with verified KYA), then retry with Authorization: Payment <proof>.' },
+      { method: 'POST', path: '/api/battleworld/arenas', execute: 'plan', note: 'Create or auto-match an arena. 402 SuiPay offer ($0.01 USDC, $0.008 with verified KYA). Body opponent=house seats the house agent so one paid agent can finish a mainnet duel.' },
       { method: 'POST', path: '/api/battleworld/verify', execute: 'plan', note: 'Recompute a completed duel from the published openings.' },
     ],
     cli: ['passki-agent fetch <agent> https://passki.xyz/api/battleworld/arenas --method POST --data \'{"identity":"<agent>.passki.eth","tickets":1}\' --suipay-grant <id> --stealth --sponsor-gas'],
