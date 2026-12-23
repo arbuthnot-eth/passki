@@ -41,4 +41,9 @@ export class PaymentTries {
   giveBack(digest: string, token: string): void {
     this.sql`UPDATE tries SET busy_until = 0 WHERE digest = ${digest} AND token = ${token}`;
   }
+
+  /** Whether a prior try for this payment digest exists (e.g. eligible for a 502 retry). */
+  has(digest: string): boolean {
+    return this.sql`SELECT 1 AS x FROM tries WHERE digest = ${digest}`.length > 0;
+  }
 }

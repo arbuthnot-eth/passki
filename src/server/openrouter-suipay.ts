@@ -15,6 +15,7 @@
  * Both routes sit behind the /api/ai/v1 RFC 9421 KYA boundary (see index.ts).
  */
 import { normalizeSuiAddress } from '@mysten/sui/utils';
+import { getAddress, isAddress, type Address, type Hex } from 'viem';
 import { SUIPAY_MAINNET_PACKAGE, SUIPAY_USDC } from '../suipay.js';
 import {
   buildPasskiSuiPayChallenge,
@@ -22,6 +23,18 @@ import {
   verifySuiPayPayment,
   type SuiPayTxFacts,
 } from './suipay-verify.js';
+import {
+  CAIP2_BASE_MAINNET,
+  HEADER_PAYMENT_REQUIRED,
+  HEADER_PAYMENT_RESPONSE,
+  buildX402V2Challenge,
+  type X402V2BasePaymentRequirement,
+} from './mint/x402-v2-stealth.js';
+import {
+  decodeBaseX402Header,
+  verifyBaseX402Payment,
+  type BaseTxReceiptFacts,
+} from './base-x402-verify.js';
 import type { NameAddressResolver } from './web4-open-models.js';
 import type { PasskiLicenseLedger } from './agents/passki-license-ledger.js';
 
@@ -46,6 +59,7 @@ const PASS_SECRET_HELP = 'Make a random secret with: openssl rand -hex 32. End t
 export const OPENROUTER_PAYOUT_LABEL = 'brando';
 export const PASS_MAX_PROMPT_BYTES = 16_000;
 const MAX_PROMPT_BYTES = PASS_MAX_PROMPT_BYTES;
+const MAX_BODY_BYTES = 128 * 1024;
 /** Without this it can say it is another company's model. The caller's own messages follow it unchanged. */
 export const DEEPSEEK_IDENTITY = 'You are DeepSeek V4.1 Flash, a model made by DeepSeek. If you are asked which model you are or who made you, say that. Otherwise do not bring it up.';
 /** The model's thinking counts too. Too few and it can stop before it answers. */
@@ -59,7 +73,9 @@ const MAX_PAYMENT_AGE_MS = 24 * 60 * 60_000;
 const UPSTREAM_TIMEOUT_MS = 60_000;
 
 export type PassLedger = Pick<PasskiLicenseLedger, 'passBalance' | 'takeCall' | 'callDone' | 'giveCallBack'>;
-type OpenRouterLedger = Pick<PasskiLicenseLedger, 'begin' | 'finish' | 'giveBack' | 'buyPass'> & PassLedger;
+type OpenRouterLedger = Pick<PasskiLicenseLedger, 'begin' | 'finish' | 'giveBack' | 'buyPass'> &
+  Partial<Pick<PasskiLicenseLedger, 'hasTry' | 'hasPassBuy'>> &
+  PassLedger;
 
 /** Whether DeepSeek answered lately. Kept per Worker instance. Only the result: a Worker can't wait on another request's fetch. */
 export interface UpstreamHealth { ok: boolean; until: number; checkingUntil?: number }
@@ -119,13 +135,20 @@ export interface OpenRouterSuiPayEnv {
   AI?: { run: (model: string, input: { messages: ChatMessage[]; max_tokens: number }) => Promise<unknown> };
   OPENROUTER_API_KEY?: string;
   PASSKI_LICENSE_LEDGER?: DurableObjectNamespace<PasskiLicenseLedger>;
+  BASE_RPC_URL?: string;
+  X402_FACILITATOR_URL?: string;
+  X402_FACILITATOR_API_KEY?: string;
+  AI_BASE_PAYOUT_ADDRESS?: string;
 }
 
 export interface OpenRouterSuiPayDeps {
   resolveName: NameAddressResolver;
+  /** Resolves the Base mainnet EVM payout address (must throw on DO lookup error so callers fail closed). */
+  resolveBasePayTo?: () => Promise<string | null>;
   /** The caller's name when the KYA boundary verified its identity; such agents get the declared price. */
   declaredAgent?: string | null;
   fetchSuiPayTx?: (digest: string) => Promise<SuiPayTxFacts | null>;
+  fetchBaseTx?: (txHash: Hex) => Promise<BaseTxReceiptFacts | null>;
   fetch?: typeof fetch;
   now?: () => number;
   getLedger?: (ns: DurableObjectNamespace<PasskiLicenseLedger>, name: string) => Promise<OpenRouterLedger>;
@@ -150,7 +173,17 @@ export const OPENROUTER_MODEL_ENTRY = {
     upstreamModel: CLOUDFLARE_DEEPSEEK_MODEL,
     license: 'MIT',
     endpoint: `POST https://passki.xyz${OPENROUTER_ROUTE_PATH}`,
-    pricing: { priceUsd: 0.005, priceUsdFormatted: '$0.005', declaredAgentPriceUsd: DECLARED_AGENT_PRICE_USDC_MICROS / 1e6, declaredAgentPriceUsdFormatted: usd(DECLARED_AGENT_PRICE_USDC_MICROS), unit: 'per call', asset: 'USDC', network: 'sui:mainnet', rail: 'SuiPay MPP (delegate or direct)' },
+    pricing: {
+      priceUsd: 0.005,
+      priceUsdFormatted: '$0.005',
+      declaredAgentPriceUsd: DECLARED_AGENT_PRICE_USDC_MICROS / 1e6,
+      declaredAgentPriceUsdFormatted: usd(DECLARED_AGENT_PRICE_USDC_MICROS),
+      unit: 'per call',
+      asset: 'USDC',
+      network: 'sui:mainnet',
+      networks: ['sui:mainnet', CAIP2_BASE_MAINNET],
+      rail: 'SuiPay MPP (Sui) or x402 v2 (Base USDC)',
+    },
   },
 } as const;
 
@@ -159,26 +192,61 @@ export async function handleOpenRouterTerms(env: OpenRouterSuiPayEnv, origin: st
     ...OPENROUTER_MODEL_ENTRY,
     url: `${origin}${OPENROUTER_ROUTE_PATH}`,
     available: Boolean((env.AI || env.OPENROUTER_API_KEY) && env.PASSKI_LICENSE_LEDGER && await upstreamReady(env, deps)),
-    request: { prompt: 'string (or messages: [{role, content}])', maxBytes: MAX_PROMPT_BYTES },
+    request: { prompt: 'string (or messages: [{role, content}], optional model: deepseek-v4.1-flash-1214, stream: true|false)', maxBytes: MAX_PROMPT_BYTES },
     pass: {
       calls: PASS_CALLS, priceUsd: PASS_PRICE_USDC_MICROS / 1e6, validDays: PASS_DAYS,
       secret: PASS_SECRET_HELP,
-      buy: `SECRET=$(openssl rand -hex 32), then pay POST ${origin}${OPENROUTER_ROUTE_PATH}/pass/$(printf %s "$SECRET" | sha256sum | cut -c1-64) the same way as a single call. Paying again adds ${PASS_CALLS} more and gives every remaining call ${PASS_DAYS} days from then. Calls that have already expired do not come back.`,
-      use: 'Send X-Passki-Pass: <your secret> with each call instead of a payment. A failed call is not counted; a blank answer is.',
+      buy: `SECRET=$(openssl rand -hex 32), then pay POST ${origin}${OPENROUTER_ROUTE_PATH}/pass/$(printf %s "$SECRET" | sha256sum | cut -c1-64) via SuiPay (Sui USDC) or x402 v2 (Base USDC). Paying again adds ${PASS_CALLS} more and gives every remaining call ${PASS_DAYS} days from then. Calls that have already expired do not come back.`,
+      use: 'Send X-Passki-Pass: <your secret> or Authorization: Bearer <your secret> (including in Brave Leo BYOM on /api/ai/v1/chat/completions). A failed call is not counted; a blank answer is.',
       balance: `GET ${origin}${OPENROUTER_ROUTE_PATH}/pass with the same header`,
     },
-    howToPay: 'POST without payment to get a 402 SuiPay offer, pay it in USDC on Sui mainnet, then retry the identical request with Authorization: Payment <proof>. passki-agent: passki-agent fetch <agent> <url> --method POST --data \'{"prompt":"..."}\' --suipay-grant <id> --stealth --sponsor-gas',
+    howToPay: 'POST without payment to get a 402 advertising SuiPay (WWW-Authenticate, Sui USDC) and, when configured, x402 v2 (PAYMENT-REQUIRED, Base mainnet USDC eip155:8453). Retry with Authorization: Payment <proof> (Sui) or PAYMENT-SIGNATURE (Base EIP-3009; for buyer-submitted Base txs add X-PAYMENT-TX-HASH plus X-PAYMENT-SALT or X-PAYMENT-BINDING).',
   });
 }
 
 type ChatMessage = { role: 'system' | 'user' | 'assistant'; content: string };
 
-function parsePrompt(bodyText: string): { messages: ChatMessage[] } | { error: string } {
+const ALLOWED_PROMPT_FIELDS = new Set([
+  'prompt', 'messages', 'model', 'stream', 'stop', 'tools', 'tool_choice',
+  'temperature', 'max_tokens', 'max_completion_tokens', 'top_p', 'stream_options',
+  'n', 'presence_penalty', 'frequency_penalty',
+]);
+const ALLOWED_DEEPSEEK_MODELS = new Set([
+  'deepseek-v4.1-flash-1214',
+  DEEPSEEK_V41_FLASH_MODEL.toLowerCase(),
+  CLOUDFLARE_DEEPSEEK_MODEL.toLowerCase(),
+]);
+
+function extractPaidMessageContent(content: unknown): string | null {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return null;
+  const parts: string[] = [];
+  for (const item of content) {
+    if (!item || typeof item !== 'object') continue;
+    const block = item as { type?: unknown; text?: unknown };
+    if (block.type === 'text' && typeof block.text === 'string' && block.text.length > 0) {
+      parts.push(block.text);
+    }
+  }
+  return parts.length > 0 ? parts.join('\n\n') : null;
+}
+
+function parsePrompt(bodyText: string): { messages: ChatMessage[]; stream: boolean } | { error: string } {
   let b: unknown;
   try { b = JSON.parse(bodyText); } catch { return { error: 'Body must be JSON' }; }
   if (!b || typeof b !== 'object' || Array.isArray(b)) return { error: 'Body must be a JSON object' };
   const o = b as Record<string, unknown>;
-  for (const k of Object.keys(o)) if (k !== 'prompt' && k !== 'messages') return { error: `Unknown field "${k}"; only prompt or messages are accepted` };
+  for (const k of Object.keys(o)) {
+    if (!ALLOWED_PROMPT_FIELDS.has(k)) return { error: `Unknown field "${k}"; only prompt or messages are accepted` };
+  }
+  if (o.model !== undefined) {
+    if (typeof o.model !== 'string' || !ALLOWED_DEEPSEEK_MODELS.has(o.model.trim().toLowerCase())) {
+      return { error: `Model must be deepseek-v4.1-flash-1214 (got "${String(o.model)}")` };
+    }
+  }
+  if (o.stream !== undefined && typeof o.stream !== 'boolean') {
+    return { error: 'stream must be a boolean' };
+  }
   let messages: ChatMessage[];
   if (typeof o.prompt === 'string' && o.messages === undefined) {
     if (!o.prompt.trim()) return { error: 'prompt must be non-empty' };
@@ -188,22 +256,46 @@ function parsePrompt(bodyText: string): { messages: ChatMessage[] } | { error: s
     messages = [];
     for (const m of o.messages as unknown[]) {
       const mm = m as Record<string, unknown>;
-      if (!mm || typeof mm !== 'object' || typeof mm.content !== 'string' || !['system', 'user', 'assistant'].includes(String(mm.role))) {
+      const text = mm && typeof mm === 'object' ? extractPaidMessageContent(mm.content) : null;
+      if (!mm || typeof mm !== 'object' || text === null || !['system', 'user', 'assistant'].includes(String(mm.role))) {
         return { error: 'each message needs role system|user|assistant and string content' };
       }
-      messages.push({ role: mm.role as ChatMessage['role'], content: mm.content });
+      messages.push({ role: mm.role as ChatMessage['role'], content: text });
     }
   } else {
     return { error: 'Send exactly one of prompt or messages' };
   }
   const bytes = messages.reduce((n, m) => n + new TextEncoder().encode(m.content).length, 0);
   if (bytes > MAX_PROMPT_BYTES) return { error: `Prompt is too long (max ${MAX_PROMPT_BYTES} bytes)` };
-  return { messages };
+  return { messages, stream: o.stream === true };
 }
 
 async function payoutAddress(resolveName: NameAddressResolver): Promise<string | null> {
   const addrs = await resolveName(OPENROUTER_PAYOUT_LABEL).catch(() => []);
   return addrs[0] ? normalizeSuiAddress(addrs[0]) : null;
+}
+
+type BaseAddressResolution =
+  | { state: 'ok'; address: Address }
+  | { state: 'unconfigured' }
+  | { state: 'error' };
+
+async function resolveBaseAddress(
+  env: Pick<OpenRouterSuiPayEnv, 'AI_BASE_PAYOUT_ADDRESS'>,
+  deps: Pick<OpenRouterSuiPayDeps, 'resolveBasePayTo'>,
+): Promise<BaseAddressResolution> {
+  if (deps.resolveBasePayTo) {
+    try {
+      const raw = await deps.resolveBasePayTo();
+      if (raw && isAddress(raw)) return { state: 'ok', address: getAddress(raw) };
+    } catch {
+      return { state: 'error' };
+    }
+  }
+  if (env.AI_BASE_PAYOUT_ADDRESS && isAddress(env.AI_BASE_PAYOUT_ADDRESS)) {
+    return { state: 'ok', address: getAddress(env.AI_BASE_PAYOUT_ADDRESS) };
+  }
+  return { state: 'unconfigured' };
 }
 
 type Answer = Awaited<ReturnType<typeof askDeepSeek>>;
@@ -231,6 +323,24 @@ function completionBody({ data, provider }: Answer) {
   };
 }
 
+function completionSseResponse({ data }: Answer, headers: Record<string, string> = {}, nowMs = Date.now()): Response {
+  const choice = data.choices![0]!;
+  const id = data.id || `chatcmpl-passki-${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
+  const created = Math.floor(nowMs / 1000);
+  const model = 'deepseek-v4.1-flash-1214';
+  const delta: Record<string, string> = { role: 'assistant', content: choice.message?.content ?? '' };
+  if (choice.message?.reasoning) delta.reasoning_content = choice.message.reasoning;
+  const finishReason = choice.finish_reason ?? 'stop';
+  const sseBody =
+    `data: ${JSON.stringify({ id, object: 'chat.completion.chunk', created, model, choices: [{ index: 0, delta, finish_reason: null }] })}\n\n` +
+    `data: ${JSON.stringify({ id, object: 'chat.completion.chunk', created, model, choices: [{ index: 0, delta: {}, finish_reason: finishReason }] })}\n\n` +
+    `data: [DONE]\n\n`;
+  return new Response(sseBody, {
+    status: 200,
+    headers: { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store', 'access-control-allow-origin': '*', ...headers },
+  });
+}
+
 export const hashPassSecret = async (secret: string) =>
   [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(secret)))].map((b) => b.toString(16).padStart(2, '0')).join('');
 const passHash = hashPassSecret;
@@ -250,10 +360,11 @@ export function extractPassSecret(headers: Headers): { secret: string; source: '
 const badPass = () => json({ error: { message: 'Send your pass secret in X-Passki-Pass or Authorization: Bearer', type: 'invalid_request' } }, 400);
 const showPass = (b: { left: number; expiresAt: number }) => ({ callsLeft: b.left, expiresAt: new Date(b.expiresAt).toISOString() });
 
-async function answerWithPass(secret: string, messages: ChatMessage[], env: OpenRouterSuiPayEnv, deps: OpenRouterSuiPayDeps): Promise<Response> {
+async function answerWithPass(secret: string, messages: ChatMessage[], stream: boolean, env: OpenRouterSuiPayEnv, deps: OpenRouterSuiPayDeps): Promise<Response> {
   if (!passOk(secret)) return badPass();
   const ledger = await (deps.getLedger ?? defaultLedgerLookup)(env.PASSKI_LICENSE_LEDGER!, LEDGER_NAME);
-  const call = await ledger.takeCall(await passHash(secret), (deps.now ?? Date.now)());
+  const clock = deps.now ?? Date.now;
+  const call = await ledger.takeCall(await passHash(secret), clock());
   // No offer with these: an agent that pays offers by itself would quietly switch to paying per call.
   if (call.state !== 'go') {
     const message = { unknown: 'There is no pass for this secret. Send the secret itself, not its hash', expired: 'This pass has expired', empty: 'This pass has no calls left' }[call.state];
@@ -262,7 +373,8 @@ async function answerWithPass(secret: string, messages: ChatMessage[], env: Open
   try {
     const answer = await askFor(env, deps, messages);
     await Promise.resolve(ledger.callDone(call.token)).catch(() => {});
-    return json({ ...completionBody(answer), pass: { callsLeft: call.left } });
+    if (stream) return completionSseResponse(answer, { 'x-passki-pass-calls-left': String(call.left) }, clock());
+    return json({ ...completionBody(answer), pass: { callsLeft: call.left } }, 200, { 'x-passki-pass-calls-left': String(call.left) });
   } catch (err) {
     checkAgain(deps);
     const back = await Promise.resolve(ledger.giveCallBack(call.token)).catch(() => false);
@@ -279,21 +391,125 @@ export async function handlePassBalance(request: Request, env: OpenRouterSuiPayE
   return b ? json({ pass: showPass(b) }) : json({ error: { message: 'There is no pass for this secret', type: 'pass_unknown' } }, 404);
 }
 
-/** POST …/pass/<hash>: pay $0.50, load 100 calls. The hash is in the address the offer is bound to, so a payment can only load the pass it was made for. */
+/** POST …/pass/<hash>: pay $0.50 (SuiPay or Base USDC x402), load 100 calls. */
 export async function handleBuyPass(request: Request, env: OpenRouterSuiPayEnv, deps: OpenRouterSuiPayDeps): Promise<Response> {
   if (!env.PASSKI_LICENSE_LEDGER) return json({ error: { message: 'Payment ledger unavailable', type: 'unavailable' } }, 503);
   const url = new URL(request.url), hash = url.pathname.split('/').pop()!;
   if (!/^[0-9a-f]{64}$/.test(hash)) return json({ error: { message: PASS_SECRET_HELP, type: 'invalid_request' } }, 400);
   const authHeader = request.headers.get('authorization'), proof = decodeSuiPayProof(authHeader);
+  const baseInput = decodeBaseX402Header(request.headers);
   // Someone who has already paid gets their calls even if DeepSeek is down right now.
-  if (proof === null && !(await upstreamReady(env, deps))) return json({ error: { message: 'DeepSeek is unavailable right now, so passes are not on sale. No payment was taken.', type: 'unavailable' } }, 503, { 'Retry-After': '60' });
+  // Malformed/unpaid requests must not be offered a fresh payable challenge while DeepSeek is down.
+  const hasValidLookingPayment =
+    (proof !== null && !('error' in proof)) ||
+    (baseInput !== null && !('error' in baseInput));
+  if (!hasValidLookingPayment && !(await upstreamReady(env, deps))) {
+    return json({ error: { message: 'DeepSeek is unavailable right now, so passes are not on sale. No payment was taken.', type: 'unavailable' } }, 503, { 'Retry-After': '60' });
+  }
   const payTo = await payoutAddress(deps.resolveName);
   if (!payTo) return json({ error: { message: 'Payout address unavailable', type: 'unavailable' } }, 503);
+  const baseAddr = await resolveBaseAddress(env, deps);
+  if (baseAddr.state === 'error') {
+    return json({ error: { message: 'Base payout address lookup unavailable', type: 'unavailable' } }, 503);
+  }
+  const basePayTo = baseAddr.state === 'ok' ? baseAddr.address : null;
 
   const resource = `${url.origin}${url.pathname}`, title = `DeepSeek V4.1 Flash 1214, ${PASS_CALLS} calls`, clock = deps.now ?? Date.now;
   const { wwwAuthenticate } = await buildPasskiSuiPayChallenge({ resource, description: title, amount: PASS_PRICE_USDC_MICROS, payTo, now: deps.now?.() });
-  const offer = { error: 'Payment required', price: '$0.50', calls: PASS_CALLS, validDays: PASS_DAYS, secret: PASS_SECRET_HELP, amount: String(PASS_PRICE_USDC_MICROS), asset: SUIPAY_USDC['sui:mainnet'], network: 'sui:mainnet', payTo };
-  const ask = (error?: string) => json({ ...offer, ...(error ? { error } : {}) }, 402, { 'WWW-Authenticate': wwwAuthenticate });
+  const x402 = basePayTo
+    ? buildX402V2Challenge({
+        resourceUrl: resource,
+        description: title,
+        amountUsdc: BigInt(PASS_PRICE_USDC_MICROS),
+        base: { payTo: basePayTo },
+      })
+    : null;
+  const baseRequirement = x402 ? (x402.body.accepts[0] as X402V2BasePaymentRequirement) : null;
+  const challengeHeaders: Record<string, string> = {
+    'WWW-Authenticate': wwwAuthenticate,
+    ...(x402 ? { [HEADER_PAYMENT_REQUIRED]: x402.headers[HEADER_PAYMENT_REQUIRED] } : {}),
+  };
+  const offer = {
+    error: 'Payment required',
+    price: '$0.50',
+    calls: PASS_CALLS,
+    validDays: PASS_DAYS,
+    secret: PASS_SECRET_HELP,
+    amount: String(PASS_PRICE_USDC_MICROS),
+    asset: SUIPAY_USDC['sui:mainnet'],
+    network: 'sui:mainnet',
+    payTo,
+    ...(x402 ? { x402: x402.body } : {}),
+  };
+  const ask = (error?: string) => json({ ...offer, ...(error ? { error } : {}) }, 402, challengeHeaders);
+
+  // ── Rail A: Base mainnet USDC x402 (`PAYMENT-SIGNATURE` / `X-PAYMENT`) ──
+  if (baseInput !== null) {
+    if (!basePayTo || !baseRequirement) {
+      return json({ error: { message: 'Base x402 payout address is not configured on this gateway', type: 'unavailable' } }, 503);
+    }
+    if ('error' in baseInput) return ask(baseInput.error);
+    const ledger = await (deps.getLedger ?? defaultLedgerLookup)(env.PASSKI_LICENSE_LEDGER, LEDGER_NAME);
+    let balance = null as { left: number; expiresAt: number } | null;
+    const verified = await verifyBaseX402Payment(
+      baseInput,
+      { payTo: basePayTo, amount: BigInt(PASS_PRICE_USDC_MICROS), resource, maxAgeMs: MAX_PAYMENT_AGE_MS, requirement: baseRequirement, now: deps.now?.() },
+      {
+        rpcUrl: env.BASE_RPC_URL,
+        facilitatorUrl: env.X402_FACILITATOR_URL,
+        facilitatorApiKey: env.X402_FACILITATOR_API_KEY,
+        fetch: deps.fetch,
+        fetchBaseTx: deps.fetchBaseTx,
+        isKnownRetry: async (ledgerKey) => (ledger.hasPassBuy ? Boolean(await ledger.hasPassBuy(ledgerKey, hash)) : false),
+        consumeDigest: async (ledgerKey, check) => {
+          balance = await ledger.buyPass({
+            id: `pass_${check.txHash.slice(2, 18)}`,
+            createdAt: clock(),
+            creator: `${OPENROUTER_PAYOUT_LABEL}.passki.eth`,
+            item: 'deepseek-v4.1-flash-1214-pass',
+            title,
+            priceMist: String(PASS_PRICE_USDC_MICROS),
+            paidMist: check.paid.toString(),
+            payer: check.payer,
+            agentName: null,
+            postQuantum: false,
+            digest: ledgerKey,
+            network: CAIP2_BASE_MAINNET,
+            explorer: `https://basescan.org/tx/${check.txHash}`,
+          }, hash, PASS_CALLS, clock() + PASS_DAYS * 86_400_000);
+          return balance !== null;
+        },
+      },
+    );
+    if (!verified.ok) {
+      if (verified.status === 402) return ask(verified.error);
+      return json(
+        {
+          ...offer,
+          error: verified.error,
+          ...(verified.txHash ? { payment: { txHash: verified.txHash, network: CAIP2_BASE_MAINNET, reusable: true } } : {}),
+        },
+        verified.status,
+        verified.status === 503 && verified.txHash ? { 'Retry-After': '5' } : {},
+      );
+    }
+    return json({
+      pass: { ...showPass(balance!), use: `Paste your secret into Brave Leo BYOM API key (Authorization: Bearer) on ${url.origin}/api/ai/v1/chat/completions, or send X-Passki-Pass with POST ${url.origin}${OPENROUTER_ROUTE_PATH}` },
+      paid: {
+        rail: verified.rail,
+        txHash: verified.txHash,
+        txDigest: verified.txHash,
+        payer: verified.payer,
+        amount: verified.paid.toString(),
+        amountUsd: Number(verified.paid) / 1e6,
+        asset: verified.asset,
+        network: verified.network,
+        explorer: `https://basescan.org/tx/${verified.txHash}`,
+      },
+    }, 200, { [HEADER_PAYMENT_RESPONSE]: verified.paymentResponseHeader });
+  }
+
+  // ── Rail B: SuiPay MPP (`Authorization: Payment`) ──
   if (proof === null) return ask();
   if ('error' in proof) return ask(proof.error);
 
@@ -321,16 +537,34 @@ export async function handleBuyPass(request: Request, env: OpenRouterSuiPayEnv, 
   }, 200, { 'Payment-Receipt': verified.receiptHeader });
 }
 
+interface VerifiedPaidCall {
+  ledgerKey: string;
+  rail: string;
+  network: 'sui:mainnet' | typeof CAIP2_BASE_MAINNET;
+  txId: string;
+  isBase: boolean;
+  payer: string;
+  paid: bigint;
+  asset: string;
+  explorer: string;
+  postQuantum: boolean;
+  receiptHeaders: Record<string, string>;
+  receipt?: unknown;
+}
+
 export async function handleOpenRouterDeepSeek(request: Request, env: OpenRouterSuiPayEnv, deps: OpenRouterSuiPayDeps): Promise<Response> {
   if (!env.AI && !env.OPENROUTER_API_KEY) return json({ error: { message: 'DeepSeek is not configured on this gateway', type: 'not_configured' } }, 503);
   if (!env.PASSKI_LICENSE_LEDGER) return json({ error: { message: 'Payment ledger unavailable', type: 'unavailable' } }, 503);
 
   const bodyText = await request.text();
+  if (new TextEncoder().encode(bodyText).length > MAX_BODY_BYTES) {
+    return json({ error: { message: `Request body exceeds maximum size (${MAX_BODY_BYTES} bytes)`, type: 'payload_too_large' } }, 413);
+  }
   const parsed = parsePrompt(bodyText);
   if ('error' in parsed) return json({ error: { message: parsed.error, type: 'invalid_request' } }, 400);
 
-  const pass = request.headers.get('x-passki-pass');
-  if (pass !== null) return answerWithPass(pass, parsed.messages, env, deps);
+  const passCred = extractPassSecret(request.headers);
+  if (passCred !== null) return answerWithPass(passCred.secret, parsed.messages, parsed.stream, env, deps);
 
   // Before any offer and before any payment is used up.
   if (!(await upstreamReady(env, deps))) {
@@ -339,6 +573,11 @@ export async function handleOpenRouterDeepSeek(request: Request, env: OpenRouter
 
   const payTo = await payoutAddress(deps.resolveName);
   if (!payTo) return json({ error: { message: 'Payout address unavailable', type: 'unavailable' } }, 503);
+  const baseAddr = await resolveBaseAddress(env, deps);
+  if (baseAddr.state === 'error') {
+    return json({ error: { message: 'Base payout address lookup unavailable', type: 'unavailable' } }, 503);
+  }
+  const basePayTo = baseAddr.state === 'ok' ? baseAddr.address : null;
 
   const url = new URL(request.url);
   const resource = `${url.origin}${url.pathname}`;
@@ -353,7 +592,19 @@ export async function handleOpenRouterDeepSeek(request: Request, env: OpenRouter
     payTo,
     now: deps.now?.(),
   });
-  const challengeHeaders = { 'WWW-Authenticate': wwwAuthenticate };
+  const x402 = basePayTo
+    ? buildX402V2Challenge({
+        resourceUrl: resource,
+        description: 'DeepSeek V4.1 Flash 1214',
+        amountUsdc: BigInt(price),
+        base: { payTo: basePayTo },
+      })
+    : null;
+  const baseRequirement = x402 ? (x402.body.accepts[0] as X402V2BasePaymentRequirement) : null;
+  const challengeHeaders: Record<string, string> = {
+    'WWW-Authenticate': wwwAuthenticate,
+    ...(x402 ? { [HEADER_PAYMENT_REQUIRED]: x402.headers[HEADER_PAYMENT_REQUIRED] } : {}),
+  };
   const offerBody = {
     error: 'Payment required',
     price: usd(price),
@@ -364,44 +615,116 @@ export async function handleOpenRouterDeepSeek(request: Request, env: OpenRouter
     model: DEEPSEEK_V41_FLASH_MODEL,
     declaredAgentPrice: usd(DECLARED_AGENT_PRICE_USDC_MICROS),
     ...(agent ? { agent } : { discount: DISCOUNT_HELP }),
+    ...(x402 ? { x402: x402.body } : {}),
   };
 
+  const baseInput = decodeBaseX402Header(request.headers);
   const authHeader = request.headers.get('authorization');
-  const proof = decodeSuiPayProof(authHeader);
-  if (proof === null) return json(offerBody, 402, challengeHeaders);
-  if ('error' in proof) return json({ ...offerBody, error: proof.error }, 402, challengeHeaders);
+  const proof = baseInput === null ? decodeSuiPayProof(authHeader) : null;
+  if (baseInput === null && proof === null) return json(offerBody, 402, challengeHeaders);
+  if (baseInput !== null && (!basePayTo || !baseRequirement)) {
+    return json({ error: { message: 'Base x402 payout address is not configured on this gateway', type: 'unavailable' } }, 503);
+  }
+  if (baseInput !== null && 'error' in baseInput) return json({ ...offerBody, error: baseInput.error }, 402, challengeHeaders);
+  if (proof !== null && 'error' in proof) return json({ ...offerBody, error: proof.error }, 402, challengeHeaders);
 
   const ledger = await (deps.getLedger ?? defaultLedgerLookup)(env.PASSKI_LICENSE_LEDGER, LEDGER_NAME);
   const clock = deps.now ?? Date.now;
-  let payer = '';
   let attempt = null as Awaited<ReturnType<OpenRouterLedger['begin']>> | null;
-  const verified = await verifySuiPayPayment(
-    authHeader,
-    {
-      payTo,
-      amount: BigInt(price),
-      asset: SUIPAY_USDC['sui:mainnet'],
-      packageId: SUIPAY_MAINNET_PACKAGE,
-      network: 'sui:mainnet',
-      resource,
-      maxAgeMs: MAX_PAYMENT_AGE_MS,
-      requireOffer: true, // with a day to use a payment, it must be one made for this page
-      now: deps.now?.(),
-    },
-    {
-      fetchTx: deps.fetchSuiPayTx,
-      consumeDigest: async (digest, check) => {
-        payer = check.payer;
-        attempt = await ledger.begin(digest, clock());
-        return attempt.state === 'go';
+  let paidCall: VerifiedPaidCall;
+
+  if (baseInput !== null) {
+    const verified = await verifyBaseX402Payment(
+      baseInput,
+      { payTo: basePayTo!, amount: BigInt(price), resource, maxAgeMs: MAX_PAYMENT_AGE_MS, requirement: baseRequirement!, now: deps.now?.() },
+      {
+        rpcUrl: env.BASE_RPC_URL,
+        facilitatorUrl: env.X402_FACILITATOR_URL,
+        facilitatorApiKey: env.X402_FACILITATOR_API_KEY,
+        fetch: deps.fetch,
+        fetchBaseTx: deps.fetchBaseTx,
+        isKnownRetry: async (ledgerKey) => (ledger.hasTry ? Boolean(await ledger.hasTry(ledgerKey)) : false),
+        consumeDigest: async (ledgerKey) => {
+          attempt = await ledger.begin(ledgerKey, clock());
+          return attempt.state === 'go';
+        },
       },
-    },
-  );
-  if (!verified.ok) {
-    if (verified.status === 409 && attempt?.state === 'busy') return json({ ...offerBody, error: 'This payment is being used by a request that has not finished. If that request was cut off, try again in 3 minutes.' }, 409, { 'Retry-After': '150' });
-    if (verified.status === 409 && attempt?.state === 'too_many') return json({ ...offerBody, error: 'This payment has been tried too many times. Please contact Passki with the transaction digest.' }, 409);
-    return json({ ...offerBody, error: verified.error }, verified.status, verified.status === 402 ? challengeHeaders : {});
+    );
+    if (!verified.ok) {
+      if (verified.status === 409 && attempt?.state === 'busy') return json({ ...offerBody, error: 'This payment is being used by a request that has not finished. If that request was cut off, try again in 3 minutes.' }, 409, { 'Retry-After': '150' });
+      if (verified.status === 409 && attempt?.state === 'too_many') return json({ ...offerBody, error: 'This payment has been tried too many times. Please contact Passki with the transaction hash.' }, 409);
+      return json(
+        {
+          ...offerBody,
+          error: verified.error,
+          ...(verified.txHash ? { payment: { txHash: verified.txHash, network: CAIP2_BASE_MAINNET, reusable: true } } : {}),
+        },
+        verified.status,
+        verified.status === 402
+          ? challengeHeaders
+          : verified.status === 503 && verified.txHash
+            ? { 'Retry-After': '5' }
+            : {},
+      );
+    }
+    paidCall = {
+      ledgerKey: verified.ledgerKey,
+      rail: verified.rail,
+      network: CAIP2_BASE_MAINNET,
+      txId: verified.txHash,
+      isBase: true,
+      payer: verified.payer,
+      paid: verified.paid,
+      asset: verified.asset,
+      explorer: `https://basescan.org/tx/${verified.txHash}`,
+      postQuantum: false,
+      receiptHeaders: { [HEADER_PAYMENT_RESPONSE]: verified.paymentResponseHeader },
+    };
+  } else {
+    let payer = '';
+    const verified = await verifySuiPayPayment(
+      authHeader,
+      {
+        payTo,
+        amount: BigInt(price),
+        asset: SUIPAY_USDC['sui:mainnet'],
+        packageId: SUIPAY_MAINNET_PACKAGE,
+        network: 'sui:mainnet',
+        resource,
+        maxAgeMs: MAX_PAYMENT_AGE_MS,
+        requireOffer: true, // with a day to use a payment, it must be one made for this page
+        now: deps.now?.(),
+      },
+      {
+        fetchTx: deps.fetchSuiPayTx,
+        consumeDigest: async (digest, check) => {
+          payer = check.payer;
+          attempt = await ledger.begin(digest, clock());
+          return attempt.state === 'go';
+        },
+      },
+    );
+    if (!verified.ok) {
+      if (verified.status === 409 && attempt?.state === 'busy') return json({ ...offerBody, error: 'This payment is being used by a request that has not finished. If that request was cut off, try again in 3 minutes.' }, 409, { 'Retry-After': '150' });
+      if (verified.status === 409 && attempt?.state === 'too_many') return json({ ...offerBody, error: 'This payment has been tried too many times. Please contact Passki with the transaction digest.' }, 409);
+      return json({ ...offerBody, error: verified.error }, verified.status, verified.status === 402 ? challengeHeaders : {});
+    }
+    paidCall = {
+      ledgerKey: verified.digest,
+      rail: verified.rail,
+      network: 'sui:mainnet',
+      txId: verified.digest,
+      isBase: false,
+      payer,
+      paid: verified.paid,
+      asset: verified.asset,
+      explorer: `https://suiscan.xyz/mainnet/tx/${verified.digest}`,
+      postQuantum: true,
+      receiptHeaders: { 'Payment-Receipt': verified.receiptHeader },
+      receipt: verified.receipt,
+    };
   }
+
   const { token = '', count = 1 } = (attempt as { token?: string; count?: number } | null) ?? {};
 
   let answer: Answer | null = null, problem = '';
@@ -415,42 +738,54 @@ export async function handleOpenRouterDeepSeek(request: Request, env: OpenRouter
     // It may be down to this prompt, so it only makes the next caller check again.
     checkAgain(deps);
     // Nothing was delivered, so the payment is handed back for another try.
-    const released = await Promise.resolve(ledger.giveBack(verified.digest, token)).then(() => true, () => false);
+    const released = await Promise.resolve(ledger.giveBack(paidCall.ledgerKey, token)).then(() => true, () => false);
+    const retryHint = paidCall.isBase
+      ? `send the same request again with the same Base payment headers plus X-PAYMENT-TX-HASH: ${paidCall.txId} within 24 hours of paying.`
+      : 'send the same request again, with the same Authorization header, within 24 hours of paying.';
     return json({
-      error: { message: problem + (released ? '. Your payment was not used: send the same request again, with the same Authorization header, within 24 hours of paying.' : ''), type: 'upstream_error' },
-      payment: { txDigest: verified.digest, reusable: released },
+      error: { message: problem + (released ? `. Your payment was not used: ${retryHint}` : ''), type: 'upstream_error' },
+      payment: {
+        ...(paidCall.isBase ? { txHash: paidCall.txId, network: paidCall.network } : {}),
+        txDigest: paidCall.txId,
+        reusable: released,
+      },
     }, 502, released ? { 'Retry-After': '60' } : {});
   }
 
   // If this can't be recorded the payer still gets the answer they paid for.
   await Promise.resolve(ledger.finish({
-    id: `or_${verified.digest.slice(0, 16)}`,
+    id: `or_${paidCall.txId.replace(/^0x/, '').slice(0, 16)}`,
     createdAt: clock(),
     creator: `${OPENROUTER_PAYOUT_LABEL}.passki.eth`,
     item: 'deepseek-v4.1-flash-1214',
     title: 'DeepSeek V4.1 Flash 1214',
     priceMist: String(price),
-    paidMist: verified.paid.toString(),
-    payer,
+    paidMist: paidCall.paid.toString(),
+    payer: paidCall.payer,
     agentName: agent,
-    postQuantum: true,
-    digest: verified.digest,
-    network: 'sui:mainnet',
-    explorer: `https://suiscan.xyz/mainnet/tx/${verified.digest}`,
+    postQuantum: paidCall.postQuantum,
+    digest: paidCall.ledgerKey,
+    network: paidCall.network,
+    explorer: paidCall.explorer,
   }, token)).catch(() => {});
+
+  if (parsed.stream) {
+    return completionSseResponse(answer, paidCall.receiptHeaders, clock());
+  }
 
   return json({
     ...completionBody(answer),
     paid: {
-      rail: verified.rail,
-      txDigest: verified.digest,
-      payer,
-      amount: verified.paid.toString(),
-      amountUsd: Number(verified.paid) / 1e6,
-      asset: verified.asset,
-      network: verified.network,
-      explorer: `https://suiscan.xyz/mainnet/tx/${verified.digest}`,
+      rail: paidCall.rail,
+      ...(paidCall.isBase ? { txHash: paidCall.txId } : {}),
+      txDigest: paidCall.txId,
+      payer: paidCall.payer,
+      amount: paidCall.paid.toString(),
+      amountUsd: Number(paidCall.paid) / 1e6,
+      asset: paidCall.asset,
+      network: paidCall.network,
+      explorer: paidCall.explorer,
     },
-    receipt: verified.receipt,
-  }, 200, { 'Payment-Receipt': verified.receiptHeader });
+    ...(paidCall.receipt !== undefined ? { receipt: paidCall.receipt } : {}),
+  }, 200, paidCall.receiptHeaders);
 }

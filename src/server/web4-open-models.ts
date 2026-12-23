@@ -1751,7 +1751,7 @@ API key:            &lt;optional: paste your $0.50 prepaid pass secret&gt;</pre>
 
     <section class="card">
       <h2 class="sec-h">DeepSeek V4.1 Flash 1214 &middot; $0.005 per call</h2>
-      <p class="sec-p" style="margin-bottom:12px">Pay per call in USDC over Sui Agent Payments (SuiPay MPP), from a stealth address with sponsored gas — or prepay $0.50 for 100 calls and paste the secret into Brave Leo&rsquo;s API key field. No account.</p>
+      <p class="sec-p" style="margin-bottom:12px">Pay per call in USDC on Base mainnet over x402 v2 (<code>eip155:8453</code>, same rail as Brave Search) or on Sui mainnet over Sui Agent Payments (SuiPay MPP) — or prepay $0.50 for 100 calls and paste the secret into Brave Leo&rsquo;s API key field. No account.</p>
       <a class="btn" href="/demo" style="display:inline-block;text-decoration:none">See a live paid call</a>
     </section>
 

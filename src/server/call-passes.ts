@@ -16,6 +16,7 @@ export class CallPasses {
     sql`CREATE TABLE IF NOT EXISTS passes (hash TEXT PRIMARY KEY, left_calls INTEGER NOT NULL, bought INTEGER NOT NULL, given_back INTEGER NOT NULL, expires_at INTEGER NOT NULL)`;
     sql`CREATE TABLE IF NOT EXISTS pass_buys (digest TEXT PRIMARY KEY, hash TEXT NOT NULL)`;
     sql`CREATE TABLE IF NOT EXISTS pass_calls (token TEXT PRIMARY KEY, hash TEXT NOT NULL, until INTEGER NOT NULL)`;
+    sql`CREATE TABLE IF NOT EXISTS tries (digest TEXT PRIMARY KEY, token TEXT NOT NULL, busy_until INTEGER NOT NULL, count INTEGER NOT NULL)`;
   }
 
   /** Load calls onto a pass. Asking again with the same payment changes nothing and returns the balance; null if it was used elsewhere. */
@@ -23,6 +24,7 @@ export class CallPasses {
     const before = this.sql<{ hash: string }>`SELECT hash FROM pass_buys WHERE digest = ${receipt.digest}`[0];
     if (before) return before.hash === hash ? this.balance(hash) : null;
     if (this.sql`SELECT 1 AS x FROM licenses WHERE digest = ${receipt.digest}`.length) return null;
+    if (this.sql`SELECT 1 AS x FROM tries WHERE digest = ${receipt.digest}`.length) return null;
     this.sql`INSERT INTO licenses (digest, created_at, receipt) VALUES (${receipt.digest}, ${receipt.createdAt}, ${JSON.stringify(receipt)})`;
     this.sql`INSERT INTO pass_buys (digest, hash) VALUES (${receipt.digest}, ${hash})`;
     // Calls that had already expired don't come back with a top-up.
@@ -30,6 +32,11 @@ export class CallPasses {
     this.sql`INSERT INTO passes (hash, left_calls, bought, given_back, expires_at) VALUES (${hash}, ${calls}, ${calls}, 0, ${expiresAt})
       ON CONFLICT(hash) DO UPDATE SET left_calls = left_calls + ${calls}, bought = bought + ${calls}, expires_at = MAX(expires_at, ${expiresAt})`;
     return this.balance(hash);
+  }
+
+  hasBuy(digest: string, hash: string): boolean {
+    const row = this.sql<{ hash: string }>`SELECT hash FROM pass_buys WHERE digest = ${digest}`[0];
+    return row?.hash === hash;
   }
 
   balance(hash: string): PassBalance | null {
