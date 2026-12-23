@@ -54,6 +54,6 @@ See [`docs/brave-leo-and-mpp.md`](./docs/brave-leo-and-mpp.md) for copy-pasteabl
 
 ## 4. Verification
 
-- `bun test --timeout 15000`: all unit, integration, BYOM SSE, Base x402 v2, Tempo MPP (`ox/tempo` + IETF vector), and Battleworld suites pass + `bun run check-no-private-keys`
+- `bun test --timeout 15000`: all unit, integration, BYOM SSE, Base x402 v2, and Tempo MPP (`ox/tempo` + IETF vector) suites pass + `bun run check-no-private-keys`
 - `cd contracts/passki-alias && sui move test`: 6 pass
 - Live verification after deploy: `node scripts/verify-leo-402-demo.mjs --require-base` and `node passki-agent.mjs doctor` (see also [`docs/PRESENTATION_AUDIT.md`](./docs/PRESENTATION_AUDIT.md))
