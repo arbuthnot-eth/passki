@@ -275,11 +275,11 @@ describe('CLI --max-price-usd', () => {
   test('rejects a malformed --max-price-usd and documents the flag in help', () => {
     const cli = join(import.meta.dir, 'cli.ts');
     const env = { ...process.env, PASSKI_AGENT_DIR: dir, PASSKI_API: 'http://127.0.0.1:9', PASSKI_AGENT_KEY: '' };
-    Bun.spawnSync(['bun', cli, 'init', 'zq-usd-cli', '--dev', '--no-claim'], { env });
-    const bad = Bun.spawnSync(['bun', cli, 'fetch', 'zq-usd-cli', 'http://127.0.0.1:9/x', '--max-price-usd', 'abc'], { env });
+    Bun.spawnSync([process.execPath, cli, 'init', 'zq-usd-cli', '--dev', '--no-claim'], { env });
+    const bad = Bun.spawnSync([process.execPath, cli, 'fetch', 'zq-usd-cli', 'http://127.0.0.1:9/x', '--max-price-usd', 'abc'], { env });
     expect(bad.exitCode).not.toBe(0);
     expect(bad.stderr.toString()).toMatch(/--max-price-usd must be a dollar amount/);
-    const help = Bun.spawnSync(['bun', cli, 'help'], { env });
+    const help = Bun.spawnSync([process.execPath, cli, 'help'], { env });
     expect(help.stdout.toString() + help.stderr.toString()).toContain('--max-price-usd');
     rmSync(dir, { recursive: true, force: true });
   });
