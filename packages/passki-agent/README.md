@@ -109,6 +109,13 @@ node passki-agent.mjs fetch scout https://passki.xyz/api/ai/v1/openrouter/deepse
 node passki-agent.mjs fetch scout https://api.example.com/paid \
   --dwallet --max-price-usd 0.05 \
   --policy-id 0x<policyId> --card-id 1 --origin https://api.example.com
+
+# 5. Buy a $0.50 Brave Leo prepaid pass (100 DeepSeek calls) in one command
+node passki-agent.mjs leo-pass scout --dwallet --save
+# Or via SuiPay MPP:
+node passki-agent.mjs leo-pass scout --suipay-grant 0x<grantId> --stealth --sponsor-gas --save
+# Check balance later (read-only):
+node passki-agent.mjs leo-pass balance --secret-file ~/.passki/agents/scout.leo-pass.key
 ```
 
 ### CLI flags (`fetch --dwallet`)
