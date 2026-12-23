@@ -7,7 +7,7 @@
  */
 
 import { initWaaPSui, SILK_METHOD } from '@human.tech/waap-sdk';
-import type { SocialProvider, AuthenticationMethod } from '@human.tech/waap-interface-core';
+import type { SocialProvider, AuthenticationMethod } from '@human.tech/waap-sdk';
 import { registerWallet } from '@wallet-standard/wallet';
 
 export type WaapLoginMethod = 'twitter' | 'google' | 'discord' | 'github' | 'email' | 'phone';
@@ -271,7 +271,7 @@ export async function registerWaaP(providerHint?: SocialProvider): Promise<void>
     const authMethods: AuthenticationMethod[] = ['social', 'email', 'phone'];
     const socials: SocialProvider[] = ['twitter', 'google', 'discord', 'github'];
     const wallet = initWaaPSui({
-      useStaging: false,
+      environment: 'production',
       config: {
         styles: { darkMode: true },
         authenticationMethods: authMethods,

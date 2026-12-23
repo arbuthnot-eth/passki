@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.20;
+pragma solidity >=0.8.20 <0.10.0;
 
 // IExtendedResolver — ENSIP-10 wildcard resolver interface. Inlined to avoid
 // an external dependency on ens-contracts (only 1 method, spec'd interfaceId
