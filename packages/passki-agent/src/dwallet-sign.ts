@@ -27,11 +27,18 @@ import { enforceUsdCap, normalizeMaxPriceUsd } from './usd.js';
 import { sanitizeSuiAddress } from './outbound-safe.js';
 import {
   bytesToHex, eip712DomainSeparator, eip3009Digest,
-  recoverEip3009Signer, transferWithAuthorizationStructHash, x402FetchMultiChain,
+  recoverEip3009Signer, selectBasePayment, transferWithAuthorizationStructHash, x402FetchMultiChain,
   MAX_AUTHORIZATION_WINDOW_SECONDS,
   type BaseX402Choice, type Eip3009Authorization, type Eip712Domain, type EvmAccount,
-  type MultiChainX402Options, type MultiChainX402Result, type SignedBaseAuthorization,
+  type MultiChainX402Options, type MultiChainX402Result, type SignedBaseAuthorization, type X402PaidInfo,
 } from './x402-evm.js';
+import { readPaymentRequired, selectSuiPayment } from './x402.js';
+import {
+  tempoMppFetch,
+  type TempoChargeChallenge,
+  type TempoMppOptions,
+  type TempoMppPaidInfo,
+} from './mpp-tempo.js';
 import type { DWalletSignBackend } from '../../../src/client/dwallet-sign.js';
 
 export type DWalletCurve = 'secp256k1' | 'ed25519';
@@ -449,13 +456,13 @@ export class DWalletEvmX402Signer implements DWalletEvmAccount {
   get address(): string { return this.#address; }
 
   /** Sign an EIP-3009 authorization for "choice" with the dWallet; enforces the USD ceiling first (fail closed). */
-  async signEip3009(choice: BaseX402Choice, o: { maxPriceUsd?: number | string; now?: number; nonce?: string } = {}): Promise<SignedBaseAuthorization> {
+  async signEip3009(choice: BaseX402Choice, o: { maxPriceUsd?: number | string; now?: number; nonce?: string; origin?: string } = {}): Promise<SignedBaseAuthorization> {
     const meta = await this.ready();
     await this.#enforce(choice.amount, o.maxPriceUsd);
     const built = buildEip3009SigningDigest({ choice, from: meta.addresses.ethereum!, now: o.now, nonce: o.nonce });
     this.#preimages.set(built.digestHex, { message: built.ikaMessage, valueUsdc: choice.amount });
     const res = await signWithAgentDWallet(this.#opts.agent, {
-      curve: 'secp256k1', metadata: meta, message: built.ikaMessage, policy: this.#policyFor(choice),
+      curve: 'secp256k1', metadata: meta, message: built.ikaMessage, policy: this.#policyFor(choice, o.origin),
       backend: this.#opts.backend, onStatus: this.#opts.onStatus,
     });
     const evm = assembleEvmSignature(res.rawSignature, built.digest, { address: meta.addresses.ethereum });
@@ -480,16 +487,54 @@ export class DWalletEvmX402Signer implements DWalletEvmAccount {
     return assembleEvmSignature(res.rawSignature, digest, { address: meta.addresses.ethereum }).signature;
   }
 
+  /**
+   * Sign a Tempo MPP pre-hash message (a `0x76` transaction preimage or EIP-712 v3 Proof preimage)
+   * with the agent's Ika secp256k1 dWallet. Enforces the USD ceiling BEFORE any signing and verifies
+   * the recovered EVM address matches the dWallet.
+   */
+  async signTempoMessage(
+    message: Uint8Array,
+    o: { amountMicroUsd: bigint; origin?: string; maxPriceUsd?: number | string },
+  ): Promise<{ evmSignature: string; rawSignature: string; signer: string }> {
+    if (o.amountMicroUsd < 0n) {
+      throw new DWalletSignError('amountMicroUsd must be non-negative', 'bad_amount');
+    }
+    const meta = await this.ready();
+    if (o.amountMicroUsd > 0n) await this.#enforce(o.amountMicroUsd, o.maxPriceUsd);
+    const res = await signWithAgentDWallet(this.#opts.agent, {
+      curve: 'secp256k1',
+      metadata: meta,
+      message,
+      policy: this.#policyForAmount(o.amountMicroUsd, o.origin),
+      backend: this.#opts.backend,
+      onStatus: this.#opts.onStatus,
+    });
+    if (!res.evmSignature || !res.signer) {
+      throw new DWalletSignError('Ika secp256k1 signing returned no EVM signature', 'bad_signature');
+    }
+    return { evmSignature: res.evmSignature, rawSignature: res.rawSignature, signer: res.signer };
+  }
+
   /** Register an externally built EIP-3009 digest so signDigest() can sign it. */
   registerDigest(built: Eip3009SigningDigest): void {
     this.#preimages.set(built.digestHex, { message: built.ikaMessage, valueUsdc: BigInt(built.authorization.value) });
   }
 
-  #policyFor(choice: BaseX402Choice): DWalletPolicyApproval | null {
+  #policyFor(choice: BaseX402Choice, origin?: string): DWalletPolicyApproval | null {
+    return this.#policyForAmount(choice.amount, origin);
+  }
+
+  #policyForAmount(amountMicroUsd: bigint, origin?: string): DWalletPolicyApproval | null {
     const p = this.#opts.policy ?? null;
-    // Record the actual payment amount ($ in micro-dollars = USDC base units) unless the caller fixed it.
     if (!p) return null;
-    return p.amountMicroUsd === undefined ? { ...p, amountMicroUsd: choice.amount } : p;
+    if (origin && typeof p.origin === 'string' && p.origin && p.origin !== origin) {
+      throw new DWalletSignError(`Policy origin "${p.origin}" does not match target request origin "${origin}"`, 'origin_mismatch');
+    }
+    return {
+      ...p,
+      ...(p.amountMicroUsd === undefined ? { amountMicroUsd } : {}),
+      ...(p.origin === undefined && origin ? { origin } : {}),
+    };
   }
 
   async #enforce(amount: bigint, callCap?: number | string): Promise<void> {
@@ -499,24 +544,86 @@ export class DWalletEvmX402Signer implements DWalletEvmAccount {
   }
 
   /**
-   * Fetch a URL and, on HTTP 402, pay a Base USDC "exact" option with a dWallet-signed EIP-3009 authorization.
-   * The signer's and the call's USD ceilings both apply (the lower one wins); over-cap prices are refused before
-   * anything is signed.
+   * Fetch a URL and, on HTTP 402, automatically pay either:
+   *   - Tempo MPP (`WWW-Authenticate: Payment ..., method="tempo", intent="charge"` — e.g. OpenRouter, Stripe MPP), or
+   *   - Base USDC x402 v2/v1 (`PAYMENT-REQUIRED` / JSON `accepts` — e.g. Brave Search, Passki AI)
+   * using this agent's keyless Ika secp256k1 dWallet. Both the signer's and the call's USD ceilings apply
+   * (the lower one wins); over-cap prices are refused before anything is signed.
    */
-  async fetch(url: string, init: RequestInit = {}, o: Omit<MultiChainX402Options, 'pay' | 'evmAccount'> & { pay?: MultiChainX402Options['pay'] } = {}): Promise<MultiChainX402Result> {
+  async fetch(
+    url: string,
+    init: RequestInit = {},
+    o: Omit<MultiChainX402Options, 'pay' | 'evmAccount'> & {
+      pay?: MultiChainX402Options['pay'];
+      now?: () => number;
+      tempo?: TempoMppOptions;
+      preferProtocol?: 'x402' | 'mpp';
+      onPayingTempo?: (challenge: TempoChargeChallenge) => void | Promise<void>;
+    } = {},
+  ): Promise<Omit<MultiChainX402Result, 'paid'> & { paid: X402PaidInfo | TempoMppPaidInfo | null }> {
     await this.ready();
     const caps = [this.maxPriceUsd, normalizeMaxPriceUsd(o.maxPriceUsd)].filter((c): c is number => c !== undefined);
+    const effectiveCap = caps.length ? Math.min(...caps) : undefined;
+    const f = o.fetch ?? fetch;
+    const targetOrigin = new URL(url).origin;
+    const first = await f(url, init);
+
+    if (first.status === 402 && first.headers.get('www-authenticate')) {
+      const x402Req = await readPaymentRequired(first.clone());
+      const hasBaseX402 = Boolean(x402Req && selectBasePayment(x402Req.accepts));
+      const hasSuiX402 = Boolean(x402Req && o.pay && selectSuiPayment(x402Req.accepts, { prefer: o.prefer }));
+      const hasPayableX402 = hasBaseX402 || hasSuiX402;
+      const tryTempoFirst = o.preferProtocol === 'mpp' || !hasPayableX402;
+      if (tryTempoFirst) {
+        const clonedForTempo = first.clone();
+        const tempoRes = await tempoMppFetch(
+          url,
+          init,
+          {
+            signer: {
+              address: this.#address,
+              hasUsdPolicy: Boolean(this.#opts.policy),
+              signMessage: (msg, ctx) => this.signTempoMessage(msg, { ...ctx, maxPriceUsd: effectiveCap }),
+            },
+            maxAmount: o.maxPrice?.USDC,
+            maxPriceUsd: effectiveCap,
+            fetch: f,
+            now: o.now,
+            tempo: o.tempo,
+            onPaying: o.onPayingTempo,
+          },
+          clonedForTempo,
+        );
+        if (tempoRes) {
+          await first.body?.cancel().catch(() => undefined);
+          return tempoRes;
+        }
+        await clonedForTempo.body?.cancel().catch(() => undefined);
+      }
+    }
+
+    let replayed = false;
+    const replayFetch = (async (input: string | URL | Request, reqInit?: RequestInit) => {
+      if (!replayed) {
+        replayed = true;
+        return first;
+      }
+      return f(input, reqInit);
+    }) as typeof fetch;
+
     const account: EvmAccount = {
       address: this.#address,
       signDigest: () => { throw new DWalletSignError('sync signDigest is not supported by the dWallet signer', 'unsupported'); },
     };
     return x402FetchMultiChain(url, init, {
       ...o,
+      fetch: replayFetch,
       pay: o.pay ?? (async () => { throw new DWalletSignError('Sui x402 settlement is not wired into the dWallet signer; use PasskiAgent.fetch for Sui', 'unsupported'); }),
       evmAccount: account,
       preferNetwork: o.preferNetwork ?? 'base',
-      ...(caps.length ? { maxPriceUsd: Math.min(...caps) } : {}),
-      signBaseAuthorization: (choice: BaseX402Choice) => this.signEip3009(choice, caps.length ? { maxPriceUsd: Math.min(...caps) } : {}),
+      ...(effectiveCap !== undefined ? { maxPriceUsd: effectiveCap } : {}),
+      signBaseAuthorization: (choice: BaseX402Choice) =>
+        this.signEip3009(choice, { ...(effectiveCap !== undefined ? { maxPriceUsd: effectiveCap } : {}), origin: targetOrigin }),
     } as MultiChainX402Options);
   }
 }

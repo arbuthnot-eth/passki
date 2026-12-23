@@ -10,6 +10,7 @@ import { isPasskiHost, kyaSigningFetch } from './kya-fetch.js';
 import { usdAmountInfo, normalizeMaxPriceUsd } from './usd.js';
 import { ml_dsa65 } from '@noble/post-quantum/ml-dsa.js';
 export * from './usd.js';
+export * from './mpp-tempo.js';
 import {
   decodeSuiPrivateKeyPQ,
   deriveMlDsa65Keypair,

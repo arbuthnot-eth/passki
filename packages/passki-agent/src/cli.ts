@@ -713,19 +713,38 @@ async function main() {
         return;
       }
       if (args.includes('--dwallet')) {
-        // Zero-local-key Base x402: the agent's Ika secp256k1 dWallet signs the EIP-3009 authorization.
+        // Zero-local-key Base x402 + Tempo MPP: the agent's Ika secp256k1 dWallet signs EIP-3009 or Tempo 0x76/proof.
         const metadata = readDWalletMetadata(positional[1], agent, 'secp256k1');
         const policy = dwalletPolicyFromFlags();
         if (policy && (policy.cardId === undefined || policy.origin === undefined)) die('--policy-id on fetch --dwallet needs --card-id <n> and --origin <x402 origin>');
+        const tempoChainRaw = flag('tempo-chain-id');
+        let expectedChainId: number | undefined;
+        if (tempoChainRaw !== undefined) {
+          if (!/^\d+$/.test(tempoChainRaw) || Number(tempoChainRaw) <= 0) die('--tempo-chain-id must be a positive integer (e.g. 4217 for Tempo mainnet, 42431 for Moderato testnet)');
+          expectedChainId = Number(tempoChainRaw);
+        }
+        const tempoModeRaw = flag('tempo-mode');
+        if (tempoModeRaw !== undefined && tempoModeRaw !== 'pull' && tempoModeRaw !== 'push') die('--tempo-mode must be pull or push');
+        const preferProtoRaw = flag('prefer-protocol');
+        if (preferProtoRaw !== undefined && preferProtoRaw !== 'x402' && preferProtoRaw !== 'mpp') die('--prefer-protocol must be x402 or mpp');
+        const tempoOpts = {
+          ...(expectedChainId !== undefined ? { expectedChainId } : {}),
+          ...(tempoModeRaw ? { mode: tempoModeRaw as 'pull' | 'push' } : {}),
+          ...(flag('tempo-rpc') ? { rpcUrl: flag('tempo-rpc') } : {}),
+          ...(flag('tempo-currency') ? { preferCurrency: flag('tempo-currency') } : {}),
+        };
         const signer = createDWalletEvmX402Signer({ agent, metadata, policy, ...(maxPriceUsd !== undefined ? { maxPriceUsd } : {}), onStatus: (m) => process.stderr.write(m + '\n') });
         try {
           await signer.ready();
           const r = await signer.fetch(url, reqInit, {
             prefer: prefer as X402AssetKind | undefined,
             preferNetwork: preferNetworkOpt() ?? 'base',
+            ...(preferProtoRaw ? { preferProtocol: preferProtoRaw as 'x402' | 'mpp' } : {}),
+            ...(Object.keys(tempoOpts).length ? { tempo: tempoOpts } : {}),
             maxPrice: max != null ? { USDC: max, SUI: max } : undefined,
             pay: (c) => agent.sendX402Payment(c),
             onPaying: (c) => payingLine(c.kind, c.amount, c.payTo, c.network),
+            onPayingTempo: (ch) => payingLine('USDC', ch.amount, ch.recipient, `eip155:${ch.chainId}`),
             signHeaders: agent.name ? (payment) => agent.aiHeaders(payment) : undefined,
           });
           out({ status: r.status, paid: r.paid, receipt: r.receipt, data: r.data, signedBy: { kind: 'ika-dwallet', dwalletId: signer.dwalletId, payer: signer.address } });
@@ -1417,8 +1436,8 @@ async function main() {
   dwallet sign <agent> --digest <hex> [--curve secp256k1|ed25519] [--policy-id <id> --card-id <n> --origin <o> --amount-usd <$>]
                                                 sign with the agent's Ika dWallet (2PC-MPC, no EVM/Solana key); secp256k1 --digest is the
                                                 message Ika hashes with keccak256 (for EIP-3009: the EIP-712 preimage)
-  fetch <name> <url> --dwallet [--max-price-usd <$>] [--policy-id <id> --card-id <n> --origin <o>]
-                                                pay Base x402 with the agent's Ika secp256k1 dWallet (no local EVM private key)
+  fetch <name> <url> --dwallet [--max-price-usd <$>] [--prefer-protocol x402|mpp] [--tempo-chain-id <n>] [--tempo-mode pull|push] [--tempo-currency <0x…>] [--tempo-rpc <https://…>] [--policy-id <id> --card-id <n> --origin <o>]
+                                                pay Base x402 or Tempo MPP (OpenRouter, Stripe MPP, Brave Search) with the agent's Ika secp256k1 dWallet (no local EVM/Tempo private key)
                                                 the agent creates (and pays for) its own dWallet from its locally prepared DKG:
                                                 ~0.06 SUI gas plus 4 IKA or a few cents of USDC (bought in the same tx)
 
