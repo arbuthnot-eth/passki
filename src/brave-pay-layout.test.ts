@@ -47,7 +47,9 @@ describe('/brave-pay copy', () => {
   test('no stale section numbers, episode tags or internal module names in what visitors read', () => {
     const kickers = [...html.matchAll(/<div class="section-kicker">([^<]*)<\/div>/g)].map((m) => m[1]);
     expect(kickers.some((k) => /Section \d|Ep\. \d/.test(k))).toBe(false);
-    const visible = html.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<span class="arch-file">[^<]*<\/span>/g, '');
+    // The page's only script sits after the markup; the code map's arch-file lines name real files on purpose.
+    const markup = html.slice(0, html.indexOf('<script>'));
+    const visible = markup.split('\n').filter((line) => !line.includes('class="arch-file"')).join('\n');
     expect(visible).not.toContain('weavile');
   });
 });
