@@ -22,6 +22,7 @@ import {
 } from '../../bat-tokens.js';
 import { CallPasses } from '../call-passes.js';
 import {
+  batPassReference,
   handleBatPassTerms,
   handleBuyPassWithBat,
   resolveBatSolanaRecipient,
@@ -69,12 +70,15 @@ function makeSolBatTx(opts: {
   owner?: string;
   preAmount?: string;
   postAmount?: string;
+  /** Solana Pay reference key carried as a read-only account (binds the payment to one pass). */
+  reference?: string;
+  blockTime?: number;
 }): SolanaParsedTransaction {
   const mint = opts.mint ?? BAT_SOLANA_MINT;
   const owner = opts.owner ?? RECIPIENT;
   return {
     slot: 300_000_000,
-    blockTime: 1_766_500_000,
+    blockTime: opts.blockTime ?? 1_766_500_000,
     meta: {
       err: opts.err === undefined ? null : opts.err,
       preTokenBalances: [
@@ -90,7 +94,11 @@ function makeSolBatTx(opts: {
     },
     transaction: {
       message: {
-        accountKeys: [{ pubkey: PAYER_SOL, signer: true }, { pubkey: owner, signer: false }],
+        accountKeys: [
+          { pubkey: PAYER_SOL, signer: true },
+          { pubkey: owner, signer: false },
+          ...(opts.reference ? [{ pubkey: opts.reference, signer: false }] : []),
+        ],
       },
     },
   };
@@ -207,7 +215,7 @@ describe('Pillar 1: Solana SPL-BAT prepaid passes', () => {
     const env = { BAT_SOLANA_RECIPIENT: RECIPIENT, PASSKI_LICENSE_LEDGER: {} as never };
     const deps = {
       getLedger: async () => ledger,
-      fetchTx: async () => makeSolBatTx({ preAmount: '0', postAmount: '1000000000' }),
+      fetchTx: async () => makeSolBatTx({ preAmount: '0', postAmount: '1000000000', reference: batPassReference(PASS_HASH_A) }),
       now: () => 1_766_500_000_000,
     };
 
@@ -240,7 +248,7 @@ describe('Pillar 1: Solana SPL-BAT prepaid passes', () => {
     const retryBody = (await retryA.json()) as { pass: { callsLeft: number } };
     expect(retryBody.pass.callsLeft).toBe(BAT_PASS_CALLS);
 
-    // Replay with a different pass hash is rejected with 409 Conflict
+    // The same payment cannot load a different pass: it carries pass A's reference
     const replayB = await handleBuyPassWithBat(
       new Request(`https://passki.xyz/api/ai/v1/openrouter/deepseek-v4.1-flash-1214/pass/${PASS_HASH_B}/bat`, {
         method: 'POST',
@@ -250,7 +258,7 @@ describe('Pillar 1: Solana SPL-BAT prepaid passes', () => {
       env,
       deps,
     );
-    expect(replayB.status).toBe(409);
+    expect(replayB.status).toBe(402);
   });
 
   test('resolves BAT_SOLANA_RECIPIENT env var first, then falls back to ENS resolver', async () => {
@@ -267,6 +275,7 @@ describe('Pillar 1: Solana SPL-BAT prepaid passes', () => {
       { PASSKI_LICENSE_LEDGER: {} as never },
       'https://passki.xyz',
       { resolveSolanaPayTo: async () => RECIPIENT },
+      PASS_HASH_A,
     );
     expect(termsRes.status).toBe(200);
     const terms = (await termsRes.json()) as { mint: string; recipient: string; requiredBat: number; calls: number; solanaPayUri: string };
@@ -494,5 +503,72 @@ describe('Pillar 1: BAT pass claim route is not shadowed by the paid-model wildc
     expect(await buy.json()).toEqual({ route: 'POST /api/ai/v1/openrouter/deepseek-v4.1-flash-1214/pass/:hash' });
     const paid = await app.request('https://passki.xyz/api/ai/v1/openrouter/claude-sonnet-5.6', { method: 'POST' });
     expect(await paid.json()).toEqual({ route: 'POST /api/ai/v1/openrouter/*' });
+  });
+});
+
+describe('BAT pass payments are bound to one pass (Solana Pay reference)', () => {
+  const env = { BAT_SOLANA_RECIPIENT: RECIPIENT, PASSKI_LICENSE_LEDGER: {} as never };
+  const NOW = 1_766_500_000_000;
+  const claim = (hash: string, tx: SolanaParsedTransaction) =>
+    handleBuyPassWithBat(
+      new Request(`https://passki.xyz/api/ai/v1/openrouter/deepseek-v4.1-flash-1214/pass/${hash}/bat`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ txSignature: VALID_SIG }),
+      }),
+      env,
+      { getLedger: async () => makeLedger().ledger, fetchTx: async () => tx, now: () => NOW },
+    );
+
+  test('each pass hash has its own stable reference, a valid 32-byte Solana key', () => {
+    const a = batPassReference(PASS_HASH_A);
+    expect(a).toBe(batPassReference(PASS_HASH_A));
+    expect(a).not.toBe(batPassReference(PASS_HASH_B));
+    expect(a).toMatch(/^[1-9A-HJ-NP-Za-km-z]{32,44}$/);
+  });
+
+  test('a transfer to Passki without the pass reference cannot be claimed by whoever sees it first', async () => {
+    const res = await claim(PASS_HASH_A, makeSolBatTx({ preAmount: '0', postAmount: '1000000000' }));
+    expect(res.status).toBe(402);
+    expect(JSON.stringify(await res.json())).toContain('reference');
+  });
+
+  test('a transfer older than 24 hours is refused', async () => {
+    const old = makeSolBatTx({ preAmount: '0', postAmount: '1000000000', reference: batPassReference(PASS_HASH_A), blockTime: NOW / 1000 - 25 * 3600 });
+    expect((await claim(PASS_HASH_A, old)).status).toBe(402);
+  });
+
+  test('the 402 offer and the per-pass terms give a Solana Pay link carrying the reference', async () => {
+    const ref = batPassReference(PASS_HASH_A);
+    const offer = await handleBuyPassWithBat(
+      new Request(`https://passki.xyz/api/ai/v1/openrouter/deepseek-v4.1-flash-1214/pass/${PASS_HASH_A}/bat`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }),
+      env,
+      { getLedger: async () => makeLedger().ledger },
+    );
+    expect(offer.status).toBe(402);
+    expect(((await offer.json()) as { solanaPayUri: string }).solanaPayUri).toContain(`reference=${ref}`);
+
+    const terms = await handleBatPassTerms(env, 'https://passki.xyz', {}, PASS_HASH_A);
+    const t = (await terms.json()) as { reference: string; solanaPayUri: string };
+    expect(t.reference).toBe(ref);
+    expect(t.solanaPayUri).toContain(`reference=${ref}`);
+
+    // Without a pass hash there is no payable link: a bare link could not be bound to any pass.
+    const bare = (await (await handleBatPassTerms(env, 'https://passki.xyz', {})).json()) as { solanaPayUri: string | null };
+    expect(bare.solanaPayUri).toBeNull();
+  });
+});
+
+describe('BAT pass sales in the usage counter', () => {
+  test('are counted once with no dollar amount (10 BAT is not $0.50)', async () => {
+    const points: { blobs: string[]; doubles: number[] }[] = [];
+    const env = { BAT_SOLANA_RECIPIENT: RECIPIENT, PASSKI_LICENSE_LEDGER: {} as never, USAGE_STATS: { writeDataPoint: (p: { blobs: string[]; doubles: number[] }) => { points.push(p); } } };
+    const res = await handleBuyPassWithBat(
+      new Request(`https://passki.xyz/api/ai/v1/openrouter/deepseek-v4.1-flash-1214/pass/${PASS_HASH_A}/bat`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ txSignature: VALID_SIG }) }),
+      env as never,
+      { getLedger: async () => makeLedger().ledger, fetchTx: async () => makeSolBatTx({ preAmount: '0', postAmount: '1000000000', reference: batPassReference(PASS_HASH_A) }), now: () => 1_766_500_000_000 },
+    );
+    expect(res.status).toBe(200);
+    expect(points.map((p) => [p.blobs[0], p.blobs[2], p.doubles[0]])).toEqual([['pass_buy', 'solana-bat', 0]]);
   });
 });

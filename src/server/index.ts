@@ -1086,7 +1086,7 @@ app.get('/api/ai/v1/bat/pass', async (c) => {
   const { handleBatPassTerms } = await import('./bat-solana.js');
   return _aiBoundary(c, () => handleBatPassTerms(c.env, new URL(c.req.url).origin, {
     resolveSolanaPayTo: () => _payoutSolanaAddress(c.env),
-  }));
+  }, c.req.query('hash')));
 });
 app.get('/api/ai/v1/usage', async (c) => {
   const { handleUsageRequest } = await import('./web4-open-models.js');

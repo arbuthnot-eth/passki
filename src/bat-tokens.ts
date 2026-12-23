@@ -115,6 +115,8 @@ export function buildSolanaBatPayUri(
   recipient: string,
   batAmount?: number | string,
   label = 'Passki AI BAT Pass',
+  /** Solana Pay `reference`: a key the wallet adds to the transfer so it can be tied to one purchase. */
+  reference?: string,
 ): string {
   const to = recipient.trim();
   if (!isValidSolanaAddress(to)) throw new Error('Invalid Solana recipient address');
@@ -123,6 +125,10 @@ export function buildSolanaBatPayUri(
     params.set('amount', String(batAmount));
   }
   params.set('spl-token', BAT_SOLANA_MINT);
+  if (reference) {
+    if (!isValidSolanaAddress(reference)) throw new Error('Invalid Solana Pay reference');
+    params.set('reference', reference);
+  }
   if (label) params.set('label', label);
   return `solana:${to}?${params.toString()}`;
 }
