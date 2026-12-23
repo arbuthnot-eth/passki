@@ -22,7 +22,6 @@ describe('passki.xyz sitemap and robots.txt', () => {
     expect(SITEMAP_PATHS).toEqual([
       '/',
       '/brave-pay',
-      '/battleworld',
       '/squids',
       '/embed',
     ]);
