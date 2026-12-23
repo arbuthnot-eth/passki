@@ -228,6 +228,55 @@ describe('OpenRouter DeepSeek V4.1 Flash SuiPay route', () => {
       await handleOpenRouterDeepSeek(post({ messages: mine }, { authorization: header }), e, baseDeps({ ...ledger(), fetchSuiPayTx: async () => makeTx(challengeId) }));
       expect(sent).toEqual([{ role: 'system', content: DEEPSEEK_IDENTITY }, ...mine]);
     });
+    test('multi-turn assistant reasoning_content is preserved on Cloudflare and returned to the caller', async () => {
+      const { header, challengeId } = await paidHeader();
+      const mine = [
+        { role: 'user', content: 'hi' },
+        { role: 'assistant', content: 'hello', reasoning_content: 'first thought' },
+        { role: 'user', content: 'again' },
+      ];
+      let sent: unknown;
+      const e = { ...env, AI: { run: async (_: string, i: { messages: unknown }) => { sent = i.messages; return { model: 'm', choices: [{ message: { content: 'ok', reasoning_content: 'second thought' }, finish_reason: 'stop' }] }; } } };
+      const res = await handleOpenRouterDeepSeek(post({ messages: mine }, { authorization: header }), e, baseDeps({ ...ledger(), fetchSuiPayTx: async () => makeTx(challengeId) }));
+      expect(res.status).toBe(200);
+      expect(sent).toEqual([{ role: 'system', content: DEEPSEEK_IDENTITY }, ...mine]);
+      const body = await res.json() as any;
+      expect(body.reasoning).toBe('second thought');
+      expect(body.reasoning_content).toBe('second thought');
+    });
+    test('assistant reasoning without reasoning_content is normalized before Cloudflare and OpenRouter', async () => {
+      const { header, challengeId } = await paidHeader();
+      const mine = [
+        { role: 'user', content: 'hi' },
+        { role: 'assistant', content: 'hello', reasoning: 'from reasoning field' },
+        { role: 'user', content: 'again' },
+      ];
+      const expected = [
+        { role: 'system', content: DEEPSEEK_IDENTITY },
+        { role: 'user', content: 'hi' },
+        { role: 'assistant', content: 'hello', reasoning_content: 'from reasoning field' },
+        { role: 'user', content: 'again' },
+      ];
+      let cfSent: unknown;
+      const cfEnv = { ...env, AI: { run: async (_: string, i: { messages: unknown }) => { cfSent = i.messages; return reply('hello'); } } };
+      const cfRes = await handleOpenRouterDeepSeek(post({ messages: mine }, { authorization: header }), cfEnv, baseDeps({ ...ledger(), fetchSuiPayTx: async () => makeTx(challengeId) }));
+      expect(cfRes.status).toBe(200);
+      expect(cfSent).toEqual(expected);
+
+      const { header: header2, challengeId: challengeId2 } = await paidHeader();
+      let orSent: unknown;
+      const orEnv = { ...env, AI: { run: async () => { throw new Error('capacity'); } } };
+      const fakeFetch = (async (_url: unknown, init: RequestInit) => {
+        orSent = JSON.parse(String(init.body)).messages;
+        return Response.json({ model: DEEPSEEK_V41_FLASH_MODEL, choices: [{ message: { content: 'from backup', reasoning: 'backup thought' }, finish_reason: 'stop' }] });
+      }) as typeof fetch;
+      const orRes = await handleOpenRouterDeepSeek(post({ messages: mine }, { authorization: header2 }), orEnv, baseDeps({ ...ledger(), fetchSuiPayTx: async () => makeTx(challengeId2), fetch: fakeFetch }));
+      expect(orRes.status).toBe(200);
+      expect(orSent).toEqual(expected);
+      const orBody = await orRes.json() as any;
+      expect(orBody.reasoning).toBe('backup thought');
+      expect(orBody.reasoning_content).toBe('backup thought');
+    });
     test('if Cloudflare fails, OpenRouter answers', async () => {
       const r = await buy(async () => { throw new Error('capacity'); }, () => Response.json(reply('from backup')));
       expect([r.status, r.body.completion, r.body.provider, r.sold]).toEqual([200, 'from backup', 'openrouter', 1]);

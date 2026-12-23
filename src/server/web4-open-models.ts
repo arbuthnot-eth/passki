@@ -258,6 +258,18 @@ export interface ChatMessageInput {
   content: string;
   name?: string;
   tool_call_id?: string;
+  /** DeepSeek / OpenAI-compatible thinking text that must be sent back on later turns. */
+  reasoning_content?: string;
+  /** Alias some clients send instead of reasoning_content. */
+  reasoning?: string;
+}
+
+/** Prefer reasoning_content; fall back to reasoning. Empty strings are treated as missing. */
+export function assistantReasoningContent(message: { reasoning_content?: unknown; reasoning?: unknown } | null | undefined): string {
+  if (!message) return '';
+  const fromContent = typeof message.reasoning_content === 'string' ? message.reasoning_content.trim() : '';
+  if (fromContent) return fromContent;
+  return typeof message.reasoning === 'string' ? message.reasoning.trim() : '';
 }
 
 export interface Web4ToolTraceEntry {
@@ -687,7 +699,7 @@ export interface Web4ChatCompletionResponse {
   model: string;
   choices: Array<{
     index: number;
-    message: { role: 'assistant'; content: string; reasoning?: string };
+    message: { role: 'assistant'; content: string; reasoning?: string; reasoning_content?: string };
     finish_reason: 'stop';
   }>;
   usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number };
@@ -738,13 +750,20 @@ export function planChat(req: Web4ChatRequest): ChatPlan {
   const userMessages = (Array.isArray(req.messages) ? req.messages : [])
     .filter((m) => m && CHAT_ROLES.has(m.role) && typeof m.content === 'string' && m.content.trim().length > 0)
     .slice(-12)
-    .map((m) => ({ role: m.role, content: m.content.slice(0, 6000) }));
+    .map((m) => {
+      const out: Record<string, unknown> = { role: m.role, content: m.content.slice(0, 6000) };
+      if (m.role === 'assistant') {
+        const reasoning = assistantReasoningContent(m);
+        if (reasoning) out.reasoning_content = reasoning;
+      }
+      return out;
+    });
 
   const hasSystem = userMessages.some((m) => m.role === 'system');
   const convo: Array<Record<string, unknown>> = hasSystem
     ? [...userMessages]
     : [{ role: 'system', content: WEB4_SYSTEM_PROMPT }, ...userMessages];
-  const promptChars = convo.reduce((n, m) => n + String(m.content).length, 0)
+  const promptChars = convo.reduce((n, m) => n + String(m.content).length + String(m.reasoning_content || '').length, 0)
     + (toolsEnabled ? JSON.stringify(PASSKI_WEB3_TOOLS).length : 0);
 
   return { spec, toolsEnabled, reasoningEffort, maxTokens, temperature, convo, promptChars };
@@ -800,11 +819,13 @@ export async function runWeb4ChatCompletion(
       )
       .join('\n\n');
 
+    const firstReasoning = firstParsed.reasoning.trim();
     const followUpMessages: Array<Record<string, unknown>> = [
       ...convo,
       {
         role: 'assistant',
         content: `I ran ${traces.length} live Passki Web3 tool call(s) to gather verified on-chain data.`,
+        ...(firstReasoning ? { reasoning_content: firstReasoning } : {}),
       },
       {
         role: 'user',
@@ -840,7 +861,7 @@ export async function runWeb4ChatCompletion(
         message: {
           role: 'assistant',
           content: finalContent || 'No response generated.',
-          ...(finalReasoning ? { reasoning: finalReasoning } : {}),
+          ...(finalReasoning ? { reasoning: finalReasoning, reasoning_content: finalReasoning } : {}),
         },
         finish_reason: 'stop',
       },
@@ -1285,8 +1306,10 @@ node passki-agent.mjs fetch juno-agent \\
           } else {
             var msg = (data.choices && data.choices[0] && data.choices[0].message) || {};
             var reply = msg.content || '';
-            var reasoning = msg.reasoning || '';
-            history.push({ role: 'assistant', content: reply });
+            var reasoning = msg.reasoning_content || msg.reasoning || '';
+            var assistantTurn = { role: 'assistant', content: reply };
+            if (reasoning) assistantTurn.reasoning_content = reasoning;
+            history.push(assistantTurn);
             var pk = data.passki || {};
             var q = pk.quota || {};
             var meta = (data.model || '') + ' (' + (pk.license || 'open weights') + ') · ' + ((data.usage && data.usage.total_tokens) || 0) + ' tokens · today ' + (q.usedToday || 0) + '/' + (q.capPerDay || '?');
