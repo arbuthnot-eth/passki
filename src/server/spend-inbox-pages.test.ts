@@ -22,4 +22,23 @@ describe('Passki Closed-Loop /spend & /inbox Pages', () => {
     expect(html).not.toContain('pocketed');
     expect(html).not.toContain('Get paid cents to delete spam');
   });
+
+  test('/spend with no name belongs to nobody: no default handle, and Peer waits for the visitor\'s own name', () => {
+    const html = renderSpendPageHtml(null);
+    expect(html).not.toContain('brando');
+    expect(html).toContain('placeholder="you.passki.eth"');
+    expect(html).toContain('Enter your Passki name first');
+    // The inbox is not live, so nothing may say PINs are encrypted or delivered to it.
+    expect(renderSpendPageHtml('alice')).not.toContain('Voucher PINs encrypted');
+    expect(renderSpendPageHtml('alice')).not.toContain('Seal Inbox');
+  });
+
+  test('catalog prices are not doubled ($$5) and third-party catalog text is escaped', () => {
+    const html = renderSpendPageHtml('alice');
+    expect(html).toContain("function usd(v)");
+    expect(html).not.toContain("'$' + b.min");
+    expect(html).toContain('function esc(');
+    expect(html).toContain('esc(b.brand)');
+    expect(html).not.toMatch(/zero.KYC/i);
+  });
 });

@@ -844,7 +844,7 @@ app.get('/privacy', async () => {
 // ── Gift card catalog (`/spend`) & planned bonded inbox status page (`/inbox`) ──
 app.get('/spend', async () => {
   const { renderSpendPageHtml } = await import('./spend-inbox-pages.js');
-  return new Response(renderSpendPageHtml('brando'), {
+  return new Response(renderSpendPageHtml(null), {
     status: 200,
     headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'public, max-age=120, s-maxage=300' },
   });
@@ -867,7 +867,7 @@ app.get('/demo', async () => {
 
 app.get('/inbox', async () => {
   const { renderInboxPageHtml } = await import('./spend-inbox-pages.js');
-  return new Response(renderInboxPageHtml('brando'), {
+  return new Response(renderInboxPageHtml(null), {
     status: 200,
     headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'public, max-age=60, s-maxage=180' },
   });

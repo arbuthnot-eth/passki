@@ -11,19 +11,19 @@
 import { escapeHtml } from './handle-profile.js';
 
 export function renderSpendPageHtml(rawHandle?: string | null): string {
-  const handle = (rawHandle || 'brando').trim().replace(/^@+/, '').replace(/\.(passki\.eth|passki\.xyz|sui)$/i, '').toLowerCase().replace(/[^a-z0-9-]/g, '') || 'brando';
-  const safeHandle = escapeHtml(handle);
-  const safeEns = escapeHtml(`${handle}.passki.eth`);
-  const safeEmail = escapeHtml(`${handle}@passki.xyz`);
+  // No default name: /spend on its own belongs to the visitor, not to any one account.
+  const handle = (rawHandle || '').trim().replace(/^@+/, '').replace(/\.(passki\.eth|passki\.xyz|sui)$/i, '').toLowerCase().replace(/[^a-z0-9-]/g, '');
+  const ens = handle ? `${handle}.passki.eth` : '';
+  const safeEns = escapeHtml(ens);
 
   return `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <title>Gift cards &amp; cash-out — ${safeEns}</title>
+  <title>Gift cards &amp; cash-out${handle ? ` — ${safeEns}` : ' · Passki'}</title>
   <meta name="description" content="Browse CryptoRefills' live gift card and eSIM catalog with quotes in USDC or BAT, then check out on CryptoRefills. Or open Peer to trade USDC for a Cash App or Venmo balance.">
-  <link rel="canonical" href="https://passki.xyz/spend/${encodeURIComponent(handle)}">
+  <link rel="canonical" href="https://passki.xyz/spend${handle ? `/${encodeURIComponent(handle)}` : ''}">
   <link rel="icon" href="https://passki.xyz/assets/diamond-192.png" type="image/png">
   <style>
     * { box-sizing: border-box; }
@@ -160,7 +160,7 @@ export function renderSpendPageHtml(rawHandle?: string | null): string {
     <div class="top-in">
       <a class="brand" href="/"><span class="sq"></span><span>passki.xyz / spend</span></a>
       <nav class="nav">
-        <a href="/u/${encodeURIComponent(handle)}">${safeEns}</a>
+        ${handle ? `<a href="/u/${encodeURIComponent(handle)}">${safeEns}</a>` : ''}
         <a href="/brave">Workbench</a>
       </nav>
     </div>
@@ -172,10 +172,10 @@ export function renderSpendPageHtml(rawHandle?: string | null): string {
       <h1>Turn crypto into gift cards and everyday spending</h1>
       <p class="lead">Browse CryptoRefills' live catalog of gift cards and eSIMs with quotes in USDC or BAT, then check out on CryptoRefills. Passki shows the catalog; the purchase and delivery happen on CryptoRefills.</p>
       <form class="identity-bar" id="ident-form">
-        <input id="ident-input" type="text" value="${safeEns}" autocomplete="off" spellcheck="false" aria-label="Your Passki or ENS handle" />
+        <input id="ident-input" type="text" value="${safeEns}" placeholder="you.passki.eth" autocomplete="off" spellcheck="false" aria-label="Your Passki or ENS name" />
         <button type="submit" class="btn sm blue">Load Handle</button>
       </form>
-      <div class="status" id="ident-status">Resolving ${safeEns} live balances &amp; encrypted inbox…</div>
+      <div class="status" id="ident-status">${handle ? `Resolving ${safeEns}…` : 'Enter your name to see your addresses. You can browse the catalog without one.'}</div>
     </section>
 
     <section class="card">
@@ -233,7 +233,6 @@ export function renderSpendPageHtml(rawHandle?: string | null): string {
     (function () {
       var identForm = document.getElementById('ident-form');
       var identInput = document.getElementById('ident-input');
-      var identDelivery = document.getElementById('ident-delivery');
       var identStatus = document.getElementById('ident-status');
       var storeForm = document.getElementById('store-form');
       var storeQ = document.getElementById('store-q');
@@ -246,15 +245,21 @@ export function renderSpendPageHtml(rawHandle?: string | null): string {
       var quotesList = document.getElementById('quotes-list');
       var btnSamsungPeer = document.getElementById('btn-samsung-peer');
 
-      var currentName = ${JSON.stringify(`${handle}.passki.eth`)};
-      var currentEmail = ${JSON.stringify(`${handle}@passki.xyz`)};
+      var currentName = ${JSON.stringify(ens)};
+
+      function esc(v) {
+        return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; });
+      }
+      // Catalog amounts sometimes already carry a dollar sign.
+      function usd(v) { return '$' + String(v).replace(/^\\$/, ''); }
 
       function loadHandle(name) {
-        currentName = (name || 'brando.passki.eth').trim();
-        var bare = currentName.replace(/^@+/, '').replace(/\\.(passki\\.eth|passki\\.xyz|sui|eth)$/i, '').toLowerCase();
-        currentEmail = (bare || 'brando') + '@passki.xyz';
-        if (identDelivery) identDelivery.textContent = 'Seal Inbox: ' + currentEmail;
-        if (identStatus) identStatus.textContent = 'Resolving ' + currentName + ' via ENSv2 + live balances…';
+        currentName = (name || '').trim();
+        if (!currentName) {
+          if (identStatus) identStatus.textContent = 'Enter your name to see your addresses. You can browse the catalog without one.';
+          return;
+        }
+        if (identStatus) identStatus.textContent = 'Resolving ' + currentName + '…';
         fetch('/api/cryptorefills/resolve?name=' + encodeURIComponent(currentName))
           .then(function (r) { return r.json(); })
           .then(function (j) {
@@ -262,15 +267,11 @@ export function renderSpendPageHtml(rawHandle?: string | null): string {
               if (identStatus) identStatus.textContent = (j && j.error) || 'Could not resolve handle';
               return;
             }
-            if (j.texts && j.texts.email) {
-              currentEmail = j.texts.email;
-              if (identDelivery) identDelivery.textContent = 'Seal Inbox: ' + currentEmail;
-            }
             var parts = [];
             if (j.addresses && j.addresses.base) parts.push('Base ' + j.addresses.base.slice(0, 8) + '…');
             if (j.addresses && j.addresses.sol) parts.push('SOL ' + j.addresses.sol.slice(0, 6) + '…');
             if (j.addresses && j.addresses.sui) parts.push('SUI ' + j.addresses.sui.slice(0, 8) + '…');
-            if (identStatus) identStatus.textContent = '✓ Resolved ' + j.name + (parts.length ? ' · ' + parts.join(' · ') : '') + ' · Voucher PINs encrypted to ' + currentEmail;
+            if (identStatus) identStatus.textContent = '✓ ' + j.name + (parts.length ? ' · ' + parts.join(' · ') : '');
           })
           .catch(function () {
             if (identStatus) identStatus.textContent = 'Ready with ' + currentName;
@@ -282,12 +283,12 @@ export function renderSpendPageHtml(rawHandle?: string | null): string {
         quotesBox.style.display = 'block';
         quotesTitle.textContent = brandName + ' · ' + coin + ' quotes';
         if (!Array.isArray(quotes) || quotes.length === 0) {
-          quotesList.innerHTML = '<div class="quote-row"><div><div class="q-title">Open ' + brandName + ' directly on CryptoRefills</div><div class="q-sub">Checkout and delivery on CryptoRefills</div></div><a class="btn sm primary" href="https://www.cryptorefills.com/buy?q=' + encodeURIComponent(brandName) + '" target="_blank" rel="noopener">Open Store &#8599;</a></div>';
+          quotesList.innerHTML = '<div class="quote-row"><div><div class="q-title">Open ' + esc(brandName) + ' directly on CryptoRefills</div><div class="q-sub">Checkout and delivery on CryptoRefills</div></div><a class="btn sm primary" href="https://www.cryptorefills.com/buy?q=' + encodeURIComponent(brandName) + '" target="_blank" rel="noopener">Open Store &#8599;</a></div>';
           return;
         }
         quotesList.innerHTML = quotes.slice(0, 8).map(function (q) {
-          var title = q.name || (brandName + (q.value ? ' $' + q.value : ''));
-          var price = q.price ? (q.price + ' ' + (q.coin || coin)) : (q.value ? '$' + q.value : 'Live rate');
+          var title = esc(q.name || (brandName + (q.value ? ' ' + usd(q.value) : '')));
+          var price = esc(q.price ? (q.price + ' ' + (q.coin || coin)) : (q.value ? usd(q.value) : 'Live rate'));
           var buyUrl = 'https://www.cryptorefills.com/buy?q=' + encodeURIComponent(brandName);
           return '<div class="quote-row">'
             + '<div><div class="q-title">' + title + '</div><div class="q-sub">' + price + ' · checkout on CryptoRefills</div></div>'
@@ -310,16 +311,17 @@ export function renderSpendPageHtml(rawHandle?: string | null): string {
               return;
             }
             var brands = j.brands || [];
-            if (catalogStatus) catalogStatus.textContent = '✓ Found ' + brands.length + ' live brand' + (brands.length === 1 ? '' : 's') + ' in ' + j.countryCode + ' (zero KYC · x402 ' + j.coin + ')';
+            if (catalogStatus) catalogStatus.textContent = '✓ Found ' + brands.length + ' live brand' + (brands.length === 1 ? '' : 's') + ' in ' + j.countryCode + ' · quotes in ' + j.coin;
             brandsGrid.innerHTML = brands.map(function (b, idx) {
               var isSel = b.brand === j.selectedBrand || (!j.selectedBrand && idx === 0);
-              var range = b.min && b.max ? ('$' + b.min + ' – $' + b.max) : (b.category || 'Instant Digital Card');
-              return '<div class="brand-tile' + (isSel ? ' selected' : '') + '" data-brand="' + b.brand.replace(/"/g, '&quot;') + '">'
+              var range = b.min && b.max ? (usd(b.min) + ' – ' + usd(b.max)) : (b.category || 'Instant Digital Card');
+              var logo = /^https:\\/\\//.test(String(b.logoUrl || '')) ? b.logoUrl : '';
+              return '<div class="brand-tile' + (isSel ? ' selected' : '') + '" data-brand="' + esc(b.brand) + '">'
                 + '<div class="brand-top">'
-                + (b.logoUrl ? '<img class="brand-logo" src="' + b.logoUrl + '" alt="" loading="lazy" />' : '')
-                + '<div><div class="brand-name">' + b.brand + '</div><div class="brand-cat">' + (b.category || 'giftcard') + ' · ' + b.countryCode + '</div></div>'
+                + (logo ? '<img class="brand-logo" src="' + esc(logo) + '" alt="" loading="lazy" />' : '')
+                + '<div><div class="brand-name">' + esc(b.brand) + '</div><div class="brand-cat">' + esc(b.category || 'giftcard') + ' · ' + esc(b.countryCode) + '</div></div>'
                 + '</div>'
-                + '<div class="brand-range">' + (b.outOfStock ? 'Out of stock' : range) + '</div>'
+                + '<div class="brand-range">' + esc(b.outOfStock ? 'Out of stock' : range) + '</div>'
                 + '</div>';
             }).join('');
             brandsGrid.querySelectorAll('[data-brand]').forEach(function (tile) {
@@ -357,7 +359,13 @@ export function renderSpendPageHtml(rawHandle?: string | null): string {
       });
       if (btnSamsungPeer) {
         btnSamsungPeer.addEventListener('click', function () {
-          var bare = currentName.replace(/^@+/, '').replace(/\\.(passki\\.eth|passki\\.xyz|sui|eth)$/i, '').toLowerCase() || 'brando';
+          var bare = currentName.replace(/^@+/, '').replace(/\\.(passki\\.eth|passki\\.xyz|sui|eth)$/i, '').toLowerCase();
+          // The USDC goes to this name, so it must be one the visitor typed.
+          if (!bare) {
+            if (identStatus) identStatus.textContent = 'Enter your Passki name first, so the USDC goes to you.';
+            if (identInput) identInput.focus();
+            return;
+          }
           fetch('/api/onramp/guest-order', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
@@ -370,7 +378,7 @@ export function renderSpendPageHtml(rawHandle?: string | null): string {
         });
       }
 
-      loadHandle(currentName);
+      if (currentName) loadHandle(currentName);
       searchCatalog('Amazon');
     })();
   </script>
@@ -379,7 +387,7 @@ export function renderSpendPageHtml(rawHandle?: string | null): string {
 }
 
 export function renderInboxPageHtml(rawHandle?: string | null): string {
-  const handle = (rawHandle || 'brando').trim().replace(/^@+/, '').replace(/\.(passki\.eth|passki\.xyz|sui)$/i, '').toLowerCase().replace(/[^a-z0-9-]/g, '') || 'brando';
+  const handle = (rawHandle || 'you').trim().replace(/^@+/, '').replace(/\.(passki\.eth|passki\.xyz|sui)$/i, '').toLowerCase().replace(/[^a-z0-9-]/g, '') || 'you';
   const safeEmail = escapeHtml(`${handle}@passki.xyz`);
   // Honest status page: inbound mail is not routed to passki.xyz yet, so nothing here is live.
   return `<!doctype html>
