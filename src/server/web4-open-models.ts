@@ -258,6 +258,11 @@ export interface ChatMessageInput {
   content: string;
   name?: string;
   tool_call_id?: string;
+  tool_calls?: Array<{
+    id?: string;
+    type?: string;
+    function?: { name?: string; arguments?: string | Record<string, unknown> };
+  }>;
   /** DeepSeek / OpenAI-compatible thinking text that must be sent back on later turns. */
   reasoning_content?: string;
   /** Alias some clients send instead of reasoning_content. */
@@ -731,7 +736,13 @@ export interface ChatPlan {
   promptChars: number;
 }
 
-const CHAT_ROLES = new Set(['system', 'user', 'assistant']);
+const CHAT_ROLES = new Set(['system', 'user', 'assistant', 'tool']);
+
+function assistantToolCalls(message: ChatMessageInput | null | undefined): ChatMessageInput['tool_calls'] | undefined {
+  return message?.role === 'assistant' && Array.isArray(message.tool_calls) && message.tool_calls.length > 0
+    ? message.tool_calls
+    : undefined;
+}
 
 /** Normalize a request into exactly what will be sent to the model. */
 export function planChat(req: Web4ChatRequest): ChatPlan {
@@ -748,13 +759,23 @@ export function planChat(req: Web4ChatRequest): ChatPlan {
     : 0.3;
 
   const userMessages = (Array.isArray(req.messages) ? req.messages : [])
-    .filter((m) => m && CHAT_ROLES.has(m.role) && typeof m.content === 'string' && m.content.trim().length > 0)
+    .filter((m) => {
+      if (!m || !CHAT_ROLES.has(m.role) || typeof m.content !== 'string') return false;
+      if (m.role === 'tool' || assistantToolCalls(m)) return true;
+      return m.content.trim().length > 0;
+    })
     .slice(-12)
     .map((m) => {
       const out: Record<string, unknown> = { role: m.role, content: m.content.slice(0, 6000) };
       if (m.role === 'assistant') {
         const reasoning = assistantReasoningContent(m);
         if (reasoning) out.reasoning_content = reasoning;
+        const toolCalls = assistantToolCalls(m);
+        if (toolCalls) out.tool_calls = toolCalls;
+      }
+      if (m.role === 'tool') {
+        if (typeof m.tool_call_id === 'string' && m.tool_call_id) out.tool_call_id = m.tool_call_id;
+        if (typeof m.name === 'string' && m.name) out.name = m.name;
       }
       return out;
     });
@@ -763,7 +784,7 @@ export function planChat(req: Web4ChatRequest): ChatPlan {
   const convo: Array<Record<string, unknown>> = hasSystem
     ? [...userMessages]
     : [{ role: 'system', content: WEB4_SYSTEM_PROMPT }, ...userMessages];
-  const promptChars = convo.reduce((n, m) => n + String(m.content).length + String(m.reasoning_content || '').length, 0)
+  const promptChars = convo.reduce((n, m) => n + String(m.content).length + String(m.reasoning_content || '').length + (m.tool_calls ? JSON.stringify(m.tool_calls).length : 0), 0)
     + (toolsEnabled ? JSON.stringify(PASSKI_WEB3_TOOLS).length : 0);
 
   return { spec, toolsEnabled, reasoningEffort, maxTokens, temperature, convo, promptChars };
@@ -812,31 +833,32 @@ export async function runWeb4ChatCompletion(
     );
     toolTrace.push(...traces);
 
-    const toolSummaryBlock = traces
-      .map(
-        (t) =>
-          `[Tool ${t.tool} (${t.ok ? 'ok' : 'error'}, ${t.ms}ms)]\nArgs: ${JSON.stringify(t.args)}\nResult: ${JSON.stringify(t.result)}`,
-      )
-      .join('\n\n');
-
     const firstReasoning = firstParsed.reasoning.trim();
     const followUpMessages: Array<Record<string, unknown>> = [
       ...convo,
       {
         role: 'assistant',
-        content: `I ran ${traces.length} live Passki Web3 tool call(s) to gather verified on-chain data.`,
+        content: firstParsed.text.trim(),
+        tool_calls: calls.map((tc) => ({
+          id: tc.id,
+          type: 'function',
+          function: { name: tc.name, arguments: JSON.stringify(tc.args) },
+        })),
         ...(firstReasoning ? { reasoning_content: firstReasoning } : {}),
       },
-      {
-        role: 'user',
-        content: `Live Web3 tool outputs:\n\n${toolSummaryBlock}\n\nNow answer my original question clearly and concisely using these verified live results. Include clickable URLs returned by the tools.`,
-      },
+      ...traces.map((t, i) => ({
+        role: 'tool',
+        tool_call_id: calls[i]!.id,
+        name: t.tool,
+        content: JSON.stringify(t.result),
+      })),
     ];
 
     const secondPayload: Record<string, unknown> = {
       messages: followUpMessages,
       max_tokens: maxTokens,
       temperature,
+      tools: PASSKI_WEB3_TOOLS,
     };
     if (reasoningEffort !== undefined) {
       secondPayload.reasoning_effort = reasoningEffort;
