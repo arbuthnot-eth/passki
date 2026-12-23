@@ -27,13 +27,14 @@ import { enforceUsdCap, normalizeMaxPriceUsd } from './usd.js';
 import { sanitizeSuiAddress } from './outbound-safe.js';
 import {
   bytesToHex, eip712DomainSeparator, eip3009Digest,
-  recoverEip3009Signer, selectBasePayment, transferWithAuthorizationStructHash, x402FetchMultiChain,
+  readRetryPayment, recoverEip3009Signer, selectBasePayment, transferWithAuthorizationStructHash, x402FetchMultiChain,
   MAX_AUTHORIZATION_WINDOW_SECONDS,
   type BaseX402Choice, type Eip3009Authorization, type Eip712Domain, type EvmAccount,
   type MultiChainX402Options, type MultiChainX402Result, type SignedBaseAuthorization, type X402PaidInfo,
 } from './x402-evm.js';
 import { readPaymentRequired, selectSuiPayment } from './x402.js';
 import {
+  retryTempoPayment,
   tempoMppFetch,
   type TempoChargeChallenge,
   type TempoMppOptions,
@@ -459,10 +460,11 @@ export class DWalletEvmX402Signer implements DWalletEvmAccount {
   async signEip3009(choice: BaseX402Choice, o: { maxPriceUsd?: number | string; now?: number; nonce?: string; origin?: string } = {}): Promise<SignedBaseAuthorization> {
     const meta = await this.ready();
     await this.#enforce(choice.amount, o.maxPriceUsd);
+    const policy = this.#policyForAmount(choice.amount, o.origin);
     const built = buildEip3009SigningDigest({ choice, from: meta.addresses.ethereum!, now: o.now, nonce: o.nonce });
     this.#preimages.set(built.digestHex, { message: built.ikaMessage, valueUsdc: choice.amount });
     const res = await signWithAgentDWallet(this.#opts.agent, {
-      curve: 'secp256k1', metadata: meta, message: built.ikaMessage, policy: this.#policyFor(choice, o.origin),
+      curve: 'secp256k1', metadata: meta, message: built.ikaMessage, policy,
       backend: this.#opts.backend, onStatus: this.#opts.onStatus,
     });
     const evm = assembleEvmSignature(res.rawSignature, built.digest, { address: meta.addresses.ethereum });
@@ -520,21 +522,18 @@ export class DWalletEvmX402Signer implements DWalletEvmAccount {
     this.#preimages.set(built.digestHex, { message: built.ikaMessage, valueUsdc: BigInt(built.authorization.value) });
   }
 
-  #policyFor(choice: BaseX402Choice, origin?: string): DWalletPolicyApproval | null {
-    return this.#policyForAmount(choice.amount, origin);
-  }
-
+  /** The policy call for this payment. It must record the real amount (USD base units = micro-dollars) and, when known, the real origin. */
   #policyForAmount(amountMicroUsd: bigint, origin?: string): DWalletPolicyApproval | null {
     const p = this.#opts.policy ?? null;
     if (!p) return null;
-    if (origin && typeof p.origin === 'string' && p.origin && p.origin !== origin) {
-      throw new DWalletSignError(`Policy origin "${p.origin}" does not match target request origin "${origin}"`, 'origin_mismatch');
+    if (p.amountMicroUsd !== undefined && BigInt(p.amountMicroUsd) !== amountMicroUsd) {
+      throw new DWalletSignError(`Policy amount ${p.amountMicroUsd} does not match the price ${amountMicroUsd}`, 'amount_mismatch');
     }
-    return {
-      ...p,
-      ...(p.amountMicroUsd === undefined ? { amountMicroUsd } : {}),
-      ...(p.origin === undefined && origin ? { origin } : {}),
-    };
+    const given = p.origin === undefined || typeof p.origin === 'string' ? p.origin : new TextDecoder().decode(p.origin);
+    if (origin && given && given !== origin) {
+      throw new DWalletSignError(`Policy origin "${given}" does not match target request origin "${origin}"`, 'origin_mismatch');
+    }
+    return { ...p, amountMicroUsd, ...(origin ? { origin } : {}) };
   }
 
   async #enforce(amount: bigint, callCap?: number | string): Promise<void> {
@@ -555,7 +554,6 @@ export class DWalletEvmX402Signer implements DWalletEvmAccount {
     init: RequestInit = {},
     o: Omit<MultiChainX402Options, 'pay' | 'evmAccount'> & {
       pay?: MultiChainX402Options['pay'];
-      now?: () => number;
       tempo?: TempoMppOptions;
       preferProtocol?: 'x402' | 'mpp';
       onPayingTempo?: (challenge: TempoChargeChallenge) => void | Promise<void>;
@@ -566,6 +564,11 @@ export class DWalletEvmX402Signer implements DWalletEvmAccount {
     const effectiveCap = caps.length ? Math.min(...caps) : undefined;
     const f = o.fetch ?? fetch;
     const targetOrigin = new URL(url).origin;
+    if (o.retryPayment !== undefined) {
+      const p = readRetryPayment(o.retryPayment, url, init, (o.now ?? Date.now)());
+      if (p.paid.rail === 'tempo-mpp') return retryTempoPayment(url, init, p, { fetch: f, tempo: o.tempo });
+      return x402FetchMultiChain(url, init, { ...o, pay: async () => { throw new DWalletSignError('A retry never starts a new payment', 'unsupported'); } });
+    }
     const first = await f(url, init);
 
     if (first.status === 402 && first.headers.get('www-authenticate')) {

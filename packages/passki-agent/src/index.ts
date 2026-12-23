@@ -992,6 +992,8 @@ export class PasskiAgent {
     evmKey?: string | EvmAccount | null;
     /** Rail to try first when a 402 offers both Sui and Base (default "sui"). */
     preferNetwork?: X402NetworkPreference;
+    /** Send a failed Base payment again instead of signing a new one (retryPayment from the earlier result or error). */
+    retryPayment?: string;
     /** Per-request ceiling in US dollars (see fetchWithSuiPay). */
     maxPriceUsd?: number;
     /** SUI/USD price lookup override (tests). */
@@ -1000,12 +1002,12 @@ export class PasskiAgent {
     normalizeMaxPriceUsd(opts.maxPriceUsd);
     const rc = resolveWalrusReceiptOption(opts.walrusReceipt);
     const evmAccount = this.#evmAccount(opts.evmKey);
-    const run = (f?: typeof fetch) => evmAccount
+    const run = (f?: typeof fetch) => evmAccount || opts.retryPayment !== undefined
       ? x402FetchMultiChain(url, init, {
         fetch: f ?? opts.fetch, prefer: opts.prefer, maxPrice: opts.maxPrice, maxPriceUsd: opts.maxPriceUsd, getSuiUsdPrice: opts.getSuiUsdPrice, retryDelayMs: opts.retryDelayMs,
         onPaying: opts.onPaying, pay: opts.pay ?? ((c) => this.sendX402Payment(c, { fullnodeUrl: opts.fullnodeUrl })),
         signHeaders: this.name ? (payment) => this.aiHeaders(payment) : undefined,
-        evmAccount, preferNetwork: opts.preferNetwork,
+        evmAccount, preferNetwork: opts.preferNetwork, retryPayment: opts.retryPayment,
       })
       : x402Fetch(url, init, {
         fetch: f ?? opts.fetch, prefer: opts.prefer, maxPrice: opts.maxPrice, maxPriceUsd: opts.maxPriceUsd, getSuiUsdPrice: opts.getSuiUsdPrice, retryDelayMs: opts.retryDelayMs,

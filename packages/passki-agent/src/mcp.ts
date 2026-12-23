@@ -8,7 +8,7 @@ import { verifySignIn } from './index.js';
 import { createSignInChallenge, verifySignInLocally } from './sign-in.js';
 import { generateStealthAddress } from '../../../src/stealth-eip5564.js';
 import type { X402AssetKind, X402Choice } from './x402.js';
-import type { X402NetworkPreference } from './x402-evm.js';
+import { X402PaymentUnsettledError, type X402NetworkPreference } from './x402-evm.js';
 import type { SuiPayAgentConfig } from './suipay.js';
 import { fetchWalrusBlobJson, isWalrusBlobId, type WalrusReceiptOption } from './walrus-receipts.js';
 import { fetchAnchoredReceiptBatch, flushReceiptBatch, isReceiptBatchId, receiptQueuePaths, receiptQueueStatus, verifyAnchoredReceiptBatch, verifyAnyReceiptEnvelope } from './receipt-batch.js';
@@ -57,6 +57,11 @@ function walrusArg(v: unknown): WalrusReceiptOption | undefined {
 /** Queue directory for batch tools: explicit queueDir, or PASSKI_RECEIPT_QUEUE_DIR / ~/.passki/receipts. */
 function queueOpts(args: Json): { queueDir?: string } {
   return typeof args.queueDir === 'string' && args.queueDir ? { queueDir: args.queueDir } : {};
+}
+
+/** Tells the model how to finish a payment that was sent but failed, without paying twice. */
+function retryPaymentNote(retryPayment: string | undefined, tool = 'passki_x402_fetch') {
+  return retryPayment ? { retry: 'The seller can still charge this payment. Call ' + tool + ' with the same url, method and body and this retryPayment so you do not pay twice. Keep it private: whoever has it can use the payment.', retryPayment } : {};
 }
 
 export interface AgentSuiPayDefaults extends SuiPayAgentConfig {}
@@ -132,6 +137,7 @@ const AGENT_BASE_MCP_TOOLS = [
         preferNetwork: { type: 'string', enum: ['sui', 'base'], description: 'Rail to try first when the 402 offers both Sui and Base (default sui)' },
         maxPriceUsd: { type: 'number', description: 'Per-request ceiling in US dollars ($). USDC is compared exactly; SUI uses the live SUI/USD price and is refused if that price is unavailable' },
         maxPrice: { type: 'string', description: 'Per-request ceiling in base units of the chosen asset (default 1 USDC / 0.1 SUI)' },
+        retryPayment: { type: 'string', description: 'After a failed Base payment: the retryPayment value it returned, to send that same payment again without paying twice' },
         walrusReceipt: { description: 'Opt-in: after paying, sign an ML-DSA-65 Walrus receipt for this payment and store it on Walrus (true, or { publisherUrl, publisherToken, uploadRelayUrl, maxTipUsd, aggregatorUrl, epochs }). Returns walrusReceipt.blobId. Use { mode: "queue" } to sign and queue it locally at $0 for a later batched flush (passki_flush_receipt_batch).' },
       },
       required: ['url'],
@@ -326,6 +332,7 @@ const AGENT_BASE_MCP_TOOLS = [
         policyPackage: { type: 'string', description: 'Published package id of x402_dwallet_policy (or PASSKI_X402_DWALLET_POLICY_PACKAGE)' },
         cardId: { type: 'string', description: 'Agent card id inside the policy (required with policyId)' },
         origin: { type: 'string', description: 'Optional origin check (must match the target URL origin)' },
+        retryPayment: { type: 'string', description: 'After a failed payment: the retryPayment value it returned, to send that same payment again without paying twice' },
       },
       required: ['url'],
     },
@@ -520,8 +527,10 @@ export function createAgentMcpServer(agent: PasskiAgent, opts: AgentMcpOptions =
         if (args.headers && typeof args.headers === 'object') init.headers = args.headers as Record<string, string>;
         const pn = args.preferNetwork ?? (typeof process !== 'undefined' ? process.env?.PASSKI_X402_PREFER_NETWORK : undefined);
         if (pn != null && pn !== 'sui' && pn !== 'base') throw new Error('preferNetwork must be "sui" or "base"');
-        const r = await agent.fetch(str(args.url, 'url'), init, { prefer, preferNetwork: pn as X402NetworkPreference | undefined, maxPrice, maxPriceUsd: usdArg(args.maxPriceUsd), fetch: opts.fetch, pay: opts.pay, retryDelayMs: opts.retryDelayMs, walrusReceipt: walrusArg(args.walrusReceipt) });
-        return { status: r.status, ok: r.ok, paid: r.paid, receipt: r.receipt, data: r.data, ...(r.walrusReceipt ? { walrusReceipt: r.walrusReceipt } : {}) };
+        const r = await agent.fetch(str(args.url, 'url'), init, { retryPayment: typeof args.retryPayment === 'string' && args.retryPayment ? args.retryPayment : undefined, prefer, preferNetwork: pn as X402NetworkPreference | undefined, maxPrice, maxPriceUsd: usdArg(args.maxPriceUsd), fetch: opts.fetch, pay: opts.pay, retryDelayMs: opts.retryDelayMs, walrusReceipt: walrusArg(args.walrusReceipt) })
+          .catch((e) => { if (e instanceof X402PaymentUnsettledError) return { error: e.message, retryPayment: e.retryPayment }; throw e; });
+        if ('error' in r) return { ok: false, error: r.error, ...retryPaymentNote(r.retryPayment) };
+        return { status: r.status, ok: r.ok, paid: r.paid, receipt: r.receipt, data: r.data, ...retryPaymentNote(r.retryPayment), ...(r.walrusReceipt ? { walrusReceipt: r.walrusReceipt } : {}) };
       }
       case 'passki_suipay_fetch': {
         const env = typeof process !== 'undefined' ? process.env : {};
@@ -550,8 +559,9 @@ export function createAgentMcpServer(agent: PasskiAgent, opts: AgentMcpOptions =
           fresh: args.stealthFresh === true,
           ...(freshScope ? { freshScope } : {}),
           revealPalias: args.revealPalias === true,
-        });
-        return { status: r.status, ok: r.ok, suipayPaid: r.suipayPaid ?? null, paid: r.paid, receipt: r.receipt, data: r.data, ...(r.retryAuthorization ? { retry: 'The seller failed after payment. To try again without paying twice, call passki_x402_fetch with the same url, method and body and the header authorization set to retryAuthorization. Keep it private: whoever has it can use the payment.', retryAuthorization: r.retryAuthorization } : {}), ...(r.stealth ? { stealth: r.stealth } : {}), ...(r.walrusReceipt ? { walrusReceipt: r.walrusReceipt } : {}) };
+        }).catch((e) => { if (e instanceof X402PaymentUnsettledError) return { error: e.message, retryPayment: e.retryPayment }; throw e; });
+        if ('error' in r) return { ok: false, error: r.error, ...retryPaymentNote(r.retryPayment) };
+        return { status: r.status, ok: r.ok, suipayPaid: r.suipayPaid ?? null, paid: r.paid, receipt: r.receipt, data: r.data, ...retryPaymentNote(r.retryPayment), ...(r.retryAuthorization ? { retry: 'The seller failed after payment. To try again without paying twice, call passki_x402_fetch with the same url, method and body and the header authorization set to retryAuthorization. Keep it private: whoever has it can use the payment.', retryAuthorization: r.retryAuthorization } : {}), ...(r.stealth ? { stealth: r.stealth } : {}), ...(r.walrusReceipt ? { walrusReceipt: r.walrusReceipt } : {}) };
       }
       case 'passki_suipay_stealth_address': {
         const scope = str(args.scope, 'scope');
@@ -805,8 +815,11 @@ export function createAgentMcpServer(agent: PasskiAgent, opts: AgentMcpOptions =
           retryDelayMs: opts.retryDelayMs,
           ...(preferProtocol ? { preferProtocol: preferProtocol as 'x402' | 'mpp' } : {}),
           ...(Object.keys(tempo).length ? { tempo } : {}),
-        });
+          ...(typeof args.retryPayment === 'string' && args.retryPayment ? { retryPayment: args.retryPayment } : {}),
+        }).catch((e) => { if (e instanceof X402PaymentUnsettledError) return { error: e.message, retryPayment: e.retryPayment }; throw e; });
+        if ('error' in r) return { ok: false, error: r.error, ...retryPaymentNote(r.retryPayment, 'passki_dwallet_fetch') };
         return {
+          ...retryPaymentNote(r.retryPayment, 'passki_dwallet_fetch'),
           status: r.status,
           ok: r.ok,
           paid: r.paid,
