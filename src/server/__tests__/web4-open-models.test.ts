@@ -127,8 +127,116 @@ describe('Workers AI open model catalog', () => {
     expect(seen[1]?.input.reasoning_effort).toBe('low');
     expect(res.choices[0]?.message.content).toBe('Here is the $10 link for brando.');
     expect(res.choices[0]?.message.reasoning).toBe('formatted verified link');
+    expect(res.choices[0]?.message.reasoning_content).toBe('formatted verified link');
     expect(res.passki.toolTrace).toHaveLength(1);
     expect(res.passki.toolTrace[0]?.tool).toBe('create_pay_link');
+  });
+
+  test('planChat preserves assistant reasoning_content and normalizes reasoning to reasoning_content', () => {
+    const withContent = planChat({
+      model: 'deepseek-v4.1-flash-1214',
+      messages: [
+        { role: 'user', content: 'Pay link for brando $10' },
+        { role: 'assistant', content: 'Here is the link.', reasoning_content: 'need pay link' } as never,
+        { role: 'user', content: 'Make it $20 instead' },
+      ],
+    });
+    const assistant = withContent.convo.find((m) => m.role === 'assistant');
+    expect(assistant).toEqual({
+      role: 'assistant',
+      content: 'Here is the link.',
+      reasoning_content: 'need pay link',
+    });
+
+    const fromReasoning = planChat({
+      model: 'deepseek-v4.1-flash-1214',
+      messages: [
+        { role: 'user', content: 'hi' },
+        { role: 'assistant', content: 'hello', reasoning: 'thinking about hi' } as never,
+        { role: 'user', content: 'again' },
+      ],
+    });
+    expect(fromReasoning.convo.find((m) => m.role === 'assistant')).toEqual({
+      role: 'assistant',
+      content: 'hello',
+      reasoning_content: 'thinking about hi',
+    });
+  });
+
+  test('runWeb4ChatCompletion sends preserved reasoning_content upstream on env.AI.run', async () => {
+    const seen: Array<Record<string, unknown>> = [];
+    const env = {
+      AI: {
+        async run(_model: string, input: Record<string, unknown>) {
+          seen.push(input);
+          return {
+            choices: [{ message: { content: 'done', reasoning_content: 'second turn thought' } }],
+            usage: { prompt_tokens: 8, completion_tokens: 4, total_tokens: 12 },
+          };
+        },
+      },
+    };
+    const res = await runWeb4ChatCompletion(
+      {
+        model: 'deepseek-v4.1-flash-1214',
+        passki_tools: false,
+        messages: [
+          { role: 'user', content: 'hi' },
+          { role: 'assistant', content: 'hello', reasoning_content: 'first turn thought' } as never,
+          { role: 'user', content: 'again' },
+        ],
+      },
+      { mode: 'community', label: null, verifiedHandle: null, verifiedAddress: null, postQuantum: false },
+      env,
+    );
+    const messages = seen[0]?.messages as Array<Record<string, unknown>>;
+    expect(messages.find((m) => m.role === 'assistant')).toEqual({
+      role: 'assistant',
+      content: 'hello',
+      reasoning_content: 'first turn thought',
+    });
+    expect(res.choices[0]?.message.reasoning).toBe('second turn thought');
+    expect(res.choices[0]?.message.reasoning_content).toBe('second turn thought');
+  });
+
+  test('Web3 tool-calling follow-up attaches first-turn reasoning as reasoning_content', async () => {
+    const seen: Array<{ model: string; input: Record<string, unknown> }> = [];
+    let callNum = 0;
+    const env = {
+      AI: {
+        async run(model: string, input: Record<string, unknown>) {
+          seen.push({ model, input });
+          callNum++;
+          if (callNum === 1) {
+            return {
+              choices: [
+                {
+                  message: {
+                    content: '',
+                    reasoning_content: 'need pay link',
+                    tool_calls: [{ id: 'c1', function: { name: 'create_pay_link', arguments: JSON.stringify({ handle: 'brando', amountUsd: 10 }) } }],
+                  },
+                },
+              ],
+              usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+            };
+          }
+          return {
+            choices: [{ message: { content: 'Here is the $10 link for brando.', reasoning_content: 'formatted verified link' }, finish_reason: 'stop' }],
+            usage: { prompt_tokens: 20, completion_tokens: 8, total_tokens: 28 },
+          };
+        },
+      },
+    };
+    await runWeb4ChatCompletion(
+      { model: 'deepseek-v4.1-flash-1214', passki_tools: true, messages: [{ role: 'user', content: 'Pay link for brando $10' }] },
+      { mode: 'community', label: null, verifiedHandle: null, verifiedAddress: null, postQuantum: false },
+      env,
+    );
+    expect(seen).toHaveLength(2);
+    const secondMessages = seen[1]?.input.messages as Array<Record<string, unknown>>;
+    const followUpAssistant = secondMessages.find((m) => m.role === 'assistant');
+    expect(followUpAssistant?.reasoning_content).toBe('need pay link');
   });
 
   test('GET /api/ai/v1/models and GET /ai reflect updated models, and reasoning controls', async () => {
@@ -150,6 +258,8 @@ describe('Workers AI open model catalog', () => {
     expect(html).toContain('value="deepseek-v4.1-flash-1214" selected');
     expect(html).toContain('id="ai-effort"');
     expect(html).toContain('thinking-body');
+    expect(html).toContain('reasoning_content');
+    expect(html).toContain('msg.reasoning_content || msg.reasoning');
     expect(html).toContain('href="/demo"');
     expect(html).not.toContain('/?buy=deepseek'); // the buy dialog is not on master
     expect(html).not.toContain('.innerHTML');
