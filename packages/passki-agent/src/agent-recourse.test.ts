@@ -100,7 +100,7 @@ describe('agent recourse CLI flags', () => {
   const dir = mkdtempSync(join(tmpdir(), 'passki-recourse-cli-'));
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
   const run = (args: string[]) => {
-    const p = Bun.spawnSync(['bun', CLI, ...args], { env: { ...process.env, PASSKI_AGENT_DIR: dir, PASSKI_API: 'http://127.0.0.1:9', PASSKI_AGENT_KEY: '' } });
+    const p = Bun.spawnSync([process.execPath, CLI, ...args], { env: { ...process.env, PASSKI_AGENT_DIR: dir, PASSKI_API: 'http://127.0.0.1:9', PASSKI_AGENT_KEY: '' } });
     return { code: p.exitCode, out: p.stdout.toString(), err: p.stderr.toString() };
   };
 

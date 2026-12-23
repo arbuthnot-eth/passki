@@ -138,7 +138,7 @@ describe('CLI + MCP Passki anchor wiring', () => {
     const api = 'http://127.0.0.1:' + server.port;
     // Async spawn: the in-process anchor server must keep serving while the CLI runs.
     const run = async (args: string[]) => {
-      const p = Bun.spawn(['bun', CLI, ...args], { env: { ...process.env, PASSKI_RECEIPT_QUEUE_DIR: queueDir, PASSKI_AGENT_DIR: queueDir, PASSKI_AGENT_KEY: '' }, stdout: 'pipe', stderr: 'pipe' });
+      const p = Bun.spawn([process.execPath, CLI, ...args], { env: { ...process.env, PASSKI_RECEIPT_QUEUE_DIR: queueDir, PASSKI_AGENT_DIR: queueDir, PASSKI_AGENT_KEY: '' }, stdout: 'pipe', stderr: 'pipe' });
       const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
       return { code, out, err };
     };

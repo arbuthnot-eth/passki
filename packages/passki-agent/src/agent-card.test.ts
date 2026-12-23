@@ -28,7 +28,7 @@ await Bun.write(dir + '/cli-owner.json', JSON.stringify(owner.toKeyFile()));
 await Bun.write(dir + '/cli-bot.json', JSON.stringify(agent.toKeyFile()));
 
 async function cli(...args: string[]) {
-  const p = Bun.spawn(['bun', new URL('./cli.ts', import.meta.url).pathname, ...args, '--api', api], { env: { ...process.env, PASSKI_AGENT_DIR: dir }, stdout: 'pipe', stderr: 'pipe' });
+  const p = Bun.spawn([process.execPath, new URL('./cli.ts', import.meta.url).pathname, ...args, '--api', api], { env: { ...process.env, PASSKI_AGENT_DIR: dir }, stdout: 'pipe', stderr: 'pipe' });
   const [stdout, stderr, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
   let json: Record<string, unknown> = {};
   try { const parts = stdout.trim().split(/\n(?=\{)/); json = JSON.parse(parts[parts.length - 1]!); } catch { /* ignore */ }

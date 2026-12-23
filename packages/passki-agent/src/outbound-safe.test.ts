@@ -123,7 +123,7 @@ describe('passki-agent CLI whoami / ai-usage outbound requests', () => {
   afterAll(() => { server.stop(true); rmSync(dir, { recursive: true, force: true }); });
 
   async function run(args: string[], apiBase = api) {
-    const p = Bun.spawn(['bun', CLI, ...args], {
+    const p = Bun.spawn([process.execPath, CLI, ...args], {
       env: { ...process.env, PASSKI_AGENT_DIR: dir, PASSKI_API: apiBase, PASSKI_AGENT_KEY: '' }, stdout: 'pipe', stderr: 'pipe',
     });
     const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);

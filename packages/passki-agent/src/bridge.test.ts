@@ -32,7 +32,7 @@ beforeAll(() => {
 afterAll(() => server.stop(true));
 
 const cli = async (...argv: string[]) => {
-  const p = Bun.spawn(['bun', new URL('./cli.ts', import.meta.url).pathname, ...argv, '--api', api], { stdout: 'pipe', stderr: 'pipe', env: { ...process.env, PASSKI_OPERATOR_TOKEN: '' } });
+  const p = Bun.spawn([process.execPath, new URL('./cli.ts', import.meta.url).pathname, ...argv, '--api', api], { stdout: 'pipe', stderr: 'pipe', env: { ...process.env, PASSKI_OPERATOR_TOKEN: '' } });
   const [stdout, stderr, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
   return { stdout, stderr, code, json: () => JSON.parse(stdout) };
 };

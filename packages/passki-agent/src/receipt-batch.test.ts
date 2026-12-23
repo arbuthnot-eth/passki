@@ -98,7 +98,7 @@ describe('Walrus 1,000-shard RedStuff encoded-size floor + amortized $ tip per r
   });
 
   test('CLI walrus-relay --receipts N prints the amortized $ tip (live relay or offline failure)', async () => {
-    const proc = Bun.spawnSync(['bun', 'run', 'packages/passki-agent/src/cli.ts', 'walrus-relay', '--bytes', '2048', '--receipts', 'abc'], {
+    const proc = Bun.spawnSync([process.execPath, 'run', 'packages/passki-agent/src/cli.ts', 'walrus-relay', '--bytes', '2048', '--receipts', 'abc'], {
       cwd: join(import.meta.dir, '../../..'), stdout: 'pipe', stderr: 'pipe',
     });
     expect(proc.exitCode).toBe(1);
@@ -292,7 +292,7 @@ describe('passki-receipt-batch/v1 verification and tamper detection', () => {
 describe('CLI + MCP batched receipts', () => {
   const CLI = join(import.meta.dir, 'cli.ts');
   function run(args: string[], queueDir: string, input?: string) {
-    const p = Bun.spawnSync(['bun', CLI, ...args], {
+    const p = Bun.spawnSync([process.execPath, CLI, ...args], {
       env: { ...process.env, PASSKI_RECEIPT_QUEUE_DIR: queueDir, PASSKI_AGENT_DIR: queueDir, PASSKI_API: 'http://127.0.0.1:9', PASSKI_AGENT_KEY: '' },
       stdin: input != null ? new TextEncoder().encode(input) : undefined,
     });

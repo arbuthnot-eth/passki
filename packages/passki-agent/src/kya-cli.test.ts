@@ -13,7 +13,7 @@ const agent = PasskiAgent.from({ ...PasskiAgent.generate().toKeyFile(), name: 'k
 writeFileSync(join(dir, 'kya-cli-bot.json'), JSON.stringify(agent.toKeyFile()), { mode: 0o600 });
 
 function run(args: string[]) {
-  const p = Bun.spawnSync(['bun', CLI, ...args], {
+  const p = Bun.spawnSync([process.execPath, CLI, ...args], {
     env: { ...process.env, PASSKI_AGENT_DIR: dir, PASSKI_API: 'http://127.0.0.1:9', PASSKI_AGENT_KEY: '' },
   });
   return { code: p.exitCode, out: p.stdout.toString(), err: p.stderr.toString() };

@@ -8,7 +8,7 @@ const dir = mkdtempSync(join(tmpdir(), 'passki-agent-cli-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 function run(args: string[], input?: string) {
-  const p = Bun.spawnSync(['bun', CLI, ...args], {
+  const p = Bun.spawnSync([process.execPath, CLI, ...args], {
     env: { ...process.env, PASSKI_AGENT_DIR: dir, PASSKI_API: 'http://127.0.0.1:9', PASSKI_AGENT_KEY: '' },
     stdin: input != null ? new TextEncoder().encode(input) : undefined,
   });
