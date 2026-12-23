@@ -11,8 +11,7 @@
  * by the addresses that have sent messages or been added explicitly.
  */
 
-import { Agent } from 'agents';
-import type { Connection, ConnectionContext, WSMessage } from 'partyserver';
+import { Agent, type Connection, type ConnectionContext, type WSMessage } from 'agents';
 
 /** Wire-format attachment record from @mysten/sui-stack-messaging. */
 interface StoredAttachment {
