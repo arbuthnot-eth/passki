@@ -222,14 +222,14 @@ export const CAPABILITIES: readonly Capability[] = [
   },
   {
     id: 'workers-ai.chat', category: 'workers-ai', title: 'Cloudflare Workers AI chat completions',
-    summary: 'OpenAI-compatible chat completions on open-weight models. Boundary KYA enriches every response; X-Passki-Require-KYA: strict requires declared ML-DSA-65 identity.',
+    summary: 'OpenAI-compatible chat completions (JSON and stream: true SSE, compatible with Brave Leo BYOM) on open-weight models. Boundary KYA enriches every response; X-Passki-Require-KYA: strict requires declared ML-DSA-65 identity.',
     endpoints: [
-      { method: 'POST', path: '/api/ai/v1/chat/completions', execute: 'plan', note: 'Body { model, messages, max_tokens? }; stream: false.' },
+      { method: 'POST', path: '/api/ai/v1/chat/completions', execute: 'plan', note: 'Body { model, messages, max_tokens?, stream? }; supports SSE streaming and $0.50 prepaid passes via Authorization: Bearer <secret> (16 KB prompt cap, 1x models).' },
       { method: 'GET', path: '/api/ai/v1/usage', execute: 'plan', note: 'Caller usage; signed agents sign an empty body.' },
     ],
-    priceUsd: '$0.00 per call (free within daily token quota)', auth: 'optional X-Passki-Name/-Address/-Timestamp/-Signature (ML-DSA-65) for a higher quota',
+    priceUsd: '$0.00 per call (free within daily token quota), or $0.50 prepaid pass (100 calls)', auth: 'optional Authorization: Bearer <pass-secret> (prepaid pass) or X-Passki-Name/-Address/-Timestamp/-Signature (ML-DSA-65) for a higher quota',
     kya: 'RFC 9421 Signature/Signature-Input; response X-Passki-KYA-Decision, X-Passki-KYA-Agent, X-Passki-KYA-Risk-Score; strict via X-Passki-Require-KYA: strict',
-    keywords: ['ai', 'chat', 'completions', 'inference', 'workers ai', 'llm', 'cloudflare', 'boundary'],
+    keywords: ['ai', 'chat', 'completions', 'inference', 'workers ai', 'llm', 'cloudflare', 'boundary', 'stream', 'sse', 'brave', 'leo', 'byom'],
   },
   {
     id: 'x402.fetch', category: 'x402', title: 'x402 payments (Sui / Base)',

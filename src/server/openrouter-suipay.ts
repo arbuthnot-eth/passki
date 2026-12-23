@@ -44,19 +44,22 @@ export const PASS_DAYS = 30;
 /** Shown before anyone pays: the hash is public, so a secret that can be guessed can be spent by someone else. */
 const PASS_SECRET_HELP = 'Make a random secret with: openssl rand -hex 32. End the address with the SHA-256 of that text (64 lowercase hex characters), and keep the secret private and safe: the hash is public, so a short or guessable secret can be stolen, and a lost secret cannot be recovered.';
 export const OPENROUTER_PAYOUT_LABEL = 'brando';
-const MAX_PROMPT_BYTES = 16_000;
+export const PASS_MAX_PROMPT_BYTES = 16_000;
+const MAX_PROMPT_BYTES = PASS_MAX_PROMPT_BYTES;
 /** Without this it can say it is another company's model. The caller's own messages follow it unchanged. */
 export const DEEPSEEK_IDENTITY = 'You are DeepSeek V4.1 Flash, a model made by DeepSeek. If you are asked which model you are or who made you, say that. Otherwise do not bring it up.';
 /** The model's thinking counts too. Too few and it can stop before it answers. */
 const MAX_OUTPUT_TOKENS = 2048;
-const LEDGER_NAME = 'merchant:openrouter-deepseek-v41-flash';
+export const PASS_LEDGER_NAME = 'merchant:openrouter-deepseek-v41-flash';
+const LEDGER_NAME = PASS_LEDGER_NAME;
 
 /** A payment is good for a day: if DeepSeek is down, the payer can come back with it. Each digest still works once. */
 const MAX_PAYMENT_AGE_MS = 24 * 60 * 60_000;
 /** For each provider. Both together must fit inside one payment try (TRY_MS in payment-tries.ts). */
 const UPSTREAM_TIMEOUT_MS = 60_000;
 
-type OpenRouterLedger = Pick<PasskiLicenseLedger, 'begin' | 'finish' | 'giveBack' | 'buyPass' | 'passBalance' | 'takeCall' | 'callDone' | 'giveCallBack'>;
+export type PassLedger = Pick<PasskiLicenseLedger, 'passBalance' | 'takeCall' | 'callDone' | 'giveCallBack'>;
+type OpenRouterLedger = Pick<PasskiLicenseLedger, 'begin' | 'finish' | 'giveBack' | 'buyPass'> & PassLedger;
 
 /** Whether DeepSeek answered lately. Kept per Worker instance. Only the result: a Worker can't wait on another request's fetch. */
 export interface UpstreamHealth { ok: boolean; until: number; checkingUntil?: number }
@@ -228,10 +231,23 @@ function completionBody({ data, provider }: Answer) {
   };
 }
 
-const passHash = async (secret: string) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(secret)))].map((b) => b.toString(16).padStart(2, '0')).join('');
+export const hashPassSecret = async (secret: string) =>
+  [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(secret)))].map((b) => b.toString(16).padStart(2, '0')).join('');
+const passHash = hashPassSecret;
 // Any secret works: refusing one here would strand calls already paid for.
-const passOk = (secret: string) => secret.length > 0 && secret.length <= 1024;
-const badPass = () => json({ error: { message: 'X-Passki-Pass must be your pass secret', type: 'invalid_request' } }, 400);
+export const isPassSecretValid = (secret: string) => secret.length > 0 && secret.length <= 1024;
+const passOk = isPassSecretValid;
+/** Extract a prepaid pass secret from X-Passki-Pass or Authorization: Bearer (e.g. Brave Leo's API key field). */
+export function extractPassSecret(headers: Headers): { secret: string; source: 'x-passki-pass' | 'bearer' } | null {
+  const explicit = headers.get('x-passki-pass');
+  if (explicit !== null) return { secret: explicit, source: 'x-passki-pass' };
+  const auth = headers.get('authorization');
+  if (auth !== null && /^bearer(?:\s+|$)/i.test(auth.trimStart())) {
+    return { secret: auth.trimStart().replace(/^bearer\s*/i, '').trim(), source: 'bearer' };
+  }
+  return null;
+}
+const badPass = () => json({ error: { message: 'Send your pass secret in X-Passki-Pass or Authorization: Bearer', type: 'invalid_request' } }, 400);
 const showPass = (b: { left: number; expiresAt: number }) => ({ callsLeft: b.left, expiresAt: new Date(b.expiresAt).toISOString() });
 
 async function answerWithPass(secret: string, messages: ChatMessage[], env: OpenRouterSuiPayEnv, deps: OpenRouterSuiPayDeps): Promise<Response> {
@@ -256,7 +272,8 @@ async function answerWithPass(secret: string, messages: ChatMessage[], env: Open
 
 export async function handlePassBalance(request: Request, env: OpenRouterSuiPayEnv, deps: Pick<OpenRouterSuiPayDeps, 'getLedger'> = {}): Promise<Response> {
   if (!env.PASSKI_LICENSE_LEDGER) return json({ error: { message: 'Payment ledger unavailable', type: 'unavailable' } }, 503);
-  const secret = request.headers.get('x-passki-pass') ?? '';
+  const extracted = extractPassSecret(request.headers);
+  const secret = extracted?.secret ?? '';
   if (!passOk(secret)) return badPass();
   const b = await (await (deps.getLedger ?? defaultLedgerLookup)(env.PASSKI_LICENSE_LEDGER, LEDGER_NAME)).passBalance(await passHash(secret));
   return b ? json({ pass: showPass(b) }) : json({ error: { message: 'There is no pass for this secret', type: 'pass_unknown' } }, 404);

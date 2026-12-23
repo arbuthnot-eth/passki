@@ -902,7 +902,7 @@ const AI_CORS = {
   'access-control-allow-origin': '*',
   'access-control-allow-methods': 'GET, POST, OPTIONS',
   'access-control-allow-headers': 'content-type, authorization, x-passki-name, x-passki-address, x-passki-timestamp, x-passki-signature, signature, signature-input, content-digest, x-passki-agent, x-passki-amount-usd, x-passki-require-kya, x-passki-pass',
-  'access-control-expose-headers': 'x-passki-tokens-remaining, x-passki-kya-decision, x-passki-kya-agent, x-passki-kya-risk-score, x-passki-kya-posture, www-authenticate',
+  'access-control-expose-headers': 'x-passki-tokens-remaining, x-passki-pass-calls-left, x-passki-kya-decision, x-passki-kya-agent, x-passki-kya-risk-score, x-passki-kya-posture, www-authenticate',
 };
 const withAiCors = (res: Response) => {
   const h = new Headers(res.headers);
@@ -942,7 +942,12 @@ app.get('/api/ai/v1/models', async (c) => {
 });
 app.post('/api/ai/v1/chat/completions', async (c) => {
   const { handleChatCompletionsRequest } = await import('./web4-open-models.js');
-  return _aiBoundary(c, () => handleChatCompletionsRequest(c.req.raw, c.env, (label) => _loginNameAddresses(c.env, label)));
+  let waitUntil: ((p: Promise<unknown>) => void) | undefined;
+  try {
+    const ctx = c.executionCtx;
+    if (ctx && typeof ctx.waitUntil === 'function') waitUntil = (p) => ctx.waitUntil(p);
+  } catch { /* test env without ExecutionContext */ }
+  return _aiBoundary(c, () => handleChatCompletionsRequest(c.req.raw, c.env, (label) => _loginNameAddresses(c.env, label), undefined, { waitUntil }));
 });
 app.get('/api/ai/v1/openrouter/deepseek-v4.1-flash-1214', async (c) => {
   const { handleOpenRouterTerms } = await import('./openrouter-suipay.js');
