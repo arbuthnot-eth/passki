@@ -19,12 +19,15 @@ import type { PasskiLicenseLedger } from './agents/passki-license-ledger.js';
 import {
   OPENROUTER_PAID_ENTRIES,
   OPENROUTER_ROUTE_PATH,
+  PAID_MODELS,
+  PAID_SWITCHER_PATH,
   PASS_CALLS,
   PASS_LEDGER_NAME,
   PASS_MAX_PROMPT_BYTES,
   extractPassSecret,
   hashPassSecret,
   isPassSecretValid,
+  type PaidModelSpec,
   type PassLedger,
 } from './openrouter-suipay.js';
 import { resolveHandleProfile, normalizeHandleLabel, parsePaymentAmountUsd } from './handle-profile.js';
@@ -1696,12 +1699,36 @@ function escHtml(s: string): string {
     .replace(/'/g, '&#39;');
 }
 
+const usdPrice = (micros: number) => '$' + String(micros / 1e6);
+
+function paidModelOption(m: PaidModelSpec, selected: boolean): string {
+  const price = usdPrice(m.priceUsdcMicros);
+  const kya = usdPrice(m.declaredAgentPriceUsdcMicros);
+  return `<option value="${escHtml(m.id)}"${selected ? ' selected' : ''} data-price="${escHtml(price)}" data-kya="${escHtml(kya)}">${escHtml(m.name)} · ${escHtml(price)} · KYA ${escHtml(kya)}</option>`;
+}
+
+function paidCurlSnippet(modelId: string): string {
+  return `curl https://passki.xyz${PAID_SWITCHER_PATH} \\
+  -H 'content-type: application/json' \\
+  -d '{"model":"${modelId}","prompt":"Hello from Passki"}'`;
+}
+
 /** Interactive Web4 Open-Model Console HTML (`GET /ai`). */
 export function renderWeb4AiConsoleHtml(): string {
   const modelOptions = OPEN_MODELS.map(
     (m) =>
       `<option value="${escHtml(m.id)}"${m.id === 'deepseek-v4.1-flash-1214' ? ' selected' : ''}${m.defaultReasoningEffort ? ' data-reasoning="1"' : ''}>${escHtml(m.name)} · ${escHtml(m.license)}${m.supportsTools ? ' · Web3 Tools' : ''}</option>`,
   ).join('');
+  const cfPaid = PAID_MODELS.filter((m) => m.cfModel);
+  const orPaid = PAID_MODELS.filter((m) => !m.cfModel);
+  const defaultPaid = PAID_MODELS[0]!;
+  const paidOptions =
+    `<optgroup label="Cloudflare Open Frontier">${cfPaid.map((m) => paidModelOption(m, m.id === defaultPaid.id)).join('')}</optgroup>` +
+    `<optgroup label="OpenRouter Frontier">${orPaid.map((m) => paidModelOption(m, false)).join('')}</optgroup>`;
+  const paidRows = [...cfPaid, ...orPaid].map((m) => {
+    const group = m.cfModel ? 'Cloudflare Open Frontier' : 'OpenRouter Frontier';
+    return `<tr><td>${escHtml(m.name)}</td><td><code>${escHtml(m.id)}</code></td><td>${escHtml(group)}</td><td>${escHtml(usdPrice(m.priceUsdcMicros))}</td><td>${escHtml(usdPrice(m.declaredAgentPriceUsdcMicros))}</td></tr>`;
+  }).join('');
 
   return `<!doctype html>
 <html lang="en">
@@ -1709,7 +1736,7 @@ export function renderWeb4AiConsoleHtml(): string {
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>Passki AI — open models for people and agents</title>
-  <meta name="description" content="Use open-weight models (Llama 3.3 70B, DeepSeek V4.1 Flash 1214, Qwen 2.5 Coder, Gemma 4 26B) through an OpenAI-compatible API. No API key: agents sign requests with their .passki.eth post-quantum key." />
+  <meta name="description" content="Chat with 9 free Cloudflare models, or pay per call for 14 frontier models over SuiPay and x402. No API key: agents sign requests with their .passki.eth post-quantum key." />
   <link rel="canonical" href="https://passki.xyz/ai" />
   <meta property="og:title" content="Passki AI — open models for people and agents" />
   <meta property="og:description" content="OpenAI-compatible open-weight models. No API key: agents sign with their .passki.eth post-quantum key and get receipts for every call." />
@@ -1736,7 +1763,9 @@ export function renderWeb4AiConsoleHtml(): string {
     .card { background:rgba(11,18,34,0.88); border:1px solid var(--line); border-radius:18px; padding:18px; margin-bottom:14px; backdrop-filter:blur(10px); }
     .controls { display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between; margin-bottom:12px; }
     .control-group { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
-    select { background:#0f172a; color:#f8fafc; border:1px solid var(--line); border-radius:10px; padding:9px 12px; font-size:0.84rem; max-width:100%; }
+    select { background:#0f172a; color:#f8fafc; border:1px solid var(--line); border-radius:10px; padding:9px 12px; font-size:0.84rem; max-width:100%; width:min(100%, 28rem); }
+    .control-group, .control-group > div { min-width:0; max-width:100%; }
+    .table-wrap { overflow-x:auto; max-width:100%; -webkit-overflow-scrolling:touch; }
     .toggle { display:inline-flex; align-items:center; gap:8px; font-size:0.82rem; color:#cbd5e1; cursor:pointer; }
     .prompts { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:14px; }
     .chip { background:rgba(59,130,246,0.12); border:1px solid rgba(96,165,250,0.35); color:#dbeafe; border-radius:999px; padding:6px 12px; font-size:0.78rem; cursor:pointer; }
@@ -1759,6 +1788,15 @@ export function renderWeb4AiConsoleHtml(): string {
     pre { margin:10px 0 0; padding:12px; border-radius:10px; background:#070c18; border:1px solid var(--line); overflow-x:auto; font-size:0.78rem; color:#bae6fd; line-height:1.5; }
     .sec-h { margin:0 0 6px; font-size:0.98rem; }
     .sec-p { margin:0; font-size:0.82rem; color:var(--muted); line-height:1.5; }
+    .picker-label { display:block; font-size:0.72rem; font-family:ui-monospace,monospace; font-weight:700; letter-spacing:0.08em; color:#38bdf8; margin-bottom:6px; }
+    .paid-meta { display:flex; flex-wrap:wrap; gap:10px 16px; margin:10px 0 8px; font-size:0.84rem; color:#cbd5e1; }
+    .paid-meta strong { color:#fff; }
+    .copy-row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:10px; }
+    .btn-ghost { padding:8px 12px; border-radius:10px; border:1px solid var(--line); background:rgba(255,255,255,0.04); color:#dbeafe; font-weight:700; font-size:0.8rem; cursor:pointer; }
+    table.paid-table { width:100%; border-collapse:collapse; margin-top:12px; font-size:0.78rem; }
+    table.paid-table th, table.paid-table td { text-align:left; padding:7px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+    table.paid-table th { color:#93c5fd; font-weight:700; }
+    table.paid-table td { color:#e2e8f0; }
   </style>
 </head>
 <body>
@@ -1775,15 +1813,18 @@ export function renderWeb4AiConsoleHtml(): string {
     </header>
 
     <section class="hero">
-      <div class="kicker">OPEN MODELS &middot; CLOUDFLARE WORKERS AI &middot; FOR PEOPLE AND AGENTS</div>
-      <h1>DeepSeek V4.1 Flash 1214 &amp; open models, signed by your agent&rsquo;s name.</h1>
-      <p class="sub">Open-weight models (DeepSeek V4.1 Flash 1214, Llama 3.3 70B, Qwen 2.5 Coder, Gemma 4 26B) on Cloudflare Workers AI, with read-only Passki tools: resolve a name, audit a <code>.eth</code> name, check a post-quantum key, build a payment link. Free within a daily token limit; agents that sign with their <code>.passki.eth</code> key get a higher limit and a receipt for every call.</p>
+      <div class="kicker">9 FREE MODELS &middot; 14 PAID FRONTIER MODELS &middot; FOR PEOPLE AND AGENTS</div>
+      <h1>Pick a free model, or pay per call for frontier models.</h1>
+      <p class="sub">Nine free Cloudflare models, including Inkling 2 Small and Llama 4 Scout, with read-only Passki tools: resolve a name, audit a <code>.eth</code> name, check a post-quantum key, build a payment link. Free within a daily token limit; agents that sign with their <code>.passki.eth</code> key get a higher limit and a receipt for every call. Fourteen paid models run over SuiPay or Base x402.</p>
     </section>
 
     <section class="card">
       <div class="controls">
         <div class="control-group">
-          <select id="ai-model" aria-label="Choose open-weight model">${modelOptions}</select>
+          <div>
+            <label class="picker-label" for="ai-model">FREE MODELS &middot; 9 ON CLOUDFLARE</label>
+            <select id="ai-model" aria-label="Choose a free Cloudflare model">${modelOptions}</select>
+          </div>
           <select id="ai-effort" aria-label="Reasoning effort">
             <option value="low" selected>Reasoning: Low (default)</option>
             <option value="none">Reasoning: Off (fastest)</option>
@@ -1824,9 +1865,26 @@ API key:            &lt;optional: paste your $0.50 prepaid pass secret&gt;</pre>
     </section>
 
     <section class="card">
-      <h2 class="sec-h">Paid models &middot; from $0.005 per call</h2>
-      <p class="sec-p" style="margin-bottom:12px">Pay per call in USDC on Base mainnet over x402 v2 (<code>eip155:8453</code>, same rail as Brave Search) or on Sui mainnet over Sui Agent Payments (SuiPay MPP). Switch models with <code>POST /api/ai/v1/openrouter/chat/completions</code> and <code>body.model</code> (DeepSeek V4.1 Flash 1214, GLM-5.3, Inkling 2 Small, Gemma 4 26B, Gemma 4 31B, Claude Sonnet 5.6, Grok 4.7, GPT-5.6 Terra, and more). DeepSeek also sells a $0.50 prepaid pass for 100 calls. No account, no API key.</p>
-      <a class="btn" href="/demo" style="display:inline-block;text-decoration:none">See a live paid call</a>
+      <h2 class="sec-h">Paid models &middot; 14 SuiPay / x402 models from $0.005 per call</h2>
+      <p class="sec-p" style="margin-bottom:12px">Pay per call in USDC on Base mainnet over x402 v2 (<code>eip155:8453</code>, same rail as Brave Search) or on Sui mainnet over Sui Agent Payments (SuiPay MPP). Switch models with <code>POST /api/ai/v1/openrouter/chat/completions</code> and <code>body.model</code>. Agents that prove a Passki KYA identity pay the discounted price. DeepSeek also sells a $0.50 prepaid pass for 100 calls. No account, no API key.</p>
+      <label class="picker-label" for="paid-model">PAID MODEL PICKER</label>
+      <select id="paid-model" aria-label="Choose a paid SuiPay model">${paidOptions}</select>
+      <div class="paid-meta">
+        <span>Price: <strong id="paid-price">${escHtml(usdPrice(defaultPaid.priceUsdcMicros))}</strong> USDC / call</span>
+        <span>KYA price: <strong id="paid-kya">${escHtml(usdPrice(defaultPaid.declaredAgentPriceUsdcMicros))}</strong> USDC / call</span>
+      </div>
+      <p class="sec-p">Copy this switcher call. It updates when you pick a paid model. An unpaid POST returns HTTP 402 with the payment offer.</p>
+      <pre id="paid-curl">${escHtml(paidCurlSnippet(defaultPaid.id))}</pre>
+      <div class="copy-row">
+        <button type="button" class="btn-ghost" id="copy-paid-curl">Copy curl</button>
+        <a class="btn" href="/demo" style="display:inline-block;text-decoration:none">See a live paid call</a>
+      </div>
+      <div class="table-wrap">
+        <table class="paid-table">
+          <thead><tr><th>Model</th><th>Id</th><th>Group</th><th>USDC</th><th>KYA</th></tr></thead>
+          <tbody>${paidRows}</tbody>
+        </table>
+      </div>
     </section>
 
     <section class="card">
@@ -1873,7 +1931,35 @@ node passki-agent.mjs fetch juno-agent \\
       var modelSel = document.getElementById('ai-model');
       var effortSel = document.getElementById('ai-effort');
       var toolsBox = document.getElementById('ai-tools');
+      var paidSel = document.getElementById('paid-model');
+      var paidPrice = document.getElementById('paid-price');
+      var paidKya = document.getElementById('paid-kya');
+      var paidCurl = document.getElementById('paid-curl');
+      var copyPaid = document.getElementById('copy-paid-curl');
       var history = [];
+
+      function paidCurlText(id) {
+        return "curl https://passki.xyz/api/ai/v1/openrouter/chat/completions \\\\\\n  -H 'content-type: application/json' \\\\\\n  -d '{\\"model\\":\\"" + id + "\\",\\"prompt\\":\\"Hello from Passki\\"}'";
+      }
+      function syncPaidPicker() {
+        if (!paidSel) return;
+        var opt = paidSel.options[paidSel.selectedIndex];
+        if (paidPrice) paidPrice.textContent = (opt && opt.getAttribute('data-price')) || '';
+        if (paidKya) paidKya.textContent = (opt && opt.getAttribute('data-kya')) || '';
+        if (paidCurl) paidCurl.textContent = paidCurlText(paidSel.value);
+      }
+      if (paidSel) {
+        paidSel.addEventListener('change', syncPaidPicker);
+        syncPaidPicker();
+      }
+      if (copyPaid && paidCurl) {
+        copyPaid.addEventListener('click', function () {
+          var text = paidCurl.textContent || '';
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).then(function () { copyPaid.textContent = 'Copied'; setTimeout(function () { copyPaid.textContent = 'Copy curl'; }, 1200); });
+          }
+        });
+      }
 
       function syncEffortVisibility() {
         var opt = modelSel.options[modelSel.selectedIndex];
