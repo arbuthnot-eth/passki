@@ -77,6 +77,7 @@ interface Env {
   AI_DAILY_TOKENS_NAMED?: string;
   AI_DAILY_TOKENS_GLOBAL?: string;
   PASSKI_LICENSE_LEDGER?: DurableObjectNamespace<import('./agents/passki-license-ledger.js').PasskiLicenseLedger>;
+  BATTLEWORLD_ARENA?: DurableObjectNamespace<import('./agents/battleworld-arena.js').BattleworldArena>;
   LICENSE_SUI_NETWORK?: string;
   EMAIL?: { send(message: unknown): Promise<{ messageId?: string } | void> };
   ULTRON_STEALTH_META_ADDRESS?: string;
@@ -969,6 +970,36 @@ app.get('/api/ai/v1/usage', async (c) => {
 app.get('/ai', async (c) => {
   const { renderWeb4AiConsoleHtml } = await import('./web4-open-models.js');
   return c.html(renderWeb4AiConsoleHtml());
+});
+
+// ── Battleworld: hash-only post-quantum duel arena ──
+app.get('/battleworld', async (c) => {
+  const { renderBattleworldHtml } = await import('./battleworld-page.js');
+  return c.html(renderBattleworldHtml());
+});
+app.options('/api/battleworld', async (c) => {
+  const { handleBattleworld } = await import('./battleworld.js');
+  return handleBattleworld(c.req.raw, c.env, { resolveName: (label) => _loginNameAddresses(c.env, label) });
+});
+app.options('/api/battleworld/*', async (c) => {
+  const { handleBattleworld } = await import('./battleworld.js');
+  return handleBattleworld(c.req.raw, c.env, { resolveName: (label) => _loginNameAddresses(c.env, label) });
+});
+app.all('/api/battleworld', async (c) => {
+  const { handleBattleworld } = await import('./battleworld.js');
+  const { verifiedAgentName } = await import('./ai-boundary-kya.js');
+  return _aiBoundary(c, (kya) => handleBattleworld(c.req.raw, c.env, {
+    resolveName: (label) => _loginNameAddresses(c.env, label),
+    declaredAgent: verifiedAgentName(kya),
+  }));
+});
+app.all('/api/battleworld/*', async (c) => {
+  const { handleBattleworld } = await import('./battleworld.js');
+  const { verifiedAgentName } = await import('./ai-boundary-kya.js');
+  return _aiBoundary(c, (kya) => handleBattleworld(c.req.raw, c.env, {
+    resolveName: (label) => _loginNameAddresses(c.env, label),
+    declaredAgent: verifiedAgentName(kya),
+  }));
 });
 
 // ── Pay-per-use licensing demo (Sui testnet): agents pay creators over x402 ──
@@ -3900,3 +3931,4 @@ export { IntentRegistry } from './agents/intent-registry.js';
 export { PasskiX402Hub } from './agents/passki-x402-hub.js';
 export { PasskiAiAgent } from './agents/passki-ai-agent.js';
 export { PasskiLicenseLedger } from './agents/passki-license-ledger.js';
+export { BattleworldArena } from './agents/battleworld-arena.js';

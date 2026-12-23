@@ -99,6 +99,22 @@ export const CAPABILITIES: readonly Capability[] = [
     keywords: ['deepseek', 'deepseek-v4.1-flash-1214', '1214', 'flash', 'openrouter', 'suipay', 'ai', 'chat', 'completions', 'paid', 'stealth', 'usdc'],
   },
   {
+    id: 'suipay.battleworld', category: 'suipay', title: 'Battleworld hash-duel arena',
+    summary: 'Play or host a hash-only post-quantum duel: 512-bit dual SHA3 commitments, reverse hash chains, HTTP 402 tickets.',
+    endpoints: [
+      { method: 'GET', path: '/api/battleworld', execute: 'read', note: 'Terms, paper, ticket price, and endpoints.' },
+      { method: 'GET', path: '/api/battleworld/arenas', execute: 'read', note: 'Recent public arenas.' },
+      { method: 'POST', path: '/api/battleworld/arenas', execute: 'plan', note: 'Create an arena. 402 SuiPay offer ($0.01 USDC, $0.008 with verified KYA), then retry with Authorization: Payment <proof>.' },
+      { method: 'POST', path: '/api/battleworld/verify', execute: 'plan', note: 'Recompute a completed duel from the published openings.' },
+    ],
+    cli: ['passki-agent fetch <agent> https://passki.xyz/api/battleworld/arenas --method POST --data \'{"identity":"<agent>.passki.eth","tickets":1}\' --suipay-grant <id> --stealth --sponsor-gas'],
+    mcp: ['passki_suipay_fetch'],
+    priceUsd: '$0.01 USDC ticket ($0.008 with verified ML-DSA-65 KYA)',
+    auth: 'SuiPay Authorization: Payment <proof> for create/join; practice and verify are free',
+    kya: 'optional RFC 9421; verified agents get the declared ticket price',
+    keywords: ['battleworld', 'duel', 'lottery', 'hash', 'sha3', 'post-quantum', 'suipay', '402'],
+  },
+  {
     id: 'suipay.stealth', category: 'stealth', title: 'Stealth SuiPay',
     summary: 'Settle SuiPay as an app-scoped (per-merchant) ML-DSA-65 stealth address so the merchant and payment tx never see the main palias address.',
     endpoints: [],
