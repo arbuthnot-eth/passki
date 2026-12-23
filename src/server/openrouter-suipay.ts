@@ -16,6 +16,7 @@
  * The upstream URL and model are constants; nothing in the request can redirect them.
  * Both routes sit behind the /api/ai/v1 RFC 9421 KYA boundary (see index.ts).
  */
+import { recordUsage, usdcMicrosToUsd, type UsageDataset } from './usage-stat.js';
 import { normalizeSuiAddress } from '@mysten/sui/utils';
 import { getAddress, isAddress, type Address, type Hex } from 'viem';
 import { SUIPAY_MAINNET_PACKAGE, SUIPAY_USDC } from '../suipay.js';
@@ -319,6 +320,7 @@ export interface OpenRouterSuiPayEnv {
   X402_FACILITATOR_URL?: string;
   X402_FACILITATOR_API_KEY?: string;
   AI_BASE_PAYOUT_ADDRESS?: string;
+  USAGE_STATS?: UsageDataset;
 }
 
 export interface OpenRouterSuiPayDeps {
@@ -624,6 +626,7 @@ async function answerWithPass(secret: string, parsed: ParsedPrompt, env: OpenRou
   try {
     const answer = await askFor(env, deps, parsed, spec);
     await Promise.resolve(ledger.callDone(call.token)).catch(() => {});
+    recordUsage(env.USAGE_STATS, 'pass_call', spec.id);
     if (parsed.stream) return completionSseResponse(answer, { 'x-passki-pass-calls-left': String(call.left) }, clock(), spec.id);
     return json({ ...completionBody(answer), pass: { callsLeft: call.left } }, 200, { 'x-passki-pass-calls-left': String(call.left) });
   } catch (err) {
@@ -721,6 +724,7 @@ export async function handleBuyPass(request: Request, env: OpenRouterSuiPayEnv, 
         ...settlementStore(ledger, requestHash),
         isKnownRetry: async (ledgerKey) => (ledger.hasPassBuy ? Boolean(await ledger.hasPassBuy(ledgerKey, hash)) : false),
         consumeDigest: async (ledgerKey, check) => {
+          const repeat = ledger.hasPassBuy ? Boolean(await ledger.hasPassBuy(ledgerKey, hash)) : false;
           balance = await ledger.buyPass({
             id: `pass_${check.txHash.slice(2, 18)}`,
             createdAt: clock(),
@@ -736,6 +740,7 @@ export async function handleBuyPass(request: Request, env: OpenRouterSuiPayEnv, 
             network: CAIP2_BASE_MAINNET,
             explorer: `https://basescan.org/tx/${check.txHash}`,
           }, hash, PASS_CALLS, clock() + PASS_DAYS * 86_400_000);
+          if (balance !== null && !repeat) recordUsage(env.USAGE_STATS, 'pass_buy', DEFAULT_PAID_MODEL_ID, 'base-x402', usdcMicrosToUsd(check.paid));
           return balance !== null;
         },
       },
@@ -780,11 +785,13 @@ export async function handleBuyPass(request: Request, env: OpenRouterSuiPayEnv, 
   }, {
     fetchTx: deps.fetchSuiPayTx,
     consumeDigest: async (digest, check) => {
+      const repeat = ledger.hasPassBuy ? Boolean(await ledger.hasPassBuy(digest, hash)) : false;
       balance = await ledger.buyPass({
         id: `pass_${digest.slice(0, 16)}`, createdAt: clock(), creator: `${OPENROUTER_PAYOUT_LABEL}.passki.eth`, item: 'deepseek-v4.1-flash-1214-pass', title,
         priceMist: String(PASS_PRICE_USDC_MICROS), paidMist: check.paid.toString(), payer: check.payer, agentName: null, postQuantum: true,
         digest, network: 'sui:mainnet', explorer: `https://suiscan.xyz/mainnet/tx/${digest}`,
       }, hash, PASS_CALLS, clock() + PASS_DAYS * 86_400_000);
+      if (balance !== null && !repeat) recordUsage(env.USAGE_STATS, 'pass_buy', DEFAULT_PAID_MODEL_ID, 'suipay', usdcMicrosToUsd(check.paid));
       return balance !== null;
     },
   });
@@ -1036,6 +1043,7 @@ async function handlePaidCall(
     network: paidCall.network,
     explorer: paidCall.explorer,
   }, token)).catch(() => {});
+  recordUsage(env.USAGE_STATS, 'paid_call', spec.id, paidCall.isBase ? 'base-x402' : 'suipay', usdcMicrosToUsd(paidCall.paid));
 
   if (parsed.stream) {
     return completionSseResponse(answer, paidCall.receiptHeaders, clock(), spec.id);

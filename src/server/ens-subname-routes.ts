@@ -10,6 +10,7 @@
  * Slush/Backpack/Phantom Ed25519 wallets all work with zero Ethereum L1 gas.
  */
 
+import { recordUsage, type UsageDataset } from './usage-stat.js';
 import { pqRecordFromClaimSignature } from './pq-names.js';
 import { Hono } from 'hono';
 import { verifyPersonalMessageSignaturePQ, verifySuiPersonalMessageMlDsa65 } from '../sui-pq.js';
@@ -66,6 +67,7 @@ async function suinsClaimConflict(parent: string, label: string, ownerSui: strin
 }
 
 export interface EnsSubnameRoutesEnv {
+  USAGE_STATS?: UsageDataset;
   PASSKI_X402_HUB?: DurableObjectNamespace<PasskiX402Hub>;
   ENS_SIGNER_PRIVATE_KEY?: string;
   X_CLIENT_ID?: string;
@@ -297,6 +299,7 @@ export function createEnsSubnameApp() {
           clientKey,
           bypassLimits,
         });
+        recordUsage(c.env.USAGE_STATS, 'name_claim', parent, 'persona');
         return c.json({
           ok: true,
           record,
@@ -314,6 +317,7 @@ export function createEnsSubnameApp() {
         bypassLimits,
         ...(!bypassLimits && (await isSuinsBonded(parent, label, ownerSui)) ? { ownerDailyLimit: CLAIMS_PER_BONDED_OWNER_PER_DAY } : {}),
       });
+      recordUsage(c.env.USAGE_STATS, 'name_claim', parent, bypassLimits ? 'operator' : '');
       return c.json({ ok: true, record });
     } catch (err) {
       return c.json({ error: err instanceof Error ? err.message : 'Claim failed' }, 400);
