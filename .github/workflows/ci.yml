@@ -49,6 +49,9 @@ jobs:
       - name: Server typecheck
         run: bun run typecheck:server
 
+      - name: Worker bundle check
+        run: npx wrangler deploy --dry-run
+
       # Non-blocking for now: client/test files still have a backlog of type errors.
       # Reported so the count is visible and can be ratcheted down.
       - name: Typecheck (report only)
