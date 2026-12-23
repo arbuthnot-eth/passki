@@ -10433,6 +10433,8 @@ body:not(.ski-has-wallet) .passki-quick-dock { z-index: 13001; }
 @media (max-width: 900px) {
   /* The sign-in menu sits at the top; the pitch follows below it. */
   .passki-pitch { padding: 440px 22px 110px; max-width: none; }
+  /* ...and scrolls away with the page, so it never sits on top of the pitch. */
+  body:not(.ski-has-wallet) .ski-modal-overlay { position: absolute; }
   /* Once someone starts using the menu it can grow past the pitch: step aside. */
   body.ski-pitch-dismissed .passki-pitch { display: none; }
   .passki-pitch h1 { font-size: 34px; }

@@ -803,6 +803,7 @@
     }
 
     .arch-card {
+      min-width: 0;
       background: var(--surface);
       border: 1px solid var(--border);
       border-radius: var(--radius-md);
@@ -834,6 +835,8 @@
       border-radius: var(--radius-sm);
       padding: 4px 8px;
       align-self: flex-start;
+      max-width: 100%;
+      overflow-wrap: anywhere;
     }
 
     .security-callout {
@@ -1035,7 +1038,7 @@
         </div>
         <div>
           <div class="brand-title">passki.xyz / brave-pay</div>
-          <div class="brand-sub">x402 · weavile-stealth-derive · IKA 2PC-MPC · EIP-6963</div>
+          <div class="brand-sub">x402 · EIP-5564 stealth · IKA 2PC-MPC · EIP-6963</div>
         </div>
       </div>
       <nav class="topbar-links" aria-label="Links">
