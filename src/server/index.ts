@@ -1040,6 +1040,12 @@ app.post('/api/ai/v1/openrouter/deepseek-v4.1-flash-1214/pass/:hash', async (c) 
     resolveBasePayTo: () => _payoutBaseAddress(c.env),
   }));
 });
+app.post('/api/ai/v1/openrouter/deepseek-v4.1-flash-1214/pass/:hash/bat', async (c) => {
+  const { handleBuyPassWithBat } = await import('./bat-solana.js');
+  return _aiBoundary(c, () => handleBuyPassWithBat(c.req.raw, c.env, {
+    resolveSolanaPayTo: () => _payoutSolanaAddress(c.env),
+  }));
+});
 app.get('/api/ai/v1/openrouter/chat/completions', async (c) => {
   const { handlePaidSwitcherTerms } = await import('./openrouter-suipay.js');
   return _aiBoundary(c, async () => handlePaidSwitcherTerms(c.env, new URL(c.req.url).origin));
@@ -1079,12 +1085,6 @@ app.get('/api/ai/v1/bat/status', async (c) => {
 app.get('/api/ai/v1/bat/pass', async (c) => {
   const { handleBatPassTerms } = await import('./bat-solana.js');
   return _aiBoundary(c, () => handleBatPassTerms(c.env, new URL(c.req.url).origin, {
-    resolveSolanaPayTo: () => _payoutSolanaAddress(c.env),
-  }));
-});
-app.post('/api/ai/v1/openrouter/deepseek-v4.1-flash-1214/pass/:hash/bat', async (c) => {
-  const { handleBuyPassWithBat } = await import('./bat-solana.js');
-  return _aiBoundary(c, () => handleBuyPassWithBat(c.req.raw, c.env, {
     resolveSolanaPayTo: () => _payoutSolanaAddress(c.env),
   }));
 });

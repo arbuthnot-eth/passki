@@ -1,4 +1,6 @@
 import { describe, expect, test, beforeEach } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { Hono } from 'hono';
 import { Database } from 'bun:sqlite';
 import {
   BAT_ETH_CONTRACT,
@@ -456,5 +458,41 @@ describe('Pillar 2: BAT Holder Tier on /ai', () => {
     expect(html).toContain(BAT_SOLANA_MINT);
     expect(html).toContain(BAT_ETH_CONTRACT);
     expect(html).toContain(RECIPIENT);
+  });
+});
+
+describe('Pillar 1: BAT pass claim route is not shadowed by the paid-model wildcard', () => {
+  const indexSrc = readFileSync(new URL('../index.ts', import.meta.url), 'utf8');
+  const registrations = [...indexSrc.matchAll(/^app\.(get|post|put|delete|all)\('([^']+)'/gm)].map((m) => ({ method: m[1]!.toUpperCase(), path: m[2]! }));
+  const CLAIM = '/api/ai/v1/openrouter/deepseek-v4.1-flash-1214/pass/:hash/bat';
+
+  test('registers the BAT claim POST before POST /api/ai/v1/openrouter/*', () => {
+    const claimIdx = registrations.findIndex((r) => r.method === 'POST' && r.path === CLAIM);
+    const wildcardIdx = registrations.findIndex((r) => r.method === 'POST' && r.path === '/api/ai/v1/openrouter/*');
+    expect(claimIdx).toBeGreaterThanOrEqual(0);
+    expect(wildcardIdx).toBeGreaterThanOrEqual(0);
+    expect(registrations.filter((r) => r.method === 'POST' && r.path === CLAIM)).toHaveLength(1);
+    expect(claimIdx).toBeLessThan(wildcardIdx);
+  });
+
+  test('Hono routes the claim path (registration order from index.ts) to the BAT handler', async () => {
+    // Replay every /api/ai/v1 route from index.ts, in its source order, into a fresh Hono app.
+    const app = new Hono();
+    for (const r of registrations.filter((x) => x.path.startsWith('/api/ai/v1'))) {
+      app.on(r.method, r.path, (c) => c.json({ route: `${r.method} ${r.path}` }));
+    }
+    const res = await app.request(`https://passki.xyz/api/ai/v1/openrouter/deepseek-v4.1-flash-1214/pass/${'0'.repeat(64)}/bat`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ txSignature: '1'.repeat(64) }),
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ route: `POST ${CLAIM}` });
+
+    // The existing pass purchase and paid-model routes still resolve to their own handlers.
+    const buy = await app.request(`https://passki.xyz/api/ai/v1/openrouter/deepseek-v4.1-flash-1214/pass/${'0'.repeat(64)}`, { method: 'POST' });
+    expect(await buy.json()).toEqual({ route: 'POST /api/ai/v1/openrouter/deepseek-v4.1-flash-1214/pass/:hash' });
+    const paid = await app.request('https://passki.xyz/api/ai/v1/openrouter/claude-sonnet-5.6', { method: 'POST' });
+    expect(await paid.json()).toEqual({ route: 'POST /api/ai/v1/openrouter/*' });
   });
 });
