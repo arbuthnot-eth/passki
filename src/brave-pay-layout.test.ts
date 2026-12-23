@@ -14,3 +14,40 @@ describe('/brave-pay on small screens', () => {
     expect(html).toMatch(/\.arch-card \{[^}]*min-width: 0/);
   });
 });
+
+describe('/brave-pay says what it is', () => {
+  test('one title and headline for the one thing it is: the Brave Wallet private checkout demo', () => {
+    expect(html).toContain('<title>Brave Pay demo — private x402 checkout for Brave Wallet · Passki</title>');
+    expect(html).toMatch(/<h1>Private checkout for Brave Wallet<\/h1>/);
+    expect(html).toContain('https://github.com/brave/brave-browser/issues/62625');
+  });
+  test('the demo comes first and the tip jar last', () => {
+    const order = ['simulator', 'detector', 'sweep', 'search', 'architecture', 'tip'].map((id) => html.indexOf(`<section class="section" id="${id}">`));
+    expect(order.every((i) => i > 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+  });
+  test('gift cards live on /spend only (one place for each thing)', () => {
+    expect(html).not.toContain('id="cryptorefills"');
+    expect(html).not.toContain('runCryptorefillsEnsQuote');
+    expect(html).toContain('href="/spend"');
+  });
+});
+
+describe('links to the demo use its real address and name', () => {
+  test('no page links to the /brave redirect as "Workbench"', () => {
+    for (const f of ['./server/spend-inbox-pages.ts', './server/ens-audit-page.ts']) {
+      const src = readFileSync(new URL(f, import.meta.url), 'utf8');
+      expect(src).not.toMatch(/href="\/brave"|passki\.xyz\/brave'/);
+      expect(src).not.toContain('Workbench</a>');
+    }
+  });
+});
+
+describe('/brave-pay copy', () => {
+  test('no stale section numbers, episode tags or internal module names in what visitors read', () => {
+    const kickers = [...html.matchAll(/<div class="section-kicker">([^<]*)<\/div>/g)].map((m) => m[1]);
+    expect(kickers.some((k) => /Section \d|Ep\. \d/.test(k))).toBe(false);
+    const visible = html.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<span class="arch-file">[^<]*<\/span>/g, '');
+    expect(visible).not.toContain('weavile');
+  });
+});

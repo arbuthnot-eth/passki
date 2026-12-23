@@ -161,7 +161,7 @@ export function renderSpendPageHtml(rawHandle?: string | null): string {
       <a class="brand" href="/"><span class="sq"></span><span>passki.xyz / spend</span></a>
       <nav class="nav">
         ${handle ? `<a href="/u/${encodeURIComponent(handle)}">${safeEns}</a>` : ''}
-        <a href="/brave">Workbench</a>
+        <a href="/brave-pay">Brave Pay demo</a>
       </nav>
     </div>
   </header>
@@ -225,7 +225,7 @@ export function renderSpendPageHtml(rawHandle?: string | null): string {
     </section>
 
     <footer>
-      <a href="/">passki.xyz</a> &middot; <a href="/developers">Developers</a> &middot; <a href="/privacy">Privacy</a> &middot; <a href="/brave">Workbench</a>
+      <a href="/">passki.xyz</a> &middot; <a href="/developers">Developers</a> &middot; <a href="/privacy">Privacy</a> &middot; <a href="/brave-pay">Brave Pay demo</a>
     </footer>
   </main>
 
