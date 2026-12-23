@@ -1,8 +1,10 @@
 /**
- * Paid DeepSeek V4.1 Flash (1214), run on Cloudflare with OpenRouter as the backup, gated by SuiPay (Sui Agent Payments) MPP.
+ * Paid SuiPay / x402 AI rail. Cloudflare Workers AI is primary for open-weight models, with OpenRouter as fallback where a slug exists. Frontier models run on OpenRouter.
  *
  *   GET  /api/ai/v1/openrouter/deepseek-v4.1-flash-1214  — terms (price, model, how to pay)
  *   POST /api/ai/v1/openrouter/deepseek-v4.1-flash-1214  — body { prompt } or { messages }
+ *   GET/POST /api/ai/v1/openrouter/chat/completions     — paid switcher; body.model selects the paid model
+ *   GET/POST /api/ai/v1/openrouter/:model               — one registered paid slug or alias
  *
  * Unpaid POST: 402 with a SuiPay `WWW-Authenticate: Payment ...` offer for $0.005 USDC on
  * Sui mainnet, paid to brando.passki.eth's address (same payout rule as /api/license).
@@ -44,13 +46,17 @@ export const DEEPSEEK_V41_FLASH_MODEL = 'deepseek/deepseek-v4.1-flash-1214';
 /** The same model on Workers AI, billed to the Cloudflare account Passki already runs on. */
 export const CLOUDFLARE_DEEPSEEK_MODEL = '@cf/deepseek-ai/deepseek-v4.1-flash-1214';
 export const OPENROUTER_ROUTE_PATH = '/api/ai/v1/openrouter/deepseek-v4.1-flash-1214';
+export const PAID_SWITCHER_PATH = '/api/ai/v1/openrouter/chat/completions';
+export const DEFAULT_PAID_MODEL_ID = 'deepseek-v4.1-flash-1214';
 /** $0.005 USDC per call (6 decimals), same as Sui Agent Payments' $0.005 AI calls. */
 export const OPENROUTER_PRICE_USDC_MICROS = 5_000;
 /** $0.004 for an agent that proves who it is (a verified Passki KYA identity): declaring is rewarded, not required. */
 export const DECLARED_AGENT_PRICE_USDC_MICROS = 4_000;
 const usd = (micros: number) => '$' + String(micros / 1e6);
 /** Told to anonymous callers in every offer, so the cheaper price is easy to find. */
-const DISCOUNT_HELP = 'Agents that prove who they are pay ' + usd(DECLARED_AGENT_PRICE_USDC_MICROS) + ': sign this request with RFC 9421 (Signature + Signature-Input, tag passki-kya-v1, ML-DSA-65 key bound to your .passki.eth name), or with the X-Passki-Name / -Address / -Timestamp / -Signature headers. passki-agent fetch does this for named agents.';
+const discountHelp = (declaredMicros: number) =>
+  'Agents that prove who they are pay ' + usd(declaredMicros) + ': sign this request with RFC 9421 (Signature + Signature-Input, tag passki-kya-v1, ML-DSA-65 key bound to your .passki.eth name), or with the X-Passki-Name / -Address / -Timestamp / -Signature headers. passki-agent fetch does this for named agents.';
+const DISCOUNT_HELP = discountHelp(DECLARED_AGENT_PRICE_USDC_MICROS);
 export const PASS_CALLS = 100;
 export const PASS_PRICE_USDC_MICROS = 500_000;
 /** Cloudflare can retire a model within a few months, so calls aren't sold further ahead than this. */
@@ -63,10 +69,159 @@ const MAX_PROMPT_BYTES = PASS_MAX_PROMPT_BYTES;
 const MAX_BODY_BYTES = 128 * 1024;
 /** Without this it can say it is another company's model. The caller's own messages follow it unchanged. */
 export const DEEPSEEK_IDENTITY = 'You are DeepSeek V4.1 Flash, a model made by DeepSeek. If you are asked which model you are or who made you, say that. Otherwise do not bring it up.';
-/** The model's thinking counts too. Too few and it can stop before it answers. */
-const MAX_OUTPUT_TOKENS = 2048;
 export const PASS_LEDGER_NAME = 'merchant:openrouter-deepseek-v41-flash';
 const LEDGER_NAME = PASS_LEDGER_NAME;
+
+export interface PaidModelSpec {
+  id: string;
+  name: string;
+  ownedBy: string;
+  license: string;
+  cfModel?: string;
+  openRouterModel?: string;
+  aliases?: readonly string[];
+  priceUsdcMicros: number;
+  declaredAgentPriceUsdcMicros: number;
+  maxOutputTokens: number;
+  contextWindow: number;
+  identity: string;
+  ledgerName: string;
+}
+
+const identityFor = (name: string, maker: string) =>
+  `You are ${name}, a model made by ${maker}. If you are asked which model you are or who made you, say that. Otherwise do not bring it up.`;
+
+/** Paid SuiPay / x402 catalog. Cloudflare-primary models fall back to OpenRouter when a slug is listed. */
+export const PAID_MODELS: readonly PaidModelSpec[] = [
+  {
+    id: 'deepseek-v4.1-flash-1214', name: 'DeepSeek V4.1 Flash 1214', ownedBy: 'DeepSeek', license: 'MIT',
+    cfModel: CLOUDFLARE_DEEPSEEK_MODEL, openRouterModel: DEEPSEEK_V41_FLASH_MODEL,
+    aliases: ['deepseek-v4.1-flash', DEEPSEEK_V41_FLASH_MODEL, CLOUDFLARE_DEEPSEEK_MODEL],
+    priceUsdcMicros: OPENROUTER_PRICE_USDC_MICROS, declaredAgentPriceUsdcMicros: DECLARED_AGENT_PRICE_USDC_MICROS,
+    maxOutputTokens: 2048, contextWindow: 1_048_576, identity: DEEPSEEK_IDENTITY, ledgerName: PASS_LEDGER_NAME,
+  },
+  {
+    id: 'glm-5.3', name: 'GLM-5.3', ownedBy: 'Z.ai', license: 'GLM-5.3 License',
+    cfModel: '@cf/zai-org/glm-5.3', openRouterModel: 'z-ai/glm-5.3',
+    aliases: ['z-ai/glm-5.3', '@cf/zai-org/glm-5.3'],
+    priceUsdcMicros: 10_000, declaredAgentPriceUsdcMicros: 8_000,
+    maxOutputTokens: 2048, contextWindow: 1_048_576, identity: identityFor('GLM-5.3', 'Z.ai'),
+    ledgerName: 'merchant:openrouter-glm-5.3',
+  },
+  {
+    id: 'inkling-2-small', name: 'Inkling 2 Small', ownedBy: 'Thinking Machines', license: 'Apache 2.0',
+    cfModel: '@cf/thinkingmachines/inkling-2-small', openRouterModel: 'thinkingmachines/inkling-2-small',
+    aliases: ['thinkingmachines/inkling-2-small', '@cf/thinkingmachines/inkling-2-small'],
+    priceUsdcMicros: 10_000, declaredAgentPriceUsdcMicros: 8_000,
+    maxOutputTokens: 2048, contextWindow: 1_048_576, identity: identityFor('Inkling 2 Small', 'Thinking Machines Lab'),
+    ledgerName: 'merchant:openrouter-inkling-2-small',
+  },
+  {
+    id: 'qwen3.8-27b', name: 'Qwen 3.8 27B', ownedBy: 'Alibaba Qwen', license: 'Apache 2.0',
+    cfModel: '@cf/qwen/qwen3.8-27b', openRouterModel: 'qwen/qwen3.8-27b',
+    aliases: ['qwen3.8', 'qwen/qwen3.8-27b', '@cf/qwen/qwen3.8-27b'],
+    priceUsdcMicros: 5_000, declaredAgentPriceUsdcMicros: 4_000,
+    maxOutputTokens: 2048, contextWindow: 262_144, identity: identityFor('Qwen 3.8 27B', 'Alibaba'),
+    ledgerName: 'merchant:openrouter-qwen3.8-27b',
+  },
+  {
+    id: 'gpt-oss-120b', name: 'gpt-oss-120b', ownedBy: 'OpenAI', license: 'Apache 2.0',
+    cfModel: '@cf/openai/gpt-oss-120b', openRouterModel: 'openai/gpt-oss-120b',
+    aliases: ['openai/gpt-oss-120b', '@cf/openai/gpt-oss-120b'],
+    priceUsdcMicros: 5_000, declaredAgentPriceUsdcMicros: 4_000,
+    maxOutputTokens: 2048, contextWindow: 128_000, identity: identityFor('gpt-oss-120b', 'OpenAI'),
+    ledgerName: 'merchant:openrouter-gpt-oss-120b',
+  },
+  {
+    id: 'claude-haiku-5.5', name: 'Claude Haiku 5.5', ownedBy: 'Anthropic', license: 'proprietary',
+    openRouterModel: 'anthropic/claude-haiku-5.5', aliases: ['anthropic/claude-haiku-5.5'],
+    priceUsdcMicros: 10_000, declaredAgentPriceUsdcMicros: 8_000,
+    maxOutputTokens: 2048, contextWindow: 1_000_000, identity: identityFor('Claude Haiku 5.5', 'Anthropic'),
+    ledgerName: 'merchant:openrouter-claude-haiku-5.5',
+  },
+  {
+    id: 'claude-sonnet-5.6', name: 'Claude Sonnet 5.6', ownedBy: 'Anthropic', license: 'proprietary',
+    openRouterModel: 'anthropic/claude-sonnet-5.6', aliases: ['anthropic/claude-sonnet-5.6'],
+    priceUsdcMicros: 30_000, declaredAgentPriceUsdcMicros: 24_000,
+    maxOutputTokens: 4096, contextWindow: 1_000_000, identity: identityFor('Claude Sonnet 5.6', 'Anthropic'),
+    ledgerName: 'merchant:openrouter-claude-sonnet-5.6',
+  },
+  {
+    id: 'claude-opus-5.6', name: 'Claude Opus 5.6', ownedBy: 'Anthropic', license: 'proprietary',
+    openRouterModel: 'anthropic/claude-opus-5.6', aliases: ['anthropic/claude-opus-5.6'],
+    priceUsdcMicros: 60_000, declaredAgentPriceUsdcMicros: 48_000,
+    maxOutputTokens: 4096, contextWindow: 1_000_000, identity: identityFor('Claude Opus 5.6', 'Anthropic'),
+    ledgerName: 'merchant:openrouter-claude-opus-5.6',
+  },
+  {
+    id: 'gpt-5.6-luna', name: 'GPT-5.6 Luna', ownedBy: 'OpenAI', license: 'proprietary',
+    openRouterModel: 'openai/gpt-5.6-luna', aliases: ['openai/gpt-5.6-luna'],
+    priceUsdcMicros: 10_000, declaredAgentPriceUsdcMicros: 8_000,
+    maxOutputTokens: 2048, contextWindow: 1_050_000, identity: identityFor('GPT-5.6 Luna', 'OpenAI'),
+    ledgerName: 'merchant:openrouter-gpt-5.6-luna',
+  },
+  {
+    id: 'gpt-5.6-terra', name: 'GPT-5.6 Terra', ownedBy: 'OpenAI', license: 'proprietary',
+    openRouterModel: 'openai/gpt-5.6-terra', aliases: ['openai/gpt-5.6-terra'],
+    priceUsdcMicros: 30_000, declaredAgentPriceUsdcMicros: 24_000,
+    maxOutputTokens: 4096, contextWindow: 1_050_000, identity: identityFor('GPT-5.6 Terra', 'OpenAI'),
+    ledgerName: 'merchant:openrouter-gpt-5.6-terra',
+  },
+  {
+    id: 'grok-4.7', name: 'Grok 4.7', ownedBy: 'xAI', license: 'proprietary',
+    openRouterModel: 'x-ai/grok-4.7', aliases: ['x-ai/grok-4.7'],
+    priceUsdcMicros: 20_000, declaredAgentPriceUsdcMicros: 16_000,
+    maxOutputTokens: 4096, contextWindow: 500_000, identity: identityFor('Grok 4.7', 'xAI'),
+    ledgerName: 'merchant:openrouter-grok-4.7',
+  },
+  {
+    id: 'gemma-4-26b-a4b-it', name: 'Gemma 4 26B A4B', ownedBy: 'Google', license: 'Gemma Open Weights',
+    cfModel: '@cf/google/gemma-4-26b-a4b-it', openRouterModel: 'google/gemma-4-26b-a4b-it',
+    aliases: ['google/gemma-4-26b-a4b-it', '@cf/google/gemma-4-26b-a4b-it'],
+    priceUsdcMicros: 5_000, declaredAgentPriceUsdcMicros: 4_000,
+    maxOutputTokens: 2048, contextWindow: 256_000, identity: identityFor('Gemma 4 26B A4B', 'Google'),
+    ledgerName: 'merchant:openrouter-gemma-4-26b-a4b-it',
+  },
+  {
+    id: 'gemma-4-31b-it', name: 'Gemma 4 31B', ownedBy: 'Google', license: 'Gemma Open Weights',
+    openRouterModel: 'google/gemma-4-31b-it', aliases: ['google/gemma-4-31b-it'],
+    priceUsdcMicros: 10_000, declaredAgentPriceUsdcMicros: 8_000,
+    maxOutputTokens: 2048, contextWindow: 256_000, identity: identityFor('Gemma 4 31B', 'Google'),
+    ledgerName: 'merchant:openrouter-gemma-4-31b-it',
+  },
+  {
+    id: 'glm-5.4', name: 'GLM-5.4', ownedBy: 'Z.ai', license: 'proprietary',
+    openRouterModel: 'z-ai/glm-5.4', aliases: ['z-ai/glm-5.4'],
+    priceUsdcMicros: 20_000, declaredAgentPriceUsdcMicros: 16_000,
+    maxOutputTokens: 4096, contextWindow: 1_048_576, identity: identityFor('GLM-5.4', 'Z.ai'),
+    ledgerName: 'merchant:openrouter-glm-5.4',
+  },
+];
+
+export function resolvePaidModel(requested?: string | null): PaidModelSpec | null {
+  const raw = String(requested || '').trim().toLowerCase();
+  if (!raw) return PAID_MODELS[0]!;
+  return PAID_MODELS.find((m) =>
+    m.id.toLowerCase() === raw ||
+    m.cfModel?.toLowerCase() === raw ||
+    m.openRouterModel?.toLowerCase() === raw ||
+    Boolean(m.aliases?.some((a) => a.toLowerCase() === raw)),
+  ) ?? null;
+}
+
+export function paidModelPath(id: string): string {
+  return `/api/ai/v1/openrouter/${id}`;
+}
+
+function paidModelConfigured(spec: PaidModelSpec, env: OpenRouterSuiPayEnv): boolean {
+  if (spec.cfModel && env.AI) return true;
+  if (spec.openRouterModel && env.OPENROUTER_API_KEY) return true;
+  return false;
+}
+
+function allowedNamesFor(spec: PaidModelSpec): Set<string> {
+  return new Set([spec.id, spec.cfModel, spec.openRouterModel, ...(spec.aliases ?? [])].filter(Boolean).map((x) => String(x).toLowerCase()));
+}
 
 /** A payment is good for a day: if DeepSeek is down, the payer can come back with it. Each digest still works once. */
 const MAX_PAYMENT_AGE_MS = 24 * 60 * 60_000;
@@ -81,7 +236,15 @@ type OpenRouterLedger = Pick<PasskiLicenseLedger, 'begin' | 'finish' | 'giveBack
 /** Whether DeepSeek answered lately. Kept per Worker instance. Only the result: a Worker can't wait on another request's fetch. */
 export interface UpstreamHealth { ok: boolean; until: number; checkingUntil?: number }
 const sharedHealth: UpstreamHealth = { ok: false, until: 0 };
+const sharedHealthByModel = new Map<string, UpstreamHealth>();
 const note = (h: UpstreamHealth, ok: boolean, now: number) => { h.ok = ok; h.until = now + (ok ? 10 * 60_000 : 60_000); return ok; };
+function healthSlot(spec: PaidModelSpec, deps: Pick<OpenRouterSuiPayDeps, 'health'>): UpstreamHealth {
+  if (deps.health) return deps.health;
+  if (spec.id === DEFAULT_PAID_MODEL_ID) return sharedHealth;
+  let h = sharedHealthByModel.get(spec.id);
+  if (!h) { h = { ok: false, until: 0 }; sharedHealthByModel.set(spec.id, h); }
+  return h;
+}
 
 type Completion = {
   id?: string; model?: string; provider?: string;
@@ -105,23 +268,23 @@ function askPayload(messages: ChatMessage[], maxTokens: number, extra?: AskOptio
   return payload;
 }
 
-/** Cloudflare first, then OpenRouter if there is a key and Cloudflare gave no completion at all. Throws when neither did. */
-async function askDeepSeek(env: OpenRouterSuiPayEnv, f: typeof fetch, messages: ChatMessage[], maxTokens: number, timeoutMs: number, extra?: AskOptions): Promise<{ data: Completion; provider: Provider }> {
-  let problem = 'DeepSeek returned no answer';
+/** Cloudflare first when the model is hosted there, then OpenRouter if a slug and key exist. Throws when neither did. */
+async function askPaidModel(spec: PaidModelSpec, env: OpenRouterSuiPayEnv, f: typeof fetch, messages: ChatMessage[], maxTokens: number, timeoutMs: number, extra?: AskOptions): Promise<{ data: Completion; provider: Provider }> {
+  let problem = `${spec.name} returned no answer`;
   const payload = askPayload(messages, maxTokens, extra);
-  if (env.AI) {
+  if (spec.cfModel && env.AI) {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const late = new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error('timeout')), timeoutMs); });
-      const data = await Promise.race([env.AI.run(CLOUDFLARE_DEEPSEEK_MODEL, payload), late]) as Completion;
+      const data = await Promise.race([env.AI.run(spec.cfModel, payload), late]) as Completion;
       if (data?.choices?.[0]) return { data, provider: 'cloudflare' };
-    } catch { problem = 'DeepSeek could not be reached'; } finally { clearTimeout(timer); }
+    } catch { problem = `${spec.name} could not be reached`; } finally { clearTimeout(timer); }
   }
-  if (env.OPENROUTER_API_KEY) {
+  if (spec.openRouterModel && env.OPENROUTER_API_KEY) {
     const r = await f(OPENROUTER_CHAT_URL, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${env.OPENROUTER_API_KEY}`, 'HTTP-Referer': 'https://passki.xyz', 'X-Title': 'Passki' },
-      body: JSON.stringify({ model: DEEPSEEK_V41_FLASH_MODEL, ...payload }),
+      body: JSON.stringify({ model: spec.openRouterModel, ...payload }),
       signal: AbortSignal.timeout(timeoutMs),
     }).catch(() => null);
     const data = r?.ok ? await r.json().catch(() => null) as Completion | null : null;
@@ -131,9 +294,9 @@ async function askDeepSeek(env: OpenRouterSuiPayEnv, f: typeof fetch, messages: 
   throw new Error(problem);
 }
 
-/** Asks DeepSeek for a few words when it hasn't answered lately, so nobody is asked to pay for a call that can't run. */
-async function upstreamReady(env: OpenRouterSuiPayEnv, deps: Pick<OpenRouterSuiPayDeps, 'fetch' | 'now' | 'health'>): Promise<boolean> {
-  const h = deps.health ?? sharedHealth, now = deps.now ?? Date.now;
+/** Asks the selected model for a few words when it hasn't answered lately, so nobody is asked to pay for a call that can't run. */
+async function upstreamReady(env: OpenRouterSuiPayEnv, deps: Pick<OpenRouterSuiPayDeps, 'fetch' | 'now' | 'health'>, spec: PaidModelSpec = PAID_MODELS[0]!): Promise<boolean> {
+  const h = healthSlot(spec, deps), now = deps.now ?? Date.now;
   if (now() < h.until) return h.ok;
   // One check at a time where there is an earlier answer to go by. A check that never comes back stops counting after 20 seconds.
   if (h.until && now() < (h.checkingUntil ?? 0)) return h.ok;
@@ -141,7 +304,7 @@ async function upstreamReady(env: OpenRouterSuiPayEnv, deps: Pick<OpenRouterSuiP
   let ok = false;
   try {
     // It may still be thinking after 16 tokens, so any reply at all counts.
-    await askDeepSeek(env, deps.fetch ?? fetch, [{ role: 'user', content: 'Say OK.' }], 16, 9_000);
+    await askPaidModel(spec, env, deps.fetch ?? fetch, [{ role: 'user', content: 'Say OK.' }], 16, 9_000);
     ok = true;
   } catch { /* neither answered */ }
   h.checkingUntil = 0;
@@ -180,29 +343,39 @@ const json = (body: unknown, status = 200, headers: Record<string, string> = {})
     headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'access-control-allow-origin': '*', ...headers },
   });
 
-export const OPENROUTER_MODEL_ENTRY = {
-  id: 'deepseek-v4.1-flash-1214',
-  object: 'model',
-  created: 0,
-  owned_by: 'DeepSeek',
-  passki: {
-    provider: 'cloudflare',
-    upstreamModel: CLOUDFLARE_DEEPSEEK_MODEL,
-    license: 'MIT',
-    endpoint: `POST https://passki.xyz${OPENROUTER_ROUTE_PATH}`,
-    pricing: {
-      priceUsd: 0.005,
-      priceUsdFormatted: '$0.005',
-      declaredAgentPriceUsd: DECLARED_AGENT_PRICE_USDC_MICROS / 1e6,
-      declaredAgentPriceUsdFormatted: usd(DECLARED_AGENT_PRICE_USDC_MICROS),
-      unit: 'per call',
-      asset: 'USDC',
-      network: 'sui:mainnet',
-      networks: ['sui:mainnet', CAIP2_BASE_MAINNET],
-      rail: 'SuiPay MPP (Sui) or x402 v2 (Base USDC)',
+export function paidModelCatalogEntry(spec: PaidModelSpec) {
+  const path = spec.id === DEFAULT_PAID_MODEL_ID ? OPENROUTER_ROUTE_PATH : paidModelPath(spec.id);
+  return {
+    id: spec.id,
+    object: 'model' as const,
+    created: 0,
+    owned_by: spec.ownedBy,
+    passki: {
+      provider: spec.cfModel ? 'cloudflare' : 'openrouter',
+      upstreamModel: spec.cfModel ?? spec.openRouterModel!,
+      ...(spec.openRouterModel ? { openRouterModel: spec.openRouterModel } : {}),
+      license: spec.license,
+      contextWindow: spec.contextWindow,
+      maxOutputTokens: spec.maxOutputTokens,
+      endpoint: `POST https://passki.xyz${path}`,
+      switcher: `POST https://passki.xyz${PAID_SWITCHER_PATH}`,
+      pricing: {
+        priceUsd: spec.priceUsdcMicros / 1e6,
+        priceUsdFormatted: usd(spec.priceUsdcMicros),
+        declaredAgentPriceUsd: spec.declaredAgentPriceUsdcMicros / 1e6,
+        declaredAgentPriceUsdFormatted: usd(spec.declaredAgentPriceUsdcMicros),
+        unit: 'per call',
+        asset: 'USDC',
+        network: 'sui:mainnet',
+        networks: ['sui:mainnet', CAIP2_BASE_MAINNET],
+        rail: 'SuiPay MPP (Sui) or x402 v2 (Base USDC)',
+      },
     },
-  },
-} as const;
+  };
+}
+
+export const OPENROUTER_MODEL_ENTRY = paidModelCatalogEntry(PAID_MODELS[0]!);
+export const OPENROUTER_PAID_ENTRIES = PAID_MODELS.map(paidModelCatalogEntry);
 
 export async function handleOpenRouterTerms(env: OpenRouterSuiPayEnv, origin: string, deps: Pick<OpenRouterSuiPayDeps, 'fetch' | 'now' | 'health'> = {}): Promise<Response> {
   return json({
@@ -242,11 +415,7 @@ const ALLOWED_PROMPT_FIELDS = new Set([
   'temperature', 'max_tokens', 'max_completion_tokens', 'top_p', 'stream_options',
   'n', 'presence_penalty', 'frequency_penalty',
 ]);
-const ALLOWED_DEEPSEEK_MODELS = new Set([
-  'deepseek-v4.1-flash-1214',
-  DEEPSEEK_V41_FLASH_MODEL.toLowerCase(),
-  CLOUDFLARE_DEEPSEEK_MODEL.toLowerCase(),
-]);
+const ALLOWED_DEEPSEEK_MODELS = allowedNamesFor(PAID_MODELS[0]!);
 
 function extractPaidMessageContent(content: unknown): string | null {
   if (typeof content === 'string') return content;
@@ -262,7 +431,7 @@ function extractPaidMessageContent(content: unknown): string | null {
   return parts.length > 0 ? parts.join('\n\n') : null;
 }
 
-function parsePrompt(bodyText: string): ParsedPrompt | { error: string } {
+function parsePrompt(bodyText: string, allowedModels: Set<string> | 'any-paid' = ALLOWED_DEEPSEEK_MODELS): ParsedPrompt | { error: string } {
   let b: unknown;
   try { b = JSON.parse(bodyText); } catch { return { error: 'Body must be JSON' }; }
   if (!b || typeof b !== 'object' || Array.isArray(b)) return { error: 'Body must be a JSON object' };
@@ -271,8 +440,12 @@ function parsePrompt(bodyText: string): ParsedPrompt | { error: string } {
     if (!ALLOWED_PROMPT_FIELDS.has(k)) return { error: `Unknown field "${k}"; only prompt or messages are accepted` };
   }
   if (o.model !== undefined) {
-    if (typeof o.model !== 'string' || !ALLOWED_DEEPSEEK_MODELS.has(o.model.trim().toLowerCase())) {
-      return { error: `Model must be deepseek-v4.1-flash-1214 (got "${String(o.model)}")` };
+    if (typeof o.model !== 'string') return { error: `Model must be a string (got "${String(o.model)}")` };
+    const raw = o.model.trim().toLowerCase();
+    if (allowedModels === 'any-paid') {
+      if (!resolvePaidModel(raw)) return { error: `Unknown paid model "${String(o.model)}"` };
+    } else if (!allowedModels.has(raw)) {
+      return { error: allowedModels === ALLOWED_DEEPSEEK_MODELS ? `Model must be deepseek-v4.1-flash-1214 (got "${String(o.model)}")` : `Model must match this paid route (got "${String(o.model)}")` };
     }
   }
   if (o.stream !== undefined && typeof o.stream !== 'boolean') {
@@ -363,13 +536,13 @@ async function resolveBaseAddress(
   return { state: 'unconfigured' };
 }
 
-type Answer = Awaited<ReturnType<typeof askDeepSeek>>;
-const askFor = (env: OpenRouterSuiPayEnv, deps: OpenRouterSuiPayDeps, parsed: ParsedPrompt) =>
-  askDeepSeek(env, deps.fetch ?? fetch, [{ role: 'system', content: DEEPSEEK_IDENTITY }, ...parsed.messages], MAX_OUTPUT_TOKENS, UPSTREAM_TIMEOUT_MS, { tools: parsed.tools, tool_choice: parsed.tool_choice });
+type Answer = Awaited<ReturnType<typeof askPaidModel>>;
+const askFor = (env: OpenRouterSuiPayEnv, deps: OpenRouterSuiPayDeps, parsed: ParsedPrompt, spec: PaidModelSpec = PAID_MODELS[0]!) =>
+  askPaidModel(spec, env, deps.fetch ?? fetch, [{ role: 'system', content: spec.identity }, ...parsed.messages], spec.maxOutputTokens, UPSTREAM_TIMEOUT_MS, { tools: parsed.tools, tool_choice: parsed.tool_choice });
 
-/** Makes the next caller check that DeepSeek is up. */
-function checkAgain(deps: OpenRouterSuiPayDeps) {
-  const h = deps.health ?? sharedHealth;
+/** Makes the next caller check that this model is up. */
+function checkAgain(deps: OpenRouterSuiPayDeps, spec: PaidModelSpec = PAID_MODELS[0]!) {
+  const h = healthSlot(spec, deps);
   h.until = Math.min(h.until, (deps.now ?? Date.now)());
 }
 
@@ -391,12 +564,12 @@ function completionBody({ data, provider }: Answer) {
   };
 }
 
-function completionSseResponse({ data }: Answer, headers: Record<string, string> = {}, nowMs = Date.now()): Response {
+function completionSseResponse({ data }: Answer, headers: Record<string, string> = {}, nowMs = Date.now(), modelId = DEFAULT_PAID_MODEL_ID): Response {
   const choice = data.choices![0]!;
   const reasoning = messageReasoningContent((choice.message ?? {}) as Record<string, unknown>);
   const id = data.id || `chatcmpl-passki-${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
   const created = Math.floor(nowMs / 1000);
-  const model = 'deepseek-v4.1-flash-1214';
+  const model = modelId;
   const delta: Record<string, unknown> = { role: 'assistant', content: choice.message?.content ?? '' };
   const toolCalls = completionToolCalls(data);
   if (toolCalls.length) {
@@ -435,9 +608,12 @@ export function extractPassSecret(headers: Headers): { secret: string; source: '
 const badPass = () => json({ error: { message: 'Send your pass secret in X-Passki-Pass or Authorization: Bearer', type: 'invalid_request' } }, 400);
 const showPass = (b: { left: number; expiresAt: number }) => ({ callsLeft: b.left, expiresAt: new Date(b.expiresAt).toISOString() });
 
-async function answerWithPass(secret: string, parsed: ParsedPrompt, env: OpenRouterSuiPayEnv, deps: OpenRouterSuiPayDeps): Promise<Response> {
+async function answerWithPass(secret: string, parsed: ParsedPrompt, env: OpenRouterSuiPayEnv, deps: OpenRouterSuiPayDeps, spec: PaidModelSpec = PAID_MODELS[0]!): Promise<Response> {
   if (!passOk(secret)) return badPass();
-  const ledger = await (deps.getLedger ?? defaultLedgerLookup)(env.PASSKI_LICENSE_LEDGER!, LEDGER_NAME);
+  if (spec.id !== DEFAULT_PAID_MODEL_ID) {
+    return json({ error: { message: 'Prepaid passes currently cover DeepSeek V4.1 Flash 1214 only. Pay per call for other paid models.', type: 'invalid_request' } }, 400);
+  }
+  const ledger = await (deps.getLedger ?? defaultLedgerLookup)(env.PASSKI_LICENSE_LEDGER!, spec.ledgerName);
   const clock = deps.now ?? Date.now;
   const call = await ledger.takeCall(await passHash(secret), clock());
   // No offer with these: an agent that pays offers by itself would quietly switch to paying per call.
@@ -446,12 +622,12 @@ async function answerWithPass(secret: string, parsed: ParsedPrompt, env: OpenRou
     return json({ error: { message: `${message}. Load ${PASS_CALLS} calls at ${OPENROUTER_ROUTE_PATH}/pass/<sha256 of your secret>.`, type: 'pass_' + call.state } }, 403);
   }
   try {
-    const answer = await askFor(env, deps, parsed);
+    const answer = await askFor(env, deps, parsed, spec);
     await Promise.resolve(ledger.callDone(call.token)).catch(() => {});
-    if (parsed.stream) return completionSseResponse(answer, { 'x-passki-pass-calls-left': String(call.left) }, clock());
+    if (parsed.stream) return completionSseResponse(answer, { 'x-passki-pass-calls-left': String(call.left) }, clock(), spec.id);
     return json({ ...completionBody(answer), pass: { callsLeft: call.left } }, 200, { 'x-passki-pass-calls-left': String(call.left) });
   } catch (err) {
-    checkAgain(deps);
+    checkAgain(deps, spec);
     const back = await Promise.resolve(ledger.giveCallBack(call.token)).catch(() => false);
     return json({ error: { message: (err as Error).message + (back ? '. This call was not counted.' : ''), type: 'upstream_error' }, pass: { callsLeft: call.left + (back ? 1 : 0) } }, 502, { 'Retry-After': '60' });
   }
@@ -635,23 +811,29 @@ interface VerifiedPaidCall {
   receipt?: unknown;
 }
 
-export async function handleOpenRouterDeepSeek(request: Request, env: OpenRouterSuiPayEnv, deps: OpenRouterSuiPayDeps): Promise<Response> {
-  if (!env.AI && !env.OPENROUTER_API_KEY) return json({ error: { message: 'DeepSeek is not configured on this gateway', type: 'not_configured' } }, 503);
+async function handlePaidCall(
+  request: Request,
+  env: OpenRouterSuiPayEnv,
+  deps: OpenRouterSuiPayDeps,
+  spec: PaidModelSpec,
+  allowedModels: Set<string> | 'any-paid',
+): Promise<Response> {
+  if (!paidModelConfigured(spec, env)) return json({ error: { message: `${spec.name} is not configured on this gateway`, type: 'not_configured' } }, 503);
   if (!env.PASSKI_LICENSE_LEDGER) return json({ error: { message: 'Payment ledger unavailable', type: 'unavailable' } }, 503);
 
   const bodyText = await request.text();
   if (new TextEncoder().encode(bodyText).length > MAX_BODY_BYTES) {
     return json({ error: { message: `Request body exceeds maximum size (${MAX_BODY_BYTES} bytes)`, type: 'payload_too_large' } }, 413);
   }
-  const parsed = parsePrompt(bodyText);
+  const parsed = parsePrompt(bodyText, allowedModels);
   if ('error' in parsed) return json({ error: { message: parsed.error, type: 'invalid_request' } }, 400);
 
   const passCred = extractPassSecret(request.headers);
-  if (passCred !== null) return answerWithPass(passCred.secret, parsed, env, deps);
+  if (passCred !== null) return answerWithPass(passCred.secret, parsed, env, deps, spec);
 
   // Before any offer and before any payment is used up.
-  if (!(await upstreamReady(env, deps))) {
-    return json({ error: { message: 'DeepSeek is unavailable right now, so no payment was taken. If you already paid, send the same request again later: your payment is good for 24 hours.', type: 'unavailable' } }, 503, { 'Retry-After': '60' });
+  if (!(await upstreamReady(env, deps, spec))) {
+    return json({ error: { message: `${spec.name} is unavailable right now, so no payment was taken. If you already paid, send the same request again later: your payment is good for 24 hours.`, type: 'unavailable' } }, 503, { 'Retry-After': '60' });
   }
 
   const payTo = await payoutAddress(deps.resolveName);
@@ -667,10 +849,10 @@ export async function handleOpenRouterDeepSeek(request: Request, env: OpenRouter
   // The price is set by this request's own verified identity, and the payment is checked against it below, so a
   // discounted offer can't be paid off by a caller who doesn't prove who it is.
   const agent = deps.declaredAgent || null;
-  const price = agent ? DECLARED_AGENT_PRICE_USDC_MICROS : OPENROUTER_PRICE_USDC_MICROS;
+  const price = agent ? spec.declaredAgentPriceUsdcMicros : spec.priceUsdcMicros;
   const { wwwAuthenticate } = await buildPasskiSuiPayChallenge({
     resource,
-    description: 'DeepSeek V4.1 Flash 1214',
+    description: spec.name,
     amount: price,
     payTo,
     now: deps.now?.(),
@@ -678,7 +860,7 @@ export async function handleOpenRouterDeepSeek(request: Request, env: OpenRouter
   const x402 = basePayTo
     ? buildX402V2Challenge({
         resourceUrl: resource,
-        description: 'DeepSeek V4.1 Flash 1214',
+        description: spec.name,
         amountUsdc: BigInt(price),
         base: { payTo: basePayTo },
       })
@@ -695,9 +877,9 @@ export async function handleOpenRouterDeepSeek(request: Request, env: OpenRouter
     asset: SUIPAY_USDC['sui:mainnet'],
     network: 'sui:mainnet',
     payTo,
-    model: DEEPSEEK_V41_FLASH_MODEL,
-    declaredAgentPrice: usd(DECLARED_AGENT_PRICE_USDC_MICROS),
-    ...(agent ? { agent } : { discount: DISCOUNT_HELP }),
+    model: spec.openRouterModel ?? spec.cfModel ?? spec.id,
+    declaredAgentPrice: usd(spec.declaredAgentPriceUsdcMicros),
+    ...(agent ? { agent } : { discount: spec.id === DEFAULT_PAID_MODEL_ID ? DISCOUNT_HELP : discountHelp(spec.declaredAgentPriceUsdcMicros) }),
     ...(x402 ? { x402: x402.body } : {}),
   };
 
@@ -711,7 +893,7 @@ export async function handleOpenRouterDeepSeek(request: Request, env: OpenRouter
   if (baseInput !== null && 'error' in baseInput) return json({ ...offerBody, error: baseInput.error }, 402, challengeHeaders);
   if (proof !== null && 'error' in proof) return json({ ...offerBody, error: proof.error }, 402, challengeHeaders);
 
-  const ledger = await (deps.getLedger ?? defaultLedgerLookup)(env.PASSKI_LICENSE_LEDGER, LEDGER_NAME);
+  const ledger = await (deps.getLedger ?? defaultLedgerLookup)(env.PASSKI_LICENSE_LEDGER, spec.ledgerName);
   const clock = deps.now ?? Date.now;
   let attempt = null as Awaited<ReturnType<OpenRouterLedger['begin']>> | null;
   let paidCall: VerifiedPaidCall;
@@ -814,15 +996,15 @@ export async function handleOpenRouterDeepSeek(request: Request, env: OpenRouter
 
   let answer: Answer | null = null, problem = '';
   try {
-    answer = await askFor(env, deps, parsed);
+    answer = await askFor(env, deps, parsed, spec);
     // All thinking, no words: one more try is free. A blank costs Passki as much as an answer, so after that it is delivered as it is.
     // A tool call with empty content is a real answer for agent callers.
     const text: unknown = answer.data.choices![0]!.message?.content;
-    if (count < 2 && !completionToolCalls(answer.data).length && !(typeof text === 'string' && text.trim())) { answer = null; problem = 'DeepSeek used its whole limit thinking and gave no answer. A shorter question may help. You have one more try'; }
+    if (count < 2 && !completionToolCalls(answer.data).length && !(typeof text === 'string' && text.trim())) { answer = null; problem = `${spec.name} used its whole limit thinking and gave no answer. A shorter question may help. You have one more try`; }
   } catch (err) { problem = (err as Error).message; }
   if (!answer) {
     // It may be down to this prompt, so it only makes the next caller check again.
-    checkAgain(deps);
+    checkAgain(deps, spec);
     // Nothing was delivered, so the payment is handed back for another try.
     const released = await Promise.resolve(ledger.giveBack(paidCall.ledgerKey, token)).then(() => true, () => false);
     const retryHint = paidCall.isBase
@@ -843,8 +1025,8 @@ export async function handleOpenRouterDeepSeek(request: Request, env: OpenRouter
     id: `or_${paidCall.txId.replace(/^0x/, '').slice(0, 16)}`,
     createdAt: clock(),
     creator: `${OPENROUTER_PAYOUT_LABEL}.passki.eth`,
-    item: 'deepseek-v4.1-flash-1214',
-    title: 'DeepSeek V4.1 Flash 1214',
+    item: spec.id,
+    title: spec.name,
     priceMist: String(price),
     paidMist: paidCall.paid.toString(),
     payer: paidCall.payer,
@@ -856,7 +1038,7 @@ export async function handleOpenRouterDeepSeek(request: Request, env: OpenRouter
   }, token)).catch(() => {});
 
   if (parsed.stream) {
-    return completionSseResponse(answer, paidCall.receiptHeaders, clock());
+    return completionSseResponse(answer, paidCall.receiptHeaders, clock(), spec.id);
   }
 
   return json({
@@ -874,4 +1056,70 @@ export async function handleOpenRouterDeepSeek(request: Request, env: OpenRouter
     },
     ...(paidCall.receipt !== undefined ? { receipt: paidCall.receipt } : {}),
   }, 200, paidCall.receiptHeaders);
+}
+
+export async function handleOpenRouterDeepSeek(request: Request, env: OpenRouterSuiPayEnv, deps: OpenRouterSuiPayDeps): Promise<Response> {
+  return handlePaidCall(request, env, deps, PAID_MODELS[0]!, ALLOWED_DEEPSEEK_MODELS);
+}
+
+function peekModel(bodyText: string): string | undefined {
+  try {
+    const b = JSON.parse(bodyText) as { model?: unknown };
+    return typeof b?.model === 'string' ? b.model : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function replayRequest(request: Request, bodyText: string): Request {
+  return new Request(request.url, { method: request.method, headers: request.headers, body: bodyText });
+}
+
+/** POST /api/ai/v1/openrouter/chat/completions — pick any paid model via body.model. */
+export async function handlePaidChatCompletions(request: Request, env: OpenRouterSuiPayEnv, deps: OpenRouterSuiPayDeps): Promise<Response> {
+  const bodyText = await request.text();
+  if (new TextEncoder().encode(bodyText).length > MAX_BODY_BYTES) {
+    return json({ error: { message: `Request body exceeds maximum size (${MAX_BODY_BYTES} bytes)`, type: 'payload_too_large' } }, 413);
+  }
+  const requested = peekModel(bodyText);
+  const spec = requested === undefined || requested.trim() === '' ? PAID_MODELS[0]! : resolvePaidModel(requested);
+  if (!spec) return json({ error: { message: `Unknown paid model "${requested}"`, type: 'invalid_request' } }, 400);
+  return handlePaidCall(replayRequest(request, bodyText), env, deps, spec, 'any-paid');
+}
+
+/** POST /api/ai/v1/openrouter/:model — :model may be a short id or an OpenRouter / Cloudflare alias. */
+export async function handlePaidModelBySlug(request: Request, env: OpenRouterSuiPayEnv, deps: OpenRouterSuiPayDeps, slug: string): Promise<Response> {
+  const spec = resolvePaidModel(slug);
+  if (!spec || !String(slug || '').trim()) return json({ error: { message: `Unknown paid model "${slug}"`, type: 'not_found' } }, 404);
+  return handlePaidCall(request, env, deps, spec, allowedNamesFor(spec));
+}
+
+export async function handlePaidModelTerms(env: OpenRouterSuiPayEnv, origin: string, spec: PaidModelSpec, deps: Pick<OpenRouterSuiPayDeps, 'fetch' | 'now' | 'health'> = {}): Promise<Response> {
+  const path = spec.id === DEFAULT_PAID_MODEL_ID ? OPENROUTER_ROUTE_PATH : paidModelPath(spec.id);
+  return json({
+    ...paidModelCatalogEntry(spec),
+    url: `${origin}${path}`,
+    available: Boolean(paidModelConfigured(spec, env) && env.PASSKI_LICENSE_LEDGER && await upstreamReady(env, deps, spec)),
+    request: { prompt: 'string (or messages: [{role, content, reasoning_content?, tool_calls?, tool_call_id?, name?}], optional model, stream: true|false)', tools: 'optional OpenAI-style tools array', tool_choice: 'optional tool_choice', maxBytes: MAX_PROMPT_BYTES },
+    howToPay: 'POST without payment to get a 402 advertising SuiPay (WWW-Authenticate, Sui USDC) and, when configured, x402 v2 (PAYMENT-REQUIRED, Base mainnet USDC eip155:8453). Retry with Authorization: Payment <proof> (Sui) or PAYMENT-SIGNATURE (Base EIP-3009).',
+  });
+}
+
+export async function handlePaidSwitcherTerms(env: OpenRouterSuiPayEnv, origin: string, deps: Pick<OpenRouterSuiPayDeps, 'fetch' | 'now' | 'health'> = {}): Promise<Response> {
+  return json({
+    object: 'list',
+    url: `${origin}${PAID_SWITCHER_PATH}`,
+    defaultModel: DEFAULT_PAID_MODEL_ID,
+    data: OPENROUTER_PAID_ENTRIES,
+    available: Boolean((env.AI || env.OPENROUTER_API_KEY) && env.PASSKI_LICENSE_LEDGER && await upstreamReady(env, deps)),
+    howToPay: 'POST { model, prompt|messages } without payment to get a 402 for that model\'s USDC price. Default model is deepseek-v4.1-flash-1214.',
+  });
+}
+
+export function paidSlugFromPath(pathname: string): string | null {
+  const prefix = '/api/ai/v1/openrouter/';
+  if (!pathname.startsWith(prefix)) return null;
+  const rest = decodeURIComponent(pathname.slice(prefix.length)).replace(/\/+$/, '');
+  if (!rest || rest === 'chat/completions' || rest.endsWith('/pass') || rest.includes('/pass/')) return null;
+  return rest;
 }
