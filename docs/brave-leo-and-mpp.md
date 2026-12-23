@@ -22,13 +22,13 @@ Passki's `POST https://passki.xyz/api/ai/v1/chat/completions` supports OpenAI SS
 
 > **Why Context size `4000`?** Brave Leo can attach full webpage text to prompts. To prevent flat `$0.005`/call passes from losing money on unbounded inputs, Passki enforces a `16,000`-byte prompt cap (`PASS_MAX_PROMPT_BYTES`, including any assistant `reasoning_content`) on prepaid pass calls and a `128 KiB` raw HTTP body cap (`413 Payload Too Large`). Setting Brave Leo's Context size to `4000` keeps typical page-assisted queries comfortably inside the cap.
 
-### DeepSeek `reasoning_content` Preservation & Workers AI Upstream Note
+### DeepSeek `reasoning_content` Preservation & Tool-Calling Follow-Ups
 
-DeepSeek V4.1 Flash 1214 can spend 10x+ output tokens when past assistant thinking (`reasoning_content`) is omitted across multi-turn chats or tool calls. Passki's gateway preserves `reasoning_content` end-to-end:
+DeepSeek V4.1 Flash 1214 can spend 10x+ output tokens when past assistant thinking (`reasoning_content`) is omitted during multi-step tool calling, and its chat template only retains prior `reasoning_content` when `tools` and native tool messages (`assistant.tool_calls` + `role: "tool"`) are present on the follow-up request:
 
-- Incoming `assistant` turns preserve `reasoning_content` (and normalize `reasoning` → `reasoning_content`) on both `/api/ai/v1/chat/completions` (JSON + SSE) and `/api/ai/v1/openrouter/deepseek-v4.1-flash-1214`.
-- Multi-step Web3 tool-call follow-ups re-send the model's prior `reasoning_content`, responses return both `reasoning` and `reasoning_content` (and `delta.reasoning_content` on SSE), and the `/ai` console stores `reasoning_content` in conversation history.
-- **Upstream Cloudflare Workers AI note (verified live 2026-12-23):** Paired live tests against `@cf/deepseek-ai/deepseek-v4.1-flash-1214` with and without a 651-char `reasoning_content` block (`max_tokens: 64`, tools off) returned identical `prompt_tokens: 521` on both runs — meaning Cloudflare Workers AI currently ignores input `reasoning_content` on this model. Because Passki's harness already preserves and forwards `reasoning_content`, callers benefit immediately on OpenRouter fallback and automatically once Cloudflare honors input `reasoning_content` on Workers AI.
+- Incoming `assistant` turns preserve `reasoning_content` (normalizing `reasoning` → `reasoning_content`) and `tool_calls` (including standard OpenAI `content: null` assistant tool-call turns), alongside `role: "tool"` messages (`tool_call_id`, `name`), on both `/api/ai/v1/chat/completions` (JSON + SSE) and `/api/ai/v1/openrouter/deepseek-v4.1-flash-1214`.
+- Multi-step Web3 tool-call follow-ups re-send `tools: PASSKI_WEB3_TOOLS` with native `tool_calls` + `role: "tool"` outputs and prior `reasoning_content` so Cloudflare Workers AI retains thinking state; responses return both `reasoning` and `reasoning_content` (plus `delta.reasoning_content` / `delta.tool_calls` on SSE), and the `/ai` console stores `reasoning_content` in conversation history.
+- Paid `/api/ai/v1/openrouter/deepseek-v4.1-flash-1214` forwards caller-supplied `tools` and `tool_choice` to both Cloudflare Workers AI and the OpenRouter fallback, counts `tools`, `tool_choice`, and tool message bytes against the `16,000`-byte `PASS_MAX_PROMPT_BYTES` cap, and returns `tool_calls` in JSON and SSE responses.
 
 ### Privacy & Data Retention
 

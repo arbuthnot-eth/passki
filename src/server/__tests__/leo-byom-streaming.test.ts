@@ -728,4 +728,35 @@ describe('Brave Leo BYOM compatibility', () => {
     expect(bigRes.status).toBe(413);
     expect(book.passes.balance(HASH)?.left).toBe(1);
   });
+
+  test('planChat preserves OpenAI content: null assistant tool_calls and counts tool payloads in rawPromptBytes', () => {
+    const plan = planChat({
+      model: 'deepseek-v4.1-flash-1214',
+      messages: [
+        { role: 'user', content: 'check price' },
+        {
+          role: 'assistant',
+          content: null as unknown as string,
+          reasoning_content: 'call spot tool',
+          tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'get_spot', arguments: '{}' } }],
+        },
+        { role: 'tool', tool_call_id: 'call_1', name: 'get_spot', content: '{"usd":1.23}' },
+      ],
+    });
+    const assistant = plan.convo.find((m) => m.role === 'assistant');
+    expect(assistant).toEqual({
+      role: 'assistant',
+      content: '',
+      reasoning_content: 'call spot tool',
+      tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'get_spot', arguments: '{}' } }],
+    });
+    const toolMsg = plan.convo.find((m) => m.role === 'tool');
+    expect(toolMsg).toEqual({
+      role: 'tool',
+      tool_call_id: 'call_1',
+      name: 'get_spot',
+      content: '{"usd":1.23}',
+    });
+    expect(plan.rawPromptBytes).toBeGreaterThan(80);
+  });
 });

@@ -768,4 +768,63 @@ describe('Step 2: Base mainnet USDC x402 on paid DeepSeek & passes', () => {
     expect(downMalformed.status).toBe(503);
     expect(downMalformed.headers.get(HEADER_PAYMENT_REQUIRED)).toBeNull();
   });
+
+  test('paid DeepSeek counts tools bytes against MAX_PROMPT_BYTES and streams delta.tool_calls on SSE', async () => {
+    const l = makeLedger();
+    // 1. Oversized tools schema array cannot bypass MAX_PROMPT_BYTES (16,000 bytes)
+    const hugeTools = [{ type: 'function', function: { name: 'big', description: 'x'.repeat(16_500) } }];
+    const rejected = await handleOpenRouterDeepSeek(
+      postCall({ prompt: 'hi', tools: hugeTools }),
+      baseEnv(),
+      { resolveName: async () => [SUI_PAYTO], resolveBasePayTo: async () => BASE_PAYTO, now: () => NOW, health: { ok: true, until: Infinity }, ...l },
+    );
+    expect(rejected.status).toBe(400);
+    expect((await rejected.json() as { error: { message: string } }).error.message).toContain('Prompt is too long');
+
+    // 2. stream: true with upstream tool_calls emits delta.tool_calls and finish_reason: tool_calls
+    const salt = 'sse-tool-calls';
+    const nonce = boundNonce(CALL_URL, salt);
+    const { header } = await signBaseX402Header({ nonce });
+    const txHash = ('0x' + 'de'.repeat(32)) as `0x${string}`;
+    const sseToolRes = await handleOpenRouterDeepSeek(
+      postCall(
+        {
+          prompt: 'look up weather',
+          stream: true,
+          tools: [{ type: 'function', function: { name: 'get_weather', parameters: { type: 'object' } } }],
+        },
+        { [HEADER_PAYMENT_SIGNATURE]: header, 'x-payment-tx-hash': txHash, 'x-payment-salt': salt },
+      ),
+      baseEnv({
+        AI: {
+          run: async () => ({
+            id: 'cf-tool-sse',
+            model: '@cf/deepseek-ai/deepseek-v4.1-flash-1214',
+            choices: [{
+              message: {
+                content: '',
+                reasoning_content: 'calling weather tool',
+                tool_calls: [{ id: 'call_w1', type: 'function', function: { name: 'get_weather', arguments: '{"city":"NYC"}' } }],
+              },
+              finish_reason: 'tool_calls',
+            }],
+          }),
+        },
+      }),
+      {
+        resolveName: async () => [SUI_PAYTO],
+        resolveBasePayTo: async () => BASE_PAYTO,
+        now: () => NOW,
+        health: { ok: true, until: Infinity },
+        fetchBaseTx: async () => makeBaseReceipt({ txHash, authNonce: nonce }),
+        ...l,
+      },
+    );
+    expect(sseToolRes.status).toBe(200);
+    const body = await sseToolRes.text();
+    expect(body).toContain('"reasoning_content":"calling weather tool"');
+    expect(body).toContain('"tool_calls":[{"index":0,"id":"call_w1"');
+    expect(body).toContain('"finish_reason":"tool_calls"');
+    expect(body).toContain('data: [DONE]');
+  });
 });

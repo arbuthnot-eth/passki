@@ -399,9 +399,13 @@ function completionSseResponse({ data }: Answer, headers: Record<string, string>
   const model = 'deepseek-v4.1-flash-1214';
   const delta: Record<string, unknown> = { role: 'assistant', content: choice.message?.content ?? '' };
   const toolCalls = completionToolCalls(data);
-  if (toolCalls.length) delta.tool_calls = toolCalls.map((t, index) => ({ index, ...(t as object) }));
+  if (toolCalls.length) {
+    delta.tool_calls = toolCalls.map((t, index) => (
+      t && typeof t === 'object' ? { index, ...(t as Record<string, unknown>) } : { index }
+    ));
+  }
   if (reasoning) delta.reasoning_content = reasoning;
-  const finishReason = choice.finish_reason ?? 'stop';
+  const finishReason = choice.finish_reason ?? (toolCalls.length ? 'tool_calls' : 'stop');
   const sseBody =
     `data: ${JSON.stringify({ id, object: 'chat.completion.chunk', created, model, choices: [{ index: 0, delta, finish_reason: null }] })}\n\n` +
     `data: ${JSON.stringify({ id, object: 'chat.completion.chunk', created, model, choices: [{ index: 0, delta: {}, finish_reason: finishReason }] })}\n\n` +
