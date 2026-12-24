@@ -774,9 +774,15 @@ describe('Brave Leo BYOM compatibility', () => {
     expect(html).toContain('stream_options');
     expect(html).toContain('leo-pass');
 
-    const match = html.match(/<script>([\s\S]*?)<\/script>/);
-    expect(match?.[1]).toBeTruthy();
+    const openTag = '<script>';
+    const closeTag = '</script>';
+    const start = html.indexOf(openTag);
+    const end = start >= 0 ? html.indexOf(closeTag, start + openTag.length) : -1;
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    const scriptBody = html.slice(start + openTag.length, end);
+    expect(scriptBody.length).toBeGreaterThan(0);
     // Fails immediately if template-literal escaping introduces a JS syntax error.
-    expect(() => new Function(match![1]!)).not.toThrow();
+    expect(() => new Function(scriptBody)).not.toThrow();
   });
 });

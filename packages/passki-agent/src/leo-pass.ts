@@ -93,7 +93,9 @@ export function generateLeoPassSecret(): LeoPassSecretPair {
 
 /** Normalize a base API URL (strip trailing slashes). */
 function normalizeApiBase(api?: string): string {
-  return (api || 'https://passki.xyz').replace(/\/+$/, '');
+  let s = api || 'https://passki.xyz';
+  while (s.endsWith('/')) s = s.slice(0, -1);
+  return s;
 }
 
 /** Format the exact four fields to paste into brave://settings/leo-ai -> Bring your own model. */
