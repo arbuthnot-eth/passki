@@ -25,7 +25,8 @@ import { DEFAULT_PAID_MODEL_ID, OPENROUTER_PAYOUT_LABEL, OPENROUTER_ROUTE_PATH }
 import { recordUsage, type UsageDataset } from './usage-stat.js';
 
 export const DEFAULT_SOLANA_RPC_URL = 'https://solana-rpc.publicnode.com';
-export const BAT_SOLANA_PASS_LEDGER = `creator:${OPENROUTER_PAYOUT_LABEL}`;
+/** Matches `creator:${OPENROUTER_PAYOUT_LABEL}` without reading openrouter-suipay during module init (avoids circular TDZ). */
+export const BAT_SOLANA_PASS_LEDGER = 'creator:brando';
 
 const SOLANA_SIG_RE = /^[1-9A-HJ-NP-Za-km-z]{64,96}$/;
 const PASS_HASH_RE = /^[0-9a-f]{64}$/;

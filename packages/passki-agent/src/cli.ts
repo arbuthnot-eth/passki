@@ -97,6 +97,9 @@ import {
   usdAssetKind,
   runAgentDoctor,
   formatDoctorReport,
+  buyLeoPass,
+  checkLeoPassBalance,
+  LEO_PASS_DEFAULT_MAX_PRICE_USD,
   signHttpRequestRfc9421,
   verifyHttpRequestRfc9421,
   createPasskiOnlineKeyResolver,
@@ -778,6 +781,137 @@ async function main() {
       out({ status: r.status, paid: r.paid, receipt: r.receipt, data: r.data, ...retryPaymentNote(r.retryPayment), ...(r.walrusReceipt ? { walrusReceipt: r.walrusReceipt } : {}) });
       return;
     }
+    case 'leo-pass': {
+      // One-command buyer & balance checker for Passki's $0.50 Brave Leo prepaid pass (100 DeepSeek calls, 30 days).
+      const target = positional[1];
+      if (!target || target === '--help' || target === '-h') {
+        die('usage: passki-agent leo-pass <agent> [--dwallet | --suipay-grant <id> | --suipay-direct] [--save | --secret-file <path>] [--top-up <secret-file>] [--stealth] [--sponsor-gas] [--max-price-usd 0.50] [--api URL]\n       passki-agent leo-pass balance --secret-file <path> [--api URL]');
+      }
+      if (target === 'balance') {
+        const secretPath = flag('secret-file');
+        const secretFromEnv = process.env.PASSKI_LEO_PASS_SECRET?.trim();
+        let secret = secretFromEnv || '';
+        if (secretPath) secret = readFileSync(secretPath === '-' ? 0 : secretPath, 'utf8').trim();
+        if (!secret) die('usage: passki-agent leo-pass balance --secret-file <path> (or set PASSKI_LEO_PASS_SECRET; never pass the secret as a CLI argument)');
+        const r = await checkLeoPassBalance(secret, { api });
+        out(r);
+        if (!r.ok) process.exit(1);
+        return;
+      }
+
+      const agent = withEvmKey(load(target), target);
+      const maxUsdRaw = flag('max-price-usd');
+      let maxPriceUsd = LEO_PASS_DEFAULT_MAX_PRICE_USD;
+      if (maxUsdRaw != null) {
+        const n = Number(maxUsdRaw.replace(/^\$/, ''));
+        if (!/^\$?\d*\.?\d+$/.test(maxUsdRaw) || !Number.isFinite(n) || n < 0) die('--max-price-usd must be a dollar amount, e.g. 0.50 or $0.50');
+        maxPriceUsd = n;
+      }
+      const topUpFile = flag('top-up');
+      const existingSecret = topUpFile ? readFileSync(topUpFile === '-' ? 0 : topUpFile, 'utf8').trim() : undefined;
+      if (topUpFile && !existingSecret) die(`--top-up file ${topUpFile} is empty`);
+      const explicitSecretFile = flag('secret-file');
+      const secretFile = explicitSecretFile
+        ? resolvePath(explicitSecretFile)
+        : args.includes('--save')
+          ? join(dir, `${agentKeyLabel(target)}.leo-pass.key`)
+          : undefined;
+
+      const payingLine = async (asset: string, amount: bigint | string, payTo: string, network: string) => {
+        const price = usdAssetKind(asset) === 'SUI' ? await fetchSuiUsdPrice() : null;
+        process.stderr.write('paying ' + formatPaymentAmountUsd({ asset, amount, suiUsdPrice: price }) + ' to ' + payTo + ' on ' + network + '…\n');
+      };
+
+      const grantId = flag('suipay-grant') ?? process.env.PASSKI_SUIPAY_GRANT;
+      const allowDirect = args.includes('--suipay-direct') || process.env.PASSKI_SUIPAY_DIRECT === '1';
+      const useDWallet = args.includes('--dwallet');
+
+      const result = await buyLeoPass({
+        api,
+        secret: existingSecret,
+        secretFile,
+        payRequest: async (url, reqInit) => {
+          if (useDWallet) {
+            const metadata = readDWalletMetadata(target, agent, 'secp256k1');
+            const policy = dwalletPolicyFromFlags();
+            if (policy && (policy.cardId === undefined || policy.origin === undefined)) {
+              die('--policy-id on leo-pass --dwallet needs --card-id <n> and --origin <x402 origin>');
+            }
+            const signer = createDWalletEvmX402Signer({
+              agent,
+              metadata,
+              policy,
+              maxPriceUsd,
+              onStatus: (m) => process.stderr.write(m + '\n'),
+            });
+            await signer.ready();
+            const r = await signer.fetch(url, reqInit, {
+              prefer: 'USDC',
+              preferNetwork: 'base',
+              preferProtocol: 'x402',
+              retryPayment: flag('retry-payment'),
+              pay: (c) => agent.sendX402Payment(c),
+              onPaying: (c) => payingLine(c.kind, c.amount, c.payTo, c.network),
+              signHeaders: agent.name ? (payment) => agent.aiHeaders(payment) : undefined,
+            });
+            return {
+              status: r.status,
+              paid: r.paid,
+              receipt: r.receipt,
+              data: r.data,
+              retryPayment: r.retryPayment,
+              signedBy: { kind: 'ika-dwallet', dwalletId: signer.dwalletId, payer: signer.address },
+            };
+          }
+          if ((grantId || allowDirect) && flag('retry-payment') === undefined) {
+            const stealthScope = flag('stealth-scope');
+            const r = await agent.fetchWithSuiPay(url, reqInit, {
+              stealth: args.includes('--stealth') || stealthScope != null || args.includes('--stealth-fresh') || flag('fresh-scope') != null,
+              ...(stealthScope ? { stealthScope } : {}),
+              fresh: args.includes('--stealth-fresh'),
+              ...(flag('fresh-scope') ? { freshScope: flag('fresh-scope') } : {}),
+              revealPalias: args.includes('--reveal-palias'),
+              preferNetwork: preferNetworkOpt(),
+              suipay: {
+                grantId: grantId || undefined,
+                accountId: flag('suipay-account') ?? process.env.PASSKI_SUIPAY_ACCOUNT,
+                allowDirect: !!allowDirect,
+                sponsorGas: sponsorGasOpt(),
+              },
+              maxPriceUsd,
+              onPaying: (c) => payingLine(c.kind, c.amount, c.payTo, c.network),
+            }).catch((e) => reportUnsettled(e));
+            return {
+              status: r.status,
+              paid: r.suipayPaid ?? r.paid,
+              receipt: r.receipt,
+              data: r.data,
+              retryPayment: r.retryPayment,
+              retryAuthorization: r.retryAuthorization,
+              stealth: r.stealth,
+            };
+          }
+          const r = await agent.fetch(url, reqInit, {
+            retryPayment: flag('retry-payment'),
+            prefer: 'USDC',
+            preferNetwork: preferNetworkOpt(),
+            maxPriceUsd,
+            onPaying: (c) => payingLine(c.kind, c.amount, c.payTo, c.network),
+          }).catch((e) => reportUnsettled(e));
+          return {
+            status: r.status,
+            paid: r.paid,
+            receipt: r.receipt,
+            data: r.data,
+            retryPayment: r.retryPayment,
+          };
+        },
+      }).catch((e) => { reportUnsettled(e, false); die(e instanceof Error ? e.message : String(e)); });
+
+      out(result);
+      if (!result.ok) process.exit(1);
+      return;
+    }
     case 'kya': {
       // Know Your Agent: RFC 9421 HTTP Message Signatures (ML-DSA-65, tag passki-kya-v1).
       const sub = positional[1];
@@ -1379,6 +1513,10 @@ async function main() {
                                                 verify RFC 9421 KYA headers (--online checks the palias binding)
   ai <name> "<prompt>" [--model id] [--json]    open-model chat, metered under the name
   ai-usage <name>                               today's tokens + receipts
+  leo-pass <name> [--dwallet | --suipay-grant <id>] [--save | --secret-file F] [--top-up F] [--max-price-usd 0.50]
+                                                buy a $0.50 Brave Leo prepaid pass (100 DeepSeek calls, 30 days) in one command
+                                                and print the 4 Brave Leo BYOM settings (only SHA-256 hash sent on purchase)
+  leo-pass balance --secret-file F              check remaining calls + expiry for a prepaid pass (read-only)
   pay <name> <url> [--max-mist N]               pay an x402 price in SUI (cap: 0.1 SUI), get the item
 
   init <name> [--dev | --parent P] [--check-funds] [--no-claim]

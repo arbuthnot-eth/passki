@@ -1927,10 +1927,24 @@ export function renderWeb4AiConsoleHtml(opts?: { batSolanaRecipient?: string | n
     .paid-meta strong { color:#fff; }
     .copy-row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:10px; }
     .btn-ghost { padding:8px 12px; border-radius:10px; border:1px solid var(--line); background:rgba(255,255,255,0.04); color:#dbeafe; font-weight:700; font-size:0.8rem; cursor:pointer; }
+    .btn-ghost:hover { background:rgba(59,130,246,0.16); border-color:#60a5fa; }
+    .pass-bar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:0 0 12px; padding:10px 12px; border-radius:11px; background:rgba(15,23,42,0.72); border:1px solid var(--line); }
+    .pass-bar input { flex:1 1 200px; min-width:0; padding:8px 11px; border-radius:9px; border:1px solid var(--line); background:#070c18; color:#f8fafc; font-size:0.82rem; font-family:ui-monospace,monospace; outline:none; }
+    .pass-bar input:focus { border-color:#60a5fa; }
+    .pass-pill { font-size:0.74rem; font-family:ui-monospace,monospace; padding:5px 10px; border-radius:999px; background:rgba(59,130,246,0.14); border:1px solid rgba(96,165,250,0.35); color:#bfdbfe; }
+    .pass-pill.ok { background:rgba(16,185,129,0.14); border-color:rgba(52,211,153,0.4); color:#a7f3d0; }
+    .pass-pill.err { background:rgba(239,68,68,0.14); border-color:rgba(248,113,113,0.4); color:#fecaca; }
     table.paid-table { width:100%; border-collapse:collapse; margin-top:12px; font-size:0.78rem; }
     table.paid-table th, table.paid-table td { text-align:left; padding:7px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
     table.paid-table th { color:#93c5fd; font-weight:700; }
     table.paid-table td { color:#e2e8f0; }
+    @media (max-width: 640px) {
+      .wrap { padding:16px 12px 48px; }
+      .card { padding:14px; }
+      .composer { flex-direction:column; }
+      .composer .btn { width:100%; padding:12px 16px; }
+      .pass-bar .btn-ghost { flex:1 1 auto; text-align:center; }
+    }
     .bat-badge { display:inline-flex; align-items:center; gap:6px; padding:4px 10px; border-radius:999px; background:rgba(255,80,0,0.14); border:1px solid rgba(255,80,0,0.4); color:#ffb28a; font-size:0.74rem; font-weight:700; }
     .bat-badge.active { background:rgba(34,197,94,0.16); border-color:rgba(34,197,94,0.5); color:#86efac; }
     .bat-grid { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:12px; }
@@ -1976,7 +1990,7 @@ export function renderWeb4AiConsoleHtml(opts?: { batSolanaRecipient?: string | n
         </div>
         <label class="toggle">
           <input type="checkbox" id="ai-tools" checked />
-          <span>Passki tools (names, .eth audit, PQ keys, payment links, gift card search)</span>
+          <span id="ai-tools-label">Passki tools (uncheck for live SSE streaming; disabled while a prepaid pass is active)</span>
         </label>
         <label class="toggle">
           <input type="checkbox" id="ai-web-search" />
@@ -1984,6 +1998,13 @@ export function renderWeb4AiConsoleHtml(opts?: { batSolanaRecipient?: string | n
         </label>
       </div>
       <pre id="ai-web-curl" class="web-curl" hidden></pre>
+
+      <div class="pass-bar">
+        <input id="ai-pass-secret" type="password" placeholder="Optional: paste $0.50 prepaid pass secret (kept in sessionStorage only)" autocomplete="off" spellcheck="false" aria-label="Optional prepaid pass secret" />
+        <button type="button" class="btn-ghost" id="ai-pass-check">Check balance</button>
+        <button type="button" class="btn-ghost" id="ai-pass-clear" hidden>Clear</button>
+        <span class="pass-pill" id="ai-pass-status">Free daily quota</span>
+      </div>
 
       <div class="prompts">
         <button type="button" class="chip" data-prompt="Audit vitalik.eth vs brando.passki.eth live on Ethereum Mainnet and compare their scores.">Compare vitalik.eth vs brando.passki.eth</button>
@@ -1993,7 +2014,7 @@ export function renderWeb4AiConsoleHtml(opts?: { batSolanaRecipient?: string | n
       </div>
 
       <div class="chat-log" id="chat-log">
-        <div class="msg assistant">Ready. Pick a model and ask anything, or ask me to audit a <code>.eth</code> name, resolve a handle, check a post-quantum key or make a payment link.<div class="msg-meta">Open weights · no API key · free daily limit per visitor</div></div>
+        <div class="msg assistant">Ready. Pick a model and ask anything, or ask me to audit a <code>.eth</code> name, resolve a handle, check a post-quantum key or make a payment link.<div class="msg-meta">Open weights · no API key · free daily limit per visitor · live SSE streaming when tools are off or using a prepaid pass</div></div>
       </div>
 
       <form class="composer" id="chat-form">
@@ -2005,10 +2026,15 @@ export function renderWeb4AiConsoleHtml(opts?: { batSolanaRecipient?: string | n
     <section class="card">
       <h2 class="sec-h">Use in Brave Leo (Bring Your Own Model)</h2>
       <p class="sec-p" style="margin-bottom:10px">Open <code>brave://settings/leo-ai</code> &rarr; <strong>Bring your own model</strong> &rarr; <strong>Add new model</strong>. Works with streaming out of the box — leave the API key blank for the free daily limit, or paste a <code>$0.50</code> prepaid pass secret (100 calls, no account).</p>
-      <pre>Server endpoint:    https://passki.xyz/api/ai/v1/chat/completions
+      <pre id="leo-byom-config">Server endpoint:    https://passki.xyz/api/ai/v1/chat/completions
 Model request name: deepseek-v4.1-flash-1214
 Context size:       4000   (16 KB prompt cap per prepaid pass call)
 API key:            &lt;optional: paste your $0.50 prepaid pass secret&gt;</pre>
+      <div class="copy-row">
+        <button type="button" class="btn-ghost" id="copy-leo-endpoint">Copy endpoint URL</button>
+        <button type="button" class="btn-ghost" id="copy-leo-config">Copy Brave Leo settings</button>
+        <a class="btn-ghost" href="/?buy=deepseek" style="text-decoration:none">Buy $0.50 pass (100 calls)</a>
+      </div>
       <p class="sec-p" style="margin-top:10px"><strong>Privacy &amp; what Passki stores:</strong> Prompts and webpage text sent from Brave Leo pass through Passki&rsquo;s Cloudflare Worker to Cloudflare Workers AI to generate the reply. Passki does not store prompts, webpage content, or model replies. Free calls store a daily token count per salted IP hash (or <code>.passki.eth</code> name) plus receipt metadata (model, token counts, SHA-256 of the request body). Prepaid pass calls store only the pass&rsquo;s SHA-256 hash and remaining call count — not the secret, not your IP, and not your prompts. See <a href="/privacy">/privacy</a>.</p>
     </section>
 
@@ -2062,6 +2088,9 @@ curl https://passki.xyz/api/ai/v1/chat/completions \\
     "messages": [{"role": "user", "content": "Summarize this page"}]
   }'
 
+# or buy a $0.50 Brave Leo pass in one command (Base x402 dWallet or SuiPay):
+node passki-agent.mjs leo-pass juno-agent --dwallet
+
 # or pay per call via SuiPay MPP (stealth + sponsored gas). Pick any paid model:
 node passki-agent.mjs fetch juno-agent \\
   https://passki.xyz/api/ai/v1/openrouter/chat/completions \\
@@ -2113,6 +2142,7 @@ node passki-agent.mjs fetch juno-agent \\
 
   <script>
     (function () {
+      var PASS_STORAGE_KEY = 'passki_ai_prepaid_pass';
       var form = document.getElementById('chat-form');
       var input = document.getElementById('chat-input');
       var log = document.getElementById('chat-log');
@@ -2120,6 +2150,13 @@ node passki-agent.mjs fetch juno-agent \\
       var modelSel = document.getElementById('ai-model');
       var effortSel = document.getElementById('ai-effort');
       var toolsBox = document.getElementById('ai-tools');
+      var passInput = document.getElementById('ai-pass-secret');
+      var passCheckBtn = document.getElementById('ai-pass-check');
+      var passClearBtn = document.getElementById('ai-pass-clear');
+      var passStatus = document.getElementById('ai-pass-status');
+      var leoConfig = document.getElementById('leo-byom-config');
+      var copyLeoEndpoint = document.getElementById('copy-leo-endpoint');
+      var copyLeoConfig = document.getElementById('copy-leo-config');
       var webBox = document.getElementById('ai-web-search');
       var webCurl = document.getElementById('ai-web-curl');
       var paidSel = document.getElementById('paid-model');
@@ -2130,6 +2167,14 @@ node passki-agent.mjs fetch juno-agent \\
       var history = [];
       var activeBatAddress = '';
       var activeBatAlias = '';
+
+      function copyWithFeedback(btn, text, label) {
+        if (!btn || !navigator.clipboard || !navigator.clipboard.writeText) return;
+        navigator.clipboard.writeText(text).then(function () {
+          btn.textContent = 'Copied';
+          setTimeout(function () { btn.textContent = label; }, 1200);
+        });
+      }
 
       function paidCurlText(id) {
         return "curl https://passki.xyz/api/ai/v1/openrouter/chat/completions \\\\\\n  -H 'content-type: application/json' \\\\\\n  -d '{\\"model\\":\\"" + id + "\\",\\"prompt\\":\\"Hello from Passki\\"}'";
@@ -2147,9 +2192,75 @@ node passki-agent.mjs fetch juno-agent \\
       }
       if (copyPaid && paidCurl) {
         copyPaid.addEventListener('click', function () {
-          var text = paidCurl.textContent || '';
-          if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(text).then(function () { copyPaid.textContent = 'Copied'; setTimeout(function () { copyPaid.textContent = 'Copy curl'; }, 1200); });
+          copyWithFeedback(copyPaid, paidCurl.textContent || '', 'Copy curl');
+        });
+      }
+      if (copyLeoEndpoint) {
+        copyLeoEndpoint.addEventListener('click', function () {
+          copyWithFeedback(copyLeoEndpoint, 'https://passki.xyz/api/ai/v1/chat/completions', 'Copy endpoint URL');
+        });
+      }
+      if (copyLeoConfig && leoConfig) {
+        copyLeoConfig.addEventListener('click', function () {
+          copyWithFeedback(copyLeoConfig, leoConfig.textContent || '', 'Copy Brave Leo settings');
+        });
+      }
+
+      function getPassSecret() {
+        return passInput ? passInput.value.trim() : '';
+      }
+      function setPassStatus(text, tone) {
+        if (!passStatus) return;
+        passStatus.textContent = text;
+        passStatus.className = 'pass-pill' + (tone ? ' ' + tone : '');
+      }
+      function syncPassState() {
+        var secret = getPassSecret();
+        if (passClearBtn) passClearBtn.hidden = !secret;
+        if (toolsBox) toolsBox.disabled = !!secret;
+        try {
+          if (secret) sessionStorage.setItem(PASS_STORAGE_KEY, secret);
+          else sessionStorage.removeItem(PASS_STORAGE_KEY);
+        } catch (_) {}
+        if (!secret) setPassStatus('Free daily quota', '');
+        else setPassStatus('Prepaid pass active · live SSE', 'ok');
+      }
+      if (passInput) {
+        try {
+          var saved = sessionStorage.getItem(PASS_STORAGE_KEY);
+          if (saved) passInput.value = saved;
+        } catch (_) {}
+        passInput.addEventListener('input', syncPassState);
+        syncPassState();
+      }
+      if (passClearBtn && passInput) {
+        passClearBtn.addEventListener('click', function () {
+          passInput.value = '';
+          syncPassState();
+        });
+      }
+      if (passCheckBtn) {
+        passCheckBtn.addEventListener('click', async function () {
+          var secret = getPassSecret();
+          if (!secret) {
+            setPassStatus('Paste a pass secret first', 'err');
+            return;
+          }
+          setPassStatus('Checking balance…', '');
+          try {
+            var r = await fetch('/api/ai/v1/openrouter/deepseek-v4.1-flash-1214/pass', {
+              headers: { authorization: 'Bearer ' + secret }
+            });
+            var body = await r.json();
+            if (!r.ok) {
+              setPassStatus((body && body.error && (body.error.message || body.error)) || ('Pass error (' + r.status + ')'), 'err');
+            } else {
+              var p = (body && body.pass) || body || {};
+              var exp = p.expiresAt ? (' · exp ' + String(p.expiresAt).slice(0, 10)) : '';
+              setPassStatus(String(p.callsLeft) + ' calls left' + exp, 'ok');
+            }
+          } catch (_) {
+            setPassStatus('Could not check balance', 'err');
           }
         });
       }
@@ -2211,44 +2322,128 @@ node passki-agent.mjs fetch juno-agent \\
         div.appendChild(det);
       }
 
-      function appendMsg(role, text, meta, traces, reasoning) {
+      function createMsgShell(role, initialText) {
         var div = document.createElement('div');
         div.className = 'msg ' + role;
         var body = document.createElement('div');
-        body.textContent = text;
+        body.textContent = initialText || '';
         div.appendChild(body);
-        if (reasoning) {
-          var det = document.createElement('details');
-          det.className = 'thinking';
-          var sum = document.createElement('summary');
-          sum.textContent = 'Reasoning';
-          var rBody = document.createElement('div');
-          rBody.className = 'thinking-body';
-          rBody.textContent = reasoning;
-          det.appendChild(sum);
-          det.appendChild(rBody);
-          div.appendChild(det);
-        }
-        if (traces && traces.length) {
-          var wrap = document.createElement('div');
-          wrap.className = 'traces';
-          traces.forEach(function (t) {
-            var p = document.createElement('div');
-            p.className = 'trace-pill';
-            p.textContent = (t.ok ? '✓ ' : '✗ ') + t.tool + ' (' + t.ms + 'ms) — ' + t.summary;
-            wrap.appendChild(p);
-          });
-          div.appendChild(wrap);
-        }
-        if (meta) {
-          var m = document.createElement('div');
-          m.className = 'msg-meta';
-          m.textContent = meta;
-          div.appendChild(m);
-        }
         log.appendChild(div);
         log.scrollTop = log.scrollHeight;
-        return div;
+        return {
+          root: div,
+          body: body,
+          reasoningDet: null,
+          reasoningBody: null,
+          metaEl: null,
+          setReasoning: function (rText) {
+            if (!rText) return;
+            if (!this.reasoningDet) {
+              var det = document.createElement('details');
+              det.className = 'thinking';
+              var sum = document.createElement('summary');
+              sum.textContent = 'Reasoning';
+              var rBody = document.createElement('div');
+              rBody.className = 'thinking-body';
+              det.appendChild(sum);
+              det.appendChild(rBody);
+              div.appendChild(det);
+              this.reasoningDet = det;
+              this.reasoningBody = rBody;
+            }
+            this.reasoningBody.textContent = rText;
+          },
+          setTraces: function (traces) {
+            if (!traces || !traces.length) return;
+            var wrap = document.createElement('div');
+            wrap.className = 'traces';
+            traces.forEach(function (t) {
+              var p = document.createElement('div');
+              p.className = 'trace-pill';
+              p.textContent = (t.ok ? '✓ ' : '✗ ') + t.tool + ' (' + t.ms + 'ms) — ' + t.summary;
+              wrap.appendChild(p);
+            });
+            div.appendChild(wrap);
+          },
+          setMeta: function (meta) {
+            if (!meta) return;
+            if (!this.metaEl) {
+              var m = document.createElement('div');
+              m.className = 'msg-meta';
+              div.appendChild(m);
+              this.metaEl = m;
+            }
+            this.metaEl.textContent = meta;
+          }
+        };
+      }
+
+      function appendMsg(role, text, meta, traces, reasoning) {
+        var shell = createMsgShell(role, text);
+        if (reasoning) shell.setReasoning(reasoning);
+        if (traces && traces.length) shell.setTraces(traces);
+        if (meta) shell.setMeta(meta);
+        log.scrollTop = log.scrollHeight;
+        return shell.root;
+      }
+
+      async function consumeSseResponse(res, shell, fallbackModel, passActive) {
+        var reader = res.body && res.body.getReader ? res.body.getReader() : null;
+        if (!reader) throw new Error('Streaming not supported in this browser');
+        var decoder = new TextDecoder();
+        var buf = '';
+        var reply = '';
+        var reasoning = '';
+        var modelUsed = fallbackModel;
+        var totalTokens = 0;
+
+        function handleLine(rawLine) {
+          var line = rawLine.trim();
+          if (!line || line.indexOf('data:') !== 0) return;
+          var dataStr = line.slice(5).trim();
+          if (!dataStr || dataStr === '[DONE]') return;
+          var chunk;
+          try { chunk = JSON.parse(dataStr); } catch (_) { return; }
+          if (chunk.model) modelUsed = chunk.model;
+          if (chunk.usage && typeof chunk.usage.total_tokens === 'number') totalTokens = chunk.usage.total_tokens;
+          var choice = chunk.choices && chunk.choices[0];
+          var delta = choice && choice.delta;
+          if (!delta) return;
+          if (typeof delta.reasoning_content === 'string' && delta.reasoning_content) {
+            reasoning += delta.reasoning_content;
+            shell.setReasoning(reasoning);
+          }
+          if (typeof delta.content === 'string' && delta.content) {
+            reply += delta.content;
+            shell.body.textContent = reply;
+          }
+          log.scrollTop = log.scrollHeight;
+        }
+
+        while (true) {
+          var step = await reader.read();
+          if (step.done) break;
+          buf += decoder.decode(step.value, { stream: true });
+          var idx;
+          while ((idx = buf.indexOf('\\n')) !== -1) {
+            handleLine(buf.slice(0, idx));
+            buf = buf.slice(idx + 1);
+          }
+        }
+        if (buf.trim()) handleLine(buf);
+
+        var passLeft = res.headers.get('x-passki-pass-calls-left');
+        var tokensRem = res.headers.get('x-passki-tokens-remaining');
+        if (passActive && passLeft !== null) setPassStatus(passLeft + ' calls left', 'ok');
+        if (!reply && reasoning) shell.body.textContent = '(see reasoning)';
+        else if (!reply) shell.body.textContent = '(empty reply)';
+
+        var parts = [modelUsed, 'live SSE'];
+        if (totalTokens > 0) parts.push(totalTokens + ' tokens');
+        if (passLeft !== null) parts.push('pass ' + passLeft + ' calls left');
+        else if (tokensRem !== null) parts.push(tokensRem + ' daily tokens left');
+        shell.setMeta(parts.join(' · '));
+        return { reply: reply, reasoning: reasoning };
       }
 
       async function sendPrompt(text) {
@@ -2258,16 +2453,23 @@ node passki-agent.mjs fetch juno-agent \\
         history.push({ role: 'user', content: trimmed });
         input.value = '';
         sendBtn.disabled = true;
-        var pending = appendMsg('assistant', 'Thinking…');
+        var passSecret = getPassSecret();
+        var useTools = !passSecret && toolsBox.checked;
+        var useWebSearch = !!(webBox && webBox.checked);
+        var useStream = !useTools && !useWebSearch;
+        var pending = createMsgShell('assistant', useStream ? 'Streaming…' : 'Thinking…');
         try {
           var payload = {
             model: modelSel.value,
-            passki_tools: toolsBox.checked,
+            passki_tools: useTools,
+            stream: useStream,
             messages: history.slice(-8)
           };
+          if (useStream) payload.stream_options = { include_usage: true };
           if (!effortSel.hidden) payload.reasoning_effort = effortSel.value;
-          if (webBox && webBox.checked) payload.web_search = true;
+          if (useWebSearch) payload.web_search = true;
           var reqHeaders = { 'content-type': 'application/json' };
+          if (passSecret) reqHeaders.authorization = 'Bearer ' + passSecret;
           if (activeBatAddress) reqHeaders['x-passki-bat-address'] = activeBatAddress;
           if (activeBatAlias) reqHeaders['x-passki-alias'] = activeBatAlias;
           var res = await fetch('/api/ai/v1/chat/completions', {
@@ -2275,42 +2477,52 @@ node passki-agent.mjs fetch juno-agent \\
             headers: reqHeaders,
             body: JSON.stringify(payload)
           });
-          var data = await res.json();
-          pending.remove();
-          if (res.status === 402 && data && data.source === 'brave-x402') {
-            var note = appendMsg('assistant', '');
-            var nd = document.createElement('div');
-            nd.className = 'web-note';
-            var acc = data.challenge && data.challenge.accepts && data.challenge.accepts[0];
-            var price = acc && acc.amount ? ('$' + (Number(acc.amount) / 1e6).toFixed(3).replace(/0+$/, '').replace(/\\.$/, '')) : '$0.005';
-            var net = acc && acc.network === 'eip155:8453' ? 'Base USDC' : ((acc && acc.network) || 'Base USDC');
-            nd.appendChild(document.createTextNode('Web search needs a Brave Search x402 payment (' + price + ' ' + net + ' per query). Agents sign Brave\\'s challenge and retry with the X-Brave-Search-Payment header. Or pay with Brave Wallet or Passkey at '));
-            var link = document.createElement('a');
-            link.href = '/brave-pay#search';
-            link.target = '_blank';
-            link.rel = 'noopener noreferrer';
-            link.textContent = '/brave-pay#search';
-            nd.appendChild(link);
-            nd.appendChild(document.createTextNode(', or untick Web Search to ask without live results.'));
-            note.appendChild(nd);
-          } else if (!res.ok) {
-            appendMsg('assistant', (data && data.error && (data.error.message || data.error)) || 'Request failed (' + res.status + ')');
+          var ct = (res.headers.get('content-type') || '').toLowerCase();
+          if (res.ok && ct.indexOf('text/event-stream') !== -1) {
+            var streamed = await consumeSseResponse(res, pending, modelSel.value, !!passSecret);
+            var streamTurn = { role: 'assistant', content: streamed.reply };
+            if (streamed.reasoning) streamTurn.reasoning_content = streamed.reasoning;
+            history.push(streamTurn);
           } else {
-            var msg = (data.choices && data.choices[0] && data.choices[0].message) || {};
-            var reply = msg.content || '';
-            var reasoning = msg.reasoning_content || msg.reasoning || '';
-            var assistantTurn = { role: 'assistant', content: reply };
-            if (reasoning) assistantTurn.reasoning_content = reasoning;
-            history.push(assistantTurn);
-            var pk = data.passki || {};
-            var q = pk.quota || {};
-            var meta = (data.model || '') + ' (' + (pk.license || 'open weights') + ') · ' + ((data.usage && data.usage.total_tokens) || 0) + ' tokens · today ' + (q.usedToday || 0) + '/' + (q.capPerDay || '?');
-            var aDiv = appendMsg('assistant', reply, meta, pk.toolTrace || [], reasoning);
-            var ws = data.passki_web_search;
-            if (ws && ws.grounded) appendSources(aDiv, ws.sources || []);
+            var data = await res.json();
+            pending.root.remove();
+            if (res.status === 402 && data && data.source === 'brave-x402') {
+              var note = appendMsg('assistant', '');
+              var nd = document.createElement('div');
+              nd.className = 'web-note';
+              var acc = data.challenge && data.challenge.accepts && data.challenge.accepts[0];
+              var price = acc && acc.amount ? ('$' + (Number(acc.amount) / 1e6).toFixed(3).replace(/0+$/, '').replace(/\\.$/, '')) : '$0.005';
+              var net = acc && acc.network === 'eip155:8453' ? 'Base USDC' : ((acc && acc.network) || 'Base USDC');
+              nd.appendChild(document.createTextNode('Web search needs a Brave Search x402 payment (' + price + ' ' + net + ' per query). Agents sign Brave\\'s challenge and retry with the X-Brave-Search-Payment header. Or pay with Brave Wallet or Passkey at '));
+              var link = document.createElement('a');
+              link.href = '/brave-pay#search';
+              link.target = '_blank';
+              link.rel = 'noopener noreferrer';
+              link.textContent = '/brave-pay#search';
+              nd.appendChild(link);
+              nd.appendChild(document.createTextNode(', or untick Web Search to ask without live results.'));
+              note.appendChild(nd);
+            } else if (!res.ok) {
+              var errMsg = (data && data.error && (data.error.message || data.error)) || 'Request failed (' + res.status + ')';
+              if (passSecret && (res.status === 401 || res.status === 429)) setPassStatus(errMsg.slice(0, 48), 'err');
+              appendMsg('assistant', errMsg);
+            } else {
+              var msg = (data.choices && data.choices[0] && data.choices[0].message) || {};
+              var reply = msg.content || '';
+              var reasoning = msg.reasoning_content || msg.reasoning || '';
+              var assistantTurn = { role: 'assistant', content: reply };
+              if (reasoning) assistantTurn.reasoning_content = reasoning;
+              history.push(assistantTurn);
+              var pk = data.passki || {};
+              var q = pk.quota || {};
+              var meta = (data.model || '') + ' (' + (pk.license || 'open weights') + ') · ' + ((data.usage && data.usage.total_tokens) || 0) + ' tokens · today ' + (q.usedToday || 0) + '/' + (q.capPerDay || '?');
+              var aDiv = appendMsg('assistant', reply, meta, pk.toolTrace || [], reasoning);
+              var ws = data.passki_web_search;
+              if (ws && ws.grounded) appendSources(aDiv, ws.sources || []);
+            }
           }
         } catch (err) {
-          pending.remove();
+          pending.root.remove();
           appendMsg('assistant', 'Network error reaching the gateway.');
         } finally {
           sendBtn.disabled = false;

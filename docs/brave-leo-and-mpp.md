@@ -40,6 +40,23 @@ Prompts and webpage text sent from Brave Leo pass through Passki's Cloudflare Wo
 
 See the full disclosure page at [`https://passki.xyz/privacy`](https://passki.xyz/privacy).
 
+### Buy a `$0.50` Brave Leo Pass in One Command (`passki-agent leo-pass`)
+
+Instead of generating a secret and hashing it by hand, `@passki/agent` buys and verifies a 100-call prepaid pass in a single command (only the SHA-256 hash is sent to the purchase endpoint; the raw secret stays local and can be saved with `0600` permissions):
+
+```bash
+# Pay $0.50 USDC on Base mainnet via your agent's keyless Ika dWallet (zero local EVM key):
+node public/passki-agent.mjs leo-pass my-agent --dwallet --save
+
+# Or pay $0.50 USDC on Sui mainnet via SuiPay MPP (with stealth + sponsored gas):
+node public/passki-agent.mjs leo-pass my-agent --suipay-grant 0x<grantId> --stealth --sponsor-gas --save
+
+# Check remaining calls & expiry later (read-only):
+node public/passki-agent.mjs leo-pass balance --secret-file ~/.passki/agents/my-agent.leo-pass.key
+```
+
+The command prints the exact 4 Brave Leo BYOM settings (`serverEndpoint`, `modelRequestName`, `contextSize`, `apiKey`), which you can also paste into `https://passki.xyz/ai` (stored in browser `sessionStorage` only) for live SSE streaming with a real-time calls-left indicator.
+
 ### Quick SSE Streaming Test
 
 ```bash

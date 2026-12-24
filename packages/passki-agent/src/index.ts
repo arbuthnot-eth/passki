@@ -96,6 +96,7 @@ export * from './walrus-receipts.js';
 export * from './receipt-batch.js';
 export * from './stealth-receipt-anchor.js';
 export * from './doctor.js';
+export * from './leo-pass.js';
 export * from './memory.js';
 export * from './rfc9421.js';
 export { isPasskiHost, kyaSigningFetch } from './kya-fetch.js';
