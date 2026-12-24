@@ -622,8 +622,8 @@ export class TreasuryAgents extends Agent<Env, TreasuryAgentsState> {
    * and derives all cross-chain addresses (BTC, ETH, SOL, Base, Polygon, etc.).
    *
    * DKG LIMITATION: The DKG provisioning flow requires:
-   *   1. gRPC transport (SuiGrpcClient) — blocked in Cloudflare Workers (no HTTP/2 streaming)
-   *   2. IKA SDK WASM (prepareDKGAsync, UserShareEncryptionKeys) — not available in Workers
+   *   1. IKA DKG ceremony still runs in the browser (IKA SDK WASM: prepareDKGAsync, UserShareEncryptionKeys)
+   *   2. Server-side Sui calls now use SuiGrpcClient with Workers gRPC conversion; DKG itself stays client-side
    * Therefore, if dWallets are missing, this method returns a clear error.
    * DKG must be triggered from the browser (client-side rumble) or a non-CF server.
    *
@@ -755,10 +755,9 @@ export class TreasuryAgents extends Agent<Env, TreasuryAgentsState> {
     };
 
     if (needsDkg.secp256k1 || needsDkg.ed25519) {
-      // TODO: DKG provisioning requires gRPC (SuiGrpcClient) + IKA SDK WASM,
-      // neither of which work in Cloudflare Workers.
-      // - gRPC: CF Workers lack HTTP/2 bidirectional streaming (see https://github.com/cloudflare/workerd/issues/6455)
-      // - WASM: IKA SDK's prepareDKGAsync / UserShareEncryptionKeys are browser-only WASM modules
+      // TODO: DKG provisioning still requires IKA SDK WASM
+      // (prepareDKGAsync / UserShareEncryptionKeys), which is browser-only.
+      // Server-side Sui gRPC now works in Workers via gRPC-Web + cf.grpcWeb convert.
       //
       // Ultron already has 148.94 IKA tokens, so the SUI→IKA swap is not needed.
       // DKG only requires IKA tokens as payment + SUI for gas.

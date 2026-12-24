@@ -1,9 +1,14 @@
 /**
  * Server-side Sui RPC — JSON-RPC fan-out for Cloudflare Workers/DOs.
  *
- * Native gRPC doesn't work in Workers, but gRPC-Web (SuiGrpcClient) does.
- * This module provides Promise.any racing across JSON-RPC endpoints.
+ * Workers talk to Sui over gRPC-Web (`SuiGrpcClient`). Cloudflare can now
+ * convert that hop to native HTTP/2 gRPC when `cf.grpcWeb` is `"convert"`
+ * (`createServerSuiGrpcClient` in `grpc-transport.ts`). This module still
+ * provides Promise.any racing across JSON-RPC endpoints; those JSON-RPC
+ * URLs are answered in-process by the shim.
  */
+
+export { createServerSuiGrpcClient } from './grpc-transport.js';
 
 // ─── Backend URLs ─────────────────────────────────────────────────────
 
