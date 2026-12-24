@@ -173,6 +173,8 @@ describe('Passki Viral Handle Profile (/u/:handle)', () => {
     expect(llms).toContain('0x02cb45e7b49a97ec314ac45d66d8819c98a7e0c5');
     expect(llms).toContain('Sui USDC');
     expect(llms).toContain('/api/agent/resolve/{handle}');
+    expect(llms).toContain('https://passki.xyz/passki.v1.PasskiService/*');
+    expect(llms).toContain('https://passki.xyz/passki.proto');
     expect(llms).toContain('data-passki');
   });
 

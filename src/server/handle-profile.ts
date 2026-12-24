@@ -2095,6 +2095,8 @@ export function renderLlmsTxt(): string {
 - Supported coin types: ETH (60), Base / Optimism / Arbitrum / Polygon / EVM L2s (ENSIP-11 / ENSIP-19), BTC SegWit (0), SOL (501), SUI (784), TRON (195)
 
 ## Agent & Developer API Endpoints
+- Native HTTP/2 gRPC + gRPC-Web \`passki.v1.PasskiService\` (\`Health\`, \`Resolve\`, \`Quote\`): \`https://passki.xyz/passki.v1.PasskiService/*\`
+- Live protobuf schema: \`GET https://passki.xyz/passki.proto\`
 - Resolve any handle (JSON): \`GET https://passki.xyz/api/agent/resolve/{handle}\`
 - Check availability & profile: \`GET https://passki.xyz/api/ens/profile/{handle}\`
 - Public handle profile: \`https://passki.xyz/u/{handle}\`

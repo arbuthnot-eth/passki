@@ -1696,6 +1696,11 @@ app.get('/.well-known/llms.txt', async () => {
   });
 });
 
+app.get('/passki.proto', async () => {
+  const { handlePasskiProto } = await import('./passki-proto.js');
+  return handlePasskiProto();
+});
+
 // ── Web4 AI Agent Multichain Handle Resolution JSON (`/api/agent/resolve/:handle`) ──
 app.get('/api/agent/resolve/:handle', async (c) => {
   const { resolveHandleProfile } = await import('./handle-profile.js');

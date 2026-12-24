@@ -140,6 +140,18 @@ export const CAPABILITIES: readonly Capability[] = [
     priceUsd: '$0.00', auth: 'none (public)', kya: 'optional', keywords: ['resolve', 'suins', 'ens', 'ensv2', 'palias', 'subname', 'address'],
   },
   {
+    id: 'identity.grpc', category: 'identity', title: 'Native gRPC PasskiService',
+    summary: 'Call passki.v1.PasskiService over native HTTP/2 gRPC or gRPC-Web: Health, Resolve, and Quote. Schema at /passki.proto.',
+    endpoints: [
+      { method: 'GET', path: '/passki.proto', execute: 'read', note: 'Canonical proto3 schema for passki.v1.PasskiService.' },
+      { method: 'POST', path: '/passki.v1.PasskiService/Health', execute: 'plan', note: 'gRPC-Web or native gRPC Health.' },
+      { method: 'POST', path: '/passki.v1.PasskiService/Resolve', execute: 'plan', note: 'gRPC-Web or native gRPC Resolve.' },
+      { method: 'POST', path: '/passki.v1.PasskiService/Quote', execute: 'plan', note: 'gRPC-Web or native gRPC Quote.' },
+    ],
+    priceUsd: '$0.00', auth: 'none (public)', kya: 'optional',
+    keywords: ['grpc', 'grpc-web', 'protobuf', 'passki.proto', 'passkiservice', 'health', 'resolve', 'quote'],
+  },
+  {
     id: 'identity.sign-in', category: 'identity', title: 'Sign in with Passki',
     summary: 'Agents sign a site challenge (domain + nonce) with their ML-DSA-65 key; sites verify at /api/auth/verify.',
     endpoints: [{ method: 'POST', path: '/api/auth/verify', execute: 'plan' }],

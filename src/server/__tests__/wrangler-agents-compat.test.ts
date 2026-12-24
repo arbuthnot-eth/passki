@@ -65,7 +65,26 @@ describe('wrangler.jsonc compatibility with Cloudflare Agents SDK', () => {
       compatibility_date?: string;
     };
     expect(wrangler.assets?.run_worker_first).toContain('/passki.v1.PasskiService/*');
+    expect(wrangler.assets?.run_worker_first).toContain('/passki.proto');
     expect(String(wrangler.compatibility_date || '') >= '2026-12-17').toBe(true);
+  });
+
+  test('advertises native gRPC PasskiService and the live proto schema in agent discovery', async () => {
+    const { renderLlmsTxt } = await import('../handle-profile.js');
+    const llms = renderLlmsTxt();
+    expect(llms).toContain('passki.v1.PasskiService');
+    expect(llms).toContain('https://passki.xyz/passki.v1.PasskiService/*');
+    expect(llms).toContain('https://passki.xyz/passki.proto');
+    expect(llms).toContain('Health');
+    expect(llms).toContain('Resolve');
+    expect(llms).toContain('Quote');
+
+    const { searchCapabilities } = await import('../capabilities.js');
+    const found = searchCapabilities({ query: 'grpc passki.proto' });
+    expect(found.ok).toBe(true);
+    if (!found.ok) return;
+    expect(found.results.some((r) => r.endpoints.some((e) => e.includes('/passki.proto')))).toBe(true);
+    expect(found.results.some((r) => r.endpoints.some((e) => e.includes('/passki.v1.PasskiService')))).toBe(true);
   });
 
   test('renderLlmsTxt and /.well-known/x402.json advertise Passki AI gateway, Brave Leo BYOM, and paid x402 rails', async () => {
