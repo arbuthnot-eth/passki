@@ -366,7 +366,7 @@ export function computeEnsAuditScore(raw: EnsAuditRawData): EnsAuditReport {
         ? 'Update all 8 chains + ERC-5564 stealth records in 1 passkey signature with $0 ETH gas.'
         : 'Legacy L1 resolvers charge ETH gas per chain edit and lack built-in stealth meta-addresses. Upgrade free via Passki ENSv2 CCIP-Read.',
       ctaLabel: raw.name.split('.').length === 2 ? 'Upgrade .eth Domain Free (/partners) →' : 'Try Live Workbench (/brave) →',
-      ctaHref: raw.name.split('.').length === 2 ? 'https://passki.xyz/partners' : 'https://passki.xyz/brave',
+      ctaHref: raw.name.split('.').length === 2 ? 'https://passki.xyz/partners' : 'https://passki.xyz/brave-pay',
     });
   }
 
@@ -868,7 +868,7 @@ export function renderEnsAuditHtml(report: EnsAuditReport | null, queriedRaw?: s
       <a class="brand" href="/"><img src="/assets/ski-192.png" alt="Passki" />Passki ENS Audit</a>
       <nav class="nav">
         <a href="/">Wallet</a>
-        <a href="/brave">Live Workbench</a>
+        <a href="/brave-pay">Brave Pay demo</a>
         <a href="/developers">Developers</a>
         <a href="/partners">Partner .eth</a>
         <a href="https://github.com/arbuthnot-eth/passki/blob/master/ARCHITECTURE.md" target="_blank" rel="noopener">Architecture &#8599;</a>

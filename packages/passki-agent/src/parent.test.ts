@@ -145,7 +145,7 @@ describe('passki-agent parent CLI', () => {
   });
 
   const cli = async (...argv: string[]) => {
-    const p = Bun.spawn(['bun', join(import.meta.dir, 'cli.ts'), ...argv], {
+    const p = Bun.spawn([process.execPath, join(import.meta.dir, 'cli.ts'), ...argv], {
       env: { ...process.env, PASSKI_AGENT_DIR: dir, PASSKI_API: 'http://127.0.0.1:' + server.port, PASSKI_OPERATOR_TOKEN: OPERATOR },
       stdout: 'pipe',
       stderr: 'pipe',

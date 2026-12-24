@@ -104,7 +104,7 @@ describe('agent memory on Walrus', () => {
     const agent = PasskiAgent.generate();
     writeFileSync(join(dir, 'zq-mem.json'), JSON.stringify({ ...agent.toKeyFile(), name: 'zq-mem' }), { mode: 0o600 });
     const run = async (...a: string[]) => {
-      const p = Bun.spawn(['bun', join(import.meta.dir, 'cli.ts'), ...a, '--dir', dir], { stdout: 'pipe', stderr: 'pipe', env: { ...process.env, PASSKI_MEMORY_ACCOUNT: '' } });
+      const p = Bun.spawn([process.execPath, join(import.meta.dir, 'cli.ts'), ...a, '--dir', dir], { stdout: 'pipe', stderr: 'pipe', env: { ...process.env, PASSKI_MEMORY_ACCOUNT: '' } });
       const [o, e, code] = [await new Response(p.stdout).text(), await new Response(p.stderr).text(), await p.exited];
       return { o, e, code };
     };

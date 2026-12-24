@@ -47,7 +47,7 @@ curl -s https://passki.xyz/api/capabilities.json | jq '{version, count: (.capabi
 | Anchored PQ receipt batch (live mainnet proof) | [passki.xyz/api/receipts/batch/rb-20261221T082950Z-a319693503cbb37c](https://passki.xyz/api/receipts/batch/rb-20261221T082950Z-a319693503cbb37c) |
 | Audit any `.eth` name for multichain / stealth / PQ records | [passki.xyz/check/brando.passki.eth](https://passki.xyz/check/brando.passki.eth) |
 | Passkey wallet & universal handle | [passki.xyz](https://passki.xyz) · [passki.xyz/u/brando](https://passki.xyz/u/brando) |
-| Full guides & architecture | [ARCHITECTURE.md](./ARCHITECTURE.md) · [docs/brave-leo-and-mpp.md](./docs/brave-leo-and-mpp.md) · [docs/agentic-commerce-rundown.md](./docs/agentic-commerce-rundown.md) |
+| Full guides & architecture | [ARCHITECTURE.md](./ARCHITECTURE.md) · [docs/brave-leo-and-mpp.md](./docs/brave-leo-and-mpp.md) · [docs/agentic-commerce-rundown.md](./docs/agentic-commerce-rundown.md) · [docs/grpc.md](./docs/grpc.md) |
 
 ---
 

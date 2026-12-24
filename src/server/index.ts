@@ -94,6 +94,7 @@ interface Env {
   ALCHEMY_ETH_URL?: string; // Alchemy ETH mainnet HTTPS endpoint (viem transport)
   ZKLOGIN_PROVER_URL?: string; // zkLogin prover upstream (devnet vampire / mainnet self-host)
   ENCRYPT_GRPC_URL?: string; // dWallet Encrypt upstream (pre-alpha devnet)
+  ENCRYPT_GRPC_LIVE?: string; // set to "1" to call EncryptService/CreateInput
   CF_HMAC_SECRET?: string; // HMAC-SHA256 key for /api/cf-context signed envelopes
   CF_IP_SALT?: string; // SHA-256 salt for ipHash in CF edge context
   X_CLIENT_ID?: string; // X OAuth 2.0 PKCE client ID for free <handle>.passki.eth claims
@@ -107,6 +108,7 @@ interface Env {
   X402_FACILITATOR_URL?: string; // Optional HTTPS x402 v2 facilitator base URL (zero server wallet keys)
   X402_FACILITATOR_API_KEY?: string; // Optional Bearer token for X402_FACILITATOR_URL
   AI_BASE_PAYOUT_ADDRESS?: string; // Optional dedicated Base mainnet USDC payout address for AI gateway
+  BAT_SOLANA_RECIPIENT?: string; // Optional dedicated Solana mainnet SPL-BAT payout address for Brave Leo BYOM passes (falls back to brando.passki.eth)
 }
 
 const app = new Hono<{ Bindings: Env }>();
@@ -127,7 +129,8 @@ app.onError((err, c) => {
 // ── zkLogin prover proxy + Encrypt FHE bridge ───────────────────────
 // Mounted early so rate-limit middleware still applies via /api/* prefix.
 // zkLogin: vampire Mysten's free devnet prover, self-host for mainnet later.
-// Encrypt: stub mode until pre-alpha exposes gRPC-Web or grpc-gateway.
+// Encrypt: stub by default; ENCRYPT_GRPC_LIVE=1 calls CreateInput over gRPC-Web
+// with Workers `cf.grpcWeb = "convert"` (see encrypt-proxy.ts).
 app.route('/api/zklogin', createZkLoginApp());
 app.route('/api/encrypt', encryptProxy);
 // Gholdengo Make It Rain + Gold Rush — Mint x402 v2 dual-rail paywall
@@ -857,7 +860,7 @@ app.get('/privacy', async () => {
 // ── Gift card catalog (`/spend`) & planned bonded inbox status page (`/inbox`) ──
 app.get('/spend', async () => {
   const { renderSpendPageHtml } = await import('./spend-inbox-pages.js');
-  return new Response(renderSpendPageHtml('brando'), {
+  return new Response(renderSpendPageHtml(null), {
     status: 200,
     headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'public, max-age=120, s-maxage=300' },
   });
@@ -880,7 +883,7 @@ app.get('/demo', async () => {
 
 app.get('/inbox', async () => {
   const { renderInboxPageHtml } = await import('./spend-inbox-pages.js');
-  return new Response(renderInboxPageHtml('brando'), {
+  return new Response(renderInboxPageHtml(null), {
     status: 200,
     headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'public, max-age=60, s-maxage=180' },
   });
@@ -960,8 +963,8 @@ app.post('/api/auth/verify', async (c) => {
 const AI_CORS = {
   'access-control-allow-origin': '*',
   'access-control-allow-methods': 'GET, POST, OPTIONS',
-  'access-control-allow-headers': 'content-type, authorization, payment-signature, x-payment, x-payment-tx-hash, x-payment-salt, x-payment-binding, x-passki-name, x-passki-address, x-passki-timestamp, x-passki-signature, signature, signature-input, content-digest, x-passki-agent, x-passki-amount-usd, x-passki-require-kya, x-passki-pass',
-  'access-control-expose-headers': 'x-passki-tokens-remaining, x-passki-pass-calls-left, x-passki-kya-decision, x-passki-kya-agent, x-passki-kya-risk-score, x-passki-kya-posture, www-authenticate, payment-required, payment-response, payment-receipt',
+  'access-control-allow-headers': 'content-type, authorization, payment-signature, x-payment, x-payment-tx-hash, x-payment-salt, x-payment-binding, x-passki-name, x-passki-address, x-passki-timestamp, x-passki-signature, signature, signature-input, content-digest, x-passki-agent, x-passki-amount-usd, x-passki-require-kya, x-passki-pass, x-passki-bat-address, x-passki-alias, x-solana-tx-signature',
+  'access-control-expose-headers': 'x-passki-tokens-remaining, x-passki-pass-calls-left, x-passki-bat-holder, x-passki-bat-multiplier, x-passki-kya-decision, x-passki-kya-agent, x-passki-kya-risk-score, x-passki-kya-posture, www-authenticate, payment-required, payment-response, payment-receipt',
 };
 const withAiCors = (res: Response) => {
   const h = new Headers(res.headers);
@@ -997,6 +1000,19 @@ async function _payoutBaseAddress(env: Env, label = 'brando'): Promise<string | 
   const rec = await hub.ensLookupSubname('passki.eth', label);
   return rec?.chains?.base || rec?.chains?.eth || null;
 }
+async function _payoutSolanaAddress(env: Env, label = 'brando'): Promise<string | null> {
+  if (!env.PASSKI_X402_HUB) return null;
+  const hub = env.PASSKI_X402_HUB.get(env.PASSKI_X402_HUB.idFromName('ens-registry'));
+  const rec = await hub.ensLookupSubname('passki.eth', label);
+  return rec?.chains?.sol || null;
+}
+async function _resolveAliasChains(env: Env, label: string): Promise<{ eth?: string | null; sol?: string | null } | null> {
+  if (!env.PASSKI_X402_HUB) return null;
+  const hub = env.PASSKI_X402_HUB.get(env.PASSKI_X402_HUB.idFromName('ens-registry'));
+  const rec = await hub.ensLookupSubname('passki.eth', label).catch(() => null);
+  if (!rec) return null;
+  return { eth: rec.chains?.eth || rec.chains?.base || null, sol: rec.chains?.sol || null };
+}
 app.get('/api/capabilities.json', async () => {
   const { handleCapabilitiesRequest } = await import('./capabilities.js');
   return handleCapabilitiesRequest();
@@ -1012,7 +1028,7 @@ app.post('/api/ai/v1/chat/completions', async (c) => {
     const ctx = c.executionCtx;
     if (ctx && typeof ctx.waitUntil === 'function') waitUntil = (p) => ctx.waitUntil(p);
   } catch { /* test env without ExecutionContext */ }
-  return _aiBoundary(c, () => handleChatCompletionsRequest(c.req.raw, c.env, (label) => _loginNameAddresses(c.env, label), undefined, { waitUntil }));
+  return _aiBoundary(c, () => handleChatCompletionsRequest(c.req.raw, c.env, (label) => _loginNameAddresses(c.env, label), undefined, { waitUntil, resolveAliasChains: (label) => _resolveAliasChains(c.env, label) }));
 });
 app.get('/api/ai/v1/openrouter/deepseek-v4.1-flash-1214', async (c) => {
   const { handleOpenRouterTerms } = await import('./openrouter-suipay.js');
@@ -1037,6 +1053,12 @@ app.post('/api/ai/v1/openrouter/deepseek-v4.1-flash-1214/pass/:hash', async (c) 
   return _aiBoundary(c, () => handleBuyPass(c.req.raw, c.env, {
     resolveName: (label) => _loginNameAddresses(c.env, label),
     resolveBasePayTo: () => _payoutBaseAddress(c.env),
+  }));
+});
+app.post('/api/ai/v1/openrouter/deepseek-v4.1-flash-1214/pass/:hash/bat', async (c) => {
+  const { handleBuyPassWithBat } = await import('./bat-solana.js');
+  return _aiBoundary(c, () => handleBuyPassWithBat(c.req.raw, c.env, {
+    resolveSolanaPayTo: () => _payoutSolanaAddress(c.env),
   }));
 });
 app.get('/api/ai/v1/openrouter/chat/completions', async (c) => {
@@ -1069,13 +1091,31 @@ app.post('/api/ai/v1/openrouter/*', async (c) => {
     declaredAgent: verifiedAgentName(kya),
   }, slug));
 });
+app.get('/api/ai/v1/bat/status', async (c) => {
+  const { handleBatStatusRequest } = await import('./bat-holder.js');
+  return _aiBoundary(c, () => handleBatStatusRequest(c.req.raw, c.env, {
+    resolveAliasChains: (label) => _resolveAliasChains(c.env, label),
+  }));
+});
+app.get('/api/ai/v1/bat/pass', async (c) => {
+  const { handleBatPassTerms } = await import('./bat-solana.js');
+  return _aiBoundary(c, () => handleBatPassTerms(c.env, new URL(c.req.url).origin, {
+    resolveSolanaPayTo: () => _payoutSolanaAddress(c.env),
+  }, c.req.query('hash')));
+});
 app.get('/api/ai/v1/usage', async (c) => {
   const { handleUsageRequest } = await import('./web4-open-models.js');
-  return _aiBoundary(c, () => handleUsageRequest(c.req.raw, c.env, (label) => _loginNameAddresses(c.env, label)));
+  return _aiBoundary(c, () => handleUsageRequest(c.req.raw, c.env, (label) => _loginNameAddresses(c.env, label), undefined, {
+    resolveAliasChains: (label) => _resolveAliasChains(c.env, label),
+  }));
 });
 app.get('/ai', async (c) => {
-  const { renderWeb4AiConsoleHtml } = await import('./web4-open-models.js');
-  return c.html(renderWeb4AiConsoleHtml());
+  const [{ renderWeb4AiConsoleHtml }, { resolveBatSolanaRecipient }] = await Promise.all([
+    import('./web4-open-models.js'),
+    import('./bat-solana.js'),
+  ]);
+  const batRec = await resolveBatSolanaRecipient(c.env, () => _payoutSolanaAddress(c.env)).catch(() => ({ recipient: null, source: 'none' as const }));
+  return c.html(renderWeb4AiConsoleHtml({ batSolanaRecipient: batRec.recipient }));
 });
 
 // ── Pay-per-use licensing demo (Sui testnet): agents pay creators over x402 ──
@@ -2165,37 +2205,8 @@ app.get('/', async (c) => {
   });
 });
 
-// ── Squids spec (Walrus-hosted markdown, edge-cached) ──
-const SQUIDS_BLOB = 'Cplsr0QVx14gd7bkdBW2zSyCCdz0TmXKlMfTDOm9L50';
-app.get('/squids', async (c) => {
-  // Serve from CF edge cache — Walrus fetch only on cache miss
-  // Version in cache key — bump to bust cache on content changes
-  const cacheKey = new Request('https://passki.xyz/squids?v=3');
-  const cache = caches.default;
-  const cached = await cache.match(cacheKey);
-  if (cached) return cached;
-
-  const md = await fetch(`https://aggregator.walrus-mainnet.walrus.space/v1/blobs/${SQUIDS_BLOB}`).then(r => r.text());
-  const html = `<!DOCTYPE html>
-<html lang="en"><head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Rumble Your Squids — Keyless IKA-Native Agents</title>
-<meta property="og:title" content="Rumble Your Squids — Keyless IKA-Native Agents">
-<meta property="og:description" content="Zero private keys on Cloudflare Workers. Agents sign via IKA 2PC-MPC. Cross-chain DeFi from the edge.">
-<meta property="og:url" content="https://passki.xyz/squids">
-<meta property="og:site_name" content="passki.xyz">
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/github-markdown-css/5.5.1/github-markdown-dark.min.css">
-<style>body{background:#0d1117;padding:2rem;display:flex;justify-content:center}.markdown-body{max-width:900px;width:100%;padding:2rem}</style>
-<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"><\/script>
-</head><body>
-<article class="markdown-body" id="content"></article>
-<script>document.getElementById('content').innerHTML=marked.parse(${JSON.stringify(md)});<\/script>
-<script src="/dist/embed.js"><\/script>
-</body></html>`;
-  const res = new Response(html, { headers: { 'content-type': 'text/html;charset=utf-8', 'cache-control': 'public, max-age=3600' } });
-  c.executionCtx.waitUntil(cache.put(cacheKey, res.clone()));
-  return res;
-});
+// /squids rendered a Walrus blob that has since expired; its subject (keyless agents) lives on /demo.
+app.get('/squids', (c) => c.redirect('/demo', 301));
 
 // ── JSON-RPC proxy (same-origin, avoids CORS for browser-side IKA SDK) ──
 // Forwards to multiple Sui fullnodes with fallback.
@@ -2990,8 +3001,9 @@ app.get('/api/balance/btc/:addr', async (c) => {
   });
 });
 
-// ETH (mainnet) — viem + Alchemy transport. Native wei + USDC raw (6dp).
+// ETH (mainnet) — viem + Alchemy transport. Native wei + USDC raw (6dp) + BAT raw (18dp).
 const USDC_MAINNET: Address = '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48';
+const BAT_ETH_MAINNET: Address = '0x0D8775F648430679A709E98d2b0Cb6250d2887EF';
 app.get('/api/balance/eth/:addr', async (c) => {
   const addr = c.req.param('addr');
   if (!/^0x[a-fA-F0-9]{40}$/.test(addr)) return c.json({ error: 'invalid ETH addr' }, 400);
@@ -2999,7 +3011,7 @@ app.get('/api/balance/eth/:addr', async (c) => {
   return edgeCacheBalance(c, 30, async () => {
     try {
       const client = createPublicClient({ chain: mainnet, transport: http(c.env.ALCHEMY_ETH_URL) });
-      const [wei, usdcRaw] = await Promise.all([
+      const [wei, usdcRaw, batRaw] = await Promise.all([
         client.getBalance({ address: addr as Address }),
         client.readContract({
           address: USDC_MAINNET,
@@ -3007,8 +3019,14 @@ app.get('/api/balance/eth/:addr', async (c) => {
           functionName: 'balanceOf',
           args: [addr as Address],
         }),
+        client.readContract({
+          address: BAT_ETH_MAINNET,
+          abi: erc20Abi,
+          functionName: 'balanceOf',
+          args: [addr as Address],
+        }).catch(() => 0n),
       ]);
-      return c.json({ wei: wei.toString(), usdcRaw: usdcRaw.toString() }, 200, { 'cache-control': 'public,max-age=30' });
+      return c.json({ wei: wei.toString(), usdcRaw: usdcRaw.toString(), batRaw: batRaw.toString() }, 200, { 'cache-control': 'public,max-age=30' });
     } catch (err) {
       return c.json({ error: String(err) }, 500);
     }
@@ -3039,9 +3057,11 @@ app.get('/api/balance/tron/:addr', async (c) => {
   });
 });
 
-// SOL (mainnet) — Helius JSON-RPC. Returns SOL lamports + USDC raw (6dp).
+// SOL (mainnet) — Helius JSON-RPC. Returns SOL lamports + USDC raw (6dp) + BAT raw (8dp).
 // USDC-SPL mint: EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v
+// BAT-SPL mint (Wormhole / Brave Rewards): EPeUFDgHRxs9xxEPVaL6kfGQvCon7jmAWKVUHuux1Tpz
 const USDC_SOL_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+const BAT_SOL_MINT = 'EPeUFDgHRxs9xxEPVaL6kfGQvCon7jmAWKVUHuux1Tpz';
 app.get('/api/balance/sol/:addr', async (c) => {
   const addr = c.req.param('addr');
   if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(addr)) return c.json({ error: 'invalid SOL addr' }, 400);
@@ -3049,7 +3069,7 @@ app.get('/api/balance/sol/:addr', async (c) => {
   return edgeCacheBalance(c, 30, async () => {
     try {
       const url = `https://mainnet.helius-rpc.com/?api-key=${c.env.HELIUS_API_KEY}`;
-      // Batch: getBalance (SOL) + getTokenAccountsByOwner filtered to USDC mint.
+      // Batch: getBalance (SOL) + getTokenAccountsByOwner for USDC and SPL-BAT mints.
       const r = await fetch(url, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -3059,18 +3079,27 @@ app.get('/api/balance/sol/:addr', async (c) => {
             jsonrpc: '2.0', id: 2, method: 'getTokenAccountsByOwner',
             params: [addr, { mint: USDC_SOL_MINT }, { encoding: 'jsonParsed' }],
           },
+          {
+            jsonrpc: '2.0', id: 3, method: 'getTokenAccountsByOwner',
+            params: [addr, { mint: BAT_SOL_MINT }, { encoding: 'jsonParsed' }],
+          },
         ]),
       });
       if (!r.ok) return c.json({ error: `helius ${r.status}` }, 502);
       const arr = (await r.json()) as Array<{ result?: { value?: unknown } }>;
       const lamports = (arr[0]?.result?.value as number | undefined) ?? 0;
-      const accounts = (arr[1]?.result?.value as Array<{ account: { data: { parsed: { info: { tokenAmount: { amount: string } } } } } }> | undefined) ?? [];
-      let usdcRaw = '0';
-      for (const acc of accounts) {
-        const amt = acc.account?.data?.parsed?.info?.tokenAmount?.amount;
-        if (amt && amt !== '0') { usdcRaw = amt; break; }
-      }
-      return c.json({ lamports, usdcRaw }, 200, { 'cache-control': 'public,max-age=30' });
+      const sumAccounts = (idx: number): string => {
+        const accounts = (arr[idx]?.result?.value as Array<{ account: { data: { parsed: { info: { tokenAmount: { amount: string } } } } } }> | undefined) ?? [];
+        let sum = 0n;
+        for (const acc of accounts) {
+          const amt = acc.account?.data?.parsed?.info?.tokenAmount?.amount;
+          if (amt && /^\d+$/.test(amt)) sum += BigInt(amt);
+        }
+        return sum.toString();
+      };
+      const usdcRaw = sumAccounts(1);
+      const batRaw = sumAccounts(2);
+      return c.json({ lamports, usdcRaw, batRaw }, 200, { 'cache-control': 'public,max-age=30' });
     } catch (err) {
       return c.json({ error: String(err) }, 500);
     }
@@ -3937,6 +3966,19 @@ app.post('/api/iou/sweep', async (c) => {
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext) {
     const url = new URL(request.url);
+    // Native gRPC / gRPC-Web for non-JS agents. Cloudflare converts inbound
+    // native gRPC to gRPC-Web before this handler; enable Network → gRPC on
+    // the passki.xyz zone or native clients receive 403.
+    const { isPasskiGrpcPath, handlePasskiGrpc } = await import('./passki-grpc.js');
+    if (isPasskiGrpcPath(url.pathname)) {
+      return handlePasskiGrpc(request, {
+        resolveName: async (label) => {
+          const { lookupSuinsName } = await import('./suins-lookup.js');
+          const rec = await lookupSuinsName(label).catch(() => null);
+          return rec ? [rec.owner, rec.target].filter((a): a is string => !!a) : [];
+        },
+      });
+    }
     // Keep apex passki.xyz / www.passki.xyz / devnet root HTML served directly
     // from Cloudflare Assets so static _headers & CSP stay untouched.
     if ((request.method === 'GET' || request.method === 'HEAD') && url.pathname === '/' && !extractPasskiProfileLabel(url.hostname)) {

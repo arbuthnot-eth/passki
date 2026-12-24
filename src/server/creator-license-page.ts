@@ -62,6 +62,7 @@ export function renderLicenseDemoHtml(net: LicenseNet = 'mainnet'): string {
     #challenge { display:none; margin-top:12px; }
     .stats { display:flex; gap:24px; flex-wrap:wrap; margin-bottom:12px; color:var(--muted); font-size:.88rem; }
     .stats strong { color:#fff; font-size:1.25rem; display:block; }
+    .table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
     table { width:100%; border-collapse:collapse; font-size:.84rem; }
     th, td { text-align:left; padding:9px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
     th { color:var(--muted); font-weight:600; font-size:.75rem; text-transform:uppercase; letter-spacing:.06em; }
@@ -100,10 +101,10 @@ export function renderLicenseDemoHtml(net: LicenseNet = 'mainnet'): string {
     <section>
       <h2>Creator ledger: brando.passki.eth</h2>
       <div class="stats"><div><strong id="st-count">&ndash;</strong>paid uses</div><div><strong id="st-total">&ndash;</strong>paid to the creator</div></div>
-      <table>
+      <div class="table-scroll"><table>
         <thead><tr><th>When</th><th>Item</th><th>Paid by</th><th>Amount</th><th>Transaction</th></tr></thead>
         <tbody id="ledger"><tr><td colspan="5" class="empty">Loading&hellip;</td></tr></tbody>
-      </table>
+      </table></div>
     </section>
 
     <section>

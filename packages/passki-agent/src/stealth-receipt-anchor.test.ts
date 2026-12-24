@@ -208,7 +208,7 @@ describe('CLI stealth receipt anchoring', () => {
   const agentDir = join(tmp, 'agents');
   const cli = join(import.meta.dir, 'cli.ts');
   const run = (args: string[], env: Record<string, string> = {}) => {
-    const p = Bun.spawnSync(['bun', cli, ...args], { env: { ...process.env, PASSKI_AGENT_DIR: agentDir, PASSKI_RECEIPT_QUEUE_DIR: join(tmp, 'cliq'), ...env } });
+    const p = Bun.spawnSync([process.execPath, cli, ...args], { env: { ...process.env, PASSKI_AGENT_DIR: agentDir, PASSKI_RECEIPT_QUEUE_DIR: join(tmp, 'cliq'), ...env } });
     return { code: p.exitCode, stdout: p.stdout.toString(), stderr: p.stderr.toString() };
   };
   test('flush --stealth dry-run signs with the stealth key and hides the palias; reveal + verify-disclosure work offline', async () => {

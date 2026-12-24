@@ -307,7 +307,7 @@ describe('CLI evm-key', () => {
     const d = mkdtempSync(join(tmpdir(), 'passki-evm-'));
     try {
       const cli = join(import.meta.dir, 'cli.ts');
-      const run = (a: string[]) => Bun.spawnSync(['bun', cli, ...a], { env: { ...process.env, PASSKI_AGENT_DIR: d, PASSKI_EVM_PRIVATE_KEY: '' } });
+      const run = (a: string[]) => Bun.spawnSync([process.execPath, cli, ...a], { env: { ...process.env, PASSKI_AGENT_DIR: d, PASSKI_EVM_PRIVATE_KEY: '' } });
       const g = run(['evm-key', 'zq-evm', '--generate']);
       expect(g.exitCode).toBe(0);
       const out = JSON.parse(g.stdout.toString());

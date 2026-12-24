@@ -350,7 +350,7 @@ describe('CLI verify-receipt + MCP passki_verify_receipt', () => {
     const env = await signAgentReceipt(sample(), agent);
     const good = join(dir, 'good.json');
     writeFileSync(good, JSON.stringify(env));
-    const run = (args: string[]) => Bun.spawnSync(['bun', join(import.meta.dir, 'cli.ts'), ...args], { env: { ...process.env, PASSKI_API: 'http://127.0.0.1:9' } });
+    const run = (args: string[]) => Bun.spawnSync([process.execPath, join(import.meta.dir, 'cli.ts'), ...args], { env: { ...process.env, PASSKI_API: 'http://127.0.0.1:9' } });
     const ok = run(['verify-receipt', good]);
     expect(ok.exitCode).toBe(0);
     expect(JSON.parse(ok.stdout.toString())).toMatchObject({ ok: true, palias: 'zq-receipt-bot.passki.eth' });
@@ -516,7 +516,7 @@ describe('CodeQL #166 palias sanitization & online-lookup guard', () => {
 
 describe('CLI --help flags', () => {
   test('--help lists --walrus-publisher-token, --walrus-upload-relay, --walrus-max-tip-usd, and walrus-relay', () => {
-    const proc = Bun.spawnSync(['bun', 'run', 'packages/passki-agent/src/cli.ts', '--help'], {
+    const proc = Bun.spawnSync([process.execPath, 'run', 'packages/passki-agent/src/cli.ts', '--help'], {
       cwd: join(import.meta.dir, '../../..'),
       stdout: 'pipe',
       stderr: 'pipe',

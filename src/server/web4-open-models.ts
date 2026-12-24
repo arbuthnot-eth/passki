@@ -14,6 +14,13 @@
  *   POST /api/ai/v1/chat/completions — chat completion (JSON or stream: true SSE; free quota, signed agent, or prepaid pass via Bearer/X-Passki-Pass)
  *   GET  /api/ai/v1/usage            — caller's usage today + receipts
  */
+import {
+  attachGroundingToResponse,
+  groundWithBraveSearch,
+  injectGroundingMessage,
+  parseWebSearchOption,
+  type GroundingResult,
+} from './brave-ai-grounding.js';
 import type { PasskiX402Hub } from './agents/passki-x402-hub.js';
 import type { PasskiLicenseLedger } from './agents/passki-license-ledger.js';
 import {
@@ -33,6 +40,23 @@ import {
 import { resolveHandleProfile, normalizeHandleLabel, parsePaymentAmountUsd } from './handle-profile.js';
 import { auditEnsNameLive, normalizeAuditName } from './ens-audit-page.js';
 import { parsePqRecord, pqNameLabel } from './pq-names.js';
+import {
+  BAT_ETH_CONTRACT,
+  BAT_HOLDER_MIN_BAT,
+  BAT_HOLDER_QUOTA_MULTIPLIER,
+  BAT_PASS_AMOUNT,
+  BAT_PASS_CALLS,
+  BAT_PASS_DAYS,
+  BAT_SOLANA_MINT,
+} from '../bat-tokens.js';
+import {
+  checkBatHolder,
+  extractBatHolderHint,
+  type AliasChainsResolver,
+  type BatHolderDeps,
+  type BatHolderEnv,
+  type BatHolderStatus,
+} from './bat-holder.js';
 import { buildAiRequestMessage, sha256Hex } from '../passki-ai-message.js';
 import { verifyPersonalMessageSignaturePQ, MLDSA65_FLAG } from '../sui-pq.js';
 // 'agents' is loaded lazily in the default lookup: it pulls in Workers-only modules.
@@ -792,7 +816,7 @@ export interface Web4ChatCompletionResponse {
     toolTrace: Web4ToolTraceEntry[];
     /** Set by the gateway handler once the call is metered. */
     receipt?: AiReceipt;
-    quota?: { scope: 'name' | 'ip'; usedToday: number; capPerDay: number; resetsAt: string; quotaWeight?: number };
+    quota?: { scope: 'name' | 'ip'; usedToday: number; capPerDay: number; resetsAt: string; quotaWeight?: number; batHolder?: boolean; batMultiplier?: number };
     pass?: { callsLeft: number };
   };
 }
@@ -1263,7 +1287,9 @@ function normalizeWorkersAiSseStream(
 
 // ── HTTP handlers (wired in index.ts) ─────────────────────────────────
 
-export interface Web4GatewayEnv extends Web4AiEnv, AiCapEnv {
+export interface Web4GatewayEnv extends Web4AiEnv, AiCapEnv, BatHolderEnv {
+  /** Optional Brave Search subscription token; when set, web_search grounding is sponsored. */
+  BRAVE_SEARCH_API_KEY?: string;
   PASSKI_AI_AGENT?: DurableObjectNamespace<PasskiAiAgent>;
   PASSKI_LICENSE_LEDGER?: DurableObjectNamespace<PasskiLicenseLedger>;
   CF_IP_SALT?: string;
@@ -1271,6 +1297,10 @@ export interface Web4GatewayEnv extends Web4AiEnv, AiCapEnv {
 
 export interface ChatCompletionsDeps {
   getPassLedger?: PassLedgerLookup;
+  resolveAliasChains?: AliasChainsResolver;
+  batFetch?: typeof fetch;
+  /** Mockable fetch for Brave Search grounding (tests). */
+  braveSearchFetch?: typeof fetch;
   now?: () => number;
   waitUntil?: (p: Promise<unknown>) => void;
 }
@@ -1302,12 +1332,31 @@ const nextUtcMidnight = (now = Date.now()) => {
   return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1)).toISOString();
 };
 
-async function callerScope(request: Request, auth: Web4AuthResult, env: Web4GatewayEnv) {
+async function callerScope(
+  request: Request,
+  auth: Web4AuthResult,
+  env: Web4GatewayEnv,
+  batDeps?: BatHolderDeps,
+): Promise<{
+  key: string;
+  scope: 'name' | 'ip';
+  cap: number;
+  caps: ReturnType<typeof resolveAiCaps>;
+  batHolder: BatHolderStatus | null;
+}> {
   const caps = resolveAiCaps(env);
-  if (auth.label) return { key: `name:${auth.label}`, scope: 'name' as const, cap: caps.namedTokensPerDay, caps };
+  const hint = extractBatHolderHint(request, auth.label);
+  let batHolder: BatHolderStatus | null = null;
+  if (hint) {
+    batHolder = await checkBatHolder(hint, env, batDeps).catch(() => null);
+  }
+  const mult = batHolder?.isHolder ? batHolder.quotaMultiplier : 1;
+  if (auth.label) {
+    return { key: `name:${auth.label}`, scope: 'name' as const, cap: caps.namedTokensPerDay * mult, caps, batHolder };
+  }
   const ip = request.headers.get('cf-connecting-ip') || 'unknown';
   const ipHash = (await sha256Hex(`${env.CF_IP_SALT || 'passki-ai'}:${ip}`)).slice(0, 32);
-  return { key: `ip:${ipHash}`, scope: 'ip' as const, cap: caps.anonTokensPerDay, caps };
+  return { key: `ip:${ipHash}`, scope: 'ip' as const, cap: caps.anonTokensPerDay * mult, caps, batHolder };
 }
 
 /** Boundary KYA policy advertised by the model catalog. */
@@ -1351,6 +1400,29 @@ export function handleModelsRequest(): Response {
         priceUsd: 0.5,
         maxPromptBytes: PASS_MAX_PROMPT_BYTES,
         eligibleModels: PASS_ELIGIBLE_MODELS,
+      },
+      bat: {
+        prepaidPass: {
+          asset: 'BAT',
+          standard: 'SPL',
+          network: 'solana:mainnet',
+          mint: BAT_SOLANA_MINT,
+          requiredBat: BAT_PASS_AMOUNT,
+          calls: BAT_PASS_CALLS,
+          validDays: BAT_PASS_DAYS,
+          termsEndpoint: 'GET https://passki.xyz/api/ai/v1/bat/pass',
+          claimEndpoint: `POST https://passki.xyz${OPENROUTER_ROUTE_PATH}/pass/<sha256-of-secret>/bat`,
+        },
+        holderTier: {
+          thresholdBat: BAT_HOLDER_MIN_BAT,
+          quotaMultiplier: BAT_HOLDER_QUOTA_MULTIPLIER,
+          headers: ['X-Passki-Bat-Address', 'X-Passki-Alias'],
+          statusEndpoint: 'GET https://passki.xyz/api/ai/v1/bat/status?address=<eth-or-sol>&alias=<name.passki.eth>',
+          contracts: {
+            ethereum: BAT_ETH_CONTRACT,
+            solana: BAT_SOLANA_MINT,
+          },
+        },
       },
       privacy: {
         storesPrompts: false,
@@ -1473,12 +1545,13 @@ async function runStreamingCall(
  *   2. Signed `.passki.eth` agent (`X-Passki-Name/-Address/-Timestamp/-Signature`): higher daily quota + receipts.
  *   3. Anonymous community tier: small daily token quota per salted IP hash.
  */
-export async function handleChatCompletionsRequest(
+async function handleChatCompletionsRequestInner(
   request: Request,
   env: Web4GatewayEnv,
   resolveName: NameAddressResolver,
   getAgentByName: AiAgentLookup = defaultAiAgentLookup,
   deps: ChatCompletionsDeps = {},
+  groundingSlot: GroundingSlot = {},
 ): Promise<Response> {
   if (!env.AI) return apiError(503, 'Open-model gateway is not configured', 'unavailable');
 
@@ -1492,6 +1565,23 @@ export async function handleChatCompletionsRequest(
   }
   if (!req || typeof req !== 'object' || Array.isArray(req)) {
     return apiError(400, 'Body must be a JSON object', 'invalid_request_error');
+  }
+
+  // ── Optional Brave Search web grounding (`web_search`) — runs before any quota or pass call is used ──
+  const wsParsed = parseWebSearchOption((req as Web4ChatRequest & { web_search?: unknown }).web_search);
+  if (!wsParsed.ok) return apiError(400, wsParsed.error, 'invalid_request_error');
+  let grounded: Extract<GroundingResult, { kind: 'grounded' }> | null = null;
+  if (wsParsed.option) {
+    const g = await groundWithBraveSearch(wsParsed.option, req, request.headers, {
+      fetchFn: deps.braveSearchFetch,
+      subscriptionApiKey: env.BRAVE_SEARCH_API_KEY,
+      allowStandardX402Headers: true,
+      now: deps.now,
+    });
+    if (g.kind === 'response') return g.response;
+    grounded = g;
+    groundingSlot.grounded = g;
+    req = { ...req, messages: injectGroundingMessage(Array.isArray(req.messages) ? req.messages : [], g.block) };
   }
 
   const passCred = extractPassSecret(request.headers);
@@ -1587,7 +1677,11 @@ export async function handleChatCompletionsRequest(
   if (!authOutcome.ok) return apiError(authOutcome.status, authOutcome.error, 'authentication_error');
   const { auth, signatureHash } = authOutcome;
 
-  const { key, scope, cap, caps } = await callerScope(request, auth, env);
+  const batDeps: BatHolderDeps = { resolveAliasChains: deps.resolveAliasChains, fetch: deps.batFetch, now: deps.now };
+  const { key, scope, cap, caps, batHolder } = await callerScope(request, auth, env, batDeps);
+  const batHeaders: Record<string, string> = batHolder?.isHolder
+    ? { 'x-passki-bat-holder': 'true', 'x-passki-bat-multiplier': String(batHolder.quotaMultiplier) }
+    : {};
   const estimate = estimateCallTokens(plan.promptChars, plan.maxTokens, plan.toolsEnabled) * weight;
   const resetsAt = nextUtcMidnight();
   if (estimate > cap) {
@@ -1637,7 +1731,7 @@ export async function handleChatCompletionsRequest(
         },
         waitUntil: deps.waitUntil,
       },
-      { 'x-passki-tokens-remaining': String(Math.max(0, cap - mine.usedToday)) },
+      { 'x-passki-tokens-remaining': String(Math.max(0, cap - mine.usedToday)), ...batHeaders },
     );
   }
 
@@ -1663,19 +1757,48 @@ export async function handleChatCompletionsRequest(
   };
   const [settled] = await Promise.all([caller.settle(estimate, charged, receipt), global.settle(estimate, charged)]);
   result.passki.receipt = receipt;
-  result.passki.quota = { scope, usedToday: settled.usedToday, capPerDay: cap, resetsAt, quotaWeight: weight };
-  return jsonResponse(result, 200, { 'x-passki-tokens-remaining': String(Math.max(0, cap - settled.usedToday)) });
+  result.passki.quota = {
+    scope,
+    usedToday: settled.usedToday,
+    capPerDay: cap,
+    resetsAt,
+    quotaWeight: weight,
+    ...(batHolder?.isHolder ? { batHolder: true, batMultiplier: batHolder.quotaMultiplier } : {}),
+  };
+  return jsonResponse(result, 200, { 'x-passki-tokens-remaining': String(Math.max(0, cap - settled.usedToday)), ...batHeaders });
+}
+
+export async function handleChatCompletionsRequest(
+  request: Request,
+  env: Web4GatewayEnv,
+  resolveName: NameAddressResolver,
+  getAgentByName: AiAgentLookup = defaultAiAgentLookup,
+  deps: ChatCompletionsDeps = {},
+): Promise<Response> {
+  const grounding: GroundingSlot = {};
+  const response = await handleChatCompletionsRequestInner(request, env, resolveName, getAgentByName, deps, grounding);
+  return attachGroundingToResponse(response, grounding.grounded ?? null);
+}
+
+interface GroundingSlot {
+  grounded?: Extract<GroundingResult, { kind: 'grounded' }> | null;
 }
 
 /**
  * GET /api/ai/v1/usage — today's usage and recent receipts for the caller:
  * a signed agent (sign over an empty body) or, unsigned, the caller's IP bucket.
  */
-export async function handleUsageRequest(request: Request, env: Web4GatewayEnv, resolveName: NameAddressResolver, getAgentByName: AiAgentLookup = defaultAiAgentLookup): Promise<Response> {
+export async function handleUsageRequest(
+  request: Request,
+  env: Web4GatewayEnv,
+  resolveName: NameAddressResolver,
+  getAgentByName: AiAgentLookup = defaultAiAgentLookup,
+  batDeps?: BatHolderDeps,
+): Promise<Response> {
   if (!env.PASSKI_AI_AGENT) return apiError(503, 'Open-model gateway is not configured', 'unavailable');
   const authOutcome = await resolveWeb4Auth(request.headers, '', resolveName);
   if (!authOutcome.ok) return apiError(authOutcome.status, authOutcome.error, 'authentication_error');
-  const { key, scope, cap } = await callerScope(request, authOutcome.auth, env);
+  const { key, scope, cap, batHolder } = await callerScope(request, authOutcome.auth, env, batDeps);
   const agent = await getAgentByName(env.PASSKI_AI_AGENT, key);
   const limit = Number(new URL(request.url).searchParams.get('limit') || 20);
   const u = await agent.usage(limit);
@@ -1686,6 +1809,7 @@ export async function handleUsageRequest(request: Request, env: Web4GatewayEnv, 
     usedToday: u.usedToday,
     capPerDay: cap,
     resetsAt: nextUtcMidnight(),
+    ...(batHolder ? { batHolder: { isHolder: batHolder.isHolder, totalBat: batHolder.totalBat, quotaMultiplier: batHolder.quotaMultiplier } } : {}),
     receipts: u.receipts,
   });
 }
@@ -1714,7 +1838,8 @@ function paidCurlSnippet(modelId: string): string {
 }
 
 /** Interactive Web4 Open-Model Console HTML (`GET /ai`). */
-export function renderWeb4AiConsoleHtml(): string {
+export function renderWeb4AiConsoleHtml(opts?: { batSolanaRecipient?: string | null }): string {
+  const batRecipient = opts?.batSolanaRecipient?.trim() || '';
   const modelOptions = OPEN_MODELS.map(
     (m) =>
       `<option value="${escHtml(m.id)}"${m.id === 'deepseek-v4.1-flash-1214' ? ' selected' : ''}${m.defaultReasoningEffort ? ' data-reasoning="1"' : ''}>${escHtml(m.name)} · ${escHtml(m.license)}${m.supportsTools ? ' · Web3 Tools' : ''}</option>`,
@@ -1778,6 +1903,15 @@ export function renderWeb4AiConsoleHtml(): string {
     .thinking summary { cursor:pointer; font-size:0.75rem; font-family:ui-monospace,monospace; color:#93c5fd; user-select:none; }
     .thinking-body { margin-top:6px; font-size:0.8rem; color:#cbd5e1; white-space:pre-wrap; }
     .msg-meta { font-size:0.72rem; font-family:ui-monospace,monospace; color:#94a3b8; margin-top:8px; }
+    .web-curl { margin:0 0 12px; font-size:0.74rem; white-space:pre-wrap; word-break:break-all; }
+    .sources { margin-top:8px; border-top:1px dashed rgba(148,163,184,0.25); padding-top:6px; }
+    .sources summary { cursor:pointer; font-size:0.75rem; font-family:ui-monospace,monospace; color:#fb923c; user-select:none; }
+    .sources ol { margin:6px 0 0; padding-left:20px; font-size:0.78rem; }
+    .sources li { margin:2px 0; }
+    .sources a { color:#93c5fd; text-decoration:none; }
+    .sources a:hover { text-decoration:underline; }
+    .web-note { margin-top:6px; font-size:0.82rem; color:#fdba74; }
+    .web-note a { color:#93c5fd; }
     .traces { margin-top:8px; display:flex; flex-direction:column; gap:6px; }
     .trace-pill { font-size:0.75rem; font-family:ui-monospace,monospace; padding:6px 10px; border-radius:8px; background:rgba(16,185,129,0.12); border:1px solid rgba(52,211,153,0.32); color:#a7f3d0; }
     .composer { display:flex; gap:8px; }
@@ -1811,6 +1945,15 @@ export function renderWeb4AiConsoleHtml(): string {
       .composer .btn { width:100%; padding:12px 16px; }
       .pass-bar .btn-ghost { flex:1 1 auto; text-align:center; }
     }
+    .bat-badge { display:inline-flex; align-items:center; gap:6px; padding:4px 10px; border-radius:999px; background:rgba(255,80,0,0.14); border:1px solid rgba(255,80,0,0.4); color:#ffb28a; font-size:0.74rem; font-weight:700; }
+    .bat-badge.active { background:rgba(34,197,94,0.16); border-color:rgba(34,197,94,0.5); color:#86efac; }
+    .bat-grid { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:12px; }
+    @media (max-width:720px) { .bat-grid { grid-template-columns:1fr; } }
+    .bat-row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:10px; }
+    .bat-input { flex:1; min-width:200px; background:#0d1323; color:var(--text); border:1px solid var(--line); border-radius:10px; padding:9px 11px; font:inherit; font-size:0.84rem; }
+    .bat-btn { background:linear-gradient(135deg,#ff5000,#ff7a33); color:#fff; border:0; border-radius:10px; padding:9px 14px; font-weight:700; font-size:0.82rem; cursor:pointer; text-decoration:none; display:inline-flex; align-items:center; gap:6px; }
+    .bat-btn.secondary { background:#111827; border:1px solid var(--line); color:#e2e8f0; }
+    .bat-note { margin-top:8px; font-size:0.78rem; color:var(--muted); line-height:1.5; word-break:break-word; }
   </style>
 </head>
 <body>
@@ -1849,7 +1992,12 @@ export function renderWeb4AiConsoleHtml(): string {
           <input type="checkbox" id="ai-tools" checked />
           <span id="ai-tools-label">Passki tools (uncheck for live SSE streaming; disabled while a prepaid pass is active)</span>
         </label>
+        <label class="toggle">
+          <input type="checkbox" id="ai-web-search" />
+          <span>Web Search (Brave x402) &middot; ground answers in live Brave Search results</span>
+        </label>
       </div>
+      <pre id="ai-web-curl" class="web-curl" hidden></pre>
 
       <div class="pass-bar">
         <input id="ai-pass-secret" type="password" placeholder="Optional: paste $0.50 prepaid pass secret (kept in sessionStorage only)" autocomplete="off" spellcheck="false" aria-label="Optional prepaid pass secret" />
@@ -1949,6 +2097,47 @@ node passki-agent.mjs fetch juno-agent \\
   --method POST --data '{"model":"claude-sonnet-5.6","prompt":"Audit vitalik.eth"}' \\
   --suipay-grant 0x&lt;grantId&gt; --stealth --sponsor-gas</pre>
     </section>
+
+    <section class="card" id="bat-holder-card">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+        <h2 style="margin:0;font-size:1rem;">BAT Holder Perks &middot; ${BAT_HOLDER_QUOTA_MULTIPLIER}&times; Free Daily Quota</h2>
+        <span class="bat-badge" id="bat-holder-badge">Hold &ge; ${BAT_HOLDER_MIN_BAT} BAT (ETH or SOL)</span>
+      </div>
+      <p class="bat-note">Verify an Ethereum address (ERC-20 BAT <code>${BAT_ETH_CONTRACT}</code>), a Solana address (SPL-BAT <code>${BAT_SOLANA_MINT}</code>), or a <code>.passki.eth</code> alias to unlock ${BAT_HOLDER_QUOTA_MULTIPLIER}&times; the standard free daily token limit on <code>/api/ai/v1/chat/completions</code>.</p>
+      <div class="bat-row">
+        <input id="bat-holder-input" class="bat-input" type="text" placeholder="0x..., Solana address, or name.passki.eth" aria-label="Ethereum address, Solana address, or passki.eth alias" />
+        <button id="bat-holder-check" class="bat-btn" type="button">Check BAT Balance</button>
+      </div>
+      <div id="bat-holder-result" class="bat-note"></div>
+    </section>
+
+    <section class="card" id="bat-pass-card">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+        <h2 style="margin:0;font-size:1rem;">Brave Leo BYOM &middot; Buy ${BAT_PASS_CALLS} Calls with Solana SPL-BAT</h2>
+        <span class="bat-badge">${BAT_PASS_AMOUNT} BAT &middot; ${BAT_PASS_CALLS} calls &middot; ${BAT_PASS_DAYS}d</span>
+      </div>
+      <p class="bat-note">Spend self-custody Brave Rewards SPL-BAT directly on Frontier / DeepSeek models inside Brave Leo BYOM. Send <strong>${BAT_PASS_AMOUNT} BAT</strong> on Solana mainnet, then paste your transaction signature below to mint your pass.</p>
+      <div class="bat-grid">
+        <div>
+          <div class="picker-label">SPL-BAT MINT (8 DECIMALS)</div>
+          <code style="font-size:0.74rem;word-break:break-all;">${BAT_SOLANA_MINT}</code>
+        </div>
+        <div>
+          <div class="picker-label">SOLANA RECIPIENT</div>
+          <code id="bat-pass-recipient" style="font-size:0.74rem;word-break:break-all;">${escHtml(batRecipient || 'Loading…')}</code>
+        </div>
+      </div>
+      <div class="bat-row">
+        <input id="bat-pass-secret" class="bat-input" type="text" placeholder="Your pass secret (auto-generated or custom)" aria-label="Pass secret" />
+        <button id="bat-pass-gen" class="bat-btn secondary" type="button">Generate Secret</button>
+        <a id="bat-pay-uri" class="bat-btn secondary" href="#" style="display:none;">Open Solana Pay</a>
+      </div>
+      <div class="bat-row">
+        <input id="bat-pass-sig" class="bat-input" type="text" placeholder="Paste Solana transaction signature after sending ${BAT_PASS_AMOUNT} BAT" aria-label="Solana transaction signature" />
+        <button id="bat-pass-claim" class="bat-btn" type="button">Claim ${BAT_PASS_CALLS}-Call Pass</button>
+      </div>
+      <div id="bat-pass-result" class="bat-note"></div>
+    </section>
   </div>
 
   <script>
@@ -1968,12 +2157,16 @@ node passki-agent.mjs fetch juno-agent \\
       var leoConfig = document.getElementById('leo-byom-config');
       var copyLeoEndpoint = document.getElementById('copy-leo-endpoint');
       var copyLeoConfig = document.getElementById('copy-leo-config');
+      var webBox = document.getElementById('ai-web-search');
+      var webCurl = document.getElementById('ai-web-curl');
       var paidSel = document.getElementById('paid-model');
       var paidPrice = document.getElementById('paid-price');
       var paidKya = document.getElementById('paid-kya');
       var paidCurl = document.getElementById('paid-curl');
       var copyPaid = document.getElementById('copy-paid-curl');
       var history = [];
+      var activeBatAddress = '';
+      var activeBatAlias = '';
 
       function copyWithFeedback(btn, text, label) {
         if (!btn || !navigator.clipboard || !navigator.clipboard.writeText) return;
@@ -2078,6 +2271,56 @@ node passki-agent.mjs fetch juno-agent \\
       }
       modelSel.addEventListener('change', syncEffortVisibility);
       syncEffortVisibility();
+
+      function syncWebCurl() {
+        if (!webCurl || !webBox) return;
+        webCurl.hidden = !webBox.checked;
+        webCurl.textContent = [
+          "curl https://passki.xyz/api/ai/v1/chat/completions \\\\",
+          "  -H 'content-type: application/json' \\\\",
+          "  -H 'x-brave-search-payment: <signed Brave Search x402 payment>' \\\\",
+          "  -d '" + JSON.stringify({ model: modelSel.value, web_search: true, messages: [{ role: 'user', content: 'What happened in AI this week?' }] }) + "'",
+          "# Brave Search is ~$0.005 Base USDC per query via x402. Without a payment you get Brave's 402 challenge back; pay at https://passki.xyz/brave-pay#search.",
+          "# Paid frontier routes: POST /api/ai/v1/openrouter/chat/completions with web_search: true (web search runs after the AI payment is verified)."
+        ].join('\\n');
+      }
+      if (webBox) {
+        webBox.addEventListener('change', syncWebCurl);
+        modelSel.addEventListener('change', syncWebCurl);
+        syncWebCurl();
+      }
+
+      function safeHref(url) {
+        try { var u = new URL(url); return (u.protocol === 'https:' || u.protocol === 'http:') ? u.href : ''; } catch (e) { return ''; }
+      }
+
+      function appendSources(div, sources) {
+        if (!sources || !sources.length) return;
+        var det = document.createElement('details');
+        det.className = 'sources';
+        det.open = sources.length <= 3;
+        var sum = document.createElement('summary');
+        sum.textContent = 'Sources · Brave Search (' + sources.length + ')';
+        var ol = document.createElement('ol');
+        sources.forEach(function (src) {
+          var li = document.createElement('li');
+          var href = safeHref(src && src.url);
+          if (href) {
+            var a = document.createElement('a');
+            a.href = href;
+            a.target = '_blank';
+            a.rel = 'noopener noreferrer';
+            a.textContent = (src.title || src.url);
+            li.appendChild(a);
+          } else {
+            li.textContent = (src && src.title) || '';
+          }
+          ol.appendChild(li);
+        });
+        det.appendChild(sum);
+        det.appendChild(ol);
+        div.appendChild(det);
+      }
 
       function createMsgShell(role, initialText) {
         var div = document.createElement('div');
@@ -2212,7 +2455,8 @@ node passki-agent.mjs fetch juno-agent \\
         sendBtn.disabled = true;
         var passSecret = getPassSecret();
         var useTools = !passSecret && toolsBox.checked;
-        var useStream = !useTools;
+        var useWebSearch = !!(webBox && webBox.checked);
+        var useStream = !useTools && !useWebSearch;
         var pending = createMsgShell('assistant', useStream ? 'Streaming…' : 'Thinking…');
         try {
           var payload = {
@@ -2223,11 +2467,14 @@ node passki-agent.mjs fetch juno-agent \\
           };
           if (useStream) payload.stream_options = { include_usage: true };
           if (!effortSel.hidden) payload.reasoning_effort = effortSel.value;
-          var headers = { 'content-type': 'application/json' };
-          if (passSecret) headers.authorization = 'Bearer ' + passSecret;
+          if (useWebSearch) payload.web_search = true;
+          var reqHeaders = { 'content-type': 'application/json' };
+          if (passSecret) reqHeaders.authorization = 'Bearer ' + passSecret;
+          if (activeBatAddress) reqHeaders['x-passki-bat-address'] = activeBatAddress;
+          if (activeBatAlias) reqHeaders['x-passki-alias'] = activeBatAlias;
           var res = await fetch('/api/ai/v1/chat/completions', {
             method: 'POST',
-            headers: headers,
+            headers: reqHeaders,
             body: JSON.stringify(payload)
           });
           var ct = (res.headers.get('content-type') || '').toLowerCase();
@@ -2239,7 +2486,23 @@ node passki-agent.mjs fetch juno-agent \\
           } else {
             var data = await res.json();
             pending.root.remove();
-            if (!res.ok) {
+            if (res.status === 402 && data && data.source === 'brave-x402') {
+              var note = appendMsg('assistant', '');
+              var nd = document.createElement('div');
+              nd.className = 'web-note';
+              var acc = data.challenge && data.challenge.accepts && data.challenge.accepts[0];
+              var price = acc && acc.amount ? ('$' + (Number(acc.amount) / 1e6).toFixed(3).replace(/0+$/, '').replace(/\\.$/, '')) : '$0.005';
+              var net = acc && acc.network === 'eip155:8453' ? 'Base USDC' : ((acc && acc.network) || 'Base USDC');
+              nd.appendChild(document.createTextNode('Web search needs a Brave Search x402 payment (' + price + ' ' + net + ' per query). Agents sign Brave\\'s challenge and retry with the X-Brave-Search-Payment header. Or pay with Brave Wallet or Passkey at '));
+              var link = document.createElement('a');
+              link.href = '/brave-pay#search';
+              link.target = '_blank';
+              link.rel = 'noopener noreferrer';
+              link.textContent = '/brave-pay#search';
+              nd.appendChild(link);
+              nd.appendChild(document.createTextNode(', or untick Web Search to ask without live results.'));
+              note.appendChild(nd);
+            } else if (!res.ok) {
               var errMsg = (data && data.error && (data.error.message || data.error)) || 'Request failed (' + res.status + ')';
               if (passSecret && (res.status === 401 || res.status === 429)) setPassStatus(errMsg.slice(0, 48), 'err');
               appendMsg('assistant', errMsg);
@@ -2253,7 +2516,9 @@ node passki-agent.mjs fetch juno-agent \\
               var pk = data.passki || {};
               var q = pk.quota || {};
               var meta = (data.model || '') + ' (' + (pk.license || 'open weights') + ') · ' + ((data.usage && data.usage.total_tokens) || 0) + ' tokens · today ' + (q.usedToday || 0) + '/' + (q.capPerDay || '?');
-              appendMsg('assistant', reply, meta, pk.toolTrace || [], reasoning);
+              var aDiv = appendMsg('assistant', reply, meta, pk.toolTrace || [], reasoning);
+              var ws = data.passki_web_search;
+              if (ws && ws.grounded) appendSources(aDiv, ws.sources || []);
             }
           }
         } catch (err) {
@@ -2274,6 +2539,114 @@ node passki-agent.mjs fetch juno-agent \\
           sendPrompt(btn.getAttribute('data-prompt') || '');
         });
       });
+
+      // ── BAT Holder Perks checker ──
+      var batInput = document.getElementById('bat-holder-input');
+      var batCheckBtn = document.getElementById('bat-holder-check');
+      var batResult = document.getElementById('bat-holder-result');
+      var batBadge = document.getElementById('bat-holder-badge');
+      if (batCheckBtn && batInput && batResult && batBadge) {
+        batCheckBtn.addEventListener('click', async function () {
+          var q = (batInput.value || '').trim();
+          if (!q) { batResult.textContent = 'Enter an Ethereum address, Solana address, or .passki.eth alias.'; return; }
+          batCheckBtn.disabled = true;
+          batResult.textContent = 'Checking on-chain BAT balance…';
+          try {
+            var isAddr = /^0x[0-9a-fA-F]{40}$/.test(q) || /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(q);
+            var param = isAddr ? ('address=' + encodeURIComponent(q)) : ('alias=' + encodeURIComponent(q));
+            var r = await fetch('/api/ai/v1/bat/status?' + param);
+            var d = await r.json();
+            if (!r.ok) {
+              batResult.textContent = (d && d.error && d.error.message) || 'Could not check BAT balance.';
+            } else if (d.isHolder) {
+              activeBatAddress = isAddr ? q : '';
+              activeBatAlias = isAddr ? '' : q;
+              batBadge.textContent = 'BAT Holder Active · ' + d.quotaMultiplier + '× Quota';
+              batBadge.classList.add('active');
+              batResult.textContent = 'Verified ' + d.totalBat + ' BAT (ETH: ' + d.ethBat + ', SOL: ' + d.solBat + '). Your /ai chat requests now get ' + d.quotaMultiplier + '× free daily tokens.';
+            } else {
+              activeBatAddress = '';
+              activeBatAlias = '';
+              batBadge.textContent = 'Hold ≥ ' + d.thresholdBat + ' BAT (ETH or SOL)';
+              batBadge.classList.remove('active');
+              batResult.textContent = 'Found ' + d.totalBat + ' BAT (ETH: ' + d.ethBat + ', SOL: ' + d.solBat + '). Hold at least ' + d.thresholdBat + ' BAT to unlock ' + ${BAT_HOLDER_QUOTA_MULTIPLIER} + '× daily quota.';
+            }
+          } catch (err) {
+            batResult.textContent = 'Network error checking BAT status.';
+          } finally {
+            batCheckBtn.disabled = false;
+          }
+        });
+      }
+
+      // ── Solana SPL-BAT Brave Leo BYOM Pass claim ──
+      var passSecret = document.getElementById('bat-pass-secret');
+      var passGen = document.getElementById('bat-pass-gen');
+      var passSig = document.getElementById('bat-pass-sig');
+      var passClaim = document.getElementById('bat-pass-claim');
+      var passResult = document.getElementById('bat-pass-result');
+      var passRecipient = document.getElementById('bat-pass-recipient');
+      var payUriBtn = document.getElementById('bat-pay-uri');
+
+      function randomHex32() {
+        var b = new Uint8Array(32);
+        crypto.getRandomValues(b);
+        return Array.from(b, function (x) { return x.toString(16).padStart(2, '0'); }).join('');
+      }
+      async function sha256HexClient(text) {
+        var buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+        return Array.from(new Uint8Array(buf), function (x) { return x.toString(16).padStart(2, '0'); }).join('');
+      }
+      if (passSecret && !passSecret.value) passSecret.value = randomHex32();
+      // The Solana Pay link carries a reference made from this secret's hash, so the payment
+      // can only load this pass. Refresh it whenever the secret changes.
+      async function refreshPayLink() {
+        var secret = passSecret ? (passSecret.value || '').trim() : '';
+        if (payUriBtn) payUriBtn.style.display = 'none';
+        if (!secret) return;
+        try {
+          var hash = await sha256HexClient(secret);
+          var d = await (await fetch('/api/ai/v1/bat/pass?hash=' + hash)).json();
+          if (passRecipient) passRecipient.textContent = (d && d.recipient) || 'Not configured';
+          if (payUriBtn && d && d.solanaPayUri && (passSecret.value || '').trim() === secret) {
+            payUriBtn.setAttribute('href', d.solanaPayUri);
+            payUriBtn.style.display = 'inline-flex';
+          }
+        } catch (e) { if (passRecipient) passRecipient.textContent = 'Unavailable'; }
+      }
+      if (passGen && passSecret) {
+        passGen.addEventListener('click', function () { passSecret.value = randomHex32(); refreshPayLink(); });
+      }
+      if (passSecret) passSecret.addEventListener('change', refreshPayLink);
+      refreshPayLink();
+      if (passClaim && passSecret && passSig && passResult) {
+        passClaim.addEventListener('click', async function () {
+          var secret = (passSecret.value || '').trim();
+          var sig = (passSig.value || '').trim();
+          if (!secret) { passResult.textContent = 'Generate or enter a pass secret first.'; return; }
+          if (!sig) { passResult.textContent = 'Paste your Solana SPL-BAT transaction signature.'; return; }
+          passClaim.disabled = true;
+          passResult.textContent = 'Verifying Solana SPL-BAT transaction…';
+          try {
+            var hash = await sha256HexClient(secret);
+            var r = await fetch('/api/ai/v1/openrouter/deepseek-v4.1-flash-1214/pass/' + hash + '/bat', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ txSignature: sig })
+            });
+            var d = await r.json();
+            if (!r.ok) {
+              passResult.textContent = (d && d.error && (d.error.message || d.error)) || 'Claim failed (' + r.status + ')';
+            } else {
+              passResult.textContent = 'Pass minted! ' + d.pass.callsLeft + ' calls left (expires ' + d.pass.expiresAt + '). Brave Leo BYOM -> Endpoint: https://passki.xyz/api/ai/v1/chat/completions | Model: deepseek-v4.1-flash-1214 | API Key: ' + secret;
+            }
+          } catch (err) {
+            passResult.textContent = 'Network error claiming BAT pass.';
+          } finally {
+            passClaim.disabled = false;
+          }
+        });
+      }
     })();
   </script>
 </body>

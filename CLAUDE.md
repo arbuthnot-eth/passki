@@ -30,7 +30,7 @@ Every rule here is yes/no. A rule that needs "unless" or "use judgment" gets rew
 - Bugs: write a failing test first, then fix it until the test passes.
 
 ## Network calls
-- New code uses `SuiGrpcClient` (gRPC-Web) in the browser and GraphQL in Workers and Durable Objects. Native gRPC does not work in Workers.
+- New code uses `SuiGrpcClient` (gRPC-Web) in the browser. Workers send that same gRPC-Web over `fetch()` with `cf: { grpcWeb: "convert" }` so Cloudflare upgrades the hop to native HTTP/2 gRPC, and fall back to gRPC-Web passthrough. GraphQL stays available for read-only Worker queries.
 - Do not remove the existing JSON-RPC code (`raceJsonRpc`, `sui-jsonrpc-shim.ts`, `client/ika.ts`). Public Sui JSON-RPC is shut down; the shim answers those calls.
 
 ## DeepBook v3 — BalanceManager Black Hole

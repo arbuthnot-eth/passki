@@ -706,9 +706,9 @@ export function renderHandleProfileHtml(
       font-size: clamp(1.8rem, 4.8vw, 2.75rem);
       letter-spacing: -0.035em;
       line-height: 1.06;
-      word-break: break-word;
+      overflow-wrap: anywhere;
     }
-    h1 .tld { color: #60a5fa; font-weight: 600; }
+    h1 .tld { color: #60a5fa; font-weight: 600; white-space: nowrap; display: inline-block; }
     .badges {
       display: flex;
       flex-wrap: wrap;
@@ -1148,7 +1148,7 @@ export function renderHandleProfileHtml(
       </div>
       ${data.registered && (data.suiAddress || data.ethAddress) ? `<div class="express-pay-bar">
         <span class="express-pay-label">Instant Fiat &rarr; Sui USDC ($0 Gas)${payment ? ` · ${escapeHtml(payment.display)}` : ''}</span>
-        <button type="button" class="btn apple-pay" data-express-pay="apple_pay">&#63743; Apple Pay</button>
+        <button type="button" class="btn apple-pay" data-express-pay="apple_pay">Apple Pay</button>
         <button type="button" class="btn google-pay" data-express-pay="google_pay">G Pay</button>
         ${data.ethAddress ? '<button type="button" class="btn" data-express-pay="peer_zktls" style="border-color:rgba(250,204,21,0.45);color:#fef08a">Cash App &middot; Venmo (zkTLS)</button>' : ''}
         <div class="express-status" id="express-pay-status"></div>
@@ -1981,7 +1981,7 @@ export async function renderTvPayScreenHtml(
         <h1 class="tv-handle">${safeLabel}<span class="tld">.passki.eth</span></h1>
         <p class="tv-instruct">Aim your iPhone or Android camera at the screen &mdash; complete with <strong>Face ID / Touch ID</strong> in seconds.</p>
         <div class="tv-fiat-row">
-          <span class="tv-fiat-pill apple">&#63743; Apple Pay</span>
+          <span class="tv-fiat-pill apple">Apple Pay</span>
           <span class="tv-fiat-pill google">G Pay</span>
           <span class="tv-fiat-pill passkey">Passkey &middot; Zero Seed Phrase</span>
         </div>
@@ -2191,8 +2191,8 @@ export function renderPartnersPortalHtml(partners: PartnerDomainSummary[] = []):
     }
     .brand { display: inline-flex; align-items: center; gap: 8px; color: #fff; text-decoration: none; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 700; font-size: 0.88rem; }
     .sq { width: 13px; height: 13px; border-radius: 3px; background: #4da2ff; border: 1.5px solid #fff; }
-    .nav { display: flex; gap: 14px; font-size: 0.82rem; }
-    .nav a { color: #94a3b8; text-decoration: none; }
+    .nav { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 14px; font-size: 0.82rem; }
+    .nav a { color: #94a3b8; text-decoration: none; white-space: nowrap; }
     .nav a:hover { color: #fff; }
     main { max-width: 900px; margin: 0 auto; padding: 36px 20px 72px; display: flex; flex-direction: column; gap: 22px; }
     .hero {
@@ -2449,8 +2449,8 @@ export function renderPrivacyHtml(): string {
     }
     .brand { display: inline-flex; align-items: center; gap: 8px; color: #fff; text-decoration: none; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 700; font-size: 0.88rem; }
     .sq { width: 13px; height: 13px; border-radius: 3px; background: #4da2ff; border: 1.5px solid #fff; }
-    .nav { display: flex; gap: 14px; font-size: 0.82rem; }
-    .nav a { color: #94a3b8; text-decoration: none; }
+    .nav { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 14px; font-size: 0.82rem; }
+    .nav a { color: #94a3b8; text-decoration: none; white-space: nowrap; }
     .nav a:hover { color: #fff; }
     main { max-width: 900px; margin: 0 auto; padding: 40px 20px 80px; display: flex; flex-direction: column; gap: 22px; }
     .hero {
