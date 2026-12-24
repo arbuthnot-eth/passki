@@ -6,7 +6,9 @@
  * sites, so instead of rewriting each one, this module answers the
  * JSON-RPC methods passki uses with gRPC-Web (SuiGrpcClient — works in
  * Workers, verified on workerd) and Sui GraphQL, returning results in the
- * JSON-RPC response shapes callers already parse.
+ * JSON-RPC response shapes callers already parse. Server clients send
+ * gRPC-Web through `createServerSuiGrpcClient`, which asks Cloudflare to
+ * convert the hop to native gRPC and falls back to passthrough.
  *
  * Object content is rebuilt from GraphQL's `json` + type `layout` into
  * JSON-RPC's MoveValue shape: structs → { type, fields }, enums →
@@ -20,6 +22,7 @@
 import { SuiGrpcClient } from '@mysten/sui/grpc';
 import { bcs } from '@mysten/sui/bcs';
 import { fromBase64, toBase64, normalizeSuiAddress } from '@mysten/sui/utils';
+import { createServerSuiGrpcClient } from './grpc-transport.js';
 
 const GQL_URL = 'https://graphql.mainnet.sui.io/graphql';
 const GRPC_URLS = ['https://fullnode.mainnet.sui.io:443', 'https://rpc-mainnet.suiscan.xyz:443'];
@@ -32,7 +35,7 @@ export class RpcMethodError extends Error {
 
 let grpcClients: SuiGrpcClient[] | null = null;
 function grpcs(): SuiGrpcClient[] {
-  if (!grpcClients) grpcClients = GRPC_URLS.map(baseUrl => new SuiGrpcClient({ network: 'mainnet', baseUrl }));
+  if (!grpcClients) grpcClients = GRPC_URLS.map(baseUrl => createServerSuiGrpcClient({ network: 'mainnet', baseUrl }));
   return grpcClients;
 }
 

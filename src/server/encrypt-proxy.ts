@@ -4,66 +4,68 @@
  * The browser-side `src/client/encrypt.ts` POSTs JSON to `/api/encrypt/*`.
  * This Hono sub-app answers those calls.
  *
- * ---------------------------------------------------------------------------
- * WHY A STUB?
- * ---------------------------------------------------------------------------
- * Cloudflare Workers cannot speak HTTP/2, and there is no native gRPC client
- * that works in the Workers runtime. That leaves three options for reaching
- * the upstream Encrypt service at `pre-alpha-dev-1.encrypt.ika-network.net:443`:
+ * Default mode is STUB so tests and the browser demo keep working without
+ * the pre-alpha executor. Set `ENCRYPT_GRPC_LIVE=1` to send
+ * `encrypt.v1.EncryptService/CreateInput` as gRPC-Web. On Cloudflare Workers
+ * the outbound hop uses `cf: { grpcWeb: "convert" }` so the executor can be
+ * reached over native HTTP/2 gRPC; if that hop fails the proxy retries
+ * gRPC-Web passthrough (the pre-alpha host already speaks gRPC-Web) and
+ * finally falls back to the stub.
  *
- *   1. gRPC-Web over HTTP/1.1 — requires a gRPC-Web gateway on the upstream
- *      AND protoc-generated TypeScript for framing/parsing. Neither is
- *      currently available for the pre-alpha service.
- *   2. grpc-gateway JSON/REST — requires the upstream to expose a REST gateway.
- *      Unknown whether one exists.
- *   3. Stub / mock — bypass the upstream entirely, return realistic-looking
- *      responses so the browser client flow is exercisable end-to-end.
- *
- * Given the pre-alpha nature of Encrypt (no real encryption anyway — values
- * are plaintext on-chain and the service wipes data periodically before
- * Alpha 1), the STUB approach is preferred. It unblocks the devnet frontend
- * immediately and can be swapped for real gRPC-Web once proto definitions
- * and a confirmed gateway URL are available.
- *
- * TODO(encrypt-proxy): Replace stub handlers with real gRPC-Web calls once:
- *   - Proto definitions for `encrypt.v1.EncryptService` are published
- *   - protoc-generated TypeScript is added to the repo (or hand-written
- *     protobuf encoders for the 4–5 request/response messages we use)
- *   - Upstream gRPC-Web gateway URL is confirmed
- *   - See `buildGrpcWebFrame` / `parseGrpcWebFrame` helpers below for the
- *     wire-format scaffold.
- * ---------------------------------------------------------------------------
+ * EncryptService currently publishes CreateInput and ReadCiphertext only.
+ * `/network_key`, `/decrypt`, and `/ciphertext/:id` stay stubbed: the proto
+ * has no matching RPCs, and ReadCiphertext needs a BCS-signed message the
+ * JSON client does not send.
  */
 
 import { Hono } from 'hono';
+import { base58 } from '@scure/base';
+import {
+  decodeCreateInputResponse,
+  encodeCreateInputRequest,
+  mockEncryptCiphertextBytes,
+} from './encrypt-proto.js';
+import {
+  buildGrpcWebFrame,
+  firstGrpcWebMessage,
+  parseGrpcWebFrames,
+  parseGrpcWebTrailers,
+} from './grpc-web.js';
+import { createGrpcConvertFetch, isCloudflareWorkersRuntime } from './grpc-transport.js';
 
 // ---------------------------------------------------------------------------
 // Env
 // ---------------------------------------------------------------------------
 
-/**
- * Environment bindings used by the encrypt proxy. Kept local so we don't have
- * to edit the root `index.ts` env type.
- */
 export interface EncryptProxyEnv {
   /** Upstream gRPC endpoint. Optional — falls back to pre-alpha devnet. */
   ENCRYPT_GRPC_URL?: string;
+  /** Set to `1` to call EncryptService/CreateInput. Default remains stub. */
+  ENCRYPT_GRPC_LIVE?: string;
+  /** Test hook: replace global fetch. */
+  ENCRYPT_FETCH?: typeof fetch;
+  /** Test hook: pretend to be the Workers runtime so `cf.grpcWeb` is attached. */
+  ENCRYPT_WORKERS_RUNTIME?: string;
 }
 
 const DEFAULT_ENCRYPT_GRPC_URL = 'pre-alpha-dev-1.encrypt.ika-network.net:443';
+const CREATE_INPUT_PATH = '/encrypt.v1.EncryptService/CreateInput';
 
-/** Resolve the upstream URL with fallback. */
 function resolveUpstream(env: EncryptProxyEnv): string {
   return env.ENCRYPT_GRPC_URL || DEFAULT_ENCRYPT_GRPC_URL;
 }
 
+function liveEnabled(env: EncryptProxyEnv): boolean {
+  return env.ENCRYPT_GRPC_LIVE === '1' || env.ENCRYPT_GRPC_LIVE === 'true';
+}
+
 /**
  * Convert a `host:port` gRPC endpoint into an `https://host` base URL suitable
- * for `fetch()` against a gRPC-Web gateway. Port 443 is the default so we can
- * safely drop it; any other port is preserved.
+ * for `fetch()` against a gRPC-Web / converted native gRPC hop.
  */
 function grpcEndpointToHttpBase(endpoint: string): string {
-  const [host, port] = endpoint.split(':');
+  const trimmed = endpoint.replace(/^https?:\/\//, '');
+  const [host, port] = trimmed.split(':');
   if (!port || port === '443') return `https://${host}`;
   return `https://${host}:${port}`;
 }
@@ -72,7 +74,6 @@ function grpcEndpointToHttpBase(endpoint: string): string {
 // Types (mirror src/client/encrypt.ts)
 // ---------------------------------------------------------------------------
 
-// TODO: replace with protoc-generated types when proto files are available
 interface CreateInputRequest {
   value: string;       // base64
   fheType: number;
@@ -110,22 +111,19 @@ interface NetworkKeyResponse {
 // ---------------------------------------------------------------------------
 
 const STUB_MODE_HEADER = ['X-Encrypt-Proxy-Mode', 'stub'] as const;
+const LIVE_MODE_HEADER = ['X-Encrypt-Proxy-Mode', 'live'] as const;
 
 function stubLog(method: string, extra?: Record<string, unknown>): void {
-  // Prefix is intentional so it grep-greps well in wrangler tail output.
   console.log(
-    `[encrypt-proxy] STUB MODE — upstream gRPC not yet wired (${method})`,
+    `[encrypt-proxy] STUB MODE — upstream gRPC not requested (${method})`,
     extra ?? {},
   );
 }
 
-/** Deterministic-ish stub ciphertext ID. */
 function stubCiphertextId(): string {
-  // crypto.randomUUID is available in the Workers runtime.
   return `stub_ct_${crypto.randomUUID()}`;
 }
 
-/** Stub Solana tx signature — 88 chars of base58-ish goo. */
 function stubTxSignature(): string {
   const alphabet = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
   let out = '';
@@ -135,34 +133,93 @@ function stubTxSignature(): string {
   return out;
 }
 
-/** Stub network key — fixed marker so the browser can sanity-check it. */
 const STUB_NETWORK_KEY_B64 = 'U1RVQl9ORVRXT1JLX0tFWV9CNjQ='; // "STUB_NETWORK_KEY_B64"
+
+function decodeB64(value: string): Uint8Array {
+  const raw = atob(value);
+  const out = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+  return out;
+}
+
+function ciphertextIdFromBytes(bytes: Uint8Array): string {
+  if (bytes.byteLength === 32) return base58.encode(bytes);
+  return base58.encode(bytes);
+}
+
+async function liveCreateInput(
+  env: EncryptProxyEnv,
+  body: CreateInputRequest,
+): Promise<CreateInputResponse> {
+  const valueBytes = decodeB64(body.value);
+  const ciphertextBytes = valueBytes.byteLength === 17
+    ? valueBytes
+    : mockEncryptCiphertextBytes(body.fheType, valueBytes);
+  const authorized = base58.decode(body.programId);
+  const networkKey = decodeB64(body.networkKey);
+  if (authorized.byteLength !== 32) throw new Error('programId must decode to 32 bytes');
+  if (networkKey.byteLength !== 32) throw new Error('networkKey must decode to 32 bytes');
+
+  const message = encodeCreateInputRequest({
+    chain: 0,
+    inputs: [{ ciphertextBytes, fheType: body.fheType }],
+    proof: new Uint8Array(),
+    authorized,
+    networkEncryptionPublicKey: networkKey,
+  });
+
+  const workers = env.ENCRYPT_WORKERS_RUNTIME === '1' || isCloudflareWorkersRuntime();
+  const fetchImpl = createGrpcConvertFetch(env.ENCRYPT_FETCH ?? fetch, { workers });
+  const url = `${grpcEndpointToHttpBase(resolveUpstream(env))}${CREATE_INPUT_PATH}`;
+  const res = await fetchImpl(url, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/grpc-web+proto',
+      'x-grpc-web': '1',
+    },
+    body: buildGrpcWebFrame(message).slice().buffer as ArrayBuffer,
+  });
+  if (!res.ok) throw new Error(`Encrypt CreateInput HTTP ${res.status}`);
+
+  const buf = new Uint8Array(await res.arrayBuffer());
+  const frames = parseGrpcWebFrames(buf);
+  const trailer = frames.find((f) => f.trailer);
+  if (trailer) {
+    const parsed = parseGrpcWebTrailers(trailer.payload);
+    if (parsed.status !== 0) {
+      throw new Error(parsed.message || `Encrypt CreateInput grpc-status ${parsed.status}`);
+    }
+  } else {
+    const headerStatus = res.headers.get('grpc-status');
+    if (headerStatus && headerStatus !== '0') {
+      throw new Error(res.headers.get('grpc-message') || `Encrypt CreateInput grpc-status ${headerStatus}`);
+    }
+  }
+
+  const ids = decodeCreateInputResponse(firstGrpcWebMessage(buf));
+  if (!ids[0]) throw new Error('Encrypt CreateInput returned no ciphertext identifier');
+  return { ciphertextId: ciphertextIdFromBytes(ids[0]) };
+}
 
 // ---------------------------------------------------------------------------
 // Hono sub-app
 // ---------------------------------------------------------------------------
 
-/**
- * Mount at `/api/encrypt` in the parent worker:
- *
- *     app.route('/api/encrypt', encryptProxy);
- */
 export const encryptProxy = new Hono<{ Bindings: EncryptProxyEnv }>();
 
-// -- health -----------------------------------------------------------------
-
 encryptProxy.get('/health', (c) => {
-  const upstream = resolveUpstream(c.env);
-  c.header(STUB_MODE_HEADER[0], STUB_MODE_HEADER[1]);
+  const live = liveEnabled(c.env);
+  c.header('X-Encrypt-Proxy-Mode', live ? 'live' : 'stub');
   return c.json({
     ok: true,
-    endpoint: upstream,
-    mode: 'stub',
-    note: 'Encrypt proxy is in STUB MODE — upstream gRPC not yet wired.',
+    endpoint: resolveUpstream(c.env),
+    mode: live ? 'live' : 'stub',
+    liveMethods: live ? ['create_input'] : [],
+    note: live
+      ? 'CreateInput uses EncryptService gRPC. Other routes stay stubbed because the proto has no matching RPCs.'
+      : 'Encrypt proxy is in STUB MODE. Set ENCRYPT_GRPC_LIVE=1 to call CreateInput.',
   });
 });
-
-// -- network key ------------------------------------------------------------
 
 encryptProxy.get('/network_key', (c) => {
   stubLog('getNetworkKey');
@@ -170,8 +227,6 @@ encryptProxy.get('/network_key', (c) => {
   const res: NetworkKeyResponse = { key: STUB_NETWORK_KEY_B64 };
   return c.json(res);
 });
-
-// -- create input ciphertext ------------------------------------------------
 
 encryptProxy.post('/create_input', async (c) => {
   let body: CreateInputRequest;
@@ -188,6 +243,19 @@ encryptProxy.post('/create_input', async (c) => {
     );
   }
 
+  if (liveEnabled(c.env)) {
+    try {
+      const live = await liveCreateInput(c.env, body);
+      c.header(LIVE_MODE_HEADER[0], LIVE_MODE_HEADER[1]);
+      return c.json(live);
+    } catch (err) {
+      console.warn(
+        '[encrypt-proxy] live CreateInput failed, falling back to stub:',
+        err instanceof Error ? err.message : err,
+      );
+    }
+  }
+
   stubLog('createInput', {
     fheType: body.fheType,
     programId: body.programId,
@@ -201,8 +269,6 @@ encryptProxy.post('/create_input', async (c) => {
   };
   return c.json(res);
 });
-
-// -- decrypt ----------------------------------------------------------------
 
 encryptProxy.post('/decrypt', async (c) => {
   let body: DecryptionRequest;
@@ -218,21 +284,16 @@ encryptProxy.post('/decrypt', async (c) => {
 
   stubLog('decrypt', { ciphertextId: body.ciphertextId });
 
-  // Pre-alpha: there is no real encryption. Return an 8-byte zero buffer as
-  // a plausible Uint64 "decryption" so the browser decodeValue() call yields
-  // 0n rather than throwing.
   const zero8 = new Uint8Array(8);
   const value = btoa(String.fromCharCode(...zero8));
 
   c.header(STUB_MODE_HEADER[0], STUB_MODE_HEADER[1]);
   const res: DecryptionResponse = {
     value,
-    fheType: 4, // FheType.Uint64
+    fheType: 4,
   };
   return c.json(res);
 });
-
-// -- ciphertext info --------------------------------------------------------
 
 encryptProxy.get('/ciphertext/:id', (c) => {
   const id = c.req.param('id');
@@ -241,14 +302,12 @@ encryptProxy.get('/ciphertext/:id', (c) => {
   c.header(STUB_MODE_HEADER[0], STUB_MODE_HEADER[1]);
   const res: CiphertextInfo = {
     id,
-    fheType: 4, // FheType.Uint64
+    fheType: 4,
     programId: '4ebfzWdKnrnGseuQpezXdG8yCdHqwQ1SSBHD3bWArND8',
     decrypted: false,
   };
   return c.json(res);
 });
-
-// -- catch-all --------------------------------------------------------------
 
 encryptProxy.all('*', (c) => {
   c.header(STUB_MODE_HEADER[0], STUB_MODE_HEADER[1]);
@@ -256,7 +315,7 @@ encryptProxy.all('*', (c) => {
     {
       error: 'not_implemented',
       message:
-        '[encrypt-proxy] Unknown route. STUB MODE only implements: GET /health, GET /network_key, POST /create_input, POST /decrypt, GET /ciphertext/:id',
+        '[encrypt-proxy] Unknown route. Implements: GET /health, GET /network_key, POST /create_input, POST /decrypt, GET /ciphertext/:id',
       upstream: resolveUpstream(c.env),
     },
     501,

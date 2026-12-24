@@ -93,6 +93,7 @@ interface Env {
   ALCHEMY_ETH_URL?: string; // Alchemy ETH mainnet HTTPS endpoint (viem transport)
   ZKLOGIN_PROVER_URL?: string; // zkLogin prover upstream (devnet vampire / mainnet self-host)
   ENCRYPT_GRPC_URL?: string; // dWallet Encrypt upstream (pre-alpha devnet)
+  ENCRYPT_GRPC_LIVE?: string; // set to "1" to call EncryptService/CreateInput
   CF_HMAC_SECRET?: string; // HMAC-SHA256 key for /api/cf-context signed envelopes
   CF_IP_SALT?: string; // SHA-256 salt for ipHash in CF edge context
   X_CLIENT_ID?: string; // X OAuth 2.0 PKCE client ID for free <handle>.passki.eth claims
@@ -127,7 +128,8 @@ app.onError((err, c) => {
 // ── zkLogin prover proxy + Encrypt FHE bridge ───────────────────────
 // Mounted early so rate-limit middleware still applies via /api/* prefix.
 // zkLogin: vampire Mysten's free devnet prover, self-host for mainnet later.
-// Encrypt: stub mode until pre-alpha exposes gRPC-Web or grpc-gateway.
+// Encrypt: stub by default; ENCRYPT_GRPC_LIVE=1 calls CreateInput over gRPC-Web
+// with Workers `cf.grpcWeb = "convert"` (see encrypt-proxy.ts).
 app.route('/api/zklogin', createZkLoginApp());
 app.route('/api/encrypt', encryptProxy);
 // Gholdengo Make It Rain + Gold Rush — Mint x402 v2 dual-rail paywall
@@ -3951,6 +3953,19 @@ app.post('/api/iou/sweep', async (c) => {
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext) {
     const url = new URL(request.url);
+    // Native gRPC / gRPC-Web for non-JS agents. Cloudflare converts inbound
+    // native gRPC to gRPC-Web before this handler; enable Network → gRPC on
+    // the passki.xyz zone or native clients receive 403.
+    const { isPasskiGrpcPath, handlePasskiGrpc } = await import('./passki-grpc.js');
+    if (isPasskiGrpcPath(url.pathname)) {
+      return handlePasskiGrpc(request, {
+        resolveName: async (label) => {
+          const { lookupSuinsName } = await import('./suins-lookup.js');
+          const rec = await lookupSuinsName(label).catch(() => null);
+          return rec ? [rec.owner, rec.target].filter((a): a is string => !!a) : [];
+        },
+      });
+    }
     // Keep apex passki.xyz / www.passki.xyz / devnet root HTML served directly
     // from Cloudflare Assets so static _headers & CSP stay untouched.
     if ((request.method === 'GET' || request.method === 'HEAD') && url.pathname === '/' && !extractPasskiProfileLabel(url.hostname)) {

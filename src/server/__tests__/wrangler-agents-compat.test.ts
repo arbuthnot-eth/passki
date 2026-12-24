@@ -58,6 +58,16 @@ describe('wrangler.jsonc compatibility with Cloudflare Agents SDK', () => {
     }
   });
 
+  test('routes passki.v1.PasskiService through the Worker so native gRPC is not swallowed by SPA assets', () => {
+    const root = resolve(import.meta.dir, '../../..');
+    const wrangler = JSON.parse(stripJsoncComments(readFileSync(resolve(root, 'wrangler.jsonc'), 'utf8'))) as {
+      assets?: { run_worker_first?: string[] };
+      compatibility_date?: string;
+    };
+    expect(wrangler.assets?.run_worker_first).toContain('/passki.v1.PasskiService/*');
+    expect(String(wrangler.compatibility_date || '') >= '2026-12-17').toBe(true);
+  });
+
   test('renderLlmsTxt and /.well-known/x402.json advertise Passki AI gateway, Brave Leo BYOM, and paid x402 rails', async () => {
     const { renderLlmsTxt } = await import('../handle-profile.js');
     const llms = renderLlmsTxt();

@@ -1,0 +1,42 @@
+syntax = "proto3";
+
+package passki.v1;
+
+// Lightweight unary API for native gRPC clients (Rust, Go, Swift, Kotlin).
+// The Worker speaks gRPC-Web; Cloudflare converts native gRPC on the zone
+// when Network → gRPC is enabled for passki.xyz.
+service PasskiService {
+  rpc Health(HealthRequest) returns (HealthResponse);
+  rpc Resolve(ResolveRequest) returns (ResolveResponse);
+  rpc Quote(QuoteRequest) returns (QuoteResponse);
+}
+
+message HealthRequest {}
+
+message HealthResponse {
+  bool ok = 1;
+  string status = 2;
+  string version = 3;
+}
+
+message ResolveRequest {
+  string name = 1;
+}
+
+message ResolveResponse {
+  string name = 1;
+  bool found = 2;
+  repeated string addresses = 3;
+}
+
+message QuoteRequest {
+  string action = 1;
+  string label = 2;
+}
+
+message QuoteResponse {
+  string action = 1;
+  string label = 2;
+  string price_usd = 3;
+  string currency = 4;
+}
