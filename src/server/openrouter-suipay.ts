@@ -16,6 +16,7 @@
  * The upstream URL and model are constants; nothing in the request can redirect them.
  * Both routes sit behind the /api/ai/v1 RFC 9421 KYA boundary (see index.ts).
  */
+import { withPasskiFacts } from './passki-facts.js';
 import { recordUsage, usdcMicrosToUsd, type UsageDataset } from './usage-stat.js';
 import { normalizeSuiAddress } from '@mysten/sui/utils';
 import { getAddress, isAddress, type Address, type Hex } from 'viem';
@@ -624,7 +625,7 @@ async function resolveBaseAddress(
 
 type Answer = Awaited<ReturnType<typeof askPaidModel>>;
 const askFor = (env: OpenRouterSuiPayEnv, deps: OpenRouterSuiPayDeps, parsed: ParsedPrompt, spec: PaidModelSpec = PAID_MODELS[0]!) =>
-  askPaidModel(spec, env, deps.fetch ?? fetch, [{ role: 'system', content: spec.identity }, ...parsed.messages], spec.maxOutputTokens, UPSTREAM_TIMEOUT_MS, { tools: parsed.tools, tool_choice: parsed.tool_choice });
+  askPaidModel(spec, env, deps.fetch ?? fetch, withPasskiFacts([{ role: 'system', content: spec.identity }, ...parsed.messages]), spec.maxOutputTokens, UPSTREAM_TIMEOUT_MS, { tools: parsed.tools, tool_choice: parsed.tool_choice });
 
 /** Makes the next caller check that this model is up. */
 function checkAgain(deps: OpenRouterSuiPayDeps, spec: PaidModelSpec = PAID_MODELS[0]!) {
