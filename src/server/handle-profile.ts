@@ -466,9 +466,9 @@ export function renderHandleProfileHtml(
   // Pays the Sui address shown on this page (it can be a private receive address), not the name again.
   const shownSui = data.chains.find((c) => c.id === 'sui')?.address ?? null;
   const payHref = payment && shownSui
-    ? `/?${new URLSearchParams({ send: shownSui, amount: payment.slug, coin: 'USDC' })}`
+    ? `https://passki.xyz/?${new URLSearchParams({ send: shownSui, amount: payment.slug, coin: 'USDC' })}`
     : null;
-  const canPay = payHref !== null && parseSendIntent(new URL(payHref, 'https://passki.xyz').searchParams) !== null;
+  const canPay = payHref !== null && parseSendIntent(new URL(payHref).searchParams) !== null;
   const tvUrl = payment ? `/tv/${encodeURIComponent(data.label)}/${encodeURIComponent(payment.slug)}` : `/tv/${encodeURIComponent(data.label)}`;
   const badgeMd = payment
     ? `[![Pay ${payment.display} to ${data.ensName}](https://passki.xyz/u/${encodeURIComponent(data.label)}/${encodeURIComponent(payment.slug)}/badge.svg)](${pageUrl})`
@@ -1129,7 +1129,7 @@ export function renderHandleProfileHtml(
           <div class="pay-req-sub">Send ${escapeHtml(payment.display)} in USDC or native token to <strong>${safeEns}</strong> on any chain below</div>
         </div>
         ${canPay
-    ? `<a class="btn primary" id="pay-with-passki" href="${escapeHtml(payHref!)}">Pay with Passki</a>`
+    ? `<a class="btn primary" id="pay-with-passki" href="${escapeHtml(payHref!)}"${tvSessionId ? ' target="_blank" rel="noopener"' : ''}>Pay with Passki</a>`
     : `<button type="button" class="btn primary" data-copy="${safeUrl}">Copy Pay Link</button>`}
       </div>` : ''}
       <div class="hero-top">

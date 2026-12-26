@@ -147,6 +147,13 @@ describe('Passki Viral Handle Profile (/u/:handle)', () => {
     expect(parseSendIntent(url.searchParams)).toEqual({ to: SUI_SHOWN, amount: '0.50', coin: 'USDC' });
   });
 
+  test('the button works from name subdomains and keeps a TV session page open', () => {
+    const tag = (tvSessionId?: string) => /<a class="btn primary" id="pay-with-passki"[^>]*>/.exec(renderHandleProfileHtml(WITH_SUI, parsePaymentAmountUsd('5')!, { tvSessionId }))?.[0];
+    expect(tag()).toContain('href="https://passki.xyz/?send=');
+    expect(tag()).not.toContain('target=');
+    expect(tag('tv-demo1234')).toContain('target="_blank" rel="noopener"');
+  });
+
   test('no Pay with Passki button without an amount, without a Sui address, or above the send link limit', () => {
     const has = (d: typeof SAMPLE_BRANDO, usd?: string) => renderHandleProfileHtml(d, usd ? parsePaymentAmountUsd(usd)! : undefined).includes('id="pay-with-passki"');
     expect(has(WITH_SUI, '1000')).toBe(true);
