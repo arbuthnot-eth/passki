@@ -10438,9 +10438,10 @@ body:not(.ski-has-wallet) .passki-quick-dock { z-index: 13001; }
   /* The page dock ends the page like a footer instead of floating over the Get your name button. */
   body:not(.ski-has-wallet) .passki-quick-dock { position: static; margin: 0 22px 28px; max-width: none; }
   /* Once someone starts using the menu it can grow past the pitch: step aside. */
-  body.ski-pitch-dismissed .passki-pitch { display: none; }
-  /* The page links would slide up under the open menu; they come back when it closes. */
+  body.ski-pitch-dismissed:not(.ski-has-wallet):has(.ski-modal-overlay.open) .passki-pitch,
   body.ski-pitch-dismissed:not(.ski-has-wallet):has(.ski-modal-overlay.open) .passki-quick-dock { display: none; }
+  /* Menu closed again: the page comes back, without the gap that was left for the menu. */
+  body.ski-pitch-dismissed:not(:has(.ski-modal-overlay.open)) .passki-pitch { padding-top: 40px; }
   .passki-pitch h1 { font-size: 34px; }
   .passki-pitch-sub { font-size: 16px; }
 }
@@ -10605,7 +10606,7 @@ body:not(.ski-has-wallet) .passki-shipped a { pointer-events: auto; }
 @media (max-width: 900px) {
   .passki-shipped { margin-top: -80px; padding: 0 22px 110px; max-width: none; }
   body:not(.ski-has-wallet) .passki-shipped { padding-bottom: 24px; }
-  body.ski-pitch-dismissed .passki-shipped { display: none; }
+  body.ski-pitch-dismissed:not(.ski-has-wallet):has(.ski-modal-overlay.open) .passki-shipped { display: none; }
 }
 @media (max-width: 540px) {
   .passki-shipped-grid { grid-template-columns: 1fr; }
