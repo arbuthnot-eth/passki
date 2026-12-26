@@ -166,6 +166,39 @@ describe('Web Bot Auth: key directory', () => {
     expect(await get(() => Response.json(me.jwks))).toHaveLength(1);
   });
 
+  test('a passki.xyz Signature-Agent directory is read locally and never fetched', async () => {
+    const PASSKI_DIR = 'https://passki.xyz/.well-known/http-message-signatures-directory';
+    let fetches = 0, localReads = 0;
+    const resolveDirectory = createDirectoryResolver({
+      fetch: (async () => { fetches++; throw new Error('Worker self-fetch'); }) as unknown as typeof fetch,
+      loadLocalDirectory: async () => { localReads++; return me.jwks; },
+    });
+    const signed = sign({ agent: PASSKI_DIR, url: 'https://passki.xyz/api/pay?x=1' });
+    expect(await verifyWebBotAuth(signed, { resolveDirectory, now: NOW })).toMatchObject({
+      outcome: 'verified', agentUrl: PASSKI_DIR,
+    });
+    expect(fetches).toBe(0);
+    expect(localReads).toBeGreaterThan(0);
+
+    const tampered = { ...signed, method: 'POST' };
+    expect(await verifyWebBotAuth(tampered, { resolveDirectory, now: NOW })).toMatchObject({
+      outcome: 'invalid', reason: 'bad_signature', agentUrl: null,
+    });
+    expect(fetches).toBe(0);
+
+    for (const agent of [
+      'https://www.passki.xyz/.well-known/http-message-signatures-directory',
+      'https://preview.passki.example/.well-known/http-message-signatures-directory',
+    ]) {
+      const origin = agent.startsWith('https://preview.') ? 'https://preview.passki.example/api/kya/verify' : undefined;
+      expect(await resolveDirectory(agent, undefined, origin)).toHaveLength(1);
+    }
+    expect(fetches).toBe(0);
+
+    expect(await resolveDirectory(AGENT)).toBeNull();
+    expect(fetches).toBe(1);
+  });
+
   test('caches, shares concurrent fetches, survives an outage, drops removed keys', async () => {
     let t = NOW, calls = 0, mode: 'ok' | 'down' | 'empty' = 'ok';
     const r = createDirectoryResolver({ now: () => t, fetch: (async () => { calls++; if (mode === 'down') throw new Error('down'); return Response.json(mode === 'ok' ? me.jwks : { keys: [] }); }) as unknown as typeof fetch });
@@ -230,6 +263,27 @@ describe('KYA gate with Web Bot Auth', () => {
       await handleKyaVerifyPost(new Request('https://passki.xyz/api/kya/verify', { method: 'POST', headers: { 'cf-connecting-ip': ip }, body: JSON.stringify(sign()) }), { ...gate, resolveDirectory, consumeNonce: () => true, velocity });
     }
     expect(keys.size).toBe(2);
+  });
+
+  test('POST /api/kya/verify accepts a passki.xyz Web Bot Auth signature without fetching the directory', async () => {
+    const PASSKI_DIR = 'https://passki.xyz/.well-known/http-message-signatures-directory';
+    let fetches = 0;
+    const resolveDirectory = createDirectoryResolver({
+      fetch: (async () => { fetches++; throw new Error('Worker self-fetch'); }) as unknown as typeof fetch,
+      loadLocalDirectory: async () => me.jwks,
+    });
+    const post = (body: unknown) => handleKyaVerifyPost(
+      new Request('https://passki.xyz/api/kya/verify', { method: 'POST', body: JSON.stringify(body) }),
+      { resolvePublicKey: async () => null, resolveDirectory, consumeNonce: () => true, now: NOW },
+    );
+    const signed = sign({ agent: PASSKI_DIR });
+    const ok = await post(signed);
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toMatchObject({ decision: 'allow', posture: 'declared_web_bot_auth', agentUrl: PASSKI_DIR });
+    expect(fetches).toBe(0);
+    const bad = await post({ ...signed, method: 'POST' });
+    expect(bad.status).toBe(403);
+    expect(fetches).toBe(0);
   });
 
   test('forged is denied, unknown is challenged, and it can never stand in for a palias', async () => {
