@@ -56,7 +56,7 @@ export function renderDemoPageHtml(): string {
     transition: border-color .15s, transform .08s;
   }
   button.primary {
-    background: linear-gradient(135deg, #c4278a, #c4278a);
+    background: #c4278a;
     border-color: rgba(220, 59, 160, 0.5);
     color: #fff;
   }
@@ -116,7 +116,7 @@ export function renderDemoPageHtml(): string {
   }
   .snippet { margin-top: 24px; }
   footer { margin-top: 28px; color: var(--muted); font-size: 0.85rem; display: flex; flex-wrap: wrap; gap: 14px; justify-content: space-between; }
-  footer a { color: var(--accent); text-decoration: none; }
+  footer a { color: #f29bd4; text-decoration: none; }
 </style>
 </head>
 <body>

@@ -6403,7 +6403,7 @@ body.ski-idle-active #ski-btn .ski-btn-bal-whole {
 }
 body.ski-idle-active #ski-btn .ski-btn-price-label .ski-btn-bal-dec,
 body.ski-idle-active #ski-btn .ski-btn-bal-dec {
-  color: #c4278a !important;
+  color: #f29bd4 !important;
   font-weight: 800 !important;
   opacity: 1 !important;
   text-shadow: 0 0 1px rgba(196, 39, 138, 0.7);
@@ -6539,7 +6539,7 @@ body.ski-idle-active #ski-btn::before {
   color: rgba(255, 255, 255, 0.5);
 }
 .ski-btn-price-label--usd .ski-btn-bal-whole { color: #ffffff; }
-.ski-btn-price-label--usd .ski-btn-bal-dec { color: #c4278a; }
+.ski-btn-price-label--usd .ski-btn-bal-dec { color: #f29bd4; }
 
 .ski-btn:hover,
 .ski-btn.ski-menu-open {
@@ -9279,10 +9279,10 @@ a.mvr-addr:hover { color: #f29bd4; }
 }
 .mvr-chain--sui .mvr-chain { color: #4da2ff; }
 .mvr-chain--eth .mvr-chain { color: #627eea; }
-.mvr-chain--base .mvr-chain { color: #dc3ba0; }
-.mvr-chain--arb .mvr-chain { color: #dc3ba0; }
+.mvr-chain--base .mvr-chain { color: #0052ff; }
+.mvr-chain--arb .mvr-chain { color: #28a0f0; }
 .mvr-chain--op .mvr-chain { color: #ff0420; }
-.mvr-chain--matic .mvr-chain { color: #dc3ba0; }
+.mvr-chain--matic .mvr-chain { color: #8247e5; }
 .mvr-chain--sol .mvr-chain { color: #00ffa3; }
 .mvr-chain--btc .mvr-chain { color: #f7931a; }
 .mvr-empty, .mvr-errors {

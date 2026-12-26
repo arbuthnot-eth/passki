@@ -259,7 +259,7 @@ export function showBuyCallsDialog(o: {
       ? `<div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" data-copy="secret" style="${btn}">Copy secret</button><button type="button" data-copy="curl" style="${btn}">Copy example command</button></div>`
       : '';
     $('ski-bc-have').innerHTML = `<div style="border:1px solid rgba(210,211,214,.4);border-radius:12px;padding:12px">
-      <div style="font-weight:700;color:#d2d3d6">${Number(b.callsLeft)} calls ready</div>
+      <div style="font-weight:700;color:#7dd3a8">${Number(b.callsLeft)} calls ready</div>
       <div style="font-size:.85rem;color:#9b9da4;margin-bottom:8px">Until ${esc(new Date(b.expiresAt).toLocaleDateString())}. Save your secret somewhere safe: it can\u2019t be recovered, and anyone who has it can use your calls.</div>
       ${actions}</div>`;
     if (secret) {
@@ -276,7 +276,7 @@ export function showBuyCallsDialog(o: {
     const finished = await resume(n);
     const have = finished ?? await balance(n);
     if (have) showPass(have);
-    if (finished) { say('Your last purchase is finished.', '#d2d3d6'); button('Buy 100 more', true); next = checkAgain; return; }
+    if (finished) { say('Your last purchase is finished.', '#7dd3a8'); button('Buy 100 more', true); next = checkAgain; return; }
     const offered = await getOffer(o.from, n), topUp = await o.planTopUp(PRICE_MICRO);
     const secretAtOffer = readSaved(n.store)?.secret;
     say(topUp ? `You have ${Number(topUp.haveMicro) / 1e6} USDC, so up to ${Number(topUp.suiMist) / 1e9} SUI is converted to cover it. Any change stays in your wallet.` : 'The Sui network fee needs a little SUI, usually less than a cent.');

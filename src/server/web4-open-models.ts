@@ -1883,7 +1883,7 @@ export function renderWeb4AiConsoleHtml(opts?: { batSolanaRecipient?: string | n
     .nav a { font-size:0.82rem; color:var(--muted); padding:6px 10px; border-radius:9px; border:1px solid transparent; }
     .nav a:hover { color:#fff; border-color:var(--line); background:rgba(255,255,255,0.05); }
     .hero { margin-bottom:16px; }
-    .kicker { font-size:0.72rem; font-family:ui-monospace,monospace; font-weight:700; letter-spacing:0.1em; color:#dc3ba0; margin-bottom:6px; }
+    .kicker { font-size:0.72rem; font-family:ui-monospace,monospace; font-weight:700; letter-spacing:0.1em; color:#f29bd4; margin-bottom:6px; }
     h1 { margin:0 0 8px; font-size:clamp(1.6rem,4vw,2.35rem); letter-spacing:-0.03em; }
     .sub { margin:0; color:#d4d5d8; font-size:0.95rem; line-height:1.5; max-width:760px; }
     .card { background:rgba(24,20,25,0.88); border:1px solid var(--line); border-radius:18px; padding:18px; margin-bottom:14px; backdrop-filter:blur(10px); }
@@ -1923,7 +1923,7 @@ export function renderWeb4AiConsoleHtml(opts?: { batSolanaRecipient?: string | n
     pre { margin:10px 0 0; padding:12px; border-radius:10px; background:#110e11; border:1px solid var(--line); overflow-x:auto; font-size:0.78rem; color:#dadbdd; line-height:1.5; }
     .sec-h { margin:0 0 6px; font-size:0.98rem; }
     .sec-p { margin:0; font-size:0.82rem; color:var(--muted); line-height:1.5; }
-    .picker-label { display:block; font-size:0.72rem; font-family:ui-monospace,monospace; font-weight:700; letter-spacing:0.08em; color:#dc3ba0; margin-bottom:6px; }
+    .picker-label { display:block; font-size:0.72rem; font-family:ui-monospace,monospace; font-weight:700; letter-spacing:0.08em; color:#f29bd4; margin-bottom:6px; }
     .paid-meta { display:flex; flex-wrap:wrap; gap:10px 16px; margin:10px 0 8px; font-size:0.84rem; color:#d4d5d8; }
     .paid-meta strong { color:#fff; }
     .copy-row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:10px; }

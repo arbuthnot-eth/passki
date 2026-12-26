@@ -1945,7 +1945,7 @@ export async function renderTvPayScreenHtml(
       justify-content: center;
       text-align: center;
       padding: 32px;
-      background: radial-gradient(circle at center, rgba(196, 39, 138, 0.96), rgba(27, 23, 28, 0.98));
+      background: radial-gradient(circle at center, rgba(22, 130, 70, 0.96), rgba(27, 23, 28, 0.98));
       color: #ffffff;
     }
     .paid-overlay.show { display: flex; animation: fadeIn 0.25s ease-out; }

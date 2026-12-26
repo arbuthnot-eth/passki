@@ -29,6 +29,19 @@ describe('Passki colors', () => {
     expect(left).toEqual([]);
   });
 
+  test('passkey icons and the named-account mark are pink', () => {
+    const ui = readFileSync(new URL('ui.ts', import.meta.url), 'utf8');
+    const icons = [ui.match(/const SOCIAL_ICON_PASSKEY = .*/)![0], ui.split("} else if (variant === 'blue-square') {")[1]!.split('\n')[1]!, readFileSync(new URL('brave-passkey.ts', import.meta.url), 'utf8').match(/PASSKEY_WALLET_ICON_SVG = .*/)![0]];
+    for (const icon of icons) expect((icon.match(COLOR) ?? []).filter(isBlueOrPurple)).toEqual([]);
+  });
+
+  test('a finished payment is still green', () => {
+    const read = (f: string) => readFileSync(new URL(`client/${f}.ts`, import.meta.url), 'utf8');
+    expect(read('send-intent').match(/status\.style\.color = '#7dd3a8'/g)?.length).toBe(2);
+    expect(read('buy-calls')).toContain("'Paid. Your calls are ready.', '#7dd3a8'");
+    expect(read('buy-calls')).toContain("'Your last purchase is finished.', '#7dd3a8'");
+  });
+
   test('characters written as codes, like the X logo, are intact', () => {
     for (const f of FILES) expect(readFileSync(new URL(`../${f}`, import.meta.url), 'utf8')).not.toMatch(/&#[0-9]*[a-f]+[0-9a-f]*;/i);
   });

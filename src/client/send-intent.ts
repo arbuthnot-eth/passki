@@ -166,14 +166,14 @@ export function showSendIntentDialog(opts: {
           status.innerHTML = `Sent from Sui. Waiting for Circle to deliver it on Base\u2026 <a href="https://suiscan.xyz/mainnet/tx/${esc(burn)}" target="_blank" rel="noopener" style="color:#f29bd4">Track it on Sui</a>`;
           try {
             const hash = await opts.base!.wait(burn);
-            status.style.color = '#d2d3d6';
+            status.style.color = '#7dd3a8';
             status.innerHTML = `Delivered on Base. <a href="https://basescan.org/tx/${esc(hash)}" target="_blank" rel="noopener" style="color:#f29bd4">View transaction</a>`;
             opts.toast?.(`Sent ${intent.amount} USDC to Base`);
           } catch (err) { status.textContent = err instanceof Error ? err.message : String(err); }
           return;
         }
         const digest = await opts.send(target, coin.type, units);
-        status.style.color = '#d2d3d6';
+        status.style.color = '#7dd3a8';
         // WaaP can report success with an empty digest; only link a real one.
         status.innerHTML = digest
           ? `Sent. <a href="https://suiscan.xyz/mainnet/tx/${esc(digest)}" target="_blank" rel="noopener" style="color:#f29bd4">View transaction</a>`
