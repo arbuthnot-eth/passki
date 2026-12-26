@@ -57,6 +57,8 @@ describe('GET /.well-known/http-message-signatures-directory', () => {
   test('index.ts registers the directory route', () => {
     const src = readFileSync(resolve(import.meta.dir, '../index.ts'), 'utf8');
     expect(src).toContain("/.well-known/http-message-signatures-directory");
+    expect(src).toContain('readPasskiWebBotAuthDirectory');
+    expect(src).toContain('loadLocalDirectory');
   });
 });
 

@@ -512,16 +512,8 @@ app.get('/.well-known/x402.json', (c) => {
 
 // Web Bot Auth key directory (RFC 9421 / Cloudflare). Public Ed25519 keys only; no Worker private keys.
 app.get('/.well-known/http-message-signatures-directory', async (c) => {
-  const { handleHttpMessageSignaturesDirectory } = await import('./web-bot-auth.js');
-  const hub = c.env.PASSKI_X402_HUB;
-  let keys: Array<{ kty: 'OKP'; crv: 'Ed25519'; x: string }> = [];
-  if (hub) {
-    try {
-      const listed = await hub.get(hub.idFromName('web-bot-auth-directory')).webBotAuthListKeys();
-      keys = listed.map((k) => ({ kty: 'OKP' as const, crv: 'Ed25519' as const, x: k.x }));
-    } catch { keys = []; }
-  }
-  return handleHttpMessageSignaturesDirectory({ keys });
+  const { handleHttpMessageSignaturesDirectory, readPasskiWebBotAuthDirectory } = await import('./web-bot-auth.js');
+  return handleHttpMessageSignaturesDirectory(await readPasskiWebBotAuthDirectory(c.env.PASSKI_X402_HUB));
 });
 
 app.post('/api/web-bot-auth/keys', async (c) => {
@@ -1271,11 +1263,16 @@ function _kyaTrackVelocity(fingerprint: string): { count: number; windowSeconds:
   _kyaVelocity.set(fingerprint, hits.slice(-200));
   return { count: hits.length, windowSeconds: windowMs / 1000 };
 }
+let _webBotAuthHub: Env['PASSKI_X402_HUB'];
 let _webBotAuthDirectories: import('./web-bot-auth.js').DirectoryResolver | null = null;
 app.options('/api/kya/*', async () => (await import('./kya-gate.js')).kyaOptions());
 app.post('/api/kya/verify', async (c) => {
   const m = await import('./kya-gate.js');
-  _webBotAuthDirectories ??= (await import('./web-bot-auth.js')).createDirectoryResolver();
+  const wba = await import('./web-bot-auth.js');
+  _webBotAuthHub = c.env.PASSKI_X402_HUB;
+  _webBotAuthDirectories ??= wba.createDirectoryResolver({
+    loadLocalDirectory: () => wba.readPasskiWebBotAuthDirectory(_webBotAuthHub),
+  });
   const hub = c.env.PASSKI_X402_HUB;
   const stub = hub ? hub.get(hub.idFromName('kya-rfc9421-replay')) : null;
   return m.handleKyaVerifyPost(c.req.raw, {

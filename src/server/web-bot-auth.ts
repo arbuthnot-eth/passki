@@ -42,7 +42,18 @@ export interface WebBotAuthRequest { method: string; url: string; headers?: Head
 export interface DirectoryKey { keyid: string; publicKey: Uint8Array; notBefore: number | null; expires: number | null }
 /** Published Ed25519 keys at a Signature-Agent URL, or null when they could not be read. */
 /** mayFetch is asked only before fetching a directory that is not known yet; false means it is reported as unavailable. */
-export type DirectoryResolver = (agentUrl: string, mayFetch?: () => boolean) => Promise<DirectoryKey[] | null>;
+/** requestOrigin is the Worker request URL, used to recognize this deployment's own directory. */
+export type DirectoryResolver = (agentUrl: string, mayFetch?: () => boolean, requestOrigin?: string) => Promise<DirectoryKey[] | null>;
+
+/** Durable Object binding that stores Passki's public Web Bot Auth keys. */
+export interface WebBotAuthDirectoryHub {
+  idFromName(name: string): unknown;
+  get(id: unknown): { webBotAuthListKeys(): Promise<Array<{ x: string }>> };
+}
+
+export type LocalDirectoryLoader = () => Promise<unknown> | unknown;
+
+const PASSKI_DIRECTORY_HOSTS = new Set(['passki.xyz', 'www.passki.xyz']);
 
 export interface WebBotAuthDeps {
   resolveDirectory: DirectoryResolver;
@@ -207,6 +218,34 @@ export function resolveAgentUrl(value: string): { fetchUrl: string; id: string }
   return { fetchUrl: u.href, id: u.origin + u.pathname };
 }
 
+/**
+ * True when Signature-Agent names this Worker's own well-known directory: passki.xyz, www.passki.xyz,
+ * or the incoming request's host. Those keys live in the Durable Object, so they must not be fetched over HTTP.
+ */
+export function isLocalWebBotAuthDirectory(agentUrl: string, requestOrigin?: string | null): boolean {
+  const target = resolveAgentUrl(agentUrl);
+  if (!target) return false;
+  const u = new URL(target.fetchUrl);
+  if (u.pathname !== WEB_BOT_AUTH_WELL_KNOWN || u.search) return false;
+  if (PASSKI_DIRECTORY_HOSTS.has(u.hostname)) return true;
+  if (!requestOrigin) return false;
+  try {
+    return u.hostname === new URL(requestOrigin).hostname.toLowerCase().replace(/\.$/, '');
+  } catch { return false; }
+}
+
+/** Same Durable Object read that serves GET /.well-known/http-message-signatures-directory. */
+export async function readPasskiWebBotAuthDirectory(hub?: WebBotAuthDirectoryHub | null): Promise<{ keys: Array<{ kty: 'OKP'; crv: 'Ed25519'; x: string }> }> {
+  let keys: Array<{ kty: 'OKP'; crv: 'Ed25519'; x: string }> = [];
+  if (hub) {
+    try {
+      const listed = await hub.get(hub.idFromName('web-bot-auth-directory')).webBotAuthListKeys();
+      keys = listed.map((k) => ({ kty: 'OKP' as const, crv: 'Ed25519' as const, x: k.x }));
+    } catch { keys = []; }
+  }
+  return { keys };
+}
+
 const b64url = (b: Uint8Array) => bytesToBase64(b).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 
 /** RFC 8037 Appendix A.3 thumbprint of an Ed25519 key. */
@@ -252,12 +291,21 @@ async function readCapped(res: Response, max: number): Promise<string | null> {
  * Fetch key directories with the draft's limits: https only, no redirects, 200 only, bounded size, keys and time.
  * A host is fetched at most a few times a minute per Worker instance. Results are cached per URL, concurrent fetches are shared, and a failed refresh keeps the last good copy for a while.
  */
-export function createDirectoryResolver(opts: { fetch?: typeof fetch; now?: () => number } = {}): DirectoryResolver {
+export function createDirectoryResolver(opts: { fetch?: typeof fetch; now?: () => number; loadLocalDirectory?: LocalDirectoryLoader } = {}): DirectoryResolver {
   const f = opts.fetch ?? ((i: RequestInfo | URL, init?: RequestInit) => fetch(i, init));
   const now = opts.now ?? Date.now;
   const cache = new Map<string, { keys: DirectoryKey[] | null; fresh: number; fetchedAt: number }>();
   const recent = new Map<string, number[]>();
   const inflight = new Map<string, Promise<DirectoryKey[] | null>>();
+
+  const loadLocal = async (): Promise<DirectoryKey[] | null> => {
+    try {
+      const raw = await opts.loadLocalDirectory!();
+      if (raw == null) return null;
+      const keys = Array.isArray(raw) ? raw : (raw as { keys?: unknown }).keys;
+      return parseDirectory(buildWebBotAuthDirectory(keys ?? raw));
+    } catch { return null; }
+  };
 
   const load = async (url: string): Promise<{ keys: DirectoryKey[] | null; ttl: number }> => {
     try {
@@ -270,7 +318,8 @@ export function createDirectoryResolver(opts: { fetch?: typeof fetch; now?: () =
     } catch { return { keys: null, ttl: FAILURE_CACHE_MS }; }
   };
 
-  return async (agentUrl, mayFetch) => {
+  return async (agentUrl, mayFetch, requestOrigin) => {
+    if (opts.loadLocalDirectory && isLocalWebBotAuthDirectory(agentUrl, requestOrigin)) return loadLocal();
     const target = resolveAgentUrl(agentUrl);
     if (!target) return null;
     const url = target.fetchUrl;

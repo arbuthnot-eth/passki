@@ -427,7 +427,7 @@ async function evaluateDescriptor(
     {
       resolvePublicKey: deps.resolvePublicKey,
       ...(deps.consumeNonce ? { consumeNonce: deps.consumeNonce } : {}),
-      ...(resolveDirectory ? { resolveDirectory: (url: string) => resolveDirectory(url, mayFetch) } : {}),
+      ...(resolveDirectory ? { resolveDirectory: (url: string) => resolveDirectory(url, mayFetch, request.url) } : {}),
       velocity,
       ...(deps.now != null ? { now: deps.now } : {}),
     },
