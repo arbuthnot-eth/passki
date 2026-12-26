@@ -510,6 +510,54 @@ app.get('/.well-known/x402.json', (c) => {
   });
 });
 
+// Web Bot Auth key directory (RFC 9421 / Cloudflare). Public Ed25519 keys only; no Worker private keys.
+app.get('/.well-known/http-message-signatures-directory', async (c) => {
+  const { handleHttpMessageSignaturesDirectory } = await import('./web-bot-auth.js');
+  const hub = c.env.PASSKI_X402_HUB;
+  let keys: Array<{ kty: 'OKP'; crv: 'Ed25519'; x: string }> = [];
+  if (hub) {
+    try {
+      const listed = await hub.get(hub.idFromName('web-bot-auth-directory')).webBotAuthListKeys();
+      keys = listed.map((k) => ({ kty: 'OKP' as const, crv: 'Ed25519' as const, x: k.x }));
+    } catch { keys = []; }
+  }
+  return handleHttpMessageSignaturesDirectory({ keys });
+});
+
+app.post('/api/web-bot-auth/keys', async (c) => {
+  const { kyaPaliasLabel, verifyHttpRequestRfc9421, parseKyaKeyId } = await import('../../packages/passki-agent/src/rfc9421.js');
+  const { ed25519Thumbprint } = await import('./web-bot-auth.js');
+  const hub = c.env.PASSKI_X402_HUB;
+  if (!hub) return c.json({ ok: false, error: 'directory unavailable' }, 503, { 'Access-Control-Allow-Origin': '*' });
+  const raw = await c.req.text();
+  if (raw.length > 2048) return c.json({ ok: false, error: 'body too large' }, 413, { 'Access-Control-Allow-Origin': '*' });
+  let body: { palias?: unknown; x?: unknown } | null = null;
+  try { body = JSON.parse(raw) as { palias?: unknown; x?: unknown }; } catch { body = null; }
+  const label = kyaPaliasLabel(body?.palias);
+  const x = typeof body?.x === 'string' ? body.x : '';
+  if (!label || !/^[A-Za-z0-9_-]{43}$/.test(x)) return c.json({ ok: false, error: 'palias and Ed25519 public key x are required' }, 400, { 'Access-Control-Allow-Origin': '*' });
+  const palias = label + '.passki.eth';
+  const replay = hub.get(hub.idFromName('kya-rfc9421-replay'));
+  const verified = await verifyHttpRequestRfc9421(
+    { method: 'POST', url: c.req.url, headers: c.req.raw.headers, body: raw },
+    {
+      resolvePublicKey: async (keyid: string) => {
+        const kid = parseKyaKeyId(keyid);
+        if (!kid) return null;
+        const { record, pq } = await _pqLookupName(c.env, kid.label);
+        if (!record) return { bound: false };
+        return pq?.address ? { bound: true, pqAddress: pq.address } : { bound: false };
+      },
+      consumeNonce: (key: string, expiresAtMs: number) => replay.replayConsume(key, { expiresAtMs, network: 'kya-rfc9421' }),
+    },
+  );
+  if (!verified.ok || verified.palias !== palias) return c.json({ ok: false, error: 'KYA signature required to register a Web Bot Auth key' }, 401, { 'Access-Control-Allow-Origin': '*' });
+  const kid = ed25519Thumbprint(x);
+  const stored = await hub.get(hub.idFromName('web-bot-auth-directory')).webBotAuthRegisterKey({ kid, palias, x });
+  if (!stored.ok) return c.json({ ok: false, error: stored.error }, 409, { 'Access-Control-Allow-Origin': '*' });
+  return c.json({ ok: true, palias, kid, directory: `${new URL(c.req.url).origin}/.well-known/http-message-signatures-directory` }, 200, { 'Access-Control-Allow-Origin': '*' });
+});
+
 app.get('/.well-known/mcp.json', (c) => {
   const origin = new URL(c.req.url).origin;
   c.header('Cache-Control', 'public, max-age=300');

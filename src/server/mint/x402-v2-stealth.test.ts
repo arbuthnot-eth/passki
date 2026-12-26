@@ -512,7 +512,7 @@ describe('x402 v2 multi-rail PAYMENT-REQUIRED & PAYMENT-RESPONSE', () => {
     expect(suiRail!.asset).toBe(SUI_USDC_COIN_TYPE);
     expect(suiRail!.amount).toBe('9000000');
     expect(suiRail!.payTo).toBe(SUI_RECEIVER);
-    expect(suiRail!.extra).toEqual({
+    expect(suiRail!.extra).toMatchObject({
       gasSponsored: true,
       feeBps: 0,
       sponsor: PASSKI_SPONSOR_AGENT,

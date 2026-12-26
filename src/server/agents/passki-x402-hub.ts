@@ -1431,6 +1431,45 @@ export class PasskiX402Hub extends DurableObject<PasskiHubEnv> {
     sql.exec('UPDATE agent_card_step_ups SET status = ?, decided_at = ? WHERE step_up_id = ?', fresh.status, nowIso, fresh.stepUpId);
     return { ok: true, value: { stepUp: fresh, card: c, idempotent: false } };
   }
+
+  // ── Web Bot Auth Ed25519 directory (public keys only) ───────────────
+  // Dedicated "web-bot-auth-directory" instance. Workers never store private keys.
+
+  private _webBotAuthSchemaReady = false;
+
+  private ensureWebBotAuthSchema(): void {
+    if (this._webBotAuthSchemaReady) return;
+    this.ctx.storage.sql.exec(
+      'CREATE TABLE IF NOT EXISTS web_bot_auth_keys (' +
+      'kid TEXT PRIMARY KEY, palias TEXT NOT NULL, x TEXT NOT NULL, created_at TEXT NOT NULL)',
+    );
+    this.ctx.storage.sql.exec('CREATE INDEX IF NOT EXISTS idx_web_bot_auth_keys_palias ON web_bot_auth_keys (palias)');
+    this._webBotAuthSchemaReady = true;
+  }
+
+  async webBotAuthListKeys(): Promise<Array<{ kid: string; palias: string; x: string }>> {
+    this.ensureWebBotAuthSchema();
+    return this.ctx.storage.sql.exec('SELECT kid, palias, x FROM web_bot_auth_keys ORDER BY created_at ASC LIMIT 32').toArray()
+      .map((row) => ({ kid: String(row.kid), palias: String(row.palias), x: String(row.x) }));
+  }
+
+  async webBotAuthRegisterKey(i: { kid: string; palias: string; x: string }): Promise<{ ok: true } | { ok: false; error: string }> {
+    this.ensureWebBotAuthSchema();
+    if (!/^[A-Za-z0-9_-]{43}$/.test(i.kid) || !/^[A-Za-z0-9_-]{43}$/.test(i.x)) return { ok: false, error: 'invalid Ed25519 public key' };
+    if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.passki\.eth$/.test(i.palias)) return { ok: false, error: 'invalid palias' };
+    const existing = this.ctx.storage.sql.exec('SELECT kid FROM web_bot_auth_keys WHERE kid = ?', i.kid).toArray();
+    if (existing.length) {
+      this.ctx.storage.sql.exec('UPDATE web_bot_auth_keys SET palias = ?, x = ? WHERE kid = ?', i.palias, i.x, i.kid);
+      return { ok: true };
+    }
+    const count = this.ctx.storage.sql.exec('SELECT COUNT(*) AS n FROM web_bot_auth_keys').toArray()[0] as { n?: number } | undefined;
+    if (Number(count?.n ?? 0) >= 32) return { ok: false, error: 'directory is full' };
+    this.ctx.storage.sql.exec(
+      'INSERT INTO web_bot_auth_keys (kid, palias, x, created_at) VALUES (?, ?, ?, ?)',
+      i.kid, i.palias, i.x, new Date().toISOString(),
+    );
+    return { ok: true };
+  }
 }
 
 /**

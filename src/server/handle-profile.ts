@@ -2113,6 +2113,8 @@ export function renderLlmsTxt(): string {
 - Multi-model paid AI over Base Mainnet USDC x402 v2 (\`eip155:8453\`) & SuiPay MPP (\`sui:mainnet\`, from \`$0.005\`/call, \`$0.004\` with RFC 9421 KYA): \`POST https://passki.xyz/api/ai/v1/openrouter/chat/completions\`, \`POST https://passki.xyz/api/ai/v1/openrouter/deepseek-v4.1-flash-1214\`, and 100-call prepaid passes at \`POST https://passki.xyz/api/ai/v1/openrouter/deepseek-v4.1-flash-1214/pass/{sha256}\`
 - Keyless agent CLI/SDK/MCP (\`@passki/agent\`, pays Tempo MPP + Base x402 + SuiPay via Ika 2PC-MPC dWallets with zero local EVM/Tempo keys): \`https://passki.xyz/passki-agent.mjs\`
 - Zero-dependency RFC 9421 ML-DSA-65 KYA + Web Bot Auth verifier (\`@passki/verify\`): \`https://passki.xyz/passki-verify.mjs\`
+- Web Bot Auth key directory (RFC 9421, Ed25519 JWK Set): \`GET https://passki.xyz/.well-known/http-message-signatures-directory\`
+- x402 v2 402 challenges include \`extensions.bazaar\` discovery metadata and, when \`payTo\` belongs to a Passki palias, \`accepts[].extra.palias\` / \`payeeBinding\` so agents can verify the payee before signing (\`verifyX402Payee\`)
 - x402 auto-discovery manifest: \`GET https://passki.xyz/.well-known/x402.json\`
 - Paid x402 inbox: \`{handle}@passki.xyz\`
 - Manifesto & Roadmap: \`https://passki.xyz/manifesto\`

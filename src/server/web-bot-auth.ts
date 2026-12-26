@@ -402,6 +402,53 @@ async function verifyOne(sig: SignatureInput, value: Uint8Array | undefined, req
   return { ...base, outcome: 'verified', reason: 'verified', agentUrl: target.id };
 }
 
+export interface WebBotAuthDirectoryJwk {
+  kty: 'OKP';
+  crv: 'Ed25519';
+  x: string;
+  kid: string;
+  use: 'sig';
+}
+
+export interface WebBotAuthDirectory {
+  keys: WebBotAuthDirectoryJwk[];
+}
+
+const DIRECTORY_HEADERS = {
+  'content-type': DIRECTORY_MEDIA_TYPE,
+  'access-control-allow-origin': '*',
+  'cache-control': 'public, max-age=300',
+} as const;
+
+/** Build a public JWK Set. Private material (`d`) and non-Ed25519 keys are dropped. kid is always the RFC 7638 thumbprint. */
+export function buildWebBotAuthDirectory(keys: unknown): WebBotAuthDirectory {
+  const list = Array.isArray(keys) ? keys : [];
+  const out: WebBotAuthDirectoryJwk[] = [];
+  const seen = new Set<string>();
+  for (const raw of list) {
+    if (!raw || typeof raw !== 'object') continue;
+    const k = raw as Record<string, unknown>;
+    if (k.kty !== 'OKP' || k.crv !== 'Ed25519' || typeof k.x !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(k.x)) continue;
+    const kid = ed25519Thumbprint(k.x);
+    if (seen.has(kid)) continue;
+    seen.add(kid);
+    out.push({ kty: 'OKP', crv: 'Ed25519', x: k.x, kid, use: 'sig' });
+    if (out.length >= MAX_DIRECTORY_KEYS) break;
+  }
+  return { keys: out };
+}
+
+/** HTTP response for GET /.well-known/http-message-signatures-directory. */
+export function handleHttpMessageSignaturesDirectory(directory: { keys: unknown }): Response {
+  const body = buildWebBotAuthDirectory(directory.keys);
+  return new Response(JSON.stringify(body), { status: 200, headers: DIRECTORY_HEADERS });
+}
+
+/** Alias used by callers that verify an inbound Request-like object. */
+export async function verifyWebBotAuthRequest(req: WebBotAuthRequest, deps: WebBotAuthDeps): Promise<WebBotAuthResult> {
+  return verifyWebBotAuth(req, deps);
+}
+
 /** Verify the request's Web Bot Auth signatures. The first verified one wins; otherwise the first result is returned. */
 export async function verifyWebBotAuth(req: WebBotAuthRequest, deps: WebBotAuthDeps): Promise<WebBotAuthResult> {
   const none = (reason: string): WebBotAuthResult => ({ outcome: 'invalid', reason, agentUrl: null, claimedAgent: null, keyid: null, requestBound: false, bodyBound: false, replayChecked: false });

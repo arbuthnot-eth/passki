@@ -98,6 +98,8 @@ export * from './stealth-receipt-anchor.js';
 export * from './doctor.js';
 export * from './memory.js';
 export * from './rfc9421.js';
+export * from './web-bot-auth.js';
+export * from './x402-payee.js';
 export { isPasskiHost, kyaSigningFetch } from './kya-fetch.js';
 export * from './agent-card.js'; // usdToMicroUsd (number) is the SDK name
 export * from './agent-recourse.js';

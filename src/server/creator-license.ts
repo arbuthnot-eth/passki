@@ -29,6 +29,7 @@ import {
   verifySuiPayPayment,
   type SuiPayTxFacts,
 } from './suipay-verify.js';
+import { assertPaymentRequiredHeaderSize, bazaarForHttp, payeeBindingExtra } from './x402-bazaar.js';
 
 export type LicenseNet = 'mainnet' | 'testnet';
 export const LICENSE_NETS = {
@@ -125,11 +126,20 @@ export interface LicenseRequirement {
   asset: string;
   payTo: string;
   maxTimeoutSeconds: number;
-  extra: { creator: string; item: string; decimals: 9; howToPay: string };
+  extra: {
+    creator: string;
+    item: string;
+    decimals: 9;
+    howToPay: string;
+    palias: string;
+    payeeBinding: { palias: string; resolve: string; spec: 'passki-palias-v1' };
+    erc8004: { spec: 'ERC-8478'; palias: string; note: string };
+  };
 }
 
 export function buildLicenseChallenge(item: LicenseItem, payTo: string, resourceUrl: string, net: LicenseNet = 'mainnet') {
   const n = LICENSE_NETS[net];
+  const palias = `${item.creator}.passki.eth`;
   const req: LicenseRequirement = {
     scheme: 'exact',
     network: n.caip,
@@ -139,10 +149,11 @@ export function buildLicenseChallenge(item: LicenseItem, payTo: string, resource
     payTo,
     maxTimeoutSeconds: LICENSE_MAX_TX_AGE_MS / 1000,
     extra: {
-      creator: `${item.creator}.passki.eth`,
+      creator: palias,
       item: item.id,
       decimals: 9,
       howToPay: `Send at least \`amount\` of \`asset\` to \`payTo\` on ${n.label}, then retry with header PAYMENT-SIGNATURE: base64(JSON {x402Version:2, scheme:"exact", network:"${n.caip}", payload:{digest}}).`,
+      ...payeeBindingExtra(palias),
     },
   };
   return {
@@ -150,6 +161,12 @@ export function buildLicenseChallenge(item: LicenseItem, payTo: string, resource
     error: 'Payment required',
     resource: { url: resourceUrl, description: item.title, mimeType: item.kind === 'dataset-card' ? 'application/json' : 'text/plain' },
     accepts: [req],
+    extensions: {
+      bazaar: bazaarForHttp({
+        method: 'GET',
+        outputExample: { item: item.id, title: item.title },
+      }),
+    },
   };
 }
 
@@ -317,8 +334,10 @@ export async function handleLicenseRequest(request: Request, creator: string, it
         now: deps.now?.(),
       })
     : null;
+  const paymentRequired = b64encode(JSON.stringify(challenge));
+  assertPaymentRequiredHeaderSize(paymentRequired);
   const challengeHeaders: Record<string, string> = {
-    'PAYMENT-REQUIRED': b64encode(JSON.stringify(challenge)),
+    'PAYMENT-REQUIRED': paymentRequired,
     ...(suipayChallenge ? { 'WWW-Authenticate': suipayChallenge.wwwAuthenticate } : {}),
   };
 

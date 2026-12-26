@@ -31,6 +31,12 @@ import {
   type Address,
   type Hex,
 } from 'viem';
+import {
+  assertPaymentRequiredHeaderSize,
+  bazaarForHttp,
+  methodFromResourceUrl,
+  payeeBindingExtra,
+} from '../x402-bazaar.js';
 
 // ─── Protocol & Chain Constants ────────────────────────────────────────
 
@@ -530,6 +536,9 @@ export interface X402V2BasePaymentRequirement {
     name: 'USD Coin';
     version: '2';
     stealth?: X402V2StealthExtra;
+    palias?: string;
+    payeeBinding?: { palias: string; resolve: string; spec: 'passki-palias-v1' };
+    erc8004?: { spec: 'ERC-8478'; palias: string; note: string };
   };
 }
 
@@ -548,6 +557,9 @@ export interface X402V2SuiPaymentRequirement {
     feeBps: 0;
     sponsor: string;
     passkeySip9: true;
+    palias?: string;
+    payeeBinding?: { palias: string; resolve: string; spec: 'passki-palias-v1' };
+    erc8004?: { spec: 'ERC-8478'; palias: string; note: string };
   };
 }
 
@@ -560,6 +572,9 @@ export interface X402V2ChallengeBody {
   error?: string;
   resource: X402V2Resource;
   accepts: X402V2PaymentRequirement[];
+  extensions?: {
+    bazaar: import('../x402-bazaar.js').BazaarExtension;
+  };
 }
 
 export interface X402V2ChallengeResponse {
@@ -598,6 +613,14 @@ export interface BuildX402V2ChallengeOptions {
     /** Sponsor agent identifier (defaults to `'passki-sponsor-agent'`). */
     sponsor?: string;
   };
+  /**
+   * When set, each accept advertises this palias so paying agents can check
+   * that `payTo` belongs to the claimed identity. Omit when `payTo` is not
+   * that palias's wallet (for example a mint treasury or stealth address).
+   */
+  payeePalias?: string;
+  /** HTTP method advertised in extensions.bazaar (default inferred from the resource URL). */
+  bazaarMethod?: string;
 }
 
 function parsePositiveUsdcAmount(val: bigint | string, label: string): string {
@@ -665,6 +688,7 @@ export function buildX402V2Challenge(
       throw new Error('base rail requires either stealthMetaAddress or payTo');
     }
 
+    const payee = opts.payeePalias && !stealthExtra ? payeeBindingExtra(opts.payeePalias) : null;
     accepts.push({
       scheme: 'exact',
       network: CAIP2_BASE_MAINNET,
@@ -673,9 +697,12 @@ export function buildX402V2Challenge(
       asset: BASE_USDC_ADDRESS,
       payTo,
       maxTimeoutSeconds,
-      extra: stealthExtra
-        ? { name: 'USD Coin', version: '2', stealth: stealthExtra }
-        : { name: 'USD Coin', version: '2' },
+      extra: {
+        name: 'USD Coin',
+        version: '2',
+        ...(stealthExtra ? { stealth: stealthExtra } : {}),
+        ...(payee ?? {}),
+      },
     });
   }
 
@@ -691,6 +718,7 @@ export function buildX402V2Challenge(
         ? parsePositiveUsdcAmount(opts.sui.amountUsdc, 'sui.amountUsdc')
         : defaultAmount;
 
+    const suiPayee = opts.payeePalias ? payeeBindingExtra(opts.payeePalias) : null;
     accepts.push({
       scheme: 'exact',
       network: CAIP2_SUI_MAINNET,
@@ -704,6 +732,7 @@ export function buildX402V2Challenge(
         feeBps: 0,
         sponsor: opts.sui.sponsor ?? PASSKI_SPONSOR_AGENT,
         passkeySip9: true,
+        ...(suiPayee ?? {}),
       },
     });
   }
@@ -721,12 +750,21 @@ export function buildX402V2Challenge(
       mimeType: opts.mimeType ?? 'application/json',
     },
     accepts,
+    extensions: {
+      bazaar: bazaarForHttp({
+        method: opts.bazaarMethod ?? methodFromResourceUrl(opts.resourceUrl, 'GET'),
+        outputExample: { ok: true },
+      }),
+    },
   };
+
+  const paymentRequired = encodeBase64Json(body);
+  assertPaymentRequiredHeaderSize(paymentRequired);
 
   return {
     status: 402,
     headers: {
-      [HEADER_PAYMENT_REQUIRED]: encodeBase64Json(body),
+      [HEADER_PAYMENT_REQUIRED]: paymentRequired,
     },
     body,
     ...(derivedStealth ? { stealth: derivedStealth } : {}),

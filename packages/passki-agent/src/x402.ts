@@ -38,6 +38,7 @@ export interface X402PaymentRequired {
   accepts: X402Accept[];
   error?: string;
   resource?: unknown;
+  extensions?: unknown;
   /** Where the requirements came from. */
   source: 'header' | 'body';
 }
@@ -98,11 +99,11 @@ export async function readPaymentRequired(res: Response): Promise<X402PaymentReq
   if (res.status !== 402) return null;
   const header = decodeX402Header(res.headers.get('payment-required'));
   if (header && Array.isArray(header.accepts)) {
-    return { x402Version: Number(header.x402Version ?? 2), accepts: normalizeAccepts(header.accepts), error: header.error as string | undefined, resource: header.resource, source: 'header' };
+    return { x402Version: Number(header.x402Version ?? 2), accepts: normalizeAccepts(header.accepts), error: header.error as string | undefined, resource: header.resource, extensions: header.extensions, source: 'header' };
   }
   const body = (await res.clone().json().catch(() => null)) as Record<string, unknown> | null;
   if (body && Array.isArray(body.accepts)) {
-    return { x402Version: Number(body.x402Version ?? 1), accepts: normalizeAccepts(body.accepts), error: body.error as string | undefined, resource: body.resource, source: 'body' };
+    return { x402Version: Number(body.x402Version ?? 1), accepts: normalizeAccepts(body.accepts), error: body.error as string | undefined, resource: body.resource, extensions: body.extensions, source: 'body' };
   }
   return null;
 }
@@ -161,6 +162,13 @@ export interface X402FetchOptions {
   maxPriceUsd?: number;
   /** SUI/USD price lookup override (tests). Defaults to the cached Coinbase spot lookup. */
   getSuiUsdPrice?: () => Promise<number | null>;
+  /**
+   * When the 402 advertises a palias payee binding, verify payTo before paying.
+   * Default true. Set false only in tests that use unbound fixtures.
+   */
+  verifyPayee?: boolean;
+  expectedPalias?: string;
+  resolvePayee?: (palias: string) => Promise<{ palias: string; sui?: string | null; base?: string | null; eth?: string | null } | null>;
 }
 
 export interface X402FetchResult {
@@ -198,6 +206,19 @@ export async function x402Fetch(url: string, init: RequestInit = {}, opts: X402F
   if (!choice) {
     const offered = required.accepts.map((a) => a.network + ' ' + a.asset).join(', ') || 'nothing';
     throw new Error('No Sui USDC/SUI payment option offered (offered: ' + offered + ')');
+  }
+  if (opts.verifyPayee !== false) {
+    const extra = choice.accept.extra;
+    const bound = extra && (typeof extra.palias === 'string' || (extra.payeeBinding && typeof extra.payeeBinding === 'object'));
+    if (bound) {
+      const { verifyX402Payee, createPasskiPayeeResolver } = await import('./x402-payee.js');
+      const idx = required.accepts.indexOf(choice.accept);
+      const checked = await verifyX402Payee(
+        { x402Version: required.x402Version, accepts: required.accepts, resource: required.resource as { url?: string } | undefined, extensions: required.extensions as { bazaar?: unknown } | undefined },
+        { resolve: opts.resolvePayee ?? createPasskiPayeeResolver(), expectedPalias: opts.expectedPalias, acceptIndex: idx >= 0 ? idx : 0 },
+      );
+      if (!checked.ok) throw new Error('x402 payee verification failed: ' + (checked.reason ?? 'rejected'));
+    }
   }
   const max = opts.maxPrice?.[choice.kind] ?? DEFAULT_MAX_PRICE[choice.kind];
   if (choice.amount > max) throw new Error('Price ' + choice.amount + ' (' + choice.kind + ' base units) is over the ceiling of ' + max + ' for this request');
