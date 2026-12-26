@@ -1,8 +1,11 @@
+import { Transaction } from '@mysten/sui/transactions';
 import { describe, expect, test } from 'bun:test';
 import {
   GASLESS_USDC_TYPE,
   MIN_GASLESS_AMOUNT,
   buildGaslessStableSendTransaction,
+  buildGaslessStableSendTx,
+  buildForAnyWallet,
   isGaslessStableSend,
 } from './gasless-send.js';
 
@@ -46,5 +49,48 @@ describe('fee-free stable sends', () => {
     expect(() => buildGaslessStableSendTransaction(A, A, GASLESS_USDC_TYPE, 1_000_000n)).toThrow();
     expect(() => buildGaslessStableSendTransaction(A, B, '0x2::sui::SUI', 1_000_000n)).toThrow();
     expect(() => buildGaslessStableSendTransaction(A, B, GASLESS_USDC_TYPE, 1n)).toThrow(/0\.01/);
+  });
+});
+
+describe('transactions every wallet can read', () => {
+  const window = {
+    minEpoch: '1353', maxEpoch: '1354', minTimestamp: null, maxTimestamp: null,
+    chain: '4btiuiMPvEENsttpZC7CZ53DruC3MAgfznDbASZ7DR6S', nonce: 7,
+  };
+  const validity = { Validity: { ...window, allowedProposers: { epoch: '1353', proposers: [8, 9, 72] } } };
+  /** Stands in for the network, which answers with an expiration older wallets reject ("Unknown value 3"). */
+  const network = (expiration: unknown) => ({
+    core: { resolveTransactionPlugin: () => async (data: any, _o: unknown, next: () => Promise<void>) => {
+      data.gasData = { budget: '0', price: '0', owner: A, payment: [] };
+      data.expiration = expiration;
+      await next();
+    } },
+  });
+  const simple = () => { const tx = new Transaction(); tx.setSender(A); tx.moveCall({ target: '0x2::foo::bar' }); return tx; };
+
+  test('turns the newer expiration into the older one with the same dates and nonce', async () => {
+    const tx = simple();
+    const bytes = await buildForAnyWallet(tx, network({ $kind: 'Validity', ...validity }));
+    const sent = Transaction.from(bytes).getData();
+    expect(sent.expiration?.$kind).toBe('ValidDuring');
+    expect(sent.expiration?.ValidDuring).toEqual(window);
+    expect(sent.gasData.price).toBe('0');
+    expect(tx.getData().expiration?.$kind).toBe('ValidDuring'); // WaaP and others may sign the attached tx
+  });
+
+  test('leaves any other expiration alone', async () => {
+    const bytes = await buildForAnyWallet(simple(), network({ $kind: 'Epoch', Epoch: '9' }));
+    expect(Transaction.from(bytes).getData().expiration?.$kind).toBe('Epoch');
+  });
+
+  test('fee-free sends, ordinary transactions and the other USDC payment screens use it', async () => {
+    expect(buildGaslessStableSendTx.toString()).toContain('buildForAnyWallet(');
+    const suins = await Bun.file(new URL('./suins.ts', import.meta.url)).text();
+    expect(suins.match(/bytes = await buildForAnyWallet\(tx, /g)?.length).toBe(2);
+    for (const f of ['./client/buy-calls.ts', './client/usdc-out.ts', './client/usdc-bridge.ts']) {
+      const src = await Bun.file(new URL(f, import.meta.url)).text();
+      expect(src).toContain('buildForAnyWallet(tx, grpcClient)');
+      expect(src).not.toContain('tx.build({');
+    }
   });
 });

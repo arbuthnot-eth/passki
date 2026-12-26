@@ -58,6 +58,21 @@ export function buildGaslessStableSendTransaction(
 }
 
 /**
+ * Build to bytes that every wallet can read. Sui nodes now answer with the newer `Validity`
+ * expiration (variant 3), and wallets on an older SDK reject it: "Unknown value 3 for enum
+ * TransactionExpiration". `ValidDuring` (variant 2) carries the same epochs, chain and nonce, only
+ * without the node's list of suggested proposers. Call before signing; it changes the digest.
+ */
+export async function buildForAnyWallet(tx: Transaction, client: unknown): Promise<Uint8Array> {
+  const bytes = await tx.build({ client: client as never });
+  const validity = tx.getData().expiration?.Validity;
+  if (!validity) return bytes;
+  const { minEpoch, maxEpoch, minTimestamp, maxTimestamp, chain, nonce } = validity;
+  tx.setExpiration({ ValidDuring: { minEpoch, maxEpoch, minTimestamp, maxTimestamp, chain, nonce } });
+  return tx.build({ client: client as never });
+}
+
+/**
  * Build the fee-free send to bytes with gRPC. Returns bytes with `.tx` attached, the
  * shape every passki signer accepts (WaaP signs the unbuilt tx, others the bytes).
  */
@@ -69,7 +84,7 @@ export async function buildGaslessStableSendTx(
   client: unknown,
 ): Promise<Uint8Array & { tx?: Transaction }> {
   const tx = buildGaslessStableSendTransaction(senderAddress, recipientAddress, coinType, amount);
-  const bytes = (await tx.build({ client: client as never })) as Uint8Array & { tx?: Transaction };
+  const bytes = (await buildForAnyWallet(tx, client)) as Uint8Array & { tx?: Transaction };
   const data = tx.getData();
   if (String(data.gasData.price) !== '0') {
     // The network didn't treat it as gasless (e.g. feature off on this node) — still a
