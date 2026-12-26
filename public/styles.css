@@ -6403,7 +6403,7 @@ body.ski-idle-active #ski-btn .ski-btn-bal-whole {
 }
 body.ski-idle-active #ski-btn .ski-btn-price-label .ski-btn-bal-dec,
 body.ski-idle-active #ski-btn .ski-btn-bal-dec {
-  color: #f29bd4 !important;
+  color: #c4278a !important;
   font-weight: 800 !important;
   opacity: 1 !important;
   text-shadow: 0 0 1px rgba(196, 39, 138, 0.7);
