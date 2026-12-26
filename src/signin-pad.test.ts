@@ -72,4 +72,10 @@ describe('sign-in pad inside the menu', () => {
     expect(block.indexOf('dataset.detailCreateWaap')).toBeGreaterThan(-1);
     expect(block.indexOf('dataset.detailCreateWaap')).toBeLessThan(block.indexOf('e.preventDefault()'));
   });
+
+  test('the page links are hidden only while a signed-out visitor has the menu open', () => {
+    const css = readFileSync(new URL('../public/styles.css', import.meta.url), 'utf8');
+    const hides = [...css.matchAll(/([^{}]*\.passki-quick-dock[^{}]*)\{[^}]*display:\s*none/g)].map((m) => m[1]!.replace(/\/\*[\s\S]*?\*\//g, '').trim());
+    expect(hides).toEqual(['body.ski-pitch-dismissed:not(.ski-has-wallet):has(.ski-modal-overlay.open) .passki-quick-dock']);
+  });
 });
