@@ -2069,7 +2069,7 @@ curl https://passki.xyz/api/ai/v1/chat/completions \\
 # or pay per call via SuiPay MPP (stealth + sponsored gas). Pick any paid model:
 node passki-agent.mjs fetch juno-agent \\
   https://passki.xyz/api/ai/v1/openrouter/chat/completions \\
-  --method POST --data '{"model":"claude-sonnet-5.6","prompt":"Audit vitalik.eth"}' \\
+  --method POST --data '{"model":"glm-5.3","prompt":"Audit vitalik.eth"}' \\
   --suipay-grant 0x&lt;grantId&gt; --stealth --sponsor-gas</pre>
     </section>
 

@@ -388,6 +388,7 @@ describe('Workers AI open model catalog', () => {
     for (const m of PAID_MODELS) {
       const offered = Boolean(m.cfModel);
       expect(shown.includes(`<option value="${m.id}" `) && shown.includes(`<td><code>${m.id}</code></td>`)).toBe(offered);
+      if (!offered) expect(shown).not.toContain(m.id); // examples too
       if (!offered) expect(html.match(new RegExp(`data-paid-more="${m.id.replaceAll('.', '\\.')}"`, 'g'))?.length).toBe(2);
     }
     expect(shown).toContain(`<span id="paid-count">${PAID_MODELS.filter((m) => m.cfModel).length}</span>`);
