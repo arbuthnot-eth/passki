@@ -382,6 +382,19 @@ describe('Workers AI open model catalog', () => {
     expect(html).not.toContain('.innerHTML');
   });
 
+  test('GET /ai offers OpenRouter models only once they are checked, and counts only what is offered', () => {
+    const html = renderWeb4AiConsoleHtml();
+    const shown = html.replace(/<template[\s\S]*?<\/template>/g, '').replace(/<script[\s\S]*?<\/script>/g, '');
+    for (const m of PAID_MODELS) {
+      const offered = Boolean(m.cfModel);
+      expect(shown.includes(`<option value="${m.id}" `) && shown.includes(`<td><code>${m.id}</code></td>`)).toBe(offered);
+      if (!offered) expect(html.match(new RegExp(`data-paid-more="${m.id.replaceAll('.', '\\.')}"`, 'g'))?.length).toBe(2);
+    }
+    expect(shown).toContain(`<span id="paid-count">${PAID_MODELS.filter((m) => m.cfModel).length}</span>`);
+    expect(shown).not.toMatch(/14 paid|14 frontier|fourteen/i);
+    expect(html).toContain('d.available !== true');
+  });
+
   test('GET /ai lists every free and paid model, with prices and a paid switcher snippet', () => {
     const html = renderWeb4AiConsoleHtml();
     expect(OPEN_MODELS).toHaveLength(9);

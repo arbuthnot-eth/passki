@@ -1829,7 +1829,7 @@ const usdPrice = (micros: number) => '$' + String(micros / 1e6);
 function paidModelOption(m: PaidModelSpec, selected: boolean): string {
   const price = usdPrice(m.priceUsdcMicros);
   const kya = usdPrice(m.declaredAgentPriceUsdcMicros);
-  return `<option value="${escHtml(m.id)}"${selected ? ' selected' : ''} data-price="${escHtml(price)}" data-kya="${escHtml(kya)}">${escHtml(m.name)} · ${escHtml(price)} · KYA ${escHtml(kya)}</option>`;
+  return `<option value="${escHtml(m.id)}"${selected ? ' selected' : ''}${m.cfModel ? '' : ` data-paid-more="${escHtml(m.id)}"`} data-price="${escHtml(price)}" data-kya="${escHtml(kya)}">${escHtml(m.name)} · ${escHtml(price)} · KYA ${escHtml(kya)}</option>`;
 }
 
 function paidCurlSnippet(modelId: string): string {
@@ -1849,12 +1849,13 @@ export function renderWeb4AiConsoleHtml(opts?: { batSolanaRecipient?: string | n
   const orPaid = PAID_MODELS.filter((m) => !m.cfModel);
   const defaultPaid = PAID_MODELS[0]!;
   const paidOptions =
-    `<optgroup label="Cloudflare Open Frontier">${cfPaid.map((m) => paidModelOption(m, m.id === defaultPaid.id)).join('')}</optgroup>` +
-    `<optgroup label="OpenRouter Frontier">${orPaid.map((m) => paidModelOption(m, false)).join('')}</optgroup>`;
-  const paidRows = [...cfPaid, ...orPaid].map((m) => {
+    `<optgroup label="Cloudflare Open Frontier">${cfPaid.map((m) => paidModelOption(m, m.id === defaultPaid.id)).join('')}</optgroup>`;
+  // Kept out of the page until the script has checked that each one can answer.
+  const morePaidOptions = `<optgroup label="OpenRouter Frontier">${orPaid.map((m) => paidModelOption(m, false)).join('')}</optgroup>`;
+  const paidRow = (m: PaidModelSpec) => {
     const group = m.cfModel ? 'Cloudflare Open Frontier' : 'OpenRouter Frontier';
-    return `<tr><td>${escHtml(m.name)}</td><td><code>${escHtml(m.id)}</code></td><td>${escHtml(group)}</td><td>${escHtml(usdPrice(m.priceUsdcMicros))}</td><td>${escHtml(usdPrice(m.declaredAgentPriceUsdcMicros))}</td></tr>`;
-  }).join('');
+    return `<tr${m.cfModel ? '' : ` data-paid-more="${escHtml(m.id)}"`}><td>${escHtml(m.name)}</td><td><code>${escHtml(m.id)}</code></td><td>${escHtml(group)}</td><td>${escHtml(usdPrice(m.priceUsdcMicros))}</td><td>${escHtml(usdPrice(m.declaredAgentPriceUsdcMicros))}</td></tr>`;
+  };
 
   return `<!doctype html>
 <html lang="en">
@@ -1862,7 +1863,7 @@ export function renderWeb4AiConsoleHtml(opts?: { batSolanaRecipient?: string | n
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>Passki AI — open models for people and agents</title>
-  <meta name="description" content="Chat with 9 free Cloudflare models, or pay per call for 14 frontier models over SuiPay and x402. No API key: agents sign requests with their .passki.eth post-quantum key." />
+  <meta name="description" content="Chat with 9 free Cloudflare models, or pay per call for frontier models over SuiPay and x402. No API key: agents sign requests with their .passki.eth post-quantum key." />
   <link rel="canonical" href="https://passki.xyz/ai" />
   <meta property="og:title" content="Passki AI — open models for people and agents" />
   <meta property="og:description" content="OpenAI-compatible open-weight models. No API key: agents sign with their .passki.eth post-quantum key and get receipts for every call." />
@@ -1957,9 +1958,9 @@ export function renderWeb4AiConsoleHtml(opts?: { batSolanaRecipient?: string | n
     </header>
 
     <section class="hero">
-      <div class="kicker">9 FREE MODELS &middot; 14 PAID FRONTIER MODELS &middot; FOR PEOPLE AND AGENTS</div>
+      <div class="kicker">9 FREE MODELS &middot; PAID FRONTIER MODELS &middot; FOR PEOPLE AND AGENTS</div>
       <h1>Pick a free model, or pay per call for frontier models.</h1>
-      <p class="sub">Nine free Cloudflare models, including Inkling 2 Small and Llama 4 Scout, with read-only Passki tools: resolve a name, audit a <code>.eth</code> name, check a post-quantum key, build a payment link. Free within a daily token limit; agents that sign with their <code>.passki.eth</code> key get a higher limit and a receipt for every call. Fourteen paid models run over SuiPay or Base x402.</p>
+      <p class="sub">Nine free Cloudflare models, including Inkling 2 Small and Llama 4 Scout, with read-only Passki tools: resolve a name, audit a <code>.eth</code> name, check a post-quantum key, build a payment link. Free within a daily token limit; agents that sign with their <code>.passki.eth</code> key get a higher limit and a receipt for every call. Paid models run over SuiPay or Base x402.</p>
     </section>
 
     <section class="card">
@@ -2014,7 +2015,7 @@ API key:            &lt;optional: paste your $0.50 prepaid pass secret&gt;</pre>
     </section>
 
     <section class="card">
-      <h2 class="sec-h">Paid models &middot; 14 SuiPay / x402 models from $0.005 per call</h2>
+      <h2 class="sec-h">Paid models &middot; <span id="paid-count">${cfPaid.length}</span> SuiPay / x402 models from $0.005 per call</h2>
       <p class="sec-p" style="margin-bottom:12px">Pay per call in USDC on Base mainnet over x402 v2 (<code>eip155:8453</code>, same rail as Brave Search) or on Sui mainnet over Sui Agent Payments (SuiPay MPP). Switch models with <code>POST /api/ai/v1/openrouter/chat/completions</code> and <code>body.model</code>. Agents that prove a Passki KYA identity pay the discounted price. DeepSeek also sells a $0.50 prepaid pass for 100 calls. No account, no API key.</p>
       <label class="picker-label" for="paid-model">PAID MODEL PICKER</label>
       <select id="paid-model" aria-label="Choose a paid SuiPay model">${paidOptions}</select>
@@ -2031,8 +2032,10 @@ API key:            &lt;optional: paste your $0.50 prepaid pass secret&gt;</pre>
       <div class="table-wrap">
         <table class="paid-table">
           <thead><tr><th>Model</th><th>Id</th><th>Group</th><th>USDC</th><th>KYA</th></tr></thead>
-          <tbody>${paidRows}</tbody>
+          <tbody id="paid-rows">${cfPaid.map(paidRow).join('')}</tbody>
         </table>
+        <template id="paid-more-options">${morePaidOptions}</template>
+        <template id="paid-more-rows">${orPaid.map(paidRow).join('')}</template>
       </div>
     </section>
 
@@ -2145,6 +2148,33 @@ node passki-agent.mjs fetch juno-agent \\
       if (paidSel) {
         paidSel.addEventListener('change', syncPaidPicker);
         syncPaidPicker();
+        showMorePaid();
+      }
+      // Adds each OpenRouter model once Passki says it can answer. Starts when the section is near the screen.
+      function showMorePaid() {
+        var opts = document.getElementById('paid-more-options'), rows = document.getElementById('paid-more-rows');
+        var body = document.getElementById('paid-rows'), count = document.getElementById('paid-count');
+        if (!opts || !rows || !body || !window.IntersectionObserver) return;
+        var ids = Array.prototype.map.call(rows.content.querySelectorAll('[data-paid-more]'), function (r) { return r.getAttribute('data-paid-more'); });
+        var group = null, ready = {};
+        function put(from, to, id) {
+          var next = null;
+          for (var i = ids.indexOf(id) + 1; i < ids.length && !next; i++) if (ready[ids[i]]) next = to.querySelector('[data-paid-more="' + ids[i] + '"]');
+          to.insertBefore(document.importNode(from.content.querySelector('[data-paid-more="' + id + '"]'), true), next);
+        }
+        var seen = new IntersectionObserver(function (e) {
+          if (!e.some(function (x) { return x.isIntersecting; })) return;
+          seen.disconnect();
+          ids.forEach(function (id) {
+            fetch('/api/ai/v1/openrouter/' + id).then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
+              if (!d || d.available !== true) return;
+              if (!group) { group = paidSel.appendChild(document.importNode(opts.content.querySelector('optgroup'), false)); }
+              put(opts, group, id); put(rows, body, id); ready[id] = true;
+              if (count) count.textContent = String(body.rows.length);
+            }).catch(function () { /* stays off the list */ });
+          });
+        }, { rootMargin: '300px' });
+        seen.observe(paidSel);
       }
       if (copyPaid && paidCurl) {
         copyPaid.addEventListener('click', function () {
