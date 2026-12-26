@@ -391,28 +391,65 @@ const unpaidClaude = () => new Request(SWITCHER, { method: 'POST', headers: { 'c
 const keyBody = (limit_remaining: number | null) => ({ data: { limit_remaining, is_free_tier: false } });
 
 describe('OpenRouter GET /api/v1/key preflight', () => {
-  test('an unlimited key (limit_remaining: null) is ready, and the probe never posts a completion', async () => {
-    const calls: Array<{ url: string; method: string; auth: string }> = [];
-    const fakeFetch = (async (url: unknown, init?: RequestInit) => {
-      calls.push({ url: String(url), method: String(init?.method ?? 'GET'), auth: String((init?.headers as Record<string, string> | undefined)?.authorization ?? (init?.headers as Headers | undefined)?.get?.('authorization') ?? '') });
-      return Response.json(keyBody(null));
-    }) as typeof fetch;
-    const res = await handlePaidChatCompletions(unpaidClaude(), keyEnv, baseDeps({ ...ledger(), health: { ok: false, until: 0 }, fetch: fakeFetch }));
-    expect(res.status).toBe(402);
-    expect(calls).toHaveLength(1);
-    expect(calls[0]).toMatchObject({ url: OPENROUTER_KEY_URL, method: 'GET' });
-    expect(calls[0]!.auth).toBe('Bearer test-key-not-real');
-    expect(calls.some((c) => c.url === OPENROUTER_CHAT_URL)).toBe(false);
+  /** OpenRouter with a healthy key; `chat` is what the model itself answers. */
+  const openRouter = (chat: () => Response | Promise<Response>, remaining: number | null = null) => {
+    const calls: Array<{ url: string; body: any; auth: string }> = [];
+    const fetch = (async (url: unknown, init?: RequestInit) => {
+      calls.push({ url: String(url), body: init?.body ? JSON.parse(String(init.body)) : null, auth: String((init?.headers as Record<string, string>).authorization) });
+      return String(url) === OPENROUTER_KEY_URL ? Response.json(keyBody(remaining)) : chat();
+    }) as typeof globalThis.fetch;
+    return { calls, fetch };
+  };
+  const answers = () => Response.json({ choices: [{ message: { content: 'OK' } }] });
+
+  test('a good key and a short answer from the model itself make it ready, and one check covers the next buyers', async () => {
+    for (const remaining of [null, 5.0]) {
+      const or = openRouter(answers, remaining);
+      const deps = baseDeps({ ...ledger(), health: { ok: false, until: 0 }, fetch: or.fetch });
+      const res = await handlePaidChatCompletions(unpaidClaude(), keyEnv, deps);
+      expect(res.status).toBe(402);
+      expect(res.headers.get('www-authenticate')).toBeTruthy();
+      expect((await handlePaidChatCompletions(unpaidClaude(), keyEnv, deps)).status).toBe(402);
+      expect(or.calls.map((c) => c.url)).toEqual([OPENROUTER_KEY_URL, OPENROUTER_CHAT_URL]);
+      expect(or.calls.every((c) => c.auth === 'Bearer test-key-not-real')).toBe(true);
+      // The same output limit as a sold call: OpenRouter refuses calls the balance can't cover.
+      expect(or.calls[1]!.body).toMatchObject({ model: 'anthropic/claude-sonnet-5.6', max_tokens: 4096 });
+    }
   });
 
-  test('a key with remaining credit (limit_remaining: 5.0) is ready', async () => {
-    const fakeFetch = (async (url: unknown) => {
-      expect(String(url)).toBe(OPENROUTER_KEY_URL);
-      return Response.json(keyBody(5.0));
-    }) as typeof fetch;
-    const res = await handlePaidChatCompletions(unpaidClaude(), keyEnv, baseDeps({ ...ledger(), health: { ok: false, until: 0 }, fetch: fakeFetch }));
+  test('a good key on an account that cannot pay for the model sells nothing, and the reason is logged without the key', async () => {
+    const warns: string[] = [];
+    const orig = console.warn;
+    console.warn = (...args: unknown[]) => { warns.push(args.map(String).join(' ')); };
+    try {
+      const or = openRouter(() => Response.json({ error: { code: 402, message: 'Insufficient credits' } }, { status: 402 }));
+      const res = await handlePaidChatCompletions(unpaidClaude(), keyEnv, baseDeps({ ...ledger(), health: { ok: false, until: 0 }, fetch: or.fetch }));
+      expect(res.status).toBe(503);
+      expect(res.headers.get('www-authenticate')).toBeNull();
+      expect(res.headers.get('payment-required')).toBeNull();
+      expect(warns.join('\n')).toMatch(/anthropic\/claude-sonnet-5\.6.*402.*Insufficient credits/);
+      expect(warns.join('\n')).not.toContain('test-key-not-real');
+    } finally { console.warn = orig; }
+  });
+
+  test('a reply with no answer in it is not ready', async () => {
+    const or = openRouter(() => Response.json({ error: { message: 'Provider returned error' } }));
+    const res = await handlePaidChatCompletions(unpaidClaude(), keyEnv, baseDeps({ ...ledger(), health: { ok: false, until: 0 }, fetch: or.fetch }));
+    expect(res.status).toBe(503);
+  });
+
+  test('a rush of first visitors makes one paid check, not one each', async () => {
+    const or = openRouter(async () => { await Bun.sleep(5); return answers(); });
+    const deps = baseDeps({ ...ledger(), health: { ok: false, until: 0 }, fetch: or.fetch });
+    const all = await Promise.all(Array.from({ length: 20 }, () => handlePaidChatCompletions(unpaidClaude(), keyEnv, deps)));
+    expect(all.map((r) => r.status)).toEqual(Array(20).fill(402));
+    expect(or.calls.filter((c) => c.url === OPENROUTER_CHAT_URL)).toHaveLength(1);
+  });
+
+  test('a model that is only slow is still sold', async () => {
+    const or = openRouter(() => { throw new DOMException('slow', 'TimeoutError'); });
+    const res = await handlePaidChatCompletions(unpaidClaude(), keyEnv, baseDeps({ ...ledger(), health: { ok: false, until: 0 }, fetch: or.fetch }));
     expect(res.status).toBe(402);
-    expect(res.headers.get('www-authenticate')).toBeTruthy();
   });
 
   test('limit_remaining: 0 is not ready, so buyers are never offered a payable challenge', async () => {

@@ -302,7 +302,7 @@ async function askPaidModel(spec: PaidModelSpec, env: OpenRouterSuiPayEnv, f: ty
     }).catch(() => null);
     const data = r?.ok ? await r.json().catch(() => null) as Completion | null : null;
     if (data?.choices?.[0]) return { data, provider: 'openrouter' };
-    if (r && !r.ok) await r.body?.cancel();
+    if (r && !r.ok) await warnOpenRouterRefusal(spec.openRouterModel, r);
   }
   throw new Error(problem);
 }
@@ -364,13 +364,42 @@ async function openRouterKeyReady(env: OpenRouterSuiPayEnv, f: typeof fetch): Pr
   return false;
 }
 
+/** Logs why OpenRouter refused a call. Never logs the key or the caller's prompt. */
+async function warnOpenRouterRefusal(model: string, r: Response) {
+  const body = await r.json().catch(() => null) as { error?: { message?: unknown } } | null;
+  console.warn(`OpenRouter refused ${model}: HTTP ${r.status} ${String(body?.error?.message ?? '').slice(0, 160)}`);
+}
+
+/**
+ * The key can be fine while the account has no credit, so ask the model for a two-letter answer with the
+ * output limit of a sold call. Only a refusal counts against it: a slow model can still be sold.
+ */
+async function openRouterModelReady(spec: PaidModelSpec, env: OpenRouterSuiPayEnv, f: typeof fetch): Promise<boolean> {
+  const r = await f(OPENROUTER_CHAT_URL, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${env.OPENROUTER_API_KEY}`, 'HTTP-Referer': 'https://passki.xyz', 'X-Title': 'Passki' },
+    body: JSON.stringify({ model: spec.openRouterModel, ...askPayload([{ role: 'user', content: 'Say OK.' }], spec.maxOutputTokens) }),
+    signal: AbortSignal.timeout(HEALTH_PROBE_TIMEOUT_MS),
+  }).catch(() => null);
+  if (!r) return true;
+  if (r.ok) {
+    const text = await r.text().catch(() => null);
+    if (text === null) return true; // cut off while still answering
+    try { if ((JSON.parse(text) as Completion | null)?.choices?.[0]) return true; } catch { /* not an answer */ }
+    console.warn(`OpenRouter sent no answer for ${spec.openRouterModel}`);
+    return false;
+  }
+  await warnOpenRouterRefusal(spec.openRouterModel!, r);
+  return false;
+}
+
 async function probeUpstream(env: OpenRouterSuiPayEnv, f: typeof fetch, spec: PaidModelSpec): Promise<boolean> {
   if (spec.cfModel) {
     if (await cloudflareProbeReady(spec, env)) return true;
     if (spec.openRouterModel && env.OPENROUTER_API_KEY) return openRouterKeyReady(env, f);
     return false;
   }
-  if (spec.openRouterModel) return openRouterKeyReady(env, f);
+  if (spec.openRouterModel) return (await openRouterKeyReady(env, f)) && openRouterModelReady(spec, env, f);
   return false;
 }
 
@@ -380,6 +409,8 @@ async function upstreamReady(env: OpenRouterSuiPayEnv, deps: Pick<OpenRouterSuiP
   if (now() < h.until) return h.ok;
   // One check at a time where there is an earlier answer to go by. A check that never comes back stops counting after 20 seconds.
   if (h.until && now() < (h.checkingUntil ?? 0)) return h.ok;
+  // First visitors arriving together: one makes the billed check, the rest use the free key check. (A Worker can't wait on another request's fetch.)
+  if (!h.until && !spec.cfModel && now() < (h.checkingUntil ?? 0)) return openRouterKeyReady(env, deps.fetch ?? fetch);
   h.checkingUntil = now() + 20_000;
   let ok = false;
   try {
