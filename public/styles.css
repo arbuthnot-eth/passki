@@ -10293,8 +10293,8 @@ a.mvr-addr:hover { color: #60a5fa; }
   max-width: calc(100vw - 28px);
   padding: 6px 8px;
   border-radius: 14px;
-  background: rgba(10, 14, 24, 0.78);
-  border: 1px solid rgba(148, 163, 184, 0.22);
+  background: rgba(28, 25, 30, 0.86);
+  border: 1px solid var(--squid-line);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
@@ -10323,12 +10323,12 @@ a.mvr-addr:hover { color: #60a5fa; }
 .passki-dock-link--primary {
   color: #f8fafc;
   font-weight: 700;
-  background: linear-gradient(135deg, rgba(59, 130, 246, 0.34), rgba(249, 115, 22, 0.32));
-  border-color: rgba(147, 197, 253, 0.42);
+  background: rgba(196, 39, 138, 0.42);
+  border-color: rgba(242, 155, 212, 0.5);
 }
 .passki-dock-link--primary:hover {
-  background: linear-gradient(135deg, rgba(59, 130, 246, 0.5), rgba(249, 115, 22, 0.46));
-  border-color: rgba(191, 219, 254, 0.68);
+  background: rgba(196, 39, 138, 0.62);
+  border-color: rgba(242, 155, 212, 0.8);
   transform: translateY(-1px);
 }
 @media (max-width: 540px) {
@@ -10395,7 +10395,7 @@ body:not(.ski-has-wallet) .passki-quick-dock { z-index: 13001; }
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: #4ade80;
+  color: var(--squid-pink-text);
 }
 .passki-pitch h1 {
   margin: 0 0 18px;
@@ -10419,37 +10419,55 @@ body:not(.ski-has-wallet) .passki-quick-dock { z-index: 13001; }
   font-weight: 700;
   padding: 12px 22px;
   border-radius: 12px;
-  border: 1px solid rgba(74, 222, 128, 0.55);
-  background: linear-gradient(180deg, #22c55e, #16a34a);
-  color: #04130a;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: var(--squid-pink);
+  color: #fff;
   cursor: pointer;
 }
-.passki-pitch-cta:hover { filter: brightness(1.08); }
-.passki-pitch-cta:focus-visible, .passki-pitch-link:focus-visible { outline: 2px solid #86efac; outline-offset: 3px; }
-.passki-pitch-link { color: #93c5fd; font-size: 15px; text-decoration: none; }
+.passki-pitch-cta:hover { background: #ad2179; }
+.passki-pitch-cta:focus-visible, .passki-pitch-link:focus-visible { outline: 2px solid var(--squid-pink-text); outline-offset: 3px; }
+.passki-pitch-link { color: var(--squid-silver); font-size: 15px; text-decoration: none; }
 .passki-pitch-link:hover { text-decoration: underline; }
 .passki-pitch-points { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; font-size: 14px; color: rgba(226, 232, 240, 0.7); }
 .passki-pitch-points strong { color: #e2e8f0; }
 @media (max-width: 900px) {
   /* The sign-in menu sits at the top; the pitch follows below it. */
-  .passki-pitch { padding: 440px 22px 110px; max-width: none; }
+  .passki-pitch { padding: 600px 22px 110px; max-width: none; }
   /* ...and scrolls away with the page, so it never sits on top of the pitch. */
   body:not(.ski-has-wallet) .ski-modal-overlay { position: absolute; }
   /* The page dock ends the page like a footer instead of floating over the Get your name button. */
   body:not(.ski-has-wallet) .passki-quick-dock { position: static; margin: 0 22px 28px; max-width: none; }
   /* Once someone starts using the menu it can grow past the pitch: step aside. */
-  body.ski-pitch-dismissed .passki-pitch { display: none; }
+  body.ski-pitch-dismissed:not(.ski-has-wallet):has(.ski-modal-overlay.open) .passki-pitch,
+  body.ski-pitch-dismissed:not(.ski-has-wallet):has(.ski-modal-overlay.open) .passki-quick-dock,
+  body.ski-idle-active:not(.ski-has-wallet) .passki-pitch,
+  body.ski-idle-active:not(.ski-has-wallet) .passki-quick-dock { display: none; }
+  /* Menu closed again: the page comes back, without the gap that was left for the menu. */
+  body.ski-pitch-dismissed:not(:has(.ski-modal-overlay.open)) .passki-pitch { padding-top: 40px; }
   .passki-pitch h1 { font-size: 34px; }
   .passki-pitch-sub { font-size: 16px; }
 }
 
-/* ── Passkey-first sign-in pad (signin-pad.ts) ─────────────────────── */
+/* ── Passkey-first sign-in pad (signin-pad.ts) ─────────────────────────
+   Colors come from the squid logo: gloss black, silver edges, pink goggles. */
+:root {
+  --squid-black: #121013;
+  --squid-panel: #1c191e;
+  --squid-silver: #d2d3d6;
+  --squid-line: rgba(210, 211, 214, 0.26);
+  --squid-pink: #c4278a;
+  --squid-pink-hi: #dc3ba0;
+  --squid-pink-text: #f29bd4;
+}
 .ski-new-passki-pad.ski-sp {
   justify-content: flex-start;
   gap: 8px;
   padding: 10px;
+  height: auto;
+  background: var(--squid-black);
+  border-color: var(--squid-line);
 }
-.ski-sp button { font-family: inherit; cursor: pointer; }
+.ski-sp button, .ski-sp summary { font-family: inherit; cursor: pointer; }
 .ski-sp-ico { display: inline-flex; width: 22px; height: 22px; flex-shrink: 0; }
 .ski-sp-ico svg, .ski-sp-ico img { width: 100%; height: 100%; display: block; border-radius: 5px; }
 .ski-sp-chev { margin-left: auto; opacity: 0.7; font-size: 1.1em; }
@@ -10457,45 +10475,73 @@ body:not(.ski-has-wallet) .passki-quick-dock { z-index: 13001; }
   display: flex; align-items: center; justify-content: center; gap: 10px;
   width: 100%; min-height: 48px; padding: 0 14px;
   border: none; border-radius: 10px;
-  background: #22c55e; color: #052e16;
-  font-size: 15px; font-weight: 800; letter-spacing: 0.01em;
-  box-shadow: 0 0 0 1px rgba(134, 239, 172, 0.5), 0 6px 18px rgba(34, 197, 94, 0.25);
+  background: var(--squid-pink); color: #fff;
+  font-size: 15px; font-weight: 750;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 6px 18px rgba(196, 39, 138, 0.3);
   transition: background 0.14s ease, transform 0.1s ease;
 }
-.ski-sp-primary:hover { background: #4ade80; }
+.ski-sp-primary .ski-sp-ico svg > rect:first-child { fill: none; }
+.ski-sp-primary:hover { background: #ad2179; }
 .ski-sp-primary:active { transform: scale(0.99); }
-.ski-sp-primary:focus-visible, .ski-sp-secondary:focus-visible, .ski-sp-wallet:focus-visible,
-.ski-sp-import:focus-visible, .ski-sp-item:focus-visible, .ski-sp-back:focus-visible {
-  outline: 2px solid #86efac; outline-offset: 2px;
+.ski-sp-primary:focus-visible, .ski-sp-social:focus-visible, .ski-sp-wallet:focus-visible,
+.ski-sp-import:focus-visible, .ski-sp-item:focus-visible, .ski-sp-back:focus-visible, .ski-sp-drop > summary:focus-visible {
+  outline: 2px solid var(--squid-pink-text); outline-offset: 2px;
 }
-.ski-sp-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.ski-sp-secondary, .ski-sp-wallet, .ski-sp-item {
-  display: flex; align-items: center; gap: 8px;
-  min-height: 42px; padding: 0 12px;
+.ski-sp-social, .ski-sp-wallet, .ski-sp-item, .ski-sp-drop {
   border-radius: 9px;
-  border: 1px solid rgba(134, 239, 172, 0.28);
-  background: rgba(5, 28, 18, 0.62);
-  color: #f0fdf4; font-size: 14px; font-weight: 600; text-align: left;
+  border: 1px solid var(--squid-line);
+  background: var(--squid-panel);
+  color: #f4f3f5; font-size: 14px; font-weight: 600; text-align: left;
   transition: background 0.14s ease, border-color 0.14s ease;
 }
-.ski-sp-secondary { justify-content: center; }
-.ski-sp-secondary:hover, .ski-sp-wallet:hover, .ski-sp-item:hover {
-  background: rgba(10, 48, 30, 0.85); border-color: rgba(134, 239, 172, 0.62);
+.ski-sp-social, .ski-sp-wallet, .ski-sp-item { display: flex; align-items: center; gap: 8px; min-height: 42px; padding: 0 12px; }
+.ski-sp-social:hover, .ski-sp-wallet:hover, .ski-sp-item:hover, .ski-sp-drop:hover { border-color: rgba(242, 155, 212, 0.7); }
+.ski-sp-drop > summary {
+  display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 9px 8px;
+  padding: 11px 12px; border-radius: 9px; list-style: none;
 }
+.ski-sp-drop > summary::-webkit-details-marker { display: none; }
+.ski-sp-drop .ski-sp-chev { transform: rotate(90deg); transition: transform 0.15s ease; }
+.ski-sp-drop[open] .ski-sp-chev { transform: rotate(-90deg); }
+.ski-sp-drop-icons { grid-column: 1 / -1; display: flex; justify-content: space-between; }
+.ski-sp-drop-icons .ski-sp-ico { width: 26px; height: 26px; }
+.ski-sp-drop[open] .ski-sp-drop-icons { display: none; }
+.ski-sp-drop-s { grid-column: 1 / -1; font-size: 12.5px; font-weight: 500; color: var(--squid-pink-text); }
+.ski-sp-socials { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; padding: 0 9px 9px; }
+.ski-sp-social { flex-direction: column; justify-content: center; gap: 5px; min-height: 60px; padding: 8px 4px; font-size: 12.5px; background: var(--squid-black); }
 .ski-sp-wallet { width: 100%; }
 .ski-sp-import {
   align-self: center; margin-top: 2px; padding: 4px 6px;
   background: none; border: none;
-  color: rgba(220, 252, 231, 0.6); font-size: 12px;
+  color: rgba(210, 211, 214, 0.72); font-size: 12px;
   text-decoration: underline; text-underline-offset: 2px;
 }
-.ski-sp-import:hover { color: #dcfce7; }
-.ski-sp-subhead { display: flex; align-items: center; gap: 8px; color: #dcfce7; font-weight: 700; font-size: 14px; }
+.ski-sp-import:hover { color: #fff; }
+.ski-sp-subhead { display: flex; align-items: center; gap: 8px; color: var(--squid-silver); font-weight: 700; font-size: 14px; }
 .ski-sp-back {
   width: 32px; height: 32px; border-radius: 8px;
-  border: 1px solid rgba(134, 239, 172, 0.28); background: rgba(5, 28, 18, 0.62); color: #f0fdf4;
+  border: 1px solid var(--squid-line); background: var(--squid-panel); color: #f4f3f5;
 }
 .ski-sp-list { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+
+/* Signed out: the squid logo heads the panel (the title text stays for screen readers). */
+body:not(.ski-has-wallet) .ski-modal { background: var(--squid-black); border-color: var(--squid-line); }
+body:not(.ski-has-wallet) .ski-modal-header-brand .ski-modal-title {
+  height: 148px; margin-top: 8px; color: transparent;
+  background: url('/assets/passki-squids.webp') center / contain no-repeat;
+}
+body:not(.ski-has-wallet) .ski-modal-header-brand .ski-modal-title > * { opacity: 0; }
+body:not(.ski-has-wallet) .ski-modal-body { max-height: none; }
+body:not(.ski-has-wallet) #ski-modal-detail .ski-detail-header--create-waap {
+  background: transparent; border-color: transparent !important; box-shadow: none !important; animation: none; padding: 0;
+}
+body:not(.ski-has-wallet) {
+  background:
+    radial-gradient(48% 46% at 88% 4%, rgba(196, 39, 138, 0.17), transparent 70%),
+    radial-gradient(45% 40% at 4% 104%, rgba(210, 211, 214, 0.07), transparent 70%),
+    linear-gradient(180deg, #100e11 0%, #0b0a0c 55%, #080709 100%);
+  background-attachment: fixed;
+}
 /* First visit: the only legend row is "New Passki", which the pad above already is — hide it. */
 .ski-legend-scroll:has(> .ski-legend-row--create-waap:only-child) { display: none; }
 /* Squid tab beside the QR: shown instead of BTC/SOL/ETH until Rumble has made those addresses. */
@@ -10528,7 +10574,7 @@ body:not(.ski-has-wallet) .passki-shipped a { pointer-events: auto; }
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: #4ade80;
+  color: var(--squid-pink-text);
 }
 .passki-shipped-grid {
   list-style: none;
@@ -10547,22 +10593,23 @@ body:not(.ski-has-wallet) .passki-shipped a { pointer-events: auto; }
   padding: 12px 14px;
   border-radius: 12px;
   text-decoration: none;
-  background: rgba(10, 14, 24, 0.78);
-  border: 1px solid rgba(148, 163, 184, 0.22);
+  background: rgba(28, 25, 30, 0.86);
+  border: 1px solid var(--squid-line);
   transition: background 0.15s, border-color 0.15s, transform 0.15s;
 }
 .passki-shipped-card:hover {
   background: rgba(255, 255, 255, 0.07);
-  border-color: rgba(147, 197, 253, 0.45);
+  border-color: rgba(242, 155, 212, 0.7);
   transform: translateY(-1px);
 }
-.passki-shipped-card:focus-visible { outline: 2px solid #86efac; outline-offset: 3px; }
+.passki-shipped-card:focus-visible { outline: 2px solid var(--squid-pink-text); outline-offset: 3px; }
 .passki-shipped-title { font-size: 14px; font-weight: 700; color: #f8fafc; }
 .passki-shipped-desc { font-size: 12.5px; line-height: 1.45; color: rgba(226, 232, 240, 0.7); }
 @media (max-width: 900px) {
   .passki-shipped { margin-top: -80px; padding: 0 22px 110px; max-width: none; }
   body:not(.ski-has-wallet) .passki-shipped { padding-bottom: 24px; }
-  body.ski-pitch-dismissed .passki-shipped { display: none; }
+  body.ski-pitch-dismissed:not(.ski-has-wallet):has(.ski-modal-overlay.open) .passki-shipped,
+  body.ski-idle-active:not(.ski-has-wallet) .passki-shipped { display: none; }
 }
 @media (max-width: 540px) {
   .passki-shipped-grid { grid-template-columns: 1fr; }

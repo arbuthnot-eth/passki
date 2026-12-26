@@ -18633,7 +18633,7 @@ export function initUI() {
       const cat = npCatBtn.dataset.newPasskiCat as SigninPadView | undefined;
       const padHost = npCatBtn.closest<HTMLElement>('.ski-detail-qr-col--pad');
       const wName = npCatBtn.dataset.waapWallet || 'WaaP';
-      if (padHost && (cat === 'more' || cat === 'wallet')) {
+      if (padHost && cat === 'wallet') {
         padHost.innerHTML = buildNewPasskiPadHtml(wName, cat);
       }
       return;
@@ -18921,6 +18921,11 @@ export function initUI() {
     const clickedDetailHeader = (e.target as HTMLElement).closest<HTMLElement>('.ski-detail-header--keyed');
     const detailPane = document.getElementById('ski-modal-detail');
     if (clickedDetailHeader && detailPane?.contains(clickedDetailHeader)) {
+      // New Passki card is a non-clickable launchpad container — users pick an
+      // explicit tile (passkey, a social login, a wallet, or Import Key) instead
+      // of triggering a generic WaaP popup on empty-space taps. Leave the click
+      // alone so its dropdown can open.
+      if (clickedDetailHeader.dataset.detailCreateWaap) return;
       e.preventDefault(); // prevent anchor navigation inside header
       // Use lockedWallet if available, otherwise read wallet name from the detail header
       const wallet = lockedWallet
@@ -18929,20 +18934,6 @@ export function initUI() {
           return wName ? getSuiWallets().find((w) => w.name === wName) ?? null : null;
         })();
       if (wallet) {
-        // "+ new WaaP" detail pane → swap content for provider picker.
-        // Picker only opens when the user clicks the provider-logo element
-        // (data-waap-open-picker). Clicking elsewhere on the header connects
-        // directly using the cached preferred provider (or falls through to
-        // the picker if none is set yet).
-        // New Passki: always a fresh WaaP sign-in. Don't reuse the current
-        // WaaP session or the saved provider; WaaP shows its own picker so
-        // the user decides how to log in.
-        // New Passki card is a non-clickable launchpad container — users pick an
-        // explicit tile (Socials, Manual/Passkey/Brave, Wallets, or Import Key)
-        // instead of triggering a generic WaaP popup on empty-space taps.
-        if (clickedDetailHeader.dataset.detailCreateWaap) {
-          return;
-        }
         if (/waap/i.test(wallet.name)) void tryWaapProofConnect(wallet, activeDetailAddr || undefined);
         else {
           // Connect only — lockin deferred to first Thunder send/decrypt

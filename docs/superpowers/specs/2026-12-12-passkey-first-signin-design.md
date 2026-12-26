@@ -1,5 +1,7 @@
 # Passkey-First Sign-In Screen
 
+**Update 2026-12-26 (Brandon):** Google and "More" are replaced by one dropdown with all six free WaaP logins (Google, X and GitHub first). The squid logo heads the signed-out panel and sets its colors. Passkey is still the primary button.
+
 **Status:** approved 2026-12-12 · supersedes `2026-04-20-passki-ski-pass-modal-design.md` (swipe deck — dropped)
 
 ## Why
