@@ -382,7 +382,13 @@ async function openRouterModelReady(spec: PaidModelSpec, env: OpenRouterSuiPayEn
     signal: AbortSignal.timeout(HEALTH_PROBE_TIMEOUT_MS),
   }).catch(() => null);
   if (!r) return true;
-  if (r.ok) { await r.body?.cancel(); return true; }
+  if (r.ok) {
+    const text = await r.text().catch(() => null);
+    if (text === null) return true; // cut off while still answering
+    try { if ((JSON.parse(text) as Completion | null)?.choices?.[0]) return true; } catch { /* not an answer */ }
+    console.warn(`OpenRouter sent no answer for ${spec.openRouterModel}`);
+    return false;
+  }
   await warnOpenRouterRefusal(spec.openRouterModel!, r);
   return false;
 }
@@ -403,6 +409,8 @@ async function upstreamReady(env: OpenRouterSuiPayEnv, deps: Pick<OpenRouterSuiP
   if (now() < h.until) return h.ok;
   // One check at a time where there is an earlier answer to go by. A check that never comes back stops counting after 20 seconds.
   if (h.until && now() < (h.checkingUntil ?? 0)) return h.ok;
+  // First visitors arriving together: one makes the billed check, the rest use the free key check. (A Worker can't wait on another request's fetch.)
+  if (!h.until && !spec.cfModel && now() < (h.checkingUntil ?? 0)) return openRouterKeyReady(env, deps.fetch ?? fetch);
   h.checkingUntil = now() + 20_000;
   let ok = false;
   try {

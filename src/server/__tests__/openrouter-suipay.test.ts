@@ -432,6 +432,20 @@ describe('OpenRouter GET /api/v1/key preflight', () => {
     } finally { console.warn = orig; }
   });
 
+  test('a reply with no answer in it is not ready', async () => {
+    const or = openRouter(() => Response.json({ error: { message: 'Provider returned error' } }));
+    const res = await handlePaidChatCompletions(unpaidClaude(), keyEnv, baseDeps({ ...ledger(), health: { ok: false, until: 0 }, fetch: or.fetch }));
+    expect(res.status).toBe(503);
+  });
+
+  test('a rush of first visitors makes one paid check, not one each', async () => {
+    const or = openRouter(async () => { await Bun.sleep(5); return answers(); });
+    const deps = baseDeps({ ...ledger(), health: { ok: false, until: 0 }, fetch: or.fetch });
+    const all = await Promise.all(Array.from({ length: 20 }, () => handlePaidChatCompletions(unpaidClaude(), keyEnv, deps)));
+    expect(all.map((r) => r.status)).toEqual(Array(20).fill(402));
+    expect(or.calls.filter((c) => c.url === OPENROUTER_CHAT_URL)).toHaveLength(1);
+  });
+
   test('a model that is only slow is still sold', async () => {
     const or = openRouter(() => { throw new DOMException('slow', 'TimeoutError'); });
     const res = await handlePaidChatCompletions(unpaidClaude(), keyEnv, baseDeps({ ...ledger(), health: { ok: false, until: 0 }, fetch: or.fetch }));
