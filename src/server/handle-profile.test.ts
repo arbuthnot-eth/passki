@@ -1,3 +1,4 @@
+import { parseSendIntent } from '../client/send-intent.js';
 import { describe, expect, test } from 'bun:test';
 import {
   deriveEip5564StealthForHandle,
@@ -133,6 +134,25 @@ describe('Passki Viral Handle Profile (/u/:handle)', () => {
     expect(html).toContain('Post-Quantum Universal Usernames');
     expect(html).toContain('PasskiAlias');
     expect(html).toContain('/u/brando');
+  });
+
+  // The page can show a private receive address instead of the owner's main one; the button must pay that.
+  const SUI_SHOWN = `0x${'ab'.repeat(32)}`;
+  const WITH_SUI = { ...SAMPLE_BRANDO, chains: [{ ...SAMPLE_BRANDO.chains.find((c) => c.id === 'sui')!, address: SUI_SHOWN }] };
+
+  test('a payment link has a Pay with Passki button that opens the filled-in send dialog', () => {
+    const html = renderHandleProfileHtml(WITH_SUI, parsePaymentAmountUsd('0.5')!);
+    const href = /<a class="btn primary" id="pay-with-passki" href="([^"]+)"/.exec(html)?.[1]?.replaceAll('&amp;', '&');
+    const url = new URL(href!, 'https://passki.xyz');
+    expect(parseSendIntent(url.searchParams)).toEqual({ to: SUI_SHOWN, amount: '0.50', coin: 'USDC' });
+  });
+
+  test('no Pay with Passki button without an amount, without a Sui address, or above the send link limit', () => {
+    const has = (d: typeof SAMPLE_BRANDO, usd?: string) => renderHandleProfileHtml(d, usd ? parsePaymentAmountUsd(usd)! : undefined).includes('id="pay-with-passki"');
+    expect(has(WITH_SUI, '1000')).toBe(true);
+    expect(has(WITH_SUI)).toBe(false);
+    expect(has({ ...WITH_SUI, chains: [] }, '5')).toBe(false);
+    expect(has(WITH_SUI, '1001')).toBe(false);
   });
 
   test('renders GitHub README SVG badges for profile and payment link', () => {
