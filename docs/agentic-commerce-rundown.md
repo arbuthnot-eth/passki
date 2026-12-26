@@ -18,6 +18,7 @@ node passki-agent.mjs doctor juno-agent      # also audits the local key file (m
 | Check | What it proves |
 | --- | --- |
 | `ml_dsa_65_self_test` | An ephemeral in-memory ML-DSA-65 key signs a receipt; the SHA-256 hash and signature verify, and a tampered copy is rejected (`$0`, no disk writes) |
+| `web_bot_auth_self_test` | An ephemeral Ed25519 key signs RFC 9421 Web Bot Auth headers (`tag="web-bot-auth"`); a local verify succeeds, and tampered or expired copies are rejected |
 | `passki_api_health` | `GET https://passki.xyz/` returns 200 and `juno-agent.passki.eth` has a live ML-DSA-65 palias binding |
 | `http_402_dual_challenge` | `GET /api/license/brando/ep-1-notes` returns HTTP 402 with both x402 `PAYMENT-REQUIRED` and SuiPay MPP `WWW-Authenticate: Payment`, with the quoted price in `$` |
 | `usd_price_feed` | Live SUI/USD spot price used for `$` amounts and dollar caps |
@@ -248,6 +249,7 @@ public, independently verifiable home.
 | `fetch <agent> <url> --suipay-grant <id> --stealth [--stealth-scope S] [--sponsor-gas]` | Stealth SuiPay: settle as the app-scoped ML-DSA-65 address (default scope: the URL host) |
 | `suipay stealth-address <agent> <scope>` / `suipay grant <owner> --account <id> --stealth-scope <host> ...` | Show a stealth SuiPay address; create a grant delegated to it (`--dry-run`) |
 | `evm-key <agent> [--generate]` | Base x402 EVM address (key file `0600`) |
+| `sign-request --method GET --url <url>` | RFC 9421 Web Bot Auth headers (`Signature-Agent`, `Signature-Input`, `Signature`, tag `web-bot-auth`) |
 | `verify-receipt <blobId\|rb-...\|file\|-> [--online]` | Verify a single receipt, batch bundle, or anchored batch fetched from Passki |
 | `walrus-relay [URL] [--bytes N] [--receipts N]` | Quote Mysten mainnet relay tip in `$` |
 | `receipts status <agent>` | Pending queued receipts, `$` spend queued |
@@ -369,6 +371,8 @@ schemas) and by enforcing agent identity policy at the edge boundary.
 - **Workers AI model catalog:** `GET /api/ai/v1/models` now also lists `$` per-call pricing (`$0.00`, free within a daily
   token quota), SuiPay / x402 payment requirements (none on `/api/ai/v1`; paid Sui Agent Payments inference lives at
   merchants such as `suipay-gateway.sui.io`) and the supported RFC 9421 KYA headers.
+- **Web Bot Auth directory and signing:** `GET /.well-known/http-message-signatures-directory` serves registered Passki agent Ed25519 public keys as a JWK Set (`content-type: application/http-message-signatures-directory+json`, CORS `*`, `cache-control: public, max-age=300`). `kid` is the RFC 7638 thumbprint. Agents sign outbound requests with `passki-agent sign-request` (`Signature-Agent: "https://passki.xyz/.well-known/http-message-signatures-directory"`, `tag="web-bot-auth"`). Register a public key with `POST /api/web-bot-auth/keys` after an ML-DSA-65 KYA signature. Workers never hold the Ed25519 private key.
+- **x402 v2 bazaar + payee verification:** Passki HTTP 402 challenges include compact `extensions.bazaar` (input/output schema + example) while keeping `PAYMENT-REQUIRED` under 8 KB. When `payTo` belongs to a Passki palias (license creator, paid AI payout), `accepts[].extra` names that palias (`payeeBinding`, optional ERC-8478 `erc8004` structure). Agents call `verifyX402Payee` before signing and refuse a spoofed `payTo`.
 - **Web Bot Auth** (draft-ietf-webbotauth-httpsig-protocol-01): `POST /api/kya/verify` also recognizes the open standard that
   outside agents and crawlers sign with (Ed25519, tag `web-bot-auth`, keys published at the `Signature-Agent` URL). A verified one gets
   the posture `declared_web_bot_auth` and an `agentUrl`. That proves who controls the URL, not that they are trusted, so plain reads

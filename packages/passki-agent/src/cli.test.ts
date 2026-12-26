@@ -68,4 +68,27 @@ describe('passki-agent CLI (end to end, offline)', () => {
     const r = run([]);
     for (const c of ['init <name>', 'mcp --as', 'fetch <name> <url>', 'challenge <domain>', 'verify-sign-in', 'stealth-address']) expect(r.out).toContain(c);
   });
+
+  test('sign-request creates a 0600 Web Bot Auth key without an existsSync race, then reuses it', () => {
+    const src = readFileSync(CLI, 'utf8');
+    const start = src.indexOf('async function loadOrCreateWebBotAuthKeyFile');
+    const end = src.indexOf('function save(', start);
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    const block = src.slice(start, end);
+    expect(block).not.toContain('existsSync');
+    expect(block).toContain('O_EXCL');
+    const signStart = src.indexOf("case 'sign-request':");
+    const signEnd = src.indexOf("case 'kya':", signStart);
+    expect(src.slice(signStart, signEnd)).not.toContain('existsSync');
+
+    const keyFile = join(dir, 'web-bot-auth.json');
+    const first = run(['sign-request', '--method', 'GET', '--url', 'https://passki.xyz/api/capabilities.json', '--key-file', keyFile]);
+    expect(first.code).toBe(0);
+    const a = JSON.parse(first.out) as { ok: boolean; keyid: string; tag: string };
+    expect(a).toMatchObject({ ok: true, tag: 'web-bot-auth' });
+    expect(statSync(keyFile).mode & 0o777).toBe(0o600);
+    const second = JSON.parse(run(['sign-request', '--method', 'GET', '--url', 'https://passki.xyz/api/capabilities.json', '--key-file', keyFile]).out) as { keyid: string };
+    expect(second.keyid).toBe(a.keyid);
+  });
 });

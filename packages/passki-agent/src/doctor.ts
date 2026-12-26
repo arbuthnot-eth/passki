@@ -22,6 +22,7 @@ import {
 import { receiptQueueStatus } from './receipt-batch.js';
 import { decodeX402Header } from './x402.js';
 import { readSuiPayChallenge, type SuiPayOffer } from './suipay.js';
+import { webBotAuthSelfTest } from './web-bot-auth.js';
 
 /**
  * Fallback price reader for a SuiPay MPP challenge whose package is not the live mainnet package
@@ -43,6 +44,7 @@ export type DoctorStatus = 'pass' | 'warn' | 'fail';
 
 export type DoctorCheckId =
   | 'ml_dsa_65_self_test'
+  | 'web_bot_auth_self_test'
   | 'passki_api_health'
   | 'http_402_dual_challenge'
   | 'usd_price_feed'
@@ -200,6 +202,12 @@ async function checkMlDsa(): Promise<Omit<DoctorCheck, 'id' | 'title' | 'latency
   };
 }
 
+async function checkWebBotAuth(): Promise<Omit<DoctorCheck, 'id' | 'title' | 'latencyMs'>> {
+  const r = await webBotAuthSelfTest();
+  if (!r.ok) return { status: 'fail', summary: 'Web Bot Auth Ed25519 sign/verify self-test failed', details: r };
+  return { status: 'pass', summary: 'RFC 9421 Web Bot Auth Ed25519 sign + verify; tamper and expiry rejected', details: r };
+}
+
 // 1b. NIST FIPS 204 ML-DSA-65 algorithm metadata from /api/kya/jwks/:palias
 async function checkFips204(api: string, label: string, f: typeof fetch): Promise<Omit<DoctorCheck, 'id' | 'title' | 'latencyMs'>> {
   const res = await f(api + '/api/kya/jwks/' + label, { headers: { accept: 'application/json' }, cache: 'no-store' } as RequestInit);
@@ -355,8 +363,9 @@ export async function runAgentDoctor(opts: DoctorOptions = {}): Promise<DoctorRe
 
   const checks: DoctorCheck[] = [];
   const priceRef: { price: number | null } = { price: null };
-  const [ml, health, fips, price] = await Promise.all([
+  const [ml, bot, health, fips, price] = await Promise.all([
     timed('ml_dsa_65_self_test', 'ML-DSA-65 receipt self-test', checkMlDsa),
+    timed('web_bot_auth_self_test', 'Web Bot Auth Ed25519 self-test', checkWebBotAuth),
     timed('passki_api_health', 'Passki API + palias PQ binding', () => checkApiHealth(api, label, f)),
     timed('fips_204_algorithm', 'FIPS 204 algorithm (ML-DSA-65)', () => checkFips204(api, label, f)),
     timed('usd_price_feed', 'SUI/USD price feed', async () => { const r = await checkPriceFeed(f); priceRef.price = r.price; return r.check; }),
@@ -366,7 +375,7 @@ export async function runAgentDoctor(opts: DoctorOptions = {}): Promise<DoctorRe
     timed('http_402_dual_challenge', 'HTTP 402 dual challenge (x402 + SuiPay)', () => checkDual402(api, probePath, f, suiUsd)),
     timed('walrus_mainnet_relay', 'Walrus mainnet upload relay', () => checkWalrusRelay(f, opts.relayUrl, suiUsd)),
   ]);
-  checks.push(ml, health, fips, dual, price, relay);
+  checks.push(ml, bot, health, fips, dual, price, relay);
   if (opts.agentName !== undefined && opts.agentName !== '') {
     checks.push(await timed('local_agent_audit', 'Local agent audit', () => checkLocalAgent(opts.agentName!, opts.keyDir, opts.queueDir, suiUsd)));
   }

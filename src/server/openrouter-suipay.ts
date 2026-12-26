@@ -802,6 +802,8 @@ export async function handleBuyPass(request: Request, env: OpenRouterSuiPayEnv, 
         description: title,
         amountUsdc: BigInt(PASS_PRICE_USDC_MICROS),
         base: { payTo: basePayTo },
+        payeePalias: 'brando.passki.eth',
+        bazaarMethod: 'POST',
       })
     : null;
   const baseRequirement = x402 ? (x402.body.accepts[0] as X402V2BasePaymentRequirement) : null;
@@ -990,6 +992,8 @@ async function handlePaidCall(
         description: spec.name,
         amountUsdc: BigInt(price),
         base: { payTo: basePayTo },
+        payeePalias: 'brando.passki.eth',
+        bazaarMethod: 'POST',
       })
     : null;
   const baseRequirement = x402 ? (x402.body.accepts[0] as X402V2BasePaymentRequirement) : null;

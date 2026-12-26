@@ -22,6 +22,7 @@ import {
   type BraveSearchResultItem,
 } from './agents/brave-search-x402.js';
 import { decodePaymentResponse } from './mint/x402-v2-stealth.js';
+import { bazaarForHttp } from './x402-bazaar.js';
 
 export const BRAVE_SUBSCRIPTION_API_BASE = 'https://api.search.brave.com';
 
@@ -208,6 +209,13 @@ export async function executeBraveSearchGateway(
           'Payment required by Brave Search x402. Sign the EIP-3009 USDC authorization with Brave Wallet, Passkey, or an IKA 2PC-MPC agent and retry with PAYMENT-SIGNATURE.',
         challenge,
         rawPaymentRequired: rawPaymentRequired || null,
+        extensions: {
+          bazaar: bazaarForHttp({
+            method: 'POST',
+            body: { query: opts.query.trim(), mode },
+            outputExample: { ok: true, resultCount: 1 },
+          }),
+        },
       },
     };
   }

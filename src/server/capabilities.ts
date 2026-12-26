@@ -192,6 +192,17 @@ export const CAPABILITIES: readonly Capability[] = [
     keywords: ['kya', 'know your agent', 'rfc 9421', 'rfc9421', 'risk', 'signature', 'jwks', 'boundary'],
   },
   {
+    id: 'kya.web-bot-auth-directory', category: 'kya', title: 'Web Bot Auth key directory',
+    summary: 'RFC 9421 / Cloudflare Web Bot Auth Ed25519 public keys as a JWK Set. Agents sign outbound requests with Signature-Agent, Signature-Input and Signature (tag web-bot-auth).',
+    endpoints: [
+      { method: 'GET', path: '/.well-known/http-message-signatures-directory', execute: 'read' },
+      { method: 'POST', path: '/api/web-bot-auth/keys', execute: 'none', note: 'Register an Ed25519 public key. Requires an RFC 9421 ML-DSA-65 KYA signature for the palias.' },
+    ],
+    cli: ['passki-agent sign-request --method GET --url <url>'],
+    priceUsd: '$0.00', auth: 'none for the directory; palias KYA signature to register a key', kya: 'optional',
+    keywords: ['web bot auth', 'rfc 9421', 'http message signatures', 'ed25519', 'signature-agent', 'directory'],
+  },
+  {
     id: 'agent-human.status', category: 'kya', title: 'Agents approved by a human passkey',
     summary: 'Shows whether an agent key was approved with a passkey that reported checking its user (fingerprint, face or PIN). It does not prove who they are.',
     endpoints: [
@@ -248,12 +259,12 @@ export const CAPABILITIES: readonly Capability[] = [
   },
   {
     id: 'x402.fetch', category: 'x402', title: 'x402 payments (Sui / Base)',
-    summary: 'Pay HTTP 402 resources in USDC on Sui or Base (EIP-3009) under a $ max price.',
+    summary: 'Pay HTTP 402 resources in USDC on Sui or Base (EIP-3009) under a $ max price. Challenges include compact x402 v2 extensions.bazaar discovery metadata. When payTo belongs to a Passki palias, accepts[].extra names that palias so agents can verify the payee before signing.',
     endpoints: [{ method: 'GET', path: '/.well-known/x402.json', execute: 'read' }],
     cli: ['passki-agent fetch <agent> <url> [--max-price-usd $] [--prefer-network base]'],
     mcp: ['passki_x402_fetch', 'brave_search_x402'],
-    priceUsd: 'resource price in $ (e.g. ~$0.005 Base USDC per Brave Search query)', auth: 'agent payment signature', kya: 'optional',
-    keywords: ['x402', '402', 'payment', 'base', 'eip-3009', 'brave search'],
+    priceUsd: 'resource price in $ (e.g. ~$0.005 Base USDC per Brave Search query)', auth: 'agent payment signature', kya: 'optional; verifyX402Payee checks palias payTo binding before pay',
+    keywords: ['x402', '402', 'payment', 'base', 'eip-3009', 'brave search', 'bazaar', 'payee', 'palias'],
   },
   {
     id: 'meta.doctor', category: 'meta', title: 'Agent doctor scorecard',

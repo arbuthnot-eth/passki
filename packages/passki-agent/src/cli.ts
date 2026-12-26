@@ -15,6 +15,7 @@
  *   passki-agent fetch scout <url> --walrus-receipt      also store an ML-DSA-65 signed receipt on Walrus
  *   passki-agent verify-receipt <blobId|file> [--online] check a Walrus agent payment receipt or receipt batch
  *   passki-agent kya sign <agent> --method POST --url <url>   RFC 9421 ML-DSA-65 Know Your Agent headers
+ *   passki-agent sign-request --method GET --url <url>        RFC 9421 Web Bot Auth headers (Ed25519, tag web-bot-auth)
  *   passki-agent doctor [agent] [--palias NAME] [--json]   read-only live scorecard of the whole stack
  *   passki-agent card status <cardId> | card authorize <agent> <cardId> ...   ephemeral $-capped agent cards + passkey step-up
  *   passki-agent card limits <cardId> [<owner> --hourly-usd <$> --daily-usd <$> ...]   rolling loss-limit circuit breakers
@@ -48,9 +49,9 @@
  * Operator token (skips the daily name limits): PASSKI_OPERATOR_TOKEN env var or
  * --operator-token-file <path>. Never pass the token itself as an argument.
  */
-import { chmodSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, constants, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, statSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, resolve as resolvePath } from 'node:path';
+import { dirname, join, resolve as resolvePath } from 'node:path';
 import { createInterface } from 'node:readline';
 import {
   DEFAULT_API,
@@ -99,6 +100,9 @@ import {
   formatDoctorReport,
   signHttpRequestRfc9421,
   verifyHttpRequestRfc9421,
+  generateWebBotAuthKey,
+  signWebBotAuthHeaders,
+  PASSKI_WEB_BOT_AUTH_DIRECTORY,
   createPasskiOnlineKeyResolver,
   computeContentDigest,
   signWithAgentDWallet,
@@ -177,6 +181,39 @@ function nameArg(input: string): { label: string; parent: string; fullName: stri
 
 function out(obj: unknown) { obj = JSON.parse(JSON.stringify(obj ?? null, (_k, v) => (typeof v === "bigint" ? v.toString() : v))); process.stdout.write(JSON.stringify(obj, null, 2) + '\n'); }
 function die(msg: string): never { process.stderr.write(`passki-agent: ${msg}\n`); process.exit(1); }
+
+type WebBotAuthStoredKey = { x: string; d: string; keyid: string };
+
+function parseWebBotAuthKeyFile(raw: string): WebBotAuthStoredKey {
+  const stored = JSON.parse(raw) as WebBotAuthStoredKey;
+  if (!/^[A-Za-z0-9_-]{43}$/.test(stored.x) || typeof stored.d !== 'string') die('web-bot-auth key file is not an Ed25519 JWK');
+  return stored;
+}
+
+/** Load the local Web Bot Auth key, or create it with O_EXCL so two processes cannot clobber each other. */
+async function loadOrCreateWebBotAuthKeyFile(keyFile: string): Promise<WebBotAuthStoredKey> {
+  try {
+    return parseWebBotAuthKeyFile(readFileSync(keyFile, 'utf8'));
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
+  }
+  const generated = await generateWebBotAuthKey();
+  const priv = await crypto.subtle.exportKey('jwk', generated.privateKey);
+  if (typeof priv.d !== 'string') die('Ed25519 private key export failed');
+  const stored: WebBotAuthStoredKey = { x: generated.x, d: priv.d, keyid: generated.keyid };
+  mkdirSync(dirname(keyFile), { recursive: true, mode: 0o700 });
+  let fd: number | undefined;
+  try {
+    fd = openSync(keyFile, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY, 0o600);
+    writeSync(fd, JSON.stringify(stored) + '\n');
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
+    return parseWebBotAuthKeyFile(readFileSync(keyFile, 'utf8'));
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+  return stored;
+}
 
 function save(path: string, agent: PasskiAgent) {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -778,6 +815,40 @@ async function main() {
       out({ status: r.status, paid: r.paid, receipt: r.receipt, data: r.data, ...retryPaymentNote(r.retryPayment), ...(r.walrusReceipt ? { walrusReceipt: r.walrusReceipt } : {}) });
       return;
     }
+    case 'sign-request': {
+      // RFC 9421 Web Bot Auth (Ed25519, tag web-bot-auth). Private key stays on this machine.
+      const method = (flag('method') ?? 'GET').toUpperCase();
+      const url = flag('url') ?? positional[1];
+      if (!url) die('usage: passki-agent sign-request --method GET --url <url> [--lifetime S] [--key-file path]');
+      const lifetime = flag('lifetime');
+      if (lifetime && !/^\d{1,3}$/.test(lifetime)) die('--lifetime must be seconds (1-300)');
+      const keyFile = flag('key-file') || join(homedir(), '.passki', 'web-bot-auth.json');
+      const stored = await loadOrCreateWebBotAuthKeyFile(keyFile);
+      const signed = await signWebBotAuthHeaders({
+        method,
+        url: url!,
+        privateKey: { kty: 'OKP', crv: 'Ed25519', x: stored.x, d: stored.d },
+        publicKey: stored.x,
+        ...(lifetime ? { lifetimeSeconds: Number(lifetime) } : {}),
+      });
+      out({
+        ok: true,
+        standard: 'IETF RFC 9421 HTTP Message Signatures',
+        alg: 'ed25519',
+        tag: 'web-bot-auth',
+        directory: PASSKI_WEB_BOT_AUTH_DIRECTORY,
+        keyid: signed.keyid,
+        created: signed.created,
+        expires: signed.expires,
+        nonce: signed.nonce,
+        headers: signed.headers,
+        'Signature-Agent': signed.signatureAgent,
+        'Signature-Input': signed.signatureInput,
+        Signature: signed.signature,
+        keyFile,
+      });
+      return;
+    }
     case 'kya': {
       // Know Your Agent: RFC 9421 HTTP Message Signatures (ML-DSA-65, tag passki-kya-v1).
       const sub = positional[1];
@@ -1375,6 +1446,8 @@ async function main() {
   sign <name> "<message>"                       Sui personal-message signature
   kya sign <agent> --method POST --url <url> [--body <json>] [--card ac-..] [--lifetime S] [--palias N]
                                                 RFC 9421 HTTP Message Signature headers (ML-DSA-65, tag passki-kya-v1)
+  sign-request --method GET --url <url> [--lifetime S] [--key-file path]
+                                                RFC 9421 Web Bot Auth headers (Ed25519, tag web-bot-auth)
   kya verify --method M --url <url> --signature-input <v> --signature <v> [--body <json>] [--online]
                                                 verify RFC 9421 KYA headers (--online checks the palias binding)
   ai <name> "<prompt>" [--model id] [--json]    open-model chat, metered under the name
