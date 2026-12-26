@@ -8,13 +8,13 @@ export function renderAgentHumanPageHtml(label: string): string {
 <link rel="icon" href="/assets/diamond-192.png" type="image/png">
 <style>
 :root{color-scheme:dark}*{box-sizing:border-box}
-body{margin:0;min-height:100vh;display:grid;place-items:center;padding:22px;font:16px/1.55 Inter,system-ui,-apple-system,sans-serif;color:#e6edf9;background:#05070d}
-main{width:100%;max-width:460px;padding:28px;border-radius:18px;background:#0b1120;border:1px solid rgba(148,180,255,.16)}
+body{margin:0;min-height:100vh;display:grid;place-items:center;padding:22px;font:16px/1.55 Inter,system-ui,-apple-system,sans-serif;color:#e6edf9;background:#090709}
+main{width:100%;max-width:460px;padding:28px;border-radius:18px;background:#171318;border:1px solid rgba(242,155,212,.16)}
 h1{font-size:1.4rem;line-height:1.25;margin:0 0 6px;overflow-wrap:anywhere}
-p{color:#a9b7d0;margin:10px 0}.addr{font:12px ui-monospace,monospace;color:#7f90b0;overflow-wrap:anywhere}
-button{width:100%;min-height:48px;margin-top:12px;border:0;border-radius:12px;font:inherit;font-weight:600;cursor:pointer;background:#4da2ff;color:#04101f}
-button.alt{background:transparent;color:#cfe0ff;border:1px solid rgba(148,180,255,.3)}button:disabled{opacity:.5;cursor:default}
-button:focus-visible{outline:3px solid #cfe0ff;outline-offset:2px}[hidden]{display:none}#msg{min-height:1.5em}#msg.err{color:#fca5a5}
+p{color:#b9bbc0;margin:10px 0}.addr{font:12px ui-monospace,monospace;color:#92959d;overflow-wrap:anywhere}
+button{width:100%;min-height:48px;margin-top:12px;border:0;border-radius:12px;font:inherit;font-weight:600;cursor:pointer;background:#f29bd4;color:#131013}
+button.alt{background:transparent;color:#e6e6e8;border:1px solid rgba(242,155,212,.3)}button:disabled{opacity:.5;cursor:default}
+button:focus-visible{outline:3px solid #e6e6e8;outline-offset:2px}[hidden]{display:none}#msg{min-height:1.5em}#msg.err{color:#fca5a5}
 </style></head><body><main>
 <h1 id="title">${name}</h1><p id="lede">Loading…</p><p class="addr" id="addr"></p>
 <button id="go" hidden></button><button id="make" class="alt" hidden>Create a passkey for approvals</button>

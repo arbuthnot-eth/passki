@@ -193,10 +193,10 @@ const SOCIAL_ICON_GOOGLE = `<svg width="38" height="38" viewBox="0 0 38 38" xmln
 const SOCIAL_ICON_DISCORD = `<svg width="38" height="38" viewBox="0 0 38 38" xmlns="http://www.w3.org/2000/svg" ${_fca} aria-label="Discord"><rect width="38" height="38" rx="8" fill="#5865F2"/><svg x="4" y="8" width="30" height="22" viewBox="0 0 127.14 96.36"><path fill="#fff" d="M107.7,8.07A105.15,105.15,0,0,0,81.47,0a72.06,72.06,0,0,0-3.36,6.83A97.68,97.68,0,0,0,49,6.83,72.37,72.37,0,0,0,45.64,0,105.89,105.89,0,0,0,19.39,8.09C2.79,32.65-1.71,56.6.54,80.21h0A105.73,105.73,0,0,0,32.71,96.36,77.7,77.7,0,0,0,39.6,85.25a68.42,68.42,0,0,1-10.85-5.18c.91-.66,1.8-1.34,2.66-2a75.57,75.57,0,0,0,64.32,0c.87.71,1.76,1.39,2.66,2a68.68,68.68,0,0,1-10.87,5.19,77,77,0,0,0,6.89,11.1A105.25,105.25,0,0,0,126.6,80.22h0C129.24,52.84,122.09,29.11,107.7,8.07ZM42.45,65.69C36.18,65.69,31,60,31,53s5-12.74,11.43-12.74S54,46,53.89,53,48.84,65.69,42.45,65.69Zm42.24,0C78.41,65.69,73.25,60,73.25,53s5-12.74,11.44-12.74S96.23,46,96.12,53,91.08,65.69,84.69,65.69Z"/></svg></svg>`;
 
 /** Email — dark rounded-square, white envelope */
-const SOCIAL_ICON_EMAIL = `<svg width="38" height="38" viewBox="0 0 38 38" xmlns="http://www.w3.org/2000/svg" ${_fca} aria-label="Email"><rect width="38" height="38" rx="8" fill="#1e293b"/><svg x="7" y="10" width="24" height="18" viewBox="0 0 24 18"><rect x="0.75" y="0.75" width="22.5" height="16.5" rx="1.5" fill="none" stroke="#fff" stroke-width="1.5"/><polyline points="0.75,0.75 12,10 23.25,0.75" fill="none" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"/></svg></svg>`;
+const SOCIAL_ICON_EMAIL = `<svg width="38" height="38" viewBox="0 0 38 38" xmlns="http://www.w3.org/2000/svg" ${_fca} aria-label="Email"><rect width="38" height="38" rx="8" fill="#2c2a2c"/><svg x="7" y="10" width="24" height="18" viewBox="0 0 24 18"><rect x="0.75" y="0.75" width="22.5" height="16.5" rx="1.5" fill="none" stroke="#fff" stroke-width="1.5"/><polyline points="0.75,0.75 12,10 23.25,0.75" fill="none" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"/></svg></svg>`;
 
 /** GitHub — dark slate rounded-square, white Octocat */
-const SOCIAL_ICON_GITHUB = `<svg width="38" height="38" viewBox="0 0 38 38" xmlns="http://www.w3.org/2000/svg" ${_fca} aria-label="GitHub"><rect width="38" height="38" rx="8" fill="#24292e"/><svg x="7" y="7" width="24" height="24" viewBox="0 0 24 24"><path fill="#fff" fill-rule="evenodd" d="M12 .297a12 12 0 00-3.793 23.387c.6.11.82-.26.82-.577v-2.03c-3.338.724-4.042-1.61-4.042-1.61-.546-1.386-1.333-1.756-1.333-1.756-1.09-.745.083-.729.083-.729 1.205.085 1.838 1.238 1.838 1.238 1.07 1.834 2.807 1.304 3.492.997.108-.776.418-1.305.762-1.605-2.665-.304-5.467-1.333-5.467-5.932 0-1.31.468-2.38 1.236-3.22-.124-.304-.536-1.524.118-3.176 0 0 1.008-.322 3.3 1.23a11.49 11.49 0 016.003 0c2.292-1.552 3.3-1.23 3.3-1.23.654 1.652.242 2.872.118 3.176.77.84 1.235 1.91 1.235 3.22 0 4.61-2.807 5.625-5.48 5.922.43.372.814 1.103.814 2.222v3.293c0 .322.218.694.825.577A12 12 0 0012 .297"/></svg></svg>`;
+const SOCIAL_ICON_GITHUB = `<svg width="38" height="38" viewBox="0 0 38 38" xmlns="http://www.w3.org/2000/svg" ${_fca} aria-label="GitHub"><rect width="38" height="38" rx="8" fill="#2a282a"/><svg x="7" y="7" width="24" height="24" viewBox="0 0 24 24"><path fill="#fff" fill-rule="evenodd" d="M12 .297a12 12 0 00-3.793 23.387c.6.11.82-.26.82-.577v-2.03c-3.338.724-4.042-1.61-4.042-1.61-.546-1.386-1.333-1.756-1.333-1.756-1.09-.745.083-.729.083-.729 1.205.085 1.838 1.238 1.838 1.238 1.07 1.834 2.807 1.304 3.492.997.108-.776.418-1.305.762-1.605-2.665-.304-5.467-1.333-5.467-5.932 0-1.31.468-2.38 1.236-3.22-.124-.304-.536-1.524.118-3.176 0 0 1.008-.322 3.3 1.23a11.49 11.49 0 016.003 0c2.292-1.552 3.3-1.23 3.3-1.23.654 1.652.242 2.872.118 3.176.77.84 1.235 1.91 1.235 3.22 0 4.61-2.807 5.625-5.48 5.922.43.372.814 1.103.814 2.222v3.293c0 .322.218.694.825.577A12 12 0 0012 .297"/></svg></svg>`;
 
 /** Phone Number — teal rounded-square, crisp classic telephone handset */
 const SOCIAL_ICON_PHONE = `<svg width="38" height="38" viewBox="0 0 38 38" xmlns="http://www.w3.org/2000/svg" ${_fca} aria-label="Phone Number"><rect width="38" height="38" rx="8" fill="#0f766e"/><svg x="7" y="7" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg></svg>`;
@@ -286,7 +286,7 @@ function waapProviderIcon(address: string | null): string {
     } catch {}
   }
   // Unknown provider — neutral Passki diamond mark (no WaaP logo, never assume X)
-  return `<svg width="30" height="30" viewBox="0 0 38 38" xmlns="http://www.w3.org/2000/svg"><rect width="38" height="38" rx="8" fill="#0f172a"/><polygon points="19,8 30,19 19,30 8,19" fill="none" stroke="#e2e8f0" stroke-width="2.6"/></svg>`;
+  return `<svg width="30" height="30" viewBox="0 0 38 38" xmlns="http://www.w3.org/2000/svg"><rect width="38" height="38" rx="8" fill="#1b191b"/><polygon points="19,8 30,19 19,30 8,19" fill="none" stroke="#e2e8f0" stroke-width="2.6"/></svg>`;
 }
 
 // ─── App-level state (beyond wallet connection) ──────────────────────
@@ -802,7 +802,7 @@ function _buildSkiSvg(
         `id="${idPrefix}-dot-outer" style="display:none" fill="#FFFFFF"`)
       .replace(`id="${idPrefix}-dot-inner" fill="#010101" opacity="1.000000" stroke="none"`,
         `id="${idPrefix}-dot-inner" style="display:none" fill="#010101" opacity="1.000000" stroke="none"`)
-      .replace(`id="${idPrefix}-dot-square"`, `id="${idPrefix}-dot-square" fill="#4da2ff"`)
+      .replace(`id="${idPrefix}-dot-square"`, `id="${idPrefix}-dot-square" fill="#c4278a"`)
       .replace(new RegExp(`(<rect id="${idPrefix}-dot-square"[^>]*?) style="display:none"(/>)`), '$1$2');
   }
   // black-diamond: outer/inner visible by default in source; circle/square already hidden
@@ -900,7 +900,7 @@ function buildDiamondPng(): string {
   const ctx = canvas.getContext('2d');
   if (!ctx) return '';
   const half = size / 2;
-  ctx.fillStyle = '#1a1a2e';
+  ctx.fillStyle = '#211f21';
   ctx.beginPath();
   ctx.moveTo(half, 8);
   ctx.lineTo(size - 8, half);
@@ -967,7 +967,7 @@ function updateSkiDot(variant: SkiDotVariant, suinsName?: string) {
   if (square) square.style.display = variant === 'blue-square'   ? '' : 'none';
 
   if (circle && variant === 'green-circle') circle.setAttribute('fill', '#22c55e');
-  if (square && variant === 'blue-square')  square.setAttribute('fill', '#4da2ff');
+  if (square && variant === 'blue-square')  square.setAttribute('fill', '#c4278a');
 
   if (fin) fin.style.display = _skiLiftVisible ? '' : 'none';
 
@@ -1064,7 +1064,7 @@ try {
 
 /** Generate (or return cached) QR SVG for a URL. Stored in localStorage. */
 async function getQrSvg(url: string, color?: string, light = '#ffffff'): Promise<string> {
-  const dark = color ?? '#60a5fa';
+  const dark = color ?? (light === '#ffffff' ? '#121013' : '#e6e7ea');
   const key = light === '#ffffff' ? `ski:qr:${dark}:${url}` : `ski:qr:${dark}:${light}:${url}`;
   try { const cached = localStorage.getItem(key); if (cached) return cached; } catch {}
   const mod = await import('qrcode');
@@ -1078,7 +1078,7 @@ async function getQrSvg(url: string, color?: string, light = '#ffffff'): Promise
 /** Generate a QR SVG for a Sui address with a center logo. Uses 'H' error correction to tolerate the overlay.
  *  mode='sui' → blue QR + Sui drop; mode='usd' → green QR + $ sign; mode='bw' → white QR + diamond */
 async function _getAddrQrSvg(addr: string, mode: 'sui' | 'usd' | 'bw' | 'btc' | 'sol' | 'eth' | 'tron' = 'sui', bg = '#ffffff'): Promise<string> {
-  const dark = mode === 'btc' ? '#f7931a' : mode === 'sol' ? '#9945FF' : mode === 'usd' ? '#4ade80' : mode === 'bw' ? '#ffffff' : mode === 'eth' ? '#627eea' : mode === 'tron' ? '#FF0013' : '#60a5fa';
+  const dark = mode === 'btc' ? '#f7931a' : mode === 'sol' ? '#9945FF' : mode === 'usd' ? '#4ade80' : mode === 'bw' ? '#ffffff' : mode === 'eth' ? '#627eea' : mode === 'tron' ? '#FF0013' : (bg === '#ffffff' ? '#121013' : '#e6e7ea');
   // Solana QR uses purple modules (#9945FF) with the gradient logo in center
   const key = bg === '#ffffff' ? `ski:qr:addr:${mode}:${addr}` : `ski:qr:addr:${mode}:${bg}:${addr}`;
   try { const cached = localStorage.getItem(key); if (cached) return cached; } catch {}
@@ -1105,7 +1105,7 @@ async function _getAddrQrSvg(addr: string, mode: 'sui' | 'usd' | 'bw' | 'btc' | 
       const s = br * 2;
       const ox = cx - br;
       const oy = cy - br;
-      logoSvg = `<defs><linearGradient id="qr-sol-g" x1="0.59" y1="0.18" x2="0.29" y2="0.74" gradientUnits="objectBoundingBox"><stop stop-color="#00FFA3"/><stop offset="1" stop-color="#DC1FFF"/></linearGradient></defs><circle cx="${cx}" cy="${cy}" r="${br + 1}" fill="#0B1022"/><g transform="translate(${ox},${oy}) scale(${s / 48})"><path d="M32.437 21.745a.47.47 0 00-.577-.245H11.909c-.364 0-.546.45-.289.714l3.943 4.041a.47.47 0 00.577.245H36.091c.364 0 .546-.451.289-.714l-3.943-4.041z" fill="url(#qr-sol-g)"/><path d="M15.563 29.268a.47.47 0 01.576-.244h19.952c.364 0 .546.449.289.711l-3.943 4.022a.47.47 0 01-.576.243H11.909c-.364 0-.546-.449-.289-.711l3.943-4.021z" fill="url(#qr-sol-g)"/><path d="M15.563 14.244A.47.47 0 0116.139 14h19.952c.364 0 .546.449.289.711l-3.943 4.021a.47.47 0 01-.576.244H11.909c-.364 0-.546-.449-.289-.711l3.943-4.021z" fill="url(#qr-sol-g)"/></g>`;
+      logoSvg = `<defs><linearGradient id="qr-sol-g" x1="0.59" y1="0.18" x2="0.29" y2="0.74" gradientUnits="objectBoundingBox"><stop stop-color="#00FFA3"/><stop offset="1" stop-color="#DC1FFF"/></linearGradient></defs><circle cx="${cx}" cy="${cy}" r="${br + 1}" fill="#151315"/><g transform="translate(${ox},${oy}) scale(${s / 48})"><path d="M32.437 21.745a.47.47 0 00-.577-.245H11.909c-.364 0-.546.45-.289.714l3.943 4.041a.47.47 0 00.577.245H36.091c.364 0 .546-.451.289-.714l-3.943-4.041z" fill="url(#qr-sol-g)"/><path d="M15.563 29.268a.47.47 0 01.576-.244h19.952c.364 0 .546.449.289.711l-3.943 4.022a.47.47 0 01-.576.243H11.909c-.364 0-.546-.449-.289-.711l3.943-4.021z" fill="url(#qr-sol-g)"/><path d="M15.563 14.244A.47.47 0 0116.139 14h19.952c.364 0 .546.449.289.711l-3.943 4.021a.47.47 0 01-.576.244H11.909c-.364 0-.546-.449-.289-.711l3.943-4.021z" fill="url(#qr-sol-g)"/></g>`;
     } else if (mode === 'eth') {
       const fill = '#627eea';
       logoSvg = `<circle cx="${cx}" cy="${cy}" r="${br + 1}" fill="white"/><circle cx="${cx}" cy="${cy}" r="${br}" fill="${fill}"/><text x="${cx}" y="${cy}" text-anchor="middle" dominant-baseline="central" font-family="Inter,system-ui,sans-serif" font-size="${br * 1.5}" font-weight="700" fill="white">\u039E</text>`;
@@ -1118,7 +1118,7 @@ async function _getAddrQrSvg(addr: string, mode: 'sui' | 'usd' | 'bw' | 'btc' | 
       logoSvg = `<circle cx="${cx}" cy="${cy}" r="${br + 1}" fill="white"/><circle cx="${cx}" cy="${cy}" r="${br}" fill="${fill}"/><g transform="translate(${ox},${oy}) scale(${s})" fill="white"><path d="M378.8 0H4.5L167.1 340.7 505 121.1 378.8 0zM182.7 261.8L71.1 44.4h270.5L182.7 261.8zM204.1 294.5L454.4 147l-112.7 344.4L204.1 294.5z"/></g>`;
     } else if (mode === 'bw') {
       const d = br * 0.75;
-      logoSvg = `<circle cx="${cx}" cy="${cy}" r="${br + 1}" fill="white"/><polygon points="${cx},${cy - d} ${cx + d},${cy} ${cx},${cy + d} ${cx - d},${cy}" fill="#1a1a2e" stroke="white" stroke-width="${d * 0.2}"/>`;
+      logoSvg = `<circle cx="${cx}" cy="${cy}" r="${br + 1}" fill="white"/><polygon points="${cx},${cy - d} ${cx + d},${cy} ${cx},${cy + d} ${cx - d},${cy}" fill="#211f21" stroke="white" stroke-width="${d * 0.2}"/>`;
     } else {
       // SUI mode — Sui drop centered on the disc (path viewBox 300x384).
       const pathW = 300, pathH = 384;
@@ -2009,14 +2009,14 @@ function buildSplashLegend(): string {
 
   const DROP_G = `<g transform="translate(11,3) scale(0.088)" fill="white"><path fill-rule="evenodd" clip-rule="evenodd" d="${SUI_DROP_PATH}"/></g>`;
   const LEGEND_DIAMOND = `<svg width="38" height="38" viewBox="0 0 47 47" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" style="forced-color-adjust:none;-webkit-forced-color-adjust:none"><polygon points="23.5,2.5 44.5,23.5 23.5,44.5 2.5,23.5" fill="#000000" stroke="#ffffff" stroke-width="5"/></svg>`;
-  const LEGEND_BLUE    = `<svg width="38" height="38" viewBox="0 0 47 47" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" style="forced-color-adjust:none;-webkit-forced-color-adjust:none"><rect x="2" y="2" width="43" height="43" rx="6" fill="#4da2ff" stroke="#ffffff" stroke-width="5"/></svg>`;
+  const LEGEND_BLUE    = `<svg width="38" height="38" viewBox="0 0 47 47" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" style="forced-color-adjust:none;-webkit-forced-color-adjust:none"><rect x="2" y="2" width="43" height="43" rx="6" fill="#c4278a" stroke="#ffffff" stroke-width="5"/></svg>`;
   // Tightened viewBox so the visible green circle fills ~85% of the 38px
   // container (was ~70% with the old 47-unit viewBox), matching the visual
   // size of adjacent wallet icons. Stroke trimmed to 3 so the white border
   // doesn't dominate at the smaller relative scale.
   const LEGEND_GREEN   = `<svg width="38" height="38" viewBox="0 0 38 38" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" style="forced-color-adjust:none;-webkit-forced-color-adjust:none"><circle cx="19" cy="19" r="16" fill="#22c55e" stroke="#ffffff" stroke-width="3"/></svg>`;
   const LEGEND_DIAMOND_DROP = `<svg width="38" height="38" viewBox="0 0 47 47" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" style="forced-color-adjust:none;-webkit-forced-color-adjust:none"><polygon points="23.5,2.5 44.5,23.5 23.5,44.5 2.5,23.5" fill="#000000" stroke="#ffffff" stroke-width="5"/>${DROP_G}</svg>`;
-  const LEGEND_BLUE_DROP    = `<svg width="38" height="38" viewBox="0 0 47 47" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" style="forced-color-adjust:none;-webkit-forced-color-adjust:none"><rect x="2" y="2" width="43" height="43" rx="6" fill="#4da2ff" stroke="#ffffff" stroke-width="5"/>${DROP_G}</svg>`;
+  const LEGEND_BLUE_DROP    = `<svg width="38" height="38" viewBox="0 0 47 47" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" style="forced-color-adjust:none;-webkit-forced-color-adjust:none"><rect x="2" y="2" width="43" height="43" rx="6" fill="#c4278a" stroke="#ffffff" stroke-width="5"/>${DROP_G}</svg>`;
   const LEGEND_GREEN_DROP   = `<svg width="38" height="38" viewBox="0 0 38 38" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" style="forced-color-adjust:none;-webkit-forced-color-adjust:none"><circle cx="19" cy="19" r="16" fill="#22c55e" stroke="#ffffff" stroke-width="3"/><g transform="translate(0 -4.5) scale(0.81)">${DROP_G}</g></svg>`;
   const connectedAddr = getState().address;
 
@@ -2314,9 +2314,9 @@ function syncLegendSelection(displayedAddr: string, walletName: string): void {
   markLegendSelection();
 }
 
-const WALLET_ICON_SLUSH = `<svg width="38" height="38" viewBox="0 0 38 38" xmlns="http://www.w3.org/2000/svg"><rect width="38" height="38" rx="8" fill="#0f172a"/><path d="M24.2 13.4c-1.1-1.3-2.9-2-5.1-2-3.4 0-5.8 1.8-5.8 4.4 0 2.5 1.8 3.7 5.2 4.4l1.5.3c2.2.5 3.1 1.1 3.1 2.2 0 1.4-1.5 2.4-3.7 2.4-2.1 0-3.7-.9-4.5-2.3l-2.3 1.4c1.2 2.1 3.6 3.4 6.7 3.4 3.9 0 6.6-2 6.6-5 0-2.5-1.6-4-5.2-4.7l-1.5-.3c-2.2-.4-3.1-1-3.1-2 0-1.1 1.1-1.9 3-1.9 1.5 0 2.7.5 3.4 1.4l1.7-1.7z" fill="#38bdf8"/></svg>`;
+const WALLET_ICON_SLUSH = `<svg width="38" height="38" viewBox="0 0 38 38" xmlns="http://www.w3.org/2000/svg"><rect width="38" height="38" rx="8" fill="#1b191b"/><path d="M24.2 13.4c-1.1-1.3-2.9-2-5.1-2-3.4 0-5.8 1.8-5.8 4.4 0 2.5 1.8 3.7 5.2 4.4l1.5.3c2.2.5 3.1 1.1 3.1 2.2 0 1.4-1.5 2.4-3.7 2.4-2.1 0-3.7-.9-4.5-2.3l-2.3 1.4c1.2 2.1 3.6 3.4 6.7 3.4 3.9 0 6.6-2 6.6-5 0-2.5-1.6-4-5.2-4.7l-1.5-.3c-2.2-.4-3.1-1-3.1-2 0-1.1 1.1-1.9 3-1.9 1.5 0 2.7.5 3.4 1.4l1.7-1.7z" fill="#38bdf8"/></svg>`;
 const WALLET_ICON_PHANTOM = `<svg width="38" height="38" viewBox="0 0 38 38" xmlns="http://www.w3.org/2000/svg"><rect width="38" height="38" rx="8" fill="#ab9ff2"/><path d="M19.4 9.5c-5.9 0-10.7 4.7-10.7 10.6 0 4.9 3.2 8.4 7.3 8.4 2.7 0 4.8-1.4 5.9-3.1.2 1.4 1.3 2.3 2.7 2.3 2.4 0 4.8-2.6 4.8-6.9 0-6.2-4.4-11.3-10-11.3zm-3.2 10.7c-.9 0-1.6-.9-1.6-2s.7-2 1.6-2 1.6.9 1.6 2-.7 2-1.6 2zm5.6 0c-.9 0-1.6-.9-1.6-2s.7-2 1.6-2 1.6.9 1.6 2-.7 2-1.6 2z" fill="#ffffff"/></svg>`;
-const WALLET_ICON_BACKPACK = `<svg width="38" height="38" viewBox="0 0 38 38" xmlns="http://www.w3.org/2000/svg"><rect width="38" height="38" rx="8" fill="#18181b"/><path d="M15.2 11.5a3.8 3.8 0 017.6 0h1.4c2.8 0 5 2.2 5 5v9.8a2.7 2.7 0 01-2.7 2.7H11.5a2.7 2.7 0 01-2.7-2.7v-9.8c0-2.8 2.2-5 5-5h1.4zm1.8 0h4a2 2 0 00-4 0zm2 4.7a2.6 2.6 0 100 5.2 2.6 2.6 0 000-5.2zm-6.4 8.3v1.8h12.8v-1.8H12.6z" fill="#ef4444"/></svg>`;
+const WALLET_ICON_BACKPACK = `<svg width="38" height="38" viewBox="0 0 38 38" xmlns="http://www.w3.org/2000/svg"><rect width="38" height="38" rx="8" fill="#1a181a"/><path d="M15.2 11.5a3.8 3.8 0 017.6 0h1.4c2.8 0 5 2.2 5 5v9.8a2.7 2.7 0 01-2.7 2.7H11.5a2.7 2.7 0 01-2.7-2.7v-9.8c0-2.8 2.2-5 5-5h1.4zm1.8 0h4a2 2 0 00-4 0zm2 4.7a2.6 2.6 0 100 5.2 2.6 2.6 0 000-5.2zm-6.4 8.3v1.8h12.8v-1.8H12.6z" fill="#ef4444"/></svg>`;
 const WALLET_ICON_SUIET = `<svg width="38" height="38" viewBox="0 0 38 38" xmlns="http://www.w3.org/2000/svg"><rect width="38" height="38" rx="8" fill="#0ea5e9"/><path d="M19 8.5c-2.6 4.1-7.5 9.1-7.5 13.7a7.5 7.5 0 0015 0c0-4.6-4.9-9.6-7.5-13.7zm-2.4 13.6a1.4 1.4 0 110-2.8 1.4 1.4 0 010 2.8zm4.8 0a1.4 1.4 0 110-2.8 1.4 1.4 0 010 2.8z" fill="#ffffff"/></svg>`;
 
 function detectWalletBrowserEnv() {
@@ -3548,7 +3548,7 @@ let _networkSelectOpen = false;
 let _chainAddrShown = false;
 const _NETWORK_ICON_SUI = `<svg viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg"><circle cx="20" cy="20" r="17" fill="#4da2ff" stroke="white" stroke-width="3"/><g transform="translate(20,20) scale(0.065)" fill="white"><path d="M-85-85C-50-130 0-100 0-70C0-40-50-50-50-20C-50 10 0 0 40-30" stroke="white" stroke-width="30" fill="none" stroke-linecap="round"/></g></svg>`;
 const _NETWORK_ICON_BTC = BTC_ICON_SVG;
-const SOL_ICON_SVG = `<svg viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg"><circle cx="20" cy="20" r="17.5" fill="#0B1022" stroke="white" stroke-width="2.5"/><g transform="translate(-0.5,0.5) scale(0.85)"><path d="M32.437 21.745a.47.47 0 00-.577-.245H11.909c-.364 0-.546.45-.289.714l3.943 4.041a.47.47 0 00.577.245H36.091c.364 0 .546-.451.289-.714l-3.943-4.041z" fill="url(#sol1)"/><path d="M15.563 29.268a.47.47 0 01.576-.244h19.952c.364 0 .546.449.289.711l-3.943 4.022a.47.47 0 01-.576.243H11.909c-.364 0-.546-.449-.289-.711l3.943-4.021z" fill="url(#sol2)"/><path d="M15.563 14.244A.47.47 0 0116.139 14h19.952c.364 0 .546.449.289.711l-3.943 4.021a.47.47 0 01-.576.244H11.909c-.364 0-.546-.449-.289-.711l3.943-4.021z" fill="url(#sol3)"/></g><defs><linearGradient id="sol1" x1="28.4" y1="8.49" x2="14.03" y2="35.32" gradientUnits="userSpaceOnUse"><stop stop-color="#00FFA3"/><stop offset="1" stop-color="#DC1FFF"/></linearGradient><linearGradient id="sol2" x1="28.4" y1="8.51" x2="14.14" y2="35.27" gradientUnits="userSpaceOnUse"><stop stop-color="#00FFA3"/><stop offset="1" stop-color="#DC1FFF"/></linearGradient><linearGradient id="sol3" x1="28.4" y1="8.51" x2="14.14" y2="35.27" gradientUnits="userSpaceOnUse"><stop stop-color="#00FFA3"/><stop offset="1" stop-color="#DC1FFF"/></linearGradient></defs></svg>`;
+const SOL_ICON_SVG = `<svg viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg"><circle cx="20" cy="20" r="17.5" fill="#151315" stroke="white" stroke-width="2.5"/><g transform="translate(-0.5,0.5) scale(0.85)"><path d="M32.437 21.745a.47.47 0 00-.577-.245H11.909c-.364 0-.546.45-.289.714l3.943 4.041a.47.47 0 00.577.245H36.091c.364 0 .546-.451.289-.714l-3.943-4.041z" fill="url(#sol1)"/><path d="M15.563 29.268a.47.47 0 01.576-.244h19.952c.364 0 .546.449.289.711l-3.943 4.022a.47.47 0 01-.576.243H11.909c-.364 0-.546-.449-.289-.711l3.943-4.021z" fill="url(#sol2)"/><path d="M15.563 14.244A.47.47 0 0116.139 14h19.952c.364 0 .546.449.289.711l-3.943 4.021a.47.47 0 01-.576.244H11.909c-.364 0-.546-.449-.289-.711l3.943-4.021z" fill="url(#sol3)"/></g><defs><linearGradient id="sol1" x1="28.4" y1="8.49" x2="14.03" y2="35.32" gradientUnits="userSpaceOnUse"><stop stop-color="#00FFA3"/><stop offset="1" stop-color="#DC1FFF"/></linearGradient><linearGradient id="sol2" x1="28.4" y1="8.51" x2="14.14" y2="35.27" gradientUnits="userSpaceOnUse"><stop stop-color="#00FFA3"/><stop offset="1" stop-color="#DC1FFF"/></linearGradient><linearGradient id="sol3" x1="28.4" y1="8.51" x2="14.14" y2="35.27" gradientUnits="userSpaceOnUse"><stop stop-color="#00FFA3"/><stop offset="1" stop-color="#DC1FFF"/></linearGradient></defs></svg>`;
 const ETH_ICON_SVG = `<svg viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg"><circle cx="20" cy="20" r="17.5" fill="#627eea" stroke="white" stroke-width="2.5"/><g transform="translate(10,3.5) scale(0.037)"><path d="M269.9 325.2L0 447.8l269.9 159.6 270-159.6z" fill="#fff" opacity="0.6"/><path d="M0.1 447.8l269.9 159.6V0z" fill="#fff" opacity="0.45"/><path d="M270 0v607.4l269.9-159.6z" fill="#fff" opacity="0.8"/><path d="M0 499l269.9 380.4V658.5z" fill="#fff" opacity="0.45"/><path d="M269.9 658.5v220.9L540 499z" fill="#fff" opacity="0.8"/></g></svg>`;
 const _NETWORK_OPTIONS: Array<{ key: NetworkKey; label: string; icon: string }> = [
   { key: 'sui', label: 'Sui', icon: `<img src="${SUI_DROP_URI}" class="wk-dd-address-network-icon" alt="Sui">` },
@@ -6271,7 +6271,7 @@ function _patchNsRoute() {
 
 // Standalone shape SVGs matching ski.svg dot variants exactly:
 // - stroke-width = 10% of size (matches ski.svg proportions: sw30 on 310/304 elements)
-// - blue square: #4da2ff, no rounded corners (ski.svg rect has no rx)
+// - named-account square: #c4278a pink, no rounded corners (ski.svg rect has no rx)
 // - green circle: #22c55e
 // - black diamond: white outer polygon + black inner polygon (replicates dot-outer/dot-inner layering)
 function _shapeOnlySvg(variant: SkiDotVariant, sizePx = 22): string {
@@ -6289,7 +6289,7 @@ function _shapeOnlySvg(variant: SkiDotVariant, sizePx = 22): string {
     const inner = s - pad * 2;
     const rx = Math.max(2, Math.round(s * 0.16));
     const tsw = Math.max(1, Math.round(s * 0.07));
-    return `<svg ${base}><rect x="${pad}" y="${pad}" width="${inner}" height="${inner}" rx="${rx}" fill="#4da2ff" stroke="white" stroke-width="${tsw}"/></svg>`;
+    return `<svg ${base}><rect x="${pad}" y="${pad}" width="${inner}" height="${inner}" rx="${rx}" fill="#c4278a" stroke="white" stroke-width="${tsw}"/></svg>`;
   }
   if (variant === 'orange-triangle') {
     const top = pad + 1;
@@ -6306,7 +6306,7 @@ function _shapeOnlySvg(variant: SkiDotVariant, sizePx = 22): string {
   }
   // black-diamond: dark fill with white outline — visible on both dark and light backgrounds
   const dPath = `M${half},${pad} L${s - pad},${half} L${half},${s - pad} L${pad},${half}Z`;
-  return `<svg ${base}><path d="${dPath}" fill="#1a1a2e" stroke="#ffffff" stroke-width="${sw}"/></svg>`;
+  return `<svg ${base}><path d="${dPath}" fill="#211f21" stroke="#ffffff" stroke-width="${sw}"/></svg>`;
 }
 
 function _nsStatusSvg(variant: SkiDotVariant): string {
@@ -7163,7 +7163,7 @@ function menuToggleBalance(e: Event) {
   const chainQr = document.getElementById('wk-dd-chain-qr') as HTMLElement | null;
   if (chainQr && _netView() === 'sui' && chainQr.dataset.qrAddr) {
     chainQr.dataset.qrMode = balView;
-    _getAddrQrSvg(chainQr.dataset.qrAddr, balView, '#070b18').then(svg => {
+    _getAddrQrSvg(chainQr.dataset.qrAddr, balView, '#0f0d0f').then(svg => {
       if (document.getElementById('wk-dd-chain-qr') === chainQr && chainQr.dataset.qrMode === balView) chainQr.innerHTML = svg;
     }).catch(() => {});
   }
@@ -7509,7 +7509,7 @@ function renderSkiMenu() {
     const bare = getPrimaryHandleBare();
     if (bare) {
       return `<div class="wk-popout-name-badge">
-            <svg viewBox="0 0 100 100" width="16" height="16" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" style="flex-shrink:0"><rect x="6" y="6" width="88" height="88" rx="10" fill="#4da2ff" stroke="#ffffff" stroke-width="6"/></svg>
+            <svg viewBox="0 0 100 100" width="16" height="16" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" style="flex-shrink:0"><rect x="6" y="6" width="88" height="88" rx="10" fill="#c4278a" stroke="#ffffff" stroke-width="6"/></svg>
             <span class="wk-popout-name-text" title="${esc(bare)}.passki.eth \u00b7 resolves in any ENS wallet">${esc(bare)}<span class="wk-popout-name-tld">.passki.eth</span></span>
             <a href="/u/${encodeURIComponent(bare)}" target="_blank" rel="noopener" class="wk-popout-name-link" title="Flex &amp; share ${esc(bare)}.passki.eth profile">\u2197</a>
             ${actionsHtml}
@@ -9440,7 +9440,7 @@ function renderSkiMenu() {
     const qMode = (chainQr?.dataset.qrMode || 'sui') as 'sui' | 'usd' | 'btc' | 'sol' | 'eth';
     if (chainQr && qAddr) {
       // Dark field, chain-colored modules (matches the menu's dark theme)
-      _getAddrQrSvg(qAddr, qMode, '#070b18').then(svg => {
+      _getAddrQrSvg(qAddr, qMode, '#0f0d0f').then(svg => {
         if (document.getElementById('wk-dd-chain-qr') === chainQr) chainQr.innerHTML = svg;
       }).catch(() => {});
       // Tap the QR to reveal / hide the hex address below it
@@ -11010,7 +11010,7 @@ function bindEvents() {
     const rect = badge.getBoundingClientRect();
     const picker = document.createElement('div');
     picker.className = 'ski-provider-picker';
-    picker.style.cssText = `position:fixed;top:${rect.bottom + 4}px;right:${document.documentElement.clientWidth - rect.right}px;z-index:99999;display:grid;grid-template-columns:repeat(3,1fr);gap:4px;padding:6px;background:rgba(10,14,28,0.95);border:1px solid rgba(255,255,255,0.15);border-radius:8px;backdrop-filter:blur(8px)`;
+    picker.style.cssText = `position:fixed;top:${rect.bottom + 4}px;right:${document.documentElement.clientWidth - rect.right}px;z-index:99999;display:grid;grid-template-columns:repeat(3,1fr);gap:4px;padding:6px;background:rgba(18, 16, 18,0.95);border:1px solid rgba(255,255,255,0.15);border-radius:8px;backdrop-filter:blur(8px)`;
     const providers = [
       { id: 'google', label: 'Google', icon: SOCIAL_ICON_GOOGLE },
       { id: 'x', label: 'X', icon: SOCIAL_ICON_X },
@@ -11175,7 +11175,7 @@ function bindEvents() {
           </div>
           <div class="ski-idle-thunder-convo" id="ski-idle-thunder-convo" hidden></div>
           <div class="ski-idle-context" id="ski-idle-price" hidden>
-            <svg class="ski-idle-context-icon" viewBox="0 0 16 16" width="14" height="14"><rect x="1" y="1" width="14" height="14" rx="2" fill="#4da2ff" stroke="#fff" stroke-width="1.2"/></svg>
+            <svg class="ski-idle-context-icon" viewBox="0 0 16 16" width="14" height="14"><rect x="1" y="1" width="14" height="14" rx="2" fill="#c4278a" stroke="#fff" stroke-width="1.2"/></svg>
             <span class="ski-idle-context-text" id="ski-idle-price-text"></span>
           </div>
           <div class="ski-idle-addr-row" id="ski-idle-addr" hidden></div>
@@ -11761,11 +11761,11 @@ function bindEvents() {
               priceRow.dataset.mode = 'transfer-input';
               priceRow.onmouseenter = null;
               priceRow.onmouseleave = null;
-              const _blueSquareSvg = `<svg viewBox="0 0 16 16" width="12" height="12" style="flex-shrink:0"><rect x="1" y="1" width="14" height="14" rx="2" fill="#4da2ff" stroke="#fff" stroke-width="1.2"/></svg>`;
-              const _blackDiamondSvg = `<svg viewBox="0 0 16 16" width="12" height="12" style="flex-shrink:0"><polygon points="8,1 15,8 8,15 1,8" fill="#1e1e2e" stroke="#fff" stroke-width="1.2"/></svg>`;
+              const _blueSquareSvg = `<svg viewBox="0 0 16 16" width="12" height="12" style="flex-shrink:0"><rect x="1" y="1" width="14" height="14" rx="2" fill="#c4278a" stroke="#fff" stroke-width="1.2"/></svg>`;
+              const _blackDiamondSvg = `<svg viewBox="0 0 16 16" width="12" height="12" style="flex-shrink:0"><polygon points="8,1 15,8 8,15 1,8" fill="#242224" stroke="#fff" stroke-width="1.2"/></svg>`;
               const _emptySvg = `<svg viewBox="0 0 16 16" width="12" height="12" style="flex-shrink:0;opacity:0.3"><circle cx="8" cy="8" r="6" fill="none" stroke="#64748b" stroke-width="1.2" stroke-dasharray="3 2"/></svg>`;
               // Show transfer input row in the context area
-              priceRow.style.background = 'rgba(10,10,15,0.85)';
+              priceRow.style.background = 'rgba(12, 10, 12,0.85)';
               priceRow.style.padding = '3px 6px';
               priceRow.style.borderRadius = '8px';
               priceRow.style.border = '1px solid rgba(34,197,94,0.3)';
@@ -11805,7 +11805,7 @@ function bindEvents() {
                 priceRow.style.padding = '';
                 priceRow.style.borderRadius = '';
                 priceRow.style.border = '';
-                priceRow.innerHTML = `<svg class="ski-idle-context-icon" viewBox="0 0 16 16" width="14" height="14"><rect x="1" y="1" width="14" height="14" rx="2" fill="#4da2ff" stroke="#fff" stroke-width="1.2"/></svg><span class="ski-idle-context-text" id="ski-idle-price-text">Owned</span>`;
+                priceRow.innerHTML = `<svg class="ski-idle-context-icon" viewBox="0 0 16 16" width="14" height="14"><rect x="1" y="1" width="14" height="14" rx="2" fill="#c4278a" stroke="#fff" stroke-width="1.2"/></svg><span class="ski-idle-context-text" id="ski-idle-price-text">Owned</span>`;
                 if (_idleActionBtn) {
                   _idleActionBtn.style.background = '';
                   _idleActionBtn.style.borderColor = '';
@@ -12247,7 +12247,7 @@ function bindEvents() {
             ? `Manage ${_claimedPasskiEth!.fullName} multi-chain ENS records ($0 ETH)`
             : `Set ${primaryName}.passki.eth ENS records for SUI/ETH/SOL/BTC ($0 ETH)`;
           const ensBadge = `<button class="ski-idle-card-ens-badge" data-open-passki-eth="${esc(primaryName)}" type="button" title="${esc(ensBadgeTitle)}">${ensBadgeLabel}</button>`;
-          const _atBtn = `<button class="ski-idle-card-at" id="ski-idle-thunder-at" type="button" title=""><svg width="22" height="22" viewBox="0 0 20 20"><rect x="2" y="2" width="16" height="16" rx="3" fill="#4da2ff" stroke="white" stroke-width="1.8"/></svg></button>`;
+          const _atBtn = `<button class="ski-idle-card-at" id="ski-idle-thunder-at" type="button" title=""><svg width="22" height="22" viewBox="0 0 20 20"><rect x="2" y="2" width="16" height="16" rx="3" fill="#c4278a" stroke="white" stroke-width="1.8"/></svg></button>`;
           const _recallBtn = `<button class="ski-idle-card-recall" id="ski-idle-recall-vaults" type="button" title="Recall all unclaimed vaults">\u21A9</button>`;
           card.innerHTML = `${_atBtn}<span class="ski-idle-card-name" title="Populate input">${esc(primaryName)}</span>${ensBadge}${balHtml}${badgeHtml ? ` <span class="ski-idle-card-badges">${badgeHtml}</span>` : ''}${_recallBtn}`;
           return;
@@ -12283,7 +12283,7 @@ function bindEvents() {
         const _cb = Math.max(0, cachedBal);
         const _cbLabel = cachedBal < 0 ? '\u2026' : (_cb >= 1 ? Math.round(_cb).toLocaleString() : _cb.toFixed(2));
         const cachedBalHtml = `<span class="ski-idle-card-bal-icon">$</span><span class="ski-idle-card-bal-whole">${_cbLabel}</span>`;
-        const _atBtn2 = `<button class="ski-idle-card-at" id="ski-idle-thunder-at" type="button" title=""><svg width="22" height="22" viewBox="0 0 20 20"><rect x="2" y="2" width="16" height="16" rx="3" fill="#4da2ff" stroke="white" stroke-width="1.8"/></svg></button>`;
+        const _atBtn2 = `<button class="ski-idle-card-at" id="ski-idle-thunder-at" type="button" title=""><svg width="22" height="22" viewBox="0 0 20 20"><rect x="2" y="2" width="16" height="16" rx="3" fill="#c4278a" stroke="white" stroke-width="1.8"/></svg></button>`;
         card.innerHTML = `${_atBtn2}<span class="ski-idle-card-name" title="Populate input">${esc(name)}</span><span class="ski-idle-card-bal" id="ski-idle-card-bal">${cachedBalHtml}</span>${badgeHtml ? ` <span class="ski-idle-card-badges">${badgeHtml}</span>` : ''}`;
 
         // Skip the fetch only when in-memory cache is still fresh. A
@@ -14085,7 +14085,7 @@ function bindEvents() {
                   const baseLine = _baseAddr ? `<span class="ski-idle-addr-line ski-idle-addr-line--base" style="padding-left:1.2em;display:none" title="${_baseAddr}">${baseIcon} <span class="ski-idle-addr-hex">${_shortStr(_baseAddr)}</span></span>` : '';
                   const tronLine = _tronAddr ? `<span class="ski-idle-addr-line ski-idle-addr-line--tron" title="${_tronAddr}">${tronIcon} <span class="ski-idle-addr-hex">${_shortStr(_tronAddr)}</span>${_fmtBal2(_tronUsd2)}</span>` : '';
                   const suiamiLine = `<button class="ski-idle-addr-suiami ski-idle-addr-suiami--verified" type="button" title="Click to copy SUIAMI proof">\u2713 SUIAMI</button>`;
-                  const qrTop = `<div class="ski-idle-addr-qr-top" id="ski-idle-addr-qr-top" style="--addr-qr-color:#4da2ff"></div>`;
+                  const qrTop = `<div class="ski-idle-addr-qr-top" id="ski-idle-addr-qr-top" style="--addr-qr-color:#d2d3d6"></div>`;
                   addrRow.innerHTML = `${qrTop}${suiLine}${btcLine}${solLine}${ethLine}${baseLine}${tronLine}${suiamiLine}`;
                   // Render initial QR (sui) + wire chain-row clicks to swap it.
                   const _qrEl = addrRow.querySelector('#ski-idle-addr-qr-top') as HTMLElement | null;
@@ -14340,7 +14340,7 @@ function bindEvents() {
               const solLine = _sol ? `<span class="ski-idle-addr-line ski-idle-addr-line--sol" title="${_sol}">${solIcon} <span class="ski-idle-addr-hex">${_sol.slice(0, 6)}\u2026${_sol.slice(-6)}</span>${_fmtBalFb(_solUsd2Fb)}</span>` : '';
               const ethLine = _eth ? `<span class="ski-idle-addr-line ski-idle-addr-line--eth" title="${_eth}">${ethIcon} <span class="ski-idle-addr-hex">${_eth.slice(0, 6)}\u2026${_eth.slice(-6)}</span>${_fmtBalFb(_ethUsd2Fb)}</span>` : '';
               const tronLine = _tron ? `<span class="ski-idle-addr-line ski-idle-addr-line--tron" title="${_tron}">${tronIcon} <span class="ski-idle-addr-hex">${_tron.slice(0, 6)}\u2026${_tron.slice(-6)}</span>${_fmtBalFb(_tronUsd2Fb)}</span>` : '';
-              const qrTop = `<div class="ski-idle-addr-qr-top" id="ski-idle-addr-qr-top" style="--addr-qr-color:#4da2ff"></div>`;
+              const qrTop = `<div class="ski-idle-addr-qr-top" id="ski-idle-addr-qr-top" style="--addr-qr-color:#d2d3d6"></div>`;
               addrRow.innerHTML = `${qrTop}${suiLine}${btcLine}${solLine}${ethLine}${tronLine}`;
               const _qrEl = addrRow.querySelector('#ski-idle-addr-qr-top') as HTMLElement | null;
               const _setQr = (mode: 'usd' | 'sui' | 'btc' | 'sol' | 'eth' | 'tron', qaddr: string, color: string) => {
@@ -16442,7 +16442,7 @@ function bindEvents() {
             setTimeout(() => document.addEventListener('click', _dismiss, true), 0);
             try {
               // Dark modules on a white slot background — white-on-white is invisible.
-              const svg = await getQrSvg(`https://${name}.passki.xyz`, '#0a0a0f');
+              const svg = await getQrSvg(`https://${name}.passki.xyz`, '#0c0a0c');
               const slot = pop.querySelector('.ski-convo-qr-pop-slot') as HTMLElement | null;
               if (slot) slot.innerHTML = svg;
             } catch {

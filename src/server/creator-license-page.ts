@@ -30,10 +30,10 @@ export function renderLicenseDemoHtml(net: LicenseNet = 'mainnet'): string {
   <meta property="og:image" content="https://passki.xyz/assets/ski-512.png" />
   <link rel="icon" href="/assets/diamond-192.png" type="image/png" />
   <style>
-    :root { --bg:#07090f; --panel:#0d111b; --line:rgba(148,163,184,.18); --text:#eef2f7; --muted:#8f9bb0; --accent:#7dd3a8; --warn:#f5c26b; }
+    :root { --bg:#0b090b; --panel:#151216; --line:rgba(162,164,170,.18); --text:#eef2f7; --muted:#9b9da4; --accent:#d2d3d6; --warn:#f5c26b; }
     * { box-sizing:border-box; }
     body { margin:0; background:var(--bg); color:var(--text); font:15px/1.55 Inter,system-ui,-apple-system,sans-serif; }
-    a { color:#9cc7ff; text-decoration:none; } a:hover { text-decoration:underline; }
+    a { color:#f29bd4; text-decoration:none; } a:hover { text-decoration:underline; }
     code, pre, .mono { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; }
     .wrap { max-width:1040px; margin:0 auto; padding:22px 18px 80px; }
     header.top { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:34px; }
@@ -42,11 +42,11 @@ export function renderLicenseDemoHtml(net: LicenseNet = 'mainnet'): string {
     nav a { color:var(--muted); font-size:.85rem; margin-left:14px; }
     .tag { display:inline-block; font:700 .7rem ui-monospace,monospace; letter-spacing:.12em; color:var(--warn); border:1px solid rgba(245,194,107,.4); border-radius:6px; padding:3px 8px; margin-bottom:14px; }
     h1 { font-size:clamp(1.9rem,4.6vw,3rem); line-height:1.08; letter-spacing:-.03em; margin:0 0 14px; max-width:780px; }
-    .lede { color:#c6cfdc; font-size:1.05rem; max-width:720px; margin:0 0 30px; }
+    .lede { color:#cfd0d3; font-size:1.05rem; max-width:720px; margin:0 0 30px; }
     .steps { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:12px; margin-bottom:34px; }
     .step { border:1px solid var(--line); border-radius:14px; padding:16px; background:var(--panel); }
     .step b { display:block; font:700 .72rem ui-monospace,monospace; color:var(--accent); letter-spacing:.1em; margin-bottom:6px; }
-    .step p { margin:0; color:#c6cfdc; font-size:.9rem; }
+    .step p { margin:0; color:#cfd0d3; font-size:.9rem; }
     h2 { font-size:1.1rem; margin:0 0 12px; }
     section { margin-bottom:34px; }
     .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); gap:12px; }
@@ -55,10 +55,10 @@ export function renderLicenseDemoHtml(net: LicenseNet = 'mainnet'): string {
     .kind { font-family:ui-monospace,monospace; }
     .price { color:var(--accent); font-weight:700; }
     .item h3 { font-size:1rem; margin:8px 0 4px; }
-    .item p { color:#aeb9ca; font-size:.88rem; margin:0 0 12px; flex:1; }
+    .item p { color:#b9babf; font-size:.88rem; margin:0 0 12px; flex:1; }
     .item-foot { display:flex; justify-content:space-between; align-items:center; font-size:.8rem; color:var(--muted); }
-    button.link { background:none; border:0; color:#9cc7ff; cursor:pointer; font:inherit; padding:0; }
-    pre { background:#05070c; border:1px solid var(--line); border-radius:12px; padding:14px; overflow-x:auto; font-size:.8rem; color:#cfe3ff; margin:0; }
+    button.link { background:none; border:0; color:#f29bd4; cursor:pointer; font:inherit; padding:0; }
+    pre { background:#090709; border:1px solid var(--line); border-radius:12px; padding:14px; overflow-x:auto; font-size:.8rem; color:#e6e6e8; margin:0; }
     #challenge { display:none; margin-top:12px; }
     .stats { display:flex; gap:24px; flex-wrap:wrap; margin-bottom:12px; color:var(--muted); font-size:.88rem; }
     .stats strong { color:#fff; font-size:1.25rem; display:block; }
@@ -66,11 +66,11 @@ export function renderLicenseDemoHtml(net: LicenseNet = 'mainnet'): string {
     table { width:100%; border-collapse:collapse; font-size:.84rem; }
     th, td { text-align:left; padding:9px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
     th { color:var(--muted); font-weight:600; font-size:.75rem; text-transform:uppercase; letter-spacing:.06em; }
-    .pq { color:var(--accent); font:700 .7rem ui-monospace,monospace; border:1px solid rgba(125,211,168,.4); border-radius:5px; padding:1px 5px; margin-left:6px; }
+    .pq { color:var(--accent); font:700 .7rem ui-monospace,monospace; border:1px solid rgba(210,211,214,.4); border-radius:5px; padding:1px 5px; margin-left:6px; }
     .empty { color:var(--muted); padding:16px 0; }
     .fine { color:var(--muted); font-size:.82rem; max-width:760px; }
-    a.fund { display:inline-block; padding:12px 18px; border-radius:12px; background:#2f855a; color:#fff; font-weight:700; }
-    a.fund:hover { text-decoration:none; background:#38a169; }
+    a.fund { display:inline-block; padding:12px 18px; border-radius:12px; background:#c4278a; color:#fff; font-weight:700; }
+    a.fund:hover { text-decoration:none; background:#c4278a; }
     .fine li { margin-bottom:6px; }
   </style>
 </head>

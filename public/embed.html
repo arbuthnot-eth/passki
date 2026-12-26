@@ -9,8 +9,8 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sora:wght@600;700&display=swap">
 <style>
   :root {
-    --bg: #0a0e1c; --panel: #111733; --line: rgba(77, 162, 255, 0.22);
-    --text: #e8eeff; --muted: #8f9bc4; --accent: #4da2ff; --ok: #3ddc97; --bad: #ff6b81;
+    --bg: #141115; --panel: #241f25; --line: rgba(242, 155, 212, 0.22);
+    --text: #f3f3f4; --muted: #a5a7ae; --accent: #f29bd4; --ok: #3ddc97; --bad: #ff6b81;
   }
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
@@ -27,7 +27,7 @@
   .field:focus-within { border-color: var(--accent); }
   .field input { all: unset; flex: 1; min-width: 0; padding: 10px 0; color: var(--text); }
   .field .sfx { color: var(--muted); }
-  button.go { all: unset; cursor: pointer; padding: 0 14px; border-radius: 10px; background: var(--accent); color: #04102a; font-weight: 600; }
+  button.go { all: unset; cursor: pointer; padding: 0 14px; border-radius: 10px; background: #c4278a; color: #fff; font-weight: 600; }
   button.go:disabled { opacity: 0.5; cursor: wait; }
   #result { display: flex; flex-direction: column; gap: 8px; min-height: 0; overflow: auto; }
   .msg { color: var(--muted); }
@@ -39,10 +39,10 @@
   .chain { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; }
   .addr { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; overflow-wrap: anywhere; }
   .copy { all: unset; cursor: pointer; font-size: 12px; color: var(--accent); padding: 2px 6px; border-radius: 6px; }
-  .copy:hover, .copy:focus-visible { background: rgba(77, 162, 255, 0.12); }
+  .copy:hover, .copy:focus-visible { background: rgba(242, 155, 212, 0.12); }
   footer { margin-top: auto; display: flex; flex-direction: column; gap: 6px; }
   .open { all: unset; cursor: pointer; text-align: center; padding: 11px; border-radius: 10px; border: 1px solid var(--accent); color: var(--accent); font-weight: 600; }
-  .open:hover, .open:focus-visible { background: rgba(77, 162, 255, 0.1); }
+  .open:hover, .open:focus-visible { background: rgba(242, 155, 212, 0.1); }
   .note { color: var(--muted); font-size: 12px; text-align: center; }
 </style>
 </head>

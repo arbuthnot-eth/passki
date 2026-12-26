@@ -314,19 +314,19 @@ export function computeEnsAuditScore(raw: EnsAuditRawData): EnsAuditReport {
   let headline: string;
   if (score >= 90) {
     grade = 'A+';
-    gradeColor = '#22c55e';
+    gradeColor = '#d2d3d6';
     headline = 'Post-quantum, stealth-protected, multichain ready';
   } else if (score >= 80) {
     grade = 'A';
-    gradeColor = '#4ade80';
+    gradeColor = '#d2d3d6';
     headline = 'Strong multichain & privacy posture';
   } else if (score >= 70) {
     grade = 'B+';
-    gradeColor = '#38bdf8';
+    gradeColor = '#dc3ba0';
     headline = 'Multichain & stealth live — bind ML-DSA-65 for A+';
   } else if (score >= 55) {
     grade = 'B';
-    gradeColor = '#60a5fa';
+    gradeColor = '#f29bd4';
     headline = 'Partial multichain coverage — missing privacy or PQ keys';
   } else if (score >= 35) {
     grade = 'C';
@@ -639,14 +639,14 @@ export function renderEnsAuditCardSvg(report: EnsAuditReport): string {
       const row = Math.floor(idx / 3);
       const x = 64 + col * 360;
       const y = 342 + row * 94;
-      const fill = c.passed ? '#0b2a1e' : '#2a1215';
+      const fill = c.passed ? '#1c181d' : '#2a1215';
       const stroke = c.passed ? '#22c55e' : '#ef4444';
       const icon = c.passed ? 'PASS' : 'FAIL';
       const iconColor = c.passed ? '#4ade80' : '#f87171';
       return `<g transform="translate(${x},${y})">
         <rect width="340" height="76" rx="16" fill="${fill}" stroke="${stroke}" stroke-opacity="0.55" stroke-width="1.5"/>
         <text x="20" y="31" fill="#f8fafc" font-family="Inter,system-ui,sans-serif" font-size="18" font-weight="700">${escHtml(c.label)}</text>
-        <text x="20" y="55" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="13">${escHtml(c.standard)}</text>
+        <text x="20" y="55" fill="#a2a4aa" font-family="ui-monospace,monospace" font-size="13">${escHtml(c.standard)}</text>
         <text x="320" y="45" text-anchor="end" fill="${iconColor}" font-family="ui-monospace,monospace" font-size="15" font-weight="800">${icon}</text>
       </g>`;
     })
@@ -656,9 +656,9 @@ export function renderEnsAuditCardSvg(report: EnsAuditReport): string {
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#050811"/>
-      <stop offset="55%" stop-color="#0b1326"/>
-      <stop offset="100%" stop-color="#060b16"/>
+      <stop offset="0%" stop-color="#0c0a0c"/>
+      <stop offset="55%" stop-color="#1a161b"/>
+      <stop offset="100%" stop-color="#0f0d0f"/>
     </linearGradient>
     <radialGradient id="glow" cx="84%" cy="22%" r="36%">
       <stop offset="0%" stop-color="${report.gradeColor}" stop-opacity="0.28"/>
@@ -667,23 +667,23 @@ export function renderEnsAuditCardSvg(report: EnsAuditReport): string {
   </defs>
   <rect width="1200" height="630" fill="url(#bg)"/>
   <rect width="1200" height="630" fill="url(#glow)"/>
-  <rect x="28" y="28" width="1144" height="574" rx="28" fill="none" stroke="#334155" stroke-opacity="0.55" stroke-width="1.5"/>
+  <rect x="28" y="28" width="1144" height="574" rx="28" fill="none" stroke="#414247" stroke-opacity="0.55" stroke-width="1.5"/>
 
-  <text x="64" y="88" fill="#93c5fd" font-family="ui-monospace,monospace" font-size="18" font-weight="700" letter-spacing="2">PASSKI LIVE MAINNET ENS + POST-QUANTUM AUDIT</text>
+  <text x="64" y="88" fill="#f29bd4" font-family="ui-monospace,monospace" font-size="18" font-weight="700" letter-spacing="2">PASSKI LIVE MAINNET ENS + POST-QUANTUM AUDIT</text>
   <text x="64" y="168" fill="#ffffff" font-family="Inter,system-ui,sans-serif" font-size="56" font-weight="800">${safeName}</text>
-  <text x="64" y="218" fill="#cbd5e1" font-family="Inter,system-ui,sans-serif" font-size="24">${safeHeadline}</text>
-  <text x="64" y="268" fill="#64748b" font-family="ui-monospace,monospace" font-size="17">Ethereum Mainnet UniversalResolver · Zero Mock Data</text>
+  <text x="64" y="218" fill="#d4d5d8" font-family="Inter,system-ui,sans-serif" font-size="24">${safeHeadline}</text>
+  <text x="64" y="268" fill="#72757d" font-family="ui-monospace,monospace" font-size="17">Ethereum Mainnet UniversalResolver · Zero Mock Data</text>
 
   <g transform="translate(930,78)">
-    <rect width="206" height="206" rx="30" fill="#0b1222" stroke="${report.gradeColor}" stroke-width="4"/>
+    <rect width="206" height="206" rx="30" fill="#181419" stroke="${report.gradeColor}" stroke-width="4"/>
     <text x="103" y="122" text-anchor="middle" fill="${report.gradeColor}" font-family="Inter,system-ui,sans-serif" font-size="88" font-weight="900">${safeGrade}</text>
-    <text x="103" y="172" text-anchor="middle" fill="#e2e8f0" font-family="ui-monospace,monospace" font-size="24" font-weight="700">${report.score} / 100</text>
+    <text x="103" y="172" text-anchor="middle" fill="#e8e8ea" font-family="ui-monospace,monospace" font-size="24" font-weight="700">${report.score} / 100</text>
   </g>
 
   ${pillSvg}
 
-  <text x="64" y="572" fill="#94a3b8" font-family="Inter,system-ui,sans-serif" font-size="19" font-weight="600">Check any .eth name free · passki.xyz/check</text>
-  <text x="1136" y="572" text-anchor="end" fill="#60a5fa" font-family="ui-monospace,monospace" font-size="17">ERC-3668 · ERC-5564 · NIST ML-DSA-65</text>
+  <text x="64" y="572" fill="#a2a4aa" font-family="Inter,system-ui,sans-serif" font-size="19" font-weight="600">Check any .eth name free · passki.xyz/check</text>
+  <text x="1136" y="572" text-anchor="end" fill="#f29bd4" font-family="ui-monospace,monospace" font-size="17">ERC-3668 · ERC-5564 · NIST ML-DSA-65</text>
 </svg>`;
 }
 
@@ -804,11 +804,11 @@ export function renderEnsAuditHtml(report: EnsAuditReport | null, queriedRaw?: s
   <meta name="twitter:image" content="${escHtml(ogImg)}" />
   <link rel="icon" href="/assets/diamond-192.png" type="image/png" />
   <style>
-    :root { --bg:#050811; --card:#0b1222; --line:rgba(148,163,184,0.2); --text:#f1f5f9; --muted:#94a3b8; }
+    :root { --bg:#0c0a0c; --card:#181419; --line:rgba(162,164,170,0.2); --text:#f1f5f9; --muted:#a2a4aa; }
     * { box-sizing:border-box; }
-    body { margin:0; font-family:Inter,system-ui,-apple-system,sans-serif; background:radial-gradient(circle at 20% 0%,#0f1c38 0%,#050811 55%); color:var(--text); min-height:100vh; }
+    body { margin:0; font-family:Inter,system-ui,-apple-system,sans-serif; background:radial-gradient(circle at 20% 0%,#262027 0%,#0c0a0c 55%); color:var(--text); min-height:100vh; }
     a { color:inherit; text-decoration:none; }
-    code { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:0.9em; color:#93c5fd; }
+    code { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:0.9em; color:#f29bd4; }
     .wrap { max-width:960px; margin:0 auto; padding:22px 16px 64px; }
     .topbar { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:20px; flex-wrap:wrap; }
     .brand { display:flex; align-items:center; gap:10px; font-weight:800; letter-spacing:-0.02em; font-size:1.05rem; }
@@ -817,48 +817,48 @@ export function renderEnsAuditHtml(report: EnsAuditReport | null, queriedRaw?: s
     .nav a { font-size:0.82rem; color:var(--muted); padding:6px 10px; border-radius:9px; border:1px solid transparent; }
     .nav a:hover { color:#fff; border-color:var(--line); background:rgba(255,255,255,0.04); }
     .search-bar { display:flex; gap:8px; margin-bottom:14px; }
-    .search-bar input { flex:1; min-width:0; padding:13px 16px; border-radius:12px; border:1px solid var(--line); background:rgba(15,23,42,0.85); color:#fff; font-size:0.98rem; font-family:ui-monospace,monospace; outline:none; }
-    .search-bar input:focus { border-color:#60a5fa; box-shadow:0 0 0 3px rgba(59,130,246,0.2); }
+    .search-bar input { flex:1; min-width:0; padding:13px 16px; border-radius:12px; border:1px solid var(--line); background:rgba(30,26,31,0.85); color:#fff; font-size:0.98rem; font-family:ui-monospace,monospace; outline:none; }
+    .search-bar input:focus { border-color:#f29bd4; box-shadow:0 0 0 3px rgba(220,59,160,0.2); }
     .sample-row { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:18px; }
     .sample-label { font-size:0.8rem; color:var(--muted); }
-    .chip { font-size:0.78rem; font-family:ui-monospace,monospace; padding:5px 10px; border-radius:999px; border:1px solid var(--line); background:rgba(255,255,255,0.04); color:#cbd5e1; }
-    .chip:hover { border-color:#60a5fa; color:#fff; }
-    .chip-hi { border-color:rgba(74,222,128,0.45); background:rgba(34,197,94,0.12); color:#86efac; }
-    .card { background:rgba(11,18,34,0.88); border:1px solid var(--line); border-radius:18px; padding:22px; margin-bottom:16px; backdrop-filter:blur(10px); }
+    .chip { font-size:0.78rem; font-family:ui-monospace,monospace; padding:5px 10px; border-radius:999px; border:1px solid var(--line); background:rgba(255,255,255,0.04); color:#d4d5d8; }
+    .chip:hover { border-color:#f29bd4; color:#fff; }
+    .chip-hi { border-color:rgba(210,211,214,0.45); background:rgba(210,211,214,0.12); color:#d2d3d6; }
+    .card { background:rgba(24,20,25,0.88); border:1px solid var(--line); border-radius:18px; padding:22px; margin-bottom:16px; backdrop-filter:blur(10px); }
     .hero-score { display:flex; justify-content:space-between; align-items:center; gap:20px; flex-wrap:wrap; }
     .score-left { flex:1; min-width:260px; }
-    .kicker { font-size:0.72rem; font-weight:700; letter-spacing:0.1em; color:#60a5fa; font-family:ui-monospace,monospace; margin-bottom:6px; }
+    .kicker { font-size:0.72rem; font-weight:700; letter-spacing:0.1em; color:#f29bd4; font-family:ui-monospace,monospace; margin-bottom:6px; }
     .score-name { margin:0 0 8px; font-size:clamp(1.6rem,4vw,2.4rem); letter-spacing:-0.03em; word-break:break-word; }
-    .score-headline { margin:0 0 12px; color:#cbd5e1; font-size:0.98rem; line-height:1.5; }
+    .score-headline { margin:0 0 12px; color:#d4d5d8; font-size:0.98rem; line-height:1.5; }
     .score-meta { font-size:0.8rem; color:var(--muted); margin-bottom:14px; }
     .score-actions { display:flex; gap:8px; flex-wrap:wrap; }
-    .grade-box { width:144px; height:144px; border-radius:24px; border:3px solid; background:#070c18; display:flex; flex-direction:column; align-items:center; justify-content:center; flex-shrink:0; }
+    .grade-box { width:144px; height:144px; border-radius:24px; border:3px solid; background:#110e11; display:flex; flex-direction:column; align-items:center; justify-content:center; flex-shrink:0; }
     .grade-letter { font-size:3.4rem; font-weight:900; line-height:1; }
-    .grade-num { margin-top:6px; font-family:ui-monospace,monospace; font-size:0.92rem; color:#e2e8f0; font-weight:700; }
+    .grade-num { margin-top:6px; font-family:ui-monospace,monospace; font-size:0.92rem; color:#e8e8ea; font-weight:700; }
     .btn { display:inline-flex; align-items:center; justify-content:center; gap:6px; padding:9px 14px; border-radius:10px; border:1px solid var(--line); background:rgba(255,255,255,0.05); color:#f1f5f9; font-size:0.84rem; font-weight:600; cursor:pointer; white-space:nowrap; }
-    .btn:hover { background:rgba(255,255,255,0.11); border-color:rgba(148,163,184,0.45); }
-    .btn.primary { background:linear-gradient(135deg,#2563eb,#0ea5e9); border-color:rgba(147,197,253,0.5); color:#fff; }
+    .btn:hover { background:rgba(255,255,255,0.11); border-color:rgba(162,164,170,0.45); }
+    .btn.primary { background:#c4278a; border-color:rgba(242,155,212,0.5); color:#fff; }
     .btn.primary:hover { filter:brightness(1.1); }
     .sec-head { display:flex; justify-content:space-between; align-items:baseline; gap:10px; margin-bottom:14px; flex-wrap:wrap; }
     .sec-h { margin:0; font-size:1.05rem; }
     .sec-sub { font-size:0.76rem; color:var(--muted); font-family:ui-monospace,monospace; }
     .checks-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(290px,1fr)); gap:10px; }
-    .check-row { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; padding:13px 14px; border-radius:12px; border:1px solid var(--line); background:rgba(15,23,42,0.55); }
+    .check-row { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; padding:13px 14px; border-radius:12px; border:1px solid var(--line); background:rgba(30,26,31,0.55); }
     .check-row.ok { border-color:rgba(34,197,94,0.35); background:rgba(20,83,45,0.16); }
     .check-row.fail { border-color:rgba(239,68,68,0.28); background:rgba(127,29,29,0.12); }
     .check-main { min-width:0; }
     .check-top { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:4px; }
     .check-label { font-weight:700; font-size:0.9rem; }
     .check-std { font-size:0.7rem; font-family:ui-monospace,monospace; color:var(--muted); }
-    .check-detail { font-size:0.78rem; color:#cbd5e1; line-height:1.4; }
-    .check-val { margin-top:6px; font-size:0.74rem; font-family:ui-monospace,monospace; color:#93c5fd; overflow:hidden; text-overflow:ellipsis; }
+    .check-detail { font-size:0.78rem; color:#d4d5d8; line-height:1.4; }
+    .check-val { margin-top:6px; font-size:0.74rem; font-family:ui-monospace,monospace; color:#f29bd4; overflow:hidden; text-overflow:ellipsis; }
     .check-pill { font-size:0.7rem; font-family:ui-monospace,monospace; font-weight:800; padding:4px 8px; border-radius:8px; white-space:nowrap; flex-shrink:0; }
     .check-pill.ok { background:rgba(34,197,94,0.2); color:#4ade80; }
     .check-pill.fail { background:rgba(239,68,68,0.2); color:#fca5a5; }
     .rec-list { display:flex; flex-direction:column; gap:10px; margin-top:12px; }
-    .rec-item { display:flex; justify-content:space-between; align-items:center; gap:14px; flex-wrap:wrap; padding:14px; border-radius:12px; border:1px solid rgba(59,130,246,0.3); background:rgba(30,58,138,0.15); }
+    .rec-item { display:flex; justify-content:space-between; align-items:center; gap:14px; flex-wrap:wrap; padding:14px; border-radius:12px; border:1px solid rgba(220,59,160,0.3); background:rgba(196,39,138,0.15); }
     .rec-title { font-weight:700; font-size:0.92rem; margin-bottom:4px; }
-    .rec-detail { font-size:0.8rem; color:#cbd5e1; max-width:560px; line-height:1.45; }
+    .rec-detail { font-size:0.8rem; color:#d4d5d8; max-width:560px; line-height:1.45; }
     @media (max-width:600px) { .grade-box { width:100%; height:92px; flex-direction:row; gap:16px; } .grade-letter { font-size:2.4rem; } }
   </style>
 </head>

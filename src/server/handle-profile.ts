@@ -197,7 +197,7 @@ async function fetchActiveRosterForAddress(suiAddr: string, primaryLabel: string
 }
 
 /** Sui-blue QR for a payment address (used when swapping in a private receive address). */
-export function suiQrSvg(text: string): Promise<string> { return makeQrSvg(text, '#4da2ff'); }
+export function suiQrSvg(text: string): Promise<string> { return makeQrSvg(text, '#e6e7ea'); }
 
 async function makeQrSvg(text: string, darkColor: string): Promise<string> {
   try {
@@ -205,7 +205,7 @@ async function makeQrSvg(text: string, darkColor: string): Promise<string> {
       type: 'svg',
       margin: 1,
       errorCorrectionLevel: 'M',
-      color: { dark: darkColor, light: '#070b18' },
+      color: { dark: darkColor, light: '#110e11' },
     });
   } catch {
     return '';
@@ -265,9 +265,9 @@ export async function resolveHandleProfile(
       label: 'SUI',
       sublabel: 'Sui Mainnet · USDC & SUI',
       address: suiAddress,
-      color: '#4da2ff',
+      color: '#d2d3d6',
       explorerUrl: `https://suivision.xyz/account/${suiAddress}`,
-      qrSvg: await makeQrSvg(suiAddress, '#4da2ff'),
+      qrSvg: await makeQrSvg(suiAddress, '#e6e7ea'),
     });
   }
   if (ethAddress) {
@@ -276,9 +276,9 @@ export async function resolveHandleProfile(
       label: 'ETH · Base · L2s',
       sublabel: 'Ethereum, Base, Arbitrum, Optimism, Polygon',
       address: ethAddress,
-      color: '#818cf8',
+      color: '#d2d3d6',
       explorerUrl: `https://etherscan.io/address/${ethAddress}`,
-      qrSvg: await makeQrSvg(ethAddress, '#818cf8'),
+      qrSvg: await makeQrSvg(ethAddress, '#e6e7ea'),
     });
   }
   if (solAddress) {
@@ -287,9 +287,9 @@ export async function resolveHandleProfile(
       label: 'SOL',
       sublabel: 'Solana Mainnet · IKA dWallet',
       address: solAddress,
-      color: '#2dd4bf',
+      color: '#d2d3d6',
       explorerUrl: `https://solscan.io/account/${solAddress}`,
-      qrSvg: await makeQrSvg(solAddress, '#2dd4bf'),
+      qrSvg: await makeQrSvg(solAddress, '#e6e7ea'),
     });
   }
   if (btcAddress) {
@@ -300,7 +300,7 @@ export async function resolveHandleProfile(
       address: btcAddress,
       color: '#f59e0b',
       explorerUrl: `https://mempool.space/address/${btcAddress}`,
-      qrSvg: await makeQrSvg(btcAddress, '#f59e0b'),
+      qrSvg: await makeQrSvg(btcAddress, '#e6e7ea'),
     });
   }
   if (tronAddress) {
@@ -311,7 +311,7 @@ export async function resolveHandleProfile(
       address: tronAddress,
       color: '#f43f5e',
       explorerUrl: `https://tronscan.org/#/address/${tronAddress}`,
-      qrSvg: await makeQrSvg(tronAddress, '#f43f5e'),
+      qrSvg: await makeQrSvg(tronAddress, '#e6e7ea'),
     });
   }
   if (registered) {
@@ -320,9 +320,9 @@ export async function resolveHandleProfile(
       label: 'x402 Inbox',
       sublabel: 'Zero-spam Seal-encrypted paid email',
       address: paidInbox,
-      color: '#34d399',
+      color: '#d2d3d6',
       explorerUrl: null,
-      qrSvg: await makeQrSvg(`mailto:${paidInbox}`, '#34d399'),
+      qrSvg: await makeQrSvg(`mailto:${paidInbox}`, '#e6e7ea'),
     });
   }
 
@@ -379,8 +379,8 @@ export function renderHandleFlexCardSvg(
   const pillSvgs = chainPills.slice(0, 6).map((name) => {
     const w = Math.max(76, name.length * 11 + 28);
     const svg = `<g transform="translate(${cx}, 324)">
-      <rect width="${w}" height="38" rx="19" fill="rgba(77,162,255,0.12)" stroke="rgba(77,162,255,0.42)" stroke-width="1.5"/>
-      <text x="${w / 2}" y="24" text-anchor="middle" fill="#dbeafe" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="16" font-weight="700">${escapeHtml(name)}</text>
+      <rect width="${w}" height="38" rx="19" fill="rgba(242,155,212,0.12)" stroke="rgba(242,155,212,0.42)" stroke-width="1.5"/>
+      <text x="${w / 2}" y="24" text-anchor="middle" fill="#ececed" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="16" font-weight="700">${escapeHtml(name)}</text>
     </g>`;
     cx += w + 12;
     return svg;
@@ -393,7 +393,7 @@ export function renderHandleFlexCardSvg(
     if (rx + w > 1124) return '';
     const svg = `<g transform="translate(${rx}, 434)">
       <rect width="${w}" height="34" rx="8" fill="rgba(255,255,255,0.04)" stroke="rgba(255,255,255,0.16)" stroke-width="1"/>
-      <text x="${w / 2}" y="22" text-anchor="middle" fill="#cbd5e1" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="15" font-weight="600">${escapeHtml(h)}</text>
+      <text x="${w / 2}" y="22" text-anchor="middle" fill="#d4d5d8" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="15" font-weight="600">${escapeHtml(h)}</text>
     </g>`;
     rx += w + 10;
     return svg;
@@ -404,46 +404,46 @@ export function renderHandleFlexCardSvg(
     : data.registered
       ? `ENSv2 MULTICHAIN VERIFIED${data.roster.length > 1 ? ` · ${data.roster.length} HANDLES` : ''}`
       : 'AVAILABLE · CLAIM FREE ($0 ETH)';
-  const statusFill = payment ? '#4ade80' : data.registered ? '#34d399' : '#4ade80';
-  const accentFill = payment ? '#22c55e' : data.registered ? '#4da2ff' : '#22c55e';
+  const statusFill = payment ? '#d2d3d6' : data.registered ? '#d2d3d6' : '#d2d3d6';
+  const accentFill = payment ? '#d2d3d6' : data.registered ? '#f29bd4' : '#d2d3d6';
   const headlineSvg = payment
-    ? `<text x="76" y="252" fill="#4ade80" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif" font-size="78" font-weight="800" letter-spacing="-2">${escapeHtml(payment.display)} <tspan fill="#ffffff" font-weight="700">&#8594; ${safeLabel}</tspan><tspan fill="#60a5fa" font-weight="600">.passki.eth</tspan></text>`
-    : `<text x="76" y="264" fill="#ffffff" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif" font-size="88" font-weight="800" letter-spacing="-2.5">${safeLabel}<tspan fill="#60a5fa" font-weight="600">.passki.eth</tspan></text>`;
+    ? `<text x="76" y="252" fill="#d2d3d6" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif" font-size="78" font-weight="800" letter-spacing="-2">${escapeHtml(payment.display)} <tspan fill="#ffffff" font-weight="700">&#8594; ${safeLabel}</tspan><tspan fill="#f29bd4" font-weight="600">.passki.eth</tspan></text>`
+    : `<text x="76" y="264" fill="#ffffff" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif" font-size="88" font-weight="800" letter-spacing="-2.5">${safeLabel}<tspan fill="#f29bd4" font-weight="600">.passki.eth</tspan></text>`;
 
   return `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
   <defs>
     <radialGradient id="g1" cx="18%" cy="18%" r="65%">
       <stop offset="0%" stop-color="${accentFill}" stop-opacity="0.28"/>
-      <stop offset="100%" stop-color="#060913" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#0d0b0e" stop-opacity="0"/>
     </radialGradient>
     <radialGradient id="g2" cx="88%" cy="85%" r="55%">
-      <stop offset="0%" stop-color="#818cf8" stop-opacity="0.22"/>
-      <stop offset="100%" stop-color="#060913" stop-opacity="0"/>
+      <stop offset="0%" stop-color="#f29bd4" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#0d0b0e" stop-opacity="0"/>
     </radialGradient>
   </defs>
-  <rect width="1200" height="630" fill="#060913"/>
+  <rect width="1200" height="630" fill="#0d0b0e"/>
   <rect width="1200" height="630" fill="url(#g1)"/>
   <rect width="1200" height="630" fill="url(#g2)"/>
-  <rect x="28" y="28" width="1144" height="574" rx="28" fill="rgba(15,23,42,0.72)" stroke="rgba(148,163,184,0.22)" stroke-width="1.5"/>
+  <rect x="28" y="28" width="1144" height="574" rx="28" fill="rgba(30,26,31,0.72)" stroke="rgba(162,164,170,0.22)" stroke-width="1.5"/>
 
   <g transform="translate(76, 76)">
     ${data.registered
-      ? '<rect width="52" height="52" rx="12" fill="#4da2ff" stroke="#ffffff" stroke-width="3.5"/>'
-      : '<circle cx="26" cy="26" r="24" fill="#22c55e" stroke="#ffffff" stroke-width="3.5"/>'}
+      ? '<rect width="52" height="52" rx="12" fill="#f29bd4" stroke="#ffffff" stroke-width="3.5"/>'
+      : '<circle cx="26" cy="26" r="24" fill="#d2d3d6" stroke="#ffffff" stroke-width="3.5"/>'}
     <text x="72" y="24" fill="${statusFill}" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="16" font-weight="700" letter-spacing="1.4">${escapeHtml(statusText)}</text>
-    <text x="72" y="48" fill="#94a3b8" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif" font-size="18">${payment ? 'Pay from any chain or ENSv2 wallet · zero fees to claim yours' : '1 handle · every chain · zero ETH gas'}</text>
+    <text x="72" y="48" fill="#a2a4aa" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif" font-size="18">${payment ? 'Pay from any chain or ENSv2 wallet · zero fees to claim yours' : '1 handle · every chain · zero ETH gas'}</text>
   </g>
 
   ${headlineSvg}
 
   ${pillSvgs}
 
-  ${topRoster.length > 0 ? `<text x="76" y="416" fill="#64748b" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="14" font-weight="700" letter-spacing="1.5">HANDLE ROSTER</text>${rosterSvgs}` : ''}
+  ${topRoster.length > 0 ? `<text x="76" y="416" fill="#72757d" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="14" font-weight="700" letter-spacing="1.5">HANDLE ROSTER</text>${rosterSvgs}` : ''}
 
   <line x1="76" y1="518" x2="1124" y2="518" stroke="rgba(255,255,255,0.08)" stroke-width="1"/>
-  <text x="76" y="562" fill="#e2e8f0" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="22" font-weight="700">${safeUrl}</text>
-  <text x="1124" y="562" text-anchor="end" fill="#64748b" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="18">PASSKI ◇ ENSv2 + IKA + PQ SUI</text>
+  <text x="76" y="562" fill="#e8e8ea" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="22" font-weight="700">${safeUrl}</text>
+  <text x="1124" y="562" text-anchor="end" fill="#72757d" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="18">PASSKI ◇ ENSv2 + IKA + PQ SUI</text>
 </svg>`;
 }
 
@@ -582,14 +582,14 @@ export function renderHandleProfileHtml(
   <link rel="icon" href="https://passki.xyz/assets/diamond-192.png" type="image/png">
   <style>
     :root {
-      --bg: #060913;
-      --surface: rgba(13, 19, 34, 0.82);
-      --surface-2: rgba(7, 11, 24, 0.9);
-      --border: rgba(148, 163, 184, 0.16);
-      --border-hi: rgba(96, 165, 250, 0.45);
+      --bg: #0d0b0e;
+      --surface: rgba(25, 21, 26, 0.82);
+      --surface-2: rgba(17, 14, 17, 0.9);
+      --border: rgba(162, 164, 170, 0.16);
+      --border-hi: rgba(242, 155, 212, 0.45);
       --text: #f8fafc;
-      --muted: #94a3b8;
-      --blue: #4da2ff;
+      --muted: #a2a4aa;
+      --blue: #f29bd4;
       --green: #34d399;
       --gold: #fbbf24;
     }
@@ -598,8 +598,8 @@ export function renderHandleProfileHtml(
       margin: 0;
       min-height: 100vh;
       background:
-        radial-gradient(900px 520px at 12% 0%, rgba(77, 162, 255, 0.16), transparent 60%),
-        radial-gradient(720px 500px at 92% 96%, rgba(129, 140, 248, 0.13), transparent 58%),
+        radial-gradient(900px 520px at 12% 0%, rgba(242, 155, 212, 0.16), transparent 60%),
+        radial-gradient(720px 500px at 92% 96%, rgba(242, 155, 212, 0.13), transparent 58%),
         var(--bg);
       color: var(--text);
       font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
@@ -610,7 +610,7 @@ export function renderHandleProfileHtml(
       top: 0;
       z-index: 20;
       backdrop-filter: blur(16px);
-      background: rgba(6, 9, 19, 0.78);
+      background: rgba(13, 11, 14, 0.78);
       border-bottom: 1px solid var(--border);
     }
     .topbar-inner {
@@ -637,16 +637,16 @@ export function renderHandleProfileHtml(
       width: 14px;
       height: 14px;
       border-radius: 3.5px;
-      background: ${data.registered ? 'var(--blue)' : '#22c55e'};
+      background: ${data.registered ? 'var(--blue)' : '#d2d3d6'};
       border: 1.5px solid #fff;
       display: inline-block;
     }
-    .crumb-sep { color: #475569; }
+    .crumb-sep { color: #54565c; }
     .jump-form {
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      background: rgba(15, 23, 42, 0.85);
+      background: rgba(30, 26, 31, 0.85);
       border: 1px solid var(--border);
       border-radius: 999px;
       padding: 3px 4px 3px 12px;
@@ -664,13 +664,13 @@ export function renderHandleProfileHtml(
       border: 0;
       border-radius: 999px;
       padding: 5px 11px;
-      background: rgba(77, 162, 255, 0.18);
-      color: #bfdbfe;
+      background: rgba(242, 155, 212, 0.18);
+      color: #dddee0;
       font-size: 0.74rem;
       font-weight: 700;
       cursor: pointer;
     }
-    .jump-form button:hover { background: rgba(77, 162, 255, 0.32); color: #fff; }
+    .jump-form button:hover { background: rgba(242, 155, 212, 0.32); color: #fff; }
     .wrap {
       max-width: 820px;
       margin: 0 auto;
@@ -696,7 +696,7 @@ export function renderHandleProfileHtml(
       width: 60px;
       height: 60px;
       border-radius: 16px;
-      background: ${data.registered ? 'linear-gradient(135deg, #4da2ff 0%, #2563eb 100%)' : 'linear-gradient(135deg, #22c55e 0%, #16a34a 100%)'};
+      background: ${data.registered ? '#c4278a' : '#3a353c'};
       border: 2.5px solid rgba(255, 255, 255, 0.9);
       display: flex;
       align-items: center;
@@ -704,7 +704,7 @@ export function renderHandleProfileHtml(
       font-size: 1.55rem;
       font-weight: 800;
       color: #fff;
-      box-shadow: 0 0 32px ${data.registered ? 'rgba(77,162,255,0.35)' : 'rgba(34,197,94,0.35)'};
+      box-shadow: 0 0 32px ${data.registered ? 'rgba(242,155,212,0.35)' : 'rgba(210,211,214,0.35)'};
       flex-shrink: 0;
     }
     .hero-ident { min-width: 0; flex: 1; }
@@ -715,7 +715,7 @@ export function renderHandleProfileHtml(
       line-height: 1.06;
       overflow-wrap: anywhere;
     }
-    h1 .tld { color: #60a5fa; font-weight: 600; white-space: nowrap; display: inline-block; }
+    h1 .tld { color: #f29bd4; font-weight: 600; white-space: nowrap; display: inline-block; }
     .badges {
       display: flex;
       flex-wrap: wrap;
@@ -733,21 +733,21 @@ export function renderHandleProfileHtml(
       font-weight: 600;
       background: rgba(255, 255, 255, 0.04);
       border: 1px solid var(--border);
-      color: #cbd5e1;
+      color: #d4d5d8;
       text-decoration: none;
     }
     .pill.live {
-      color: #6ee7b7;
-      border-color: rgba(52, 211, 153, 0.4);
-      background: rgba(16, 185, 129, 0.12);
+      color: #d2d3d6;
+      border-color: rgba(210, 211, 214, 0.4);
+      background: rgba(196, 39, 138, 0.12);
     }
     .pill.live::before {
       content: "";
       width: 7px;
       height: 7px;
       border-radius: 50%;
-      background: #34d399;
-      box-shadow: 0 0 8px #34d399;
+      background: #d2d3d6;
+      box-shadow: 0 0 8px #d2d3d6;
     }
     .hero-actions {
       display: flex;
@@ -763,7 +763,7 @@ export function renderHandleProfileHtml(
       padding: 9px 15px;
       border-radius: 11px;
       border: 1px solid var(--border);
-      background: rgba(30, 41, 59, 0.65);
+      background: rgba(47, 40, 49, 0.65);
       color: var(--text);
       font-size: 0.84rem;
       font-weight: 600;
@@ -771,16 +771,16 @@ export function renderHandleProfileHtml(
       cursor: pointer;
       transition: border-color 0.15s, background 0.15s, transform 0.12s;
     }
-    .btn:hover { border-color: var(--border-hi); background: rgba(30, 41, 59, 0.95); }
+    .btn:hover { border-color: var(--border-hi); background: rgba(47, 40, 49, 0.95); }
     .btn.primary {
-      background: linear-gradient(135deg, #2563eb, #3b82f6);
-      border-color: rgba(147, 197, 253, 0.45);
+      background: #c4278a;
+      border-color: rgba(242, 155, 212, 0.45);
       color: #fff;
     }
     .btn.primary:hover { filter: brightness(1.1); }
     .btn.flex {
       background: rgba(255, 255, 255, 0.94);
-      color: #090d16;
+      color: #110e11;
       border-color: #fff;
     }
     .btn.flex:hover { background: #fff; }
@@ -805,8 +805,8 @@ export function renderHandleProfileHtml(
       padding: 7px 12px;
       border-radius: 10px;
       border: 1px solid var(--border);
-      background: rgba(15, 23, 42, 0.7);
-      color: #cbd5e1;
+      background: rgba(30, 26, 31, 0.7);
+      color: #d4d5d8;
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       font-size: 0.76rem;
       font-weight: 700;
@@ -816,7 +816,7 @@ export function renderHandleProfileHtml(
     .chain-tab:hover { border-color: var(--accent, var(--blue)); color: #fff; }
     .chain-tab.active {
       border-color: var(--accent, var(--blue));
-      background: rgba(77, 162, 255, 0.14);
+      background: rgba(242, 155, 212, 0.14);
       color: #fff;
       box-shadow: 0 0 0 1px rgba(255,255,255,0.06) inset;
     }
@@ -832,7 +832,7 @@ export function renderHandleProfileHtml(
       height: 176px;
       padding: 10px;
       border-radius: 16px;
-      background: #070b18;
+      background: #110e11;
       border: 1px solid var(--border);
       box-shadow: 0 0 28px rgba(0, 0, 0, 0.45);
       flex-shrink: 0;
@@ -857,7 +857,7 @@ export function renderHandleProfileHtml(
       border: 1px solid var(--border);
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       font-size: 0.82rem;
-      color: #dbeafe;
+      color: #ececed;
       word-break: break-all;
       line-height: 1.45;
     }
@@ -881,7 +881,7 @@ export function renderHandleProfileHtml(
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       font-size: 0.74rem;
       font-weight: 700;
-      color: #e2e8f0;
+      color: #e8e8ea;
       padding: 3px 9px;
       border-radius: 999px;
       border: 1px solid var(--border);
@@ -893,8 +893,8 @@ export function renderHandleProfileHtml(
       gap: 6px;
       padding: 7px 11px;
       border-radius: 9px;
-      border: 1px solid rgba(77, 162, 255, 0.42);
-      background: rgba(77, 162, 255, 0.08);
+      border: 1px solid rgba(242, 155, 212, 0.42);
+      background: rgba(242, 155, 212, 0.08);
       color: #f8fafc;
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       font-size: 0.78rem;
@@ -903,8 +903,8 @@ export function renderHandleProfileHtml(
       transition: all 0.14s;
     }
     .handle-pill:hover {
-      border-color: #60a5fa;
-      background: rgba(77, 162, 255, 0.18);
+      border-color: #f29bd4;
+      background: rgba(242, 155, 212, 0.18);
       transform: translateY(-1px);
     }
     .handle-pill--primary {
@@ -916,11 +916,11 @@ export function renderHandleProfileHtml(
       width: 9px;
       height: 9px;
       border-radius: 2px;
-      background: #4da2ff;
+      background: #f29bd4;
       border: 1px solid #fff;
       flex-shrink: 0;
     }
-    .pill-tld { color: #64748b; font-weight: 500; font-size: 0.7rem; }
+    .pill-tld { color: #72757d; font-weight: 500; font-size: 0.7rem; }
 
     .avail-pill {
       display: inline-flex;
@@ -931,13 +931,13 @@ export function renderHandleProfileHtml(
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       font-size: 0.76rem;
       font-weight: 700;
-      color: #86efac;
-      background: rgba(34, 197, 94, 0.14);
-      border: 1px solid rgba(34, 197, 94, 0.45);
+      color: #d2d3d6;
+      background: rgba(210, 211, 214, 0.14);
+      border: 1px solid rgba(210, 211, 214, 0.45);
       margin-bottom: 12px;
     }
-    .avail-dot { width: 8px; height: 8px; border-radius: 50%; background: #4ade80; box-shadow: 0 0 8px #4ade80; }
-    .avail-copy { color: #cbd5e1; line-height: 1.55; margin: 0 0 4px; font-size: 0.95rem; }
+    .avail-dot { width: 8px; height: 8px; border-radius: 50%; background: #d2d3d6; box-shadow: 0 0 8px #d2d3d6; }
+    .avail-copy { color: #d4d5d8; line-height: 1.55; margin: 0 0 4px; font-size: 0.95rem; }
 
     .claim-banner {
       display: flex;
@@ -945,8 +945,8 @@ export function renderHandleProfileHtml(
       justify-content: space-between;
       gap: 16px;
       flex-wrap: wrap;
-      border-color: rgba(77, 162, 255, 0.28);
-      background: linear-gradient(135deg, rgba(15, 23, 42, 0.9), rgba(30, 58, 138, 0.24));
+      border-color: rgba(242, 155, 212, 0.28);
+      background: linear-gradient(135deg, rgba(30, 26, 31, 0.9), rgba(196, 39, 138, 0.24));
     }
     .claim-copy h2 { margin: 0 0 4px; font-size: 1.05rem; letter-spacing: -0.02em; }
     .claim-copy p { margin: 0; font-size: 0.84rem; color: var(--muted); }
@@ -977,10 +977,10 @@ export function renderHandleProfileHtml(
     .claim-input-wrap span {
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       font-size: 0.8rem;
-      color: #60a5fa;
+      color: #f29bd4;
       font-weight: 600;
     }
-    .claim-status { width: 100%; font-size: 0.78rem; color: #94a3b8; margin-top: 4px; min-height: 1.1em; }
+    .claim-status { width: 100%; font-size: 0.78rem; color: #a2a4aa; margin-top: 4px; min-height: 1.1em; }
     .pay-req-banner {
       display: flex;
       align-items: center;
@@ -990,18 +990,18 @@ export function renderHandleProfileHtml(
       margin-bottom: 18px;
       padding: 14px 18px;
       border-radius: 14px;
-      background: linear-gradient(135deg, rgba(22, 163, 74, 0.2), rgba(16, 185, 129, 0.08));
-      border: 1px solid rgba(74, 222, 128, 0.48);
+      background: linear-gradient(135deg, rgba(196, 39, 138, 0.2), rgba(196, 39, 138, 0.08));
+      border: 1px solid rgba(210, 211, 214, 0.48);
     }
     .pay-req-amt {
       font-size: 1.65rem;
       font-weight: 800;
-      color: #86efac;
+      color: #d2d3d6;
       letter-spacing: -0.03em;
     }
     .pay-req-sub {
       font-size: 0.8rem;
-      color: #cbd5e1;
+      color: #d4d5d8;
     }
     .req-inline-form {
       display: inline-flex;
@@ -1009,10 +1009,10 @@ export function renderHandleProfileHtml(
       gap: 5px;
       padding: 4px 5px 4px 10px;
       border-radius: 11px;
-      background: rgba(15, 23, 42, 0.78);
+      background: rgba(30, 26, 31, 0.78);
       border: 1px solid var(--border);
     }
-    .req-inline-form span { color: #4ade80; font-weight: 800; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .req-inline-form span { color: #d2d3d6; font-weight: 800; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
     .req-inline-form input {
       width: 64px;
       background: transparent;
@@ -1026,13 +1026,13 @@ export function renderHandleProfileHtml(
       border: 0;
       border-radius: 8px;
       padding: 5px 9px;
-      background: rgba(34, 197, 94, 0.22);
-      color: #86efac;
+      background: rgba(210, 211, 214, 0.22);
+      color: #d2d3d6;
       font-size: 0.74rem;
       font-weight: 700;
       cursor: pointer;
     }
-    .req-inline-form button:hover { background: rgba(34, 197, 94, 0.36); color: #fff; }
+    .req-inline-form button:hover { background: rgba(210, 211, 214, 0.36); color: #fff; }
     .tv-sync-banner {
       display: flex;
       align-items: center;
@@ -1042,11 +1042,11 @@ export function renderHandleProfileHtml(
       margin-bottom: 16px;
       padding: 12px 16px;
       border-radius: 14px;
-      background: linear-gradient(135deg, rgba(59, 130, 246, 0.22), rgba(14, 165, 233, 0.1));
-      border: 1px solid rgba(96, 165, 250, 0.52);
+      background: linear-gradient(135deg, rgba(220, 59, 160, 0.22), rgba(196, 39, 138, 0.1));
+      border: 1px solid rgba(242, 155, 212, 0.52);
     }
-    .tv-sync-left { display: flex; align-items: center; gap: 10px; font-size: 0.84rem; color: #e0f2fe; }
-    .tv-dot { width: 9px; height: 9px; border-radius: 50%; background: #38bdf8; box-shadow: 0 0 10px #38bdf8; }
+    .tv-sync-left { display: flex; align-items: center; gap: 10px; font-size: 0.84rem; color: #eeeff0; }
+    .tv-dot { width: 9px; height: 9px; border-radius: 50%; background: #dc3ba0; box-shadow: 0 0 10px #dc3ba0; }
     .express-pay-bar {
       display: flex;
       flex-wrap: wrap;
@@ -1055,8 +1055,8 @@ export function renderHandleProfileHtml(
       margin-top: 16px;
       padding: 14px 16px;
       border-radius: 14px;
-      background: rgba(15, 23, 42, 0.72);
-      border: 1px solid rgba(148, 163, 184, 0.2);
+      background: rgba(30, 26, 31, 0.72);
+      border: 1px solid rgba(162, 164, 170, 0.2);
     }
     .express-pay-label {
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -1064,7 +1064,7 @@ export function renderHandleProfileHtml(
       font-weight: 700;
       text-transform: uppercase;
       letter-spacing: 0.08em;
-      color: #94a3b8;
+      color: #a2a4aa;
       margin-right: auto;
     }
     .btn.apple-pay {
@@ -1073,28 +1073,28 @@ export function renderHandleProfileHtml(
       border-color: rgba(255, 255, 255, 0.35);
       font-weight: 700;
     }
-    .btn.apple-pay:hover { background: #111827; border-color: #fff; }
+    .btn.apple-pay:hover { background: #1e191f; border-color: #fff; }
     .btn.google-pay {
       background: #fff;
-      color: #111827;
-      border-color: #e2e8f0;
+      color: #1e191f;
+      border-color: #e8e8ea;
       font-weight: 700;
     }
     .btn.google-pay:hover { background: #f8fafc; }
     .btn.tv-confirm {
-      background: linear-gradient(135deg, #16a34a, #22c55e);
-      color: #03150a;
-      border-color: rgba(134, 239, 172, 0.65);
+      background: #c4278a;
+      color: #fff;
+      border-color: rgba(210, 211, 214, 0.65);
       font-weight: 800;
     }
-    .express-status { width: 100%; font-size: 0.76rem; color: #93c5fd; min-height: 1em; }
+    .express-status { width: 100%; font-size: 0.76rem; color: #f29bd4; min-height: 1em; }
     footer {
       text-align: center;
       font-size: 0.76rem;
-      color: #64748b;
+      color: #72757d;
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     }
-    footer a { color: #94a3b8; text-decoration: none; }
+    footer a { color: #a2a4aa; text-decoration: none; }
     footer a:hover { color: #fff; }
   </style>
 </head>
@@ -1350,10 +1350,10 @@ export function renderManifestoHtml(): string {
       margin: 0;
       min-height: 100vh;
       background:
-        radial-gradient(860px 460px at 15% 0%, rgba(77, 162, 255, 0.14), transparent 60%),
-        radial-gradient(640px 460px at 90% 95%, rgba(52, 211, 153, 0.1), transparent 55%),
-        #060913;
-      color: #e2e8f0;
+        radial-gradient(860px 460px at 15% 0%, rgba(242, 155, 212, 0.14), transparent 60%),
+        radial-gradient(640px 460px at 90% 95%, rgba(210, 211, 214, 0.1), transparent 55%),
+        #0d0b0e;
+      color: #e8e8ea;
       font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
       line-height: 1.68;
       -webkit-font-smoothing: antialiased;
@@ -1362,8 +1362,8 @@ export function renderManifestoHtml(): string {
       position: sticky;
       top: 0;
       backdrop-filter: blur(16px);
-      background: rgba(6, 9, 19, 0.8);
-      border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+      background: rgba(13, 11, 14, 0.8);
+      border-bottom: 1px solid rgba(162, 164, 170, 0.16);
     }
     .topbar-inner {
       max-width: 740px;
@@ -1383,11 +1383,11 @@ export function renderManifestoHtml(): string {
       color: #f8fafc;
       text-decoration: none;
     }
-    .sq { width: 13px; height: 13px; border-radius: 3px; background: #4da2ff; border: 1.5px solid #fff; display: inline-block; }
+    .sq { width: 13px; height: 13px; border-radius: 3px; background: #f29bd4; border: 1.5px solid #fff; display: inline-block; }
     .cta {
       padding: 6px 13px;
       border-radius: 999px;
-      background: linear-gradient(135deg, #2563eb, #3b82f6);
+      background: #c4278a;
       color: #fff;
       font-size: 0.78rem;
       font-weight: 700;
@@ -1404,7 +1404,7 @@ export function renderManifestoHtml(): string {
       font-weight: 700;
       text-transform: uppercase;
       letter-spacing: 0.12em;
-      color: #60a5fa;
+      color: #f29bd4;
       margin-bottom: 10px;
     }
     h1 {
@@ -1416,7 +1416,7 @@ export function renderManifestoHtml(): string {
     }
     .lead {
       font-size: 1.12rem;
-      color: #94a3b8;
+      color: #a2a4aa;
       margin: 0 0 34px;
     }
     h2 {
@@ -1425,10 +1425,10 @@ export function renderManifestoHtml(): string {
       letter-spacing: -0.02em;
       color: #f8fafc;
       padding-top: 20px;
-      border-top: 1px solid rgba(148, 163, 184, 0.14);
+      border-top: 1px solid rgba(162, 164, 170, 0.14);
     }
-    p { margin: 0 0 14px; color: #cbd5e1; }
-    ul, ol { margin: 0 0 16px; padding-left: 20px; color: #cbd5e1; }
+    p { margin: 0 0 14px; color: #d4d5d8; }
+    ul, ol { margin: 0 0 16px; padding-left: 20px; color: #d4d5d8; }
     li { margin-bottom: 10px; }
     strong { color: #f8fafc; }
     code {
@@ -1436,9 +1436,9 @@ export function renderManifestoHtml(): string {
       font-size: 0.86em;
       padding: 2px 6px;
       border-radius: 5px;
-      background: rgba(15, 23, 42, 0.9);
-      border: 1px solid rgba(148, 163, 184, 0.18);
-      color: #93c5fd;
+      background: rgba(30, 26, 31, 0.9);
+      border: 1px solid rgba(162, 164, 170, 0.18);
+      color: #f29bd4;
     }
     .phase-grid {
       display: grid;
@@ -1447,8 +1447,8 @@ export function renderManifestoHtml(): string {
       margin-top: 14px;
     }
     .phase {
-      background: rgba(13, 19, 34, 0.8);
-      border: 1px solid rgba(148, 163, 184, 0.16);
+      background: rgba(25, 21, 26, 0.8);
+      border: 1px solid rgba(162, 164, 170, 0.16);
       border-radius: 14px;
       padding: 16px;
     }
@@ -1458,17 +1458,17 @@ export function renderManifestoHtml(): string {
       font-weight: 700;
       text-transform: uppercase;
       letter-spacing: 0.08em;
-      color: #4ade80;
+      color: #d2d3d6;
       margin-bottom: 6px;
     }
     .phase h3 { margin: 0 0 6px; font-size: 0.98rem; color: #fff; }
-    .phase p { margin: 0; font-size: 0.86rem; color: #94a3b8; }
+    .phase p { margin: 0; font-size: 0.86rem; color: #a2a4aa; }
     .foot-cta {
       margin-top: 42px;
       padding: 24px;
       border-radius: 18px;
-      background: linear-gradient(135deg, rgba(15, 23, 42, 0.92), rgba(30, 58, 138, 0.28));
-      border: 1px solid rgba(96, 165, 250, 0.32);
+      background: linear-gradient(135deg, rgba(30, 26, 31, 0.92), rgba(196, 39, 138, 0.28));
+      border: 1px solid rgba(242, 155, 212, 0.32);
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -1476,13 +1476,13 @@ export function renderManifestoHtml(): string {
       flex-wrap: wrap;
     }
     .foot-cta h3 { margin: 0 0 4px; color: #fff; font-size: 1.08rem; }
-    .foot-cta p { margin: 0; font-size: 0.88rem; color: #94a3b8; }
+    .foot-cta p { margin: 0; font-size: 0.88rem; color: #a2a4aa; }
     .btn {
       display: inline-flex;
       align-items: center;
       padding: 10px 18px;
       border-radius: 11px;
-      background: linear-gradient(135deg, #2563eb, #3b82f6);
+      background: #c4278a;
       color: #fff;
       font-weight: 700;
       font-size: 0.88rem;
@@ -1495,7 +1495,7 @@ export function renderManifestoHtml(): string {
     <div class="topbar-inner">
       <a class="brand" href="/"><span class="sq"></span><span>passki.xyz</span> / manifesto</a>
       <div style="display:flex;gap:10px;align-items:center">
-        <a href="/privacy" style="color:#94a3b8;text-decoration:none;font-size:0.82rem">Privacy &amp; Recovery</a>
+        <a href="/privacy" style="color:#a2a4aa;text-decoration:none;font-size:0.82rem">Privacy &amp; Recovery</a>
         <a class="cta" href="/">Claim Free Handle &rarr;</a>
       </div>
     </div>
@@ -1553,7 +1553,7 @@ export function renderManifestoHtml(): string {
     <div class="foot-cta">
       <div>
         <h3>Claim your universal handle in 10 seconds</h3>
-        <p>Free ($0 ETH) &middot; Works on every chain &middot; See live example: <a href="/u/brando" style="color:#93c5fd">passki.xyz/u/brando</a></p>
+        <p>Free ($0 ETH) &middot; Works on every chain &middot; See live example: <a href="/u/brando" style="color:#f29bd4">passki.xyz/u/brando</a></p>
       </div>
       <a class="btn" href="/">Open passki.xyz &rarr;</a>
     </div>
@@ -1580,7 +1580,7 @@ export function renderHandleBadgeSvg(
   const leftW = 96;
   const rightW = Math.max(120, Math.round(rightText.length * 7.2 + 24));
   const totalW = leftW + rightW;
-  const rightBg = payment ? '#16a34a' : data.registered ? '#2563eb' : '#15803d';
+  const rightBg = payment ? '#c4278a' : data.registered ? '#dc3ba0' : '#c4278a';
 
   return `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="${totalW}" height="28" viewBox="0 0 ${totalW} 28" role="img" aria-label="${escapeHtml(leftText)}: ${escapeHtml(rightText)}">
@@ -1593,11 +1593,11 @@ export function renderHandleBadgeSvg(
     <clipPath id="roundClip"><rect width="${totalW}" height="28" rx="6" fill="#fff"/></clipPath>
   </defs>
   <g clip-path="url(#roundClip)">
-    <rect width="${leftW}" height="28" fill="#0f172a"/>
+    <rect width="${leftW}" height="28" fill="#1e1a1f"/>
     <rect x="${leftW}" width="${rightW}" height="28" fill="${rightBg}"/>
     <rect width="${totalW}" height="28" fill="url(#bgShade)"/>
   </g>
-  <rect x="9" y="8" width="12" height="12" rx="3" fill="#4da2ff" stroke="#ffffff" stroke-width="1.4"/>
+  <rect x="9" y="8" width="12" height="12" rx="3" fill="#f29bd4" stroke="#ffffff" stroke-width="1.4"/>
   <g fill="#ffffff" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11.5" font-weight="700">
     <text x="27" y="18">${escapeHtml(leftText)}</text>
     <text x="${leftW + Math.round(rightW / 2)}" y="18" text-anchor="middle">${escapeHtml(rightText)}</text>
@@ -1629,7 +1629,7 @@ export async function renderTvPayScreenHtml(
     type: 'svg',
     margin: 2,
     errorCorrectionLevel: 'M',
-    color: { dark: '#030610', light: '#ffffff' },
+    color: { dark: '#0a090a', light: '#ffffff' },
   }).catch(() => '');
 
   const safeLabel = escapeHtml(data.label);
@@ -1669,8 +1669,8 @@ export async function renderTvPayScreenHtml(
       gap: 14px;
       padding: 12px 16px 12px 12px;
       border-radius: 20px;
-      background: rgba(6, 10, 22, 0.88);
-      border: 1.5px solid rgba(77, 162, 255, 0.45);
+      background: rgba(15, 13, 15, 0.88);
+      border: 1.5px solid rgba(242, 155, 212, 0.45);
       box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
       backdrop-filter: blur(14px);
     }
@@ -1684,16 +1684,16 @@ export async function renderTvPayScreenHtml(
     }
     .obs-qr svg { width: 100%; height: 100%; display: block; }
     .obs-title { font-size: 1.15rem; font-weight: 800; letter-spacing: -0.02em; }
-    .obs-title .tld { color: #60a5fa; font-weight: 600; }
-    .obs-sub { font-size: 0.78rem; color: #cbd5e1; margin-top: 3px; }
+    .obs-title .tld { color: #f29bd4; font-weight: 600; }
+    .obs-sub { font-size: 0.78rem; color: #d4d5d8; margin-top: 3px; }
     .obs-amt {
       display: inline-block;
       margin-top: 6px;
       padding: 3px 9px;
       border-radius: 999px;
-      background: rgba(34, 197, 94, 0.2);
-      border: 1px solid rgba(74, 222, 128, 0.55);
-      color: #86efac;
+      background: rgba(210, 211, 214, 0.2);
+      border: 1px solid rgba(210, 211, 214, 0.55);
+      color: #d2d3d6;
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       font-size: 0.76rem;
       font-weight: 800;
@@ -1702,7 +1702,7 @@ export async function renderTvPayScreenHtml(
       margin-top: 6px;
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       font-size: 0.7rem;
-      color: #93c5fd;
+      color: #f29bd4;
     }
     .obs-toast {
       position: fixed;
@@ -1711,8 +1711,8 @@ export async function renderTvPayScreenHtml(
       transform: translateX(-50%) translateY(-140%);
       padding: 18px 28px;
       border-radius: 18px;
-      background: linear-gradient(135deg, rgba(22, 163, 74, 0.96), rgba(16, 185, 129, 0.94));
-      color: #03150a;
+      background: linear-gradient(135deg, rgba(196, 39, 138, 0.96), rgba(196, 39, 138, 0.94));
+      color: #0d0b0d;
       font-size: 1.35rem;
       font-weight: 900;
       letter-spacing: -0.02em;
@@ -1778,9 +1778,9 @@ export async function renderTvPayScreenHtml(
       margin: 0;
       min-height: 100vh;
       background:
-        radial-gradient(960px 620px at 20% 15%, rgba(77, 162, 255, 0.2), transparent 62%),
-        radial-gradient(840px 560px at 85% 85%, rgba(34, 197, 94, 0.14), transparent 58%),
-        #030610;
+        radial-gradient(960px 620px at 20% 15%, rgba(242, 155, 212, 0.2), transparent 62%),
+        radial-gradient(840px 560px at 85% 85%, rgba(210, 211, 214, 0.14), transparent 58%),
+        #0a090a;
       color: #f8fafc;
       font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
       display: flex;
@@ -1804,8 +1804,8 @@ export async function renderTvPayScreenHtml(
       align-items: center;
       padding: 40px 44px;
       border-radius: 32px;
-      background: rgba(11, 17, 34, 0.86);
-      border: 1.5px solid rgba(148, 163, 184, 0.22);
+      background: rgba(24, 20, 25, 0.86);
+      border: 1.5px solid rgba(162, 164, 170, 0.22);
       box-shadow: 0 32px 90px rgba(0, 0, 0, 0.65);
     }
     @media (max-width: 820px) {
@@ -1820,7 +1820,7 @@ export async function renderTvPayScreenHtml(
       background: #ffffff;
       border-radius: 26px;
       padding: 16px;
-      box-shadow: 0 0 60px rgba(77, 162, 255, 0.24);
+      box-shadow: 0 0 60px rgba(242, 155, 212, 0.24);
     }
     .tv-qr-wrap svg { width: 100%; height: 100%; display: block; }
     .tv-kicker {
@@ -1833,28 +1833,28 @@ export async function renderTvPayScreenHtml(
       font-size: 0.85rem;
       font-weight: 700;
       letter-spacing: 0.04em;
-      background: rgba(59, 130, 246, 0.14);
-      border: 1px solid rgba(96, 165, 250, 0.45);
-      color: #93c5fd;
+      background: rgba(220, 59, 160, 0.14);
+      border: 1px solid rgba(242, 155, 212, 0.45);
+      color: #f29bd4;
       margin-bottom: 18px;
       transition: all 0.25s;
     }
     .tv-kicker.connected {
-      background: rgba(14, 165, 233, 0.22);
-      border-color: rgba(56, 189, 248, 0.72);
-      color: #e0f2fe;
+      background: rgba(196, 39, 138, 0.22);
+      border-color: rgba(220, 59, 160, 0.72);
+      color: #eeeff0;
     }
     .tv-kicker.checkout {
-      background: rgba(139, 92, 246, 0.22);
-      border-color: rgba(167, 139, 250, 0.72);
-      color: #ede9fe;
+      background: rgba(242, 155, 212, 0.22);
+      border-color: rgba(242, 155, 212, 0.72);
+      color: #f3f3f4;
     }
     .tv-dot {
       width: 10px;
       height: 10px;
       border-radius: 50%;
-      background: #60a5fa;
-      box-shadow: 0 0 12px #60a5fa;
+      background: #f29bd4;
+      box-shadow: 0 0 12px #f29bd4;
       animation: pulse 1.8s infinite;
     }
     @keyframes pulse {
@@ -1866,7 +1866,7 @@ export async function renderTvPayScreenHtml(
       font-weight: 900;
       line-height: 1;
       letter-spacing: -0.04em;
-      color: #4ade80;
+      color: #d2d3d6;
       margin: 0 0 12px;
     }
     .tv-handle {
@@ -1876,10 +1876,10 @@ export async function renderTvPayScreenHtml(
       margin: 0 0 14px;
       word-break: break-word;
     }
-    .tv-handle .tld { color: #60a5fa; font-weight: 600; }
+    .tv-handle .tld { color: #f29bd4; font-weight: 600; }
     .tv-instruct {
       font-size: 1.15rem;
-      color: #cbd5e1;
+      color: #d4d5d8;
       margin: 0 0 22px;
       line-height: 1.5;
     }
@@ -1897,14 +1897,14 @@ export async function renderTvPayScreenHtml(
       border: 1px solid rgba(255, 255, 255, 0.25);
     }
     .tv-fiat-pill.apple { background: #000; color: #fff; }
-    .tv-fiat-pill.google { background: #fff; color: #0f172a; }
-    .tv-fiat-pill.passkey { background: rgba(77, 162, 255, 0.16); color: #dbeafe; border-color: rgba(77, 162, 255, 0.48); }
+    .tv-fiat-pill.google { background: #fff; color: #1e1a1f; }
+    .tv-fiat-pill.passkey { background: rgba(242, 155, 212, 0.16); color: #ececed; border-color: rgba(242, 155, 212, 0.48); }
     .tv-rails { display: flex; flex-wrap: wrap; gap: 8px; }
     .tv-rail {
       padding: 5px 11px;
       border-radius: 999px;
       border: 1px solid;
-      background: rgba(15, 23, 42, 0.72);
+      background: rgba(30, 26, 31, 0.72);
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       font-size: 0.78rem;
       font-weight: 700;
@@ -1916,25 +1916,25 @@ export async function renderTvPayScreenHtml(
       justify-content: space-between;
       gap: 12px;
       padding: 14px 32px 20px;
-      border-top: 1px solid rgba(148, 163, 184, 0.12);
+      border-top: 1px solid rgba(162, 164, 170, 0.12);
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       font-size: 0.8rem;
-      color: #94a3b8;
+      color: #a2a4aa;
     }
     .tv-bar-group { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
     .tv-chip {
       padding: 6px 12px;
       border-radius: 9px;
-      border: 1px solid rgba(148, 163, 184, 0.24);
-      background: rgba(15, 23, 42, 0.72);
-      color: #e2e8f0;
+      border: 1px solid rgba(162, 164, 170, 0.24);
+      background: rgba(30, 26, 31, 0.72);
+      color: #e8e8ea;
       text-decoration: none;
       font-family: inherit;
       font-size: 0.78rem;
       font-weight: 700;
       cursor: pointer;
     }
-    .tv-chip:hover, .tv-chip.active { border-color: #60a5fa; color: #fff; background: rgba(59, 130, 246, 0.22); }
+    .tv-chip:hover, .tv-chip.active { border-color: #f29bd4; color: #fff; background: rgba(220, 59, 160, 0.22); }
     .paid-overlay {
       position: fixed;
       inset: 0;
@@ -1945,7 +1945,7 @@ export async function renderTvPayScreenHtml(
       justify-content: center;
       text-align: center;
       padding: 32px;
-      background: radial-gradient(circle at center, rgba(22, 163, 74, 0.96), rgba(5, 46, 22, 0.98));
+      background: radial-gradient(circle at center, rgba(196, 39, 138, 0.96), rgba(27, 23, 28, 0.98));
       color: #ffffff;
     }
     .paid-overlay.show { display: flex; animation: fadeIn 0.25s ease-out; }
@@ -2187,78 +2187,78 @@ export function renderPartnersPortalHtml(partners: PartnerDomainSummary[] = []):
       margin: 0;
       min-height: 100vh;
       background:
-        radial-gradient(920px 520px at 15% 0%, rgba(77, 162, 255, 0.16), transparent 60%),
-        radial-gradient(680px 480px at 88% 92%, rgba(34, 197, 94, 0.11), transparent 55%),
-        #060913;
+        radial-gradient(920px 520px at 15% 0%, rgba(242, 155, 212, 0.16), transparent 60%),
+        radial-gradient(680px 480px at 88% 92%, rgba(210, 211, 214, 0.11), transparent 55%),
+        #0d0b0e;
       color: #f1f5f9;
       font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
       line-height: 1.55;
     }
     .top {
       position: sticky; top: 0; backdrop-filter: blur(16px);
-      background: rgba(6, 9, 19, 0.82); border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+      background: rgba(13, 11, 14, 0.82); border-bottom: 1px solid rgba(162, 164, 170, 0.16);
     }
     .top-in {
       max-width: 900px; margin: 0 auto; padding: 12px 20px;
       display: flex; align-items: center; justify-content: space-between;
     }
     .brand { display: inline-flex; align-items: center; gap: 8px; color: #fff; text-decoration: none; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 700; font-size: 0.88rem; }
-    .sq { width: 13px; height: 13px; border-radius: 3px; background: #4da2ff; border: 1.5px solid #fff; }
+    .sq { width: 13px; height: 13px; border-radius: 3px; background: #f29bd4; border: 1.5px solid #fff; }
     .nav { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 14px; font-size: 0.82rem; }
-    .nav a { color: #94a3b8; text-decoration: none; white-space: nowrap; }
+    .nav a { color: #a2a4aa; text-decoration: none; white-space: nowrap; }
     .nav a:hover { color: #fff; }
     main { max-width: 900px; margin: 0 auto; padding: 36px 20px 72px; display: flex; flex-direction: column; gap: 22px; }
     .hero {
       padding: 28px; border-radius: 22px;
-      background: linear-gradient(155deg, rgba(15, 23, 42, 0.9), rgba(15, 23, 42, 0.65));
-      border: 1px solid rgba(148, 163, 184, 0.22);
+      background: linear-gradient(155deg, rgba(30, 26, 31, 0.9), rgba(30, 26, 31, 0.65));
+      border: 1px solid rgba(162, 164, 170, 0.22);
     }
-    .kicker { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.74rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.1em; color: #4ade80; margin-bottom: 8px; }
+    .kicker { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.74rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.1em; color: #d2d3d6; margin-bottom: 8px; }
     h1 { margin: 0 0 10px; font-size: clamp(1.9rem, 4.5vw, 2.8rem); letter-spacing: -0.03em; line-height: 1.1; }
-    .lead { color: #cbd5e1; font-size: 1.02rem; margin: 0; max-width: 680px; }
+    .lead { color: #d4d5d8; font-size: 1.02rem; margin: 0; max-width: 680px; }
     .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
     .card {
       padding: 22px; border-radius: 18px;
-      background: rgba(12, 18, 36, 0.86);
-      border: 1px solid rgba(148, 163, 184, 0.18);
+      background: rgba(26, 22, 26, 0.86);
+      border: 1px solid rgba(162, 164, 170, 0.18);
     }
     .card h2 { margin: 0 0 10px; font-size: 1.12rem; letter-spacing: -0.02em; }
     .field { display: flex; flex-direction: column; gap: 5px; margin-bottom: 12px; }
-    .field label { font-size: 0.76rem; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.06em; }
+    .field label { font-size: 0.76rem; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: #a2a4aa; text-transform: uppercase; letter-spacing: 0.06em; }
     .field input, .field select {
-      padding: 10px 12px; border-radius: 10px; border: 1px solid rgba(148, 163, 184, 0.24);
-      background: #070b18; color: #fff; font-size: 0.9rem; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      padding: 10px 12px; border-radius: 10px; border: 1px solid rgba(162, 164, 170, 0.24);
+      background: #110e11; color: #fff; font-size: 0.9rem; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       outline: none;
     }
-    .field input:focus { border-color: #60a5fa; }
+    .field input:focus { border-color: #f29bd4; }
     .btn {
       display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-      padding: 10px 16px; border-radius: 10px; border: 1px solid rgba(148, 163, 184, 0.28);
-      background: rgba(30, 41, 59, 0.8); color: #fff; font-size: 0.85rem; font-weight: 700; cursor: pointer; text-decoration: none;
+      padding: 10px 16px; border-radius: 10px; border: 1px solid rgba(162, 164, 170, 0.28);
+      background: rgba(47, 40, 49, 0.8); color: #fff; font-size: 0.85rem; font-weight: 700; cursor: pointer; text-decoration: none;
     }
-    .btn.primary { background: linear-gradient(135deg, #2563eb, #3b82f6); border-color: rgba(147, 197, 253, 0.5); }
+    .btn.primary { background: #c4278a; border-color: rgba(242, 155, 212, 0.5); }
     .btn.sm { padding: 6px 10px; font-size: 0.76rem; }
     pre {
-      margin: 10px 0 0; padding: 14px; border-radius: 12px; background: #070b18;
-      border: 1px solid rgba(148, 163, 184, 0.18); overflow-x: auto;
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.78rem; color: #dbeafe;
+      margin: 10px 0 0; padding: 14px; border-radius: 12px; background: #110e11;
+      border: 1px solid rgba(162, 164, 170, 0.18); overflow-x: auto;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.78rem; color: #ececed;
     }
-    code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: #93c5fd; }
+    code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: #f29bd4; }
     .p-row {
       display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
-      padding: 12px 14px; border-radius: 12px; background: rgba(7, 11, 24, 0.75);
-      border: 1px solid rgba(148, 163, 184, 0.16); margin-top: 8px;
+      padding: 12px 14px; border-radius: 12px; background: rgba(17, 14, 17, 0.75);
+      border: 1px solid rgba(162, 164, 170, 0.16); margin-top: 8px;
     }
     .p-domain { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.94rem; font-weight: 800; color: #fff; }
-    .p-meta { font-size: 0.78rem; color: #94a3b8; }
+    .p-meta { font-size: 0.78rem; color: #a2a4aa; }
     .p-right { display: flex; align-items: center; gap: 8px; }
     .badge {
       padding: 4px 10px; border-radius: 999px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.72rem; font-weight: 700;
-      background: rgba(148, 163, 184, 0.14); color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.24);
+      background: rgba(162, 164, 170, 0.14); color: #d4d5d8; border: 1px solid rgba(162, 164, 170, 0.24);
     }
     .badge.live { background: rgba(34, 197, 94, 0.16); color: #86efac; border-color: rgba(74, 222, 128, 0.45); }
-    .status { margin-top: 10px; font-size: 0.82rem; color: #86efac; min-height: 1.2em; }
-    .empty { font-size: 0.86rem; color: #94a3b8; }
+    .status { margin-top: 10px; font-size: 0.82rem; color: #d2d3d6; min-height: 1.2em; }
+    .empty { font-size: 0.86rem; color: #a2a4aa; }
   </style>
 </head>
 <body>
@@ -2311,7 +2311,7 @@ export function renderPartnersPortalHtml(partners: PartnerDomainSummary[] = []):
 
       <section class="card">
         <h2>2. Bind Once on Ethereum Mainnet</h2>
-        <p style="font-size:0.86rem;color:#cbd5e1;margin-top:0">In <a href="https://app.ens.domains" target="_blank" rel="noopener" style="color:#93c5fd">app.ens.domains</a>, set your domain&rsquo;s resolver to Passki&rsquo;s live CCIP-Read <code>OffchainResolver</code>:</p>
+        <p style="font-size:0.86rem;color:#d4d5d8;margin-top:0">In <a href="https://app.ens.domains" target="_blank" rel="noopener" style="color:#f29bd4">app.ens.domains</a>, set your domain&rsquo;s resolver to Passki&rsquo;s live CCIP-Read <code>OffchainResolver</code>:</p>
         <pre id="resolver-box">${resolverAddr}</pre>
         <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">
           <button type="button" class="btn sm" id="copy-resolver">Copy Resolver Address</button>
@@ -2445,61 +2445,61 @@ export function renderPrivacyHtml(): string {
     body {
       margin: 0; min-height: 100vh;
       background:
-        radial-gradient(960px 540px at 15% 0%, rgba(77, 162, 255, 0.16), transparent 60%),
-        radial-gradient(720px 500px at 90% 90%, rgba(52, 211, 153, 0.12), transparent 58%),
-        #060913;
+        radial-gradient(960px 540px at 15% 0%, rgba(242, 155, 212, 0.16), transparent 60%),
+        radial-gradient(720px 500px at 90% 90%, rgba(210, 211, 214, 0.12), transparent 58%),
+        #0d0b0e;
       color: #f1f5f9;
       font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
       line-height: 1.62;
     }
     .top {
       position: sticky; top: 0; backdrop-filter: blur(16px);
-      background: rgba(6, 9, 19, 0.84); border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+      background: rgba(13, 11, 14, 0.84); border-bottom: 1px solid rgba(162, 164, 170, 0.16);
     }
     .top-in {
       max-width: 900px; margin: 0 auto; padding: 12px 20px;
       display: flex; align-items: center; justify-content: space-between;
     }
     .brand { display: inline-flex; align-items: center; gap: 8px; color: #fff; text-decoration: none; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 700; font-size: 0.88rem; }
-    .sq { width: 13px; height: 13px; border-radius: 3px; background: #4da2ff; border: 1.5px solid #fff; }
+    .sq { width: 13px; height: 13px; border-radius: 3px; background: #f29bd4; border: 1.5px solid #fff; }
     .nav { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 14px; font-size: 0.82rem; }
-    .nav a { color: #94a3b8; text-decoration: none; white-space: nowrap; }
+    .nav a { color: #a2a4aa; text-decoration: none; white-space: nowrap; }
     .nav a:hover { color: #fff; }
     main { max-width: 900px; margin: 0 auto; padding: 40px 20px 80px; display: flex; flex-direction: column; gap: 22px; }
     .hero {
       padding: 30px 28px; border-radius: 22px;
-      background: linear-gradient(155deg, rgba(15, 23, 42, 0.9), rgba(15, 23, 42, 0.65));
-      border: 1px solid rgba(148, 163, 184, 0.22);
+      background: linear-gradient(155deg, rgba(30, 26, 31, 0.9), rgba(30, 26, 31, 0.65));
+      border: 1px solid rgba(162, 164, 170, 0.22);
     }
-    .kicker { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.74rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.12em; color: #4ade80; margin-bottom: 10px; }
+    .kicker { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.74rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.12em; color: #d2d3d6; margin-bottom: 10px; }
     h1 { margin: 0 0 12px; font-size: clamp(1.9rem, 4.8vw, 2.9rem); letter-spacing: -0.035em; line-height: 1.1; }
-    .lead { margin: 0; color: #cbd5e1; font-size: 1.04rem; max-width: 720px; }
+    .lead { margin: 0; color: #d4d5d8; font-size: 1.04rem; max-width: 720px; }
     .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
     .card {
       padding: 22px; border-radius: 18px;
-      background: rgba(12, 18, 36, 0.88);
-      border: 1px solid rgba(148, 163, 184, 0.2);
+      background: rgba(26, 22, 26, 0.88);
+      border: 1px solid rgba(162, 164, 170, 0.2);
     }
-    .c-tag { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: #60a5fa; margin-bottom: 8px; }
+    .c-tag { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: #f29bd4; margin-bottom: 8px; }
     .card h2 { margin: 0 0 8px; font-size: 1.12rem; letter-spacing: -0.02em; }
-    .card p { margin: 0; font-size: 0.88rem; color: #cbd5e1; }
-    .card code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: #93c5fd; font-size: 0.82rem; }
+    .card p { margin: 0; font-size: 0.88rem; color: #d4d5d8; }
+    .card code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: #f29bd4; font-size: 0.82rem; }
     .guarantee {
       padding: 24px 26px; border-radius: 20px;
-      background: linear-gradient(135deg, rgba(22, 163, 74, 0.16), rgba(15, 23, 42, 0.9));
-      border: 1px solid rgba(74, 222, 128, 0.38);
+      background: linear-gradient(135deg, rgba(196, 39, 138, 0.16), rgba(30, 26, 31, 0.9));
+      border: 1px solid rgba(210, 211, 214, 0.38);
       display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px;
     }
     .guarantee h2 { margin: 0 0 6px; font-size: 1.18rem; }
-    .guarantee p { margin: 0; font-size: 0.88rem; color: #cbd5e1; max-width: 600px; }
+    .guarantee p { margin: 0; font-size: 0.88rem; color: #d4d5d8; max-width: 600px; }
     .btn {
       display: inline-flex; align-items: center; justify-content: center;
-      padding: 11px 18px; border-radius: 12px; border: 1px solid rgba(147, 197, 253, 0.5);
-      background: linear-gradient(135deg, #2563eb, #3b82f6); color: #fff;
+      padding: 11px 18px; border-radius: 12px; border: 1px solid rgba(242, 155, 212, 0.5);
+      background: #c4278a; color: #fff;
       font-size: 0.86rem; font-weight: 700; text-decoration: none;
     }
-    footer { text-align: center; font-size: 0.78rem; color: #64748b; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-    footer a { color: #94a3b8; text-decoration: none; }
+    footer { text-align: center; font-size: 0.78rem; color: #72757d; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    footer a { color: #a2a4aa; text-decoration: none; }
   </style>
 </head>
 <body>

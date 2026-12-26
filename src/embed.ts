@@ -65,7 +65,7 @@ iframe.id = 'ski-embed-frame';
 iframe.src = `${SKI_ORIGIN}/embed${script?.dataset.name ? `?name=${encodeURIComponent(script.dataset.name)}` : ''}`;
 iframe.allow = 'clipboard-write';
 iframe.loading = 'lazy';
-iframe.style.cssText = 'width:100%;height:100%;border:none;background:#0a0a1a';
+iframe.style.cssText = 'width:100%;height:100%;border:none;background:#100e10';
 wrap.appendChild(iframe);
 
 // ── Toggle button ──
@@ -74,10 +74,10 @@ const btn = document.createElement('button');
 btn.id = 'ski-embed-toggle';
 btn.title = 'SKI — once, everywhere';
 btn.setAttribute('aria-label', 'Open SKI');
-btn.style.cssText = `position:fixed;${config.position.includes('top')?'top:12px':'bottom:12px'};${config.position.includes('right')?'right:12px':'left:12px'};z-index:${config.zIndex + 1};width:44px;height:44px;border:1px solid rgba(77,162,255,0.3);border-radius:50%;background:rgba(10,14,28,0.9);backdrop-filter:blur(8px);cursor:pointer;display:flex;align-items:center;justify-content:center;transition:all 0.2s;padding:0`;
-btn.innerHTML = `<svg width="24" height="24" viewBox="0 0 100 100"><circle cx="50" cy="50" r="45" fill="#0a1a2e" stroke="#4da2ff" stroke-width="3"/><text x="50" y="62" text-anchor="middle" fill="#4da2ff" font-size="32" font-weight="bold" font-family="system-ui">SKI</text></svg>`;
-btn.addEventListener('mouseenter', () => { btn.style.borderColor = 'rgba(77,162,255,0.6)'; btn.style.boxShadow = '0 0 16px rgba(77,162,255,0.25)'; });
-btn.addEventListener('mouseleave', () => { btn.style.borderColor = 'rgba(77,162,255,0.3)'; btn.style.boxShadow = 'none'; });
+btn.style.cssText = `position:fixed;${config.position.includes('top')?'top:12px':'bottom:12px'};${config.position.includes('right')?'right:12px':'left:12px'};z-index:${config.zIndex + 1};width:44px;height:44px;border:1px solid rgba(242,155,212,0.3);border-radius:50%;background:rgba(18, 16, 18,0.9);backdrop-filter:blur(8px);cursor:pointer;display:flex;align-items:center;justify-content:center;transition:all 0.2s;padding:0`;
+btn.innerHTML = `<svg width="24" height="24" viewBox="0 0 100 100"><circle cx="50" cy="50" r="45" fill="#121013" stroke="#dc3ba0" stroke-width="3"/><text x="50" y="62" text-anchor="middle" fill="#f29bd4" font-size="32" font-weight="bold" font-family="system-ui">SKI</text></svg>`;
+btn.addEventListener('mouseenter', () => { btn.style.borderColor = 'rgba(242,155,212,0.6)'; btn.style.boxShadow = '0 0 16px rgba(242,155,212,0.25)'; });
+btn.addEventListener('mouseleave', () => { btn.style.borderColor = 'rgba(242,155,212,0.3)'; btn.style.boxShadow = 'none'; });
 
 let open = false;
 btn.addEventListener('click', () => {
