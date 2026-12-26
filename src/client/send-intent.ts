@@ -102,20 +102,20 @@ export function showSendIntentDialog(opts: {
     wrap.id = 'ski-send-intent';
     wrap.setAttribute('role', 'dialog');
     wrap.setAttribute('aria-modal', 'true');
-    wrap.style.cssText = 'position:fixed;inset:0;z-index:2147483000;display:flex;align-items:center;justify-content:center;background:rgba(2,6,15,.72);font:15px/1.5 Inter,system-ui,sans-serif;color:#eef2f7';
+    wrap.style.cssText = 'position:fixed;inset:0;z-index:2147483000;display:flex;align-items:center;justify-content:center;background:rgba(9,8,9,.72);font:15px/1.5 Inter,system-ui,sans-serif;color:#eef2f7';
     wrap.innerHTML = `
-      <div style="width:min(420px,calc(100vw - 32px));background:#0d111b;border:1px solid rgba(148,163,184,.25);border-radius:16px;padding:20px">
-        <div style="font:700 .72rem ui-monospace,monospace;letter-spacing:.1em;color:#7dd3a8;margin-bottom:8px">${toBase ? 'SEND TO BASE' : 'SEND LINK'}</div>
+      <div style="width:min(420px,calc(100vw - 32px));background:#151216;border:1px solid rgba(162,164,170,.25);border-radius:16px;padding:20px">
+        <div style="font:700 .72rem ui-monospace,monospace;letter-spacing:.1em;color:#d2d3d6;margin-bottom:8px">${toBase ? 'SEND TO BASE' : 'SEND LINK'}</div>
         <div style="font-size:1.6rem;font-weight:700;margin-bottom:12px">${esc(intent.amount)} ${esc(intent.coin)}</div>
-        <div style="font-size:.85rem;color:#8f9bb0">To</div>
+        <div style="font-size:.85rem;color:#9b9da4">To</div>
         <div id="ski-si-to" style="margin-bottom:4px">${esc(intent.to)}</div>
-        <div id="ski-si-addr" style="font:.78rem ui-monospace,monospace;color:#8f9bb0;word-break:break-all;margin-bottom:12px">${toBase ? 'checking Circle\u2019s fee…' : 'resolving…'}</div>
-        <div style="font-size:.85rem;color:#8f9bb0">From</div>
-        <div style="font:.78rem ui-monospace,monospace;color:#8f9bb0;word-break:break-all;margin-bottom:16px">${esc(from)}</div>
+        <div id="ski-si-addr" style="font:.78rem ui-monospace,monospace;color:#9b9da4;word-break:break-all;margin-bottom:12px">${toBase ? 'checking Circle\u2019s fee…' : 'resolving…'}</div>
+        <div style="font-size:.85rem;color:#9b9da4">From</div>
+        <div style="font:.78rem ui-monospace,monospace;color:#9b9da4;word-break:break-all;margin-bottom:16px">${esc(from)}</div>
         <div id="ski-si-status" style="font-size:.85rem;min-height:1.3em;margin-bottom:12px"></div>
         <div style="display:flex;gap:10px;justify-content:flex-end">
-          <button type="button" id="ski-si-cancel" style="padding:10px 16px;border-radius:10px;border:1px solid rgba(148,163,184,.3);background:none;color:#eef2f7;cursor:pointer">Cancel</button>
-          <button type="button" id="ski-si-send" disabled style="padding:10px 18px;border-radius:10px;border:0;background:#2f855a;color:#fff;font-weight:700;cursor:pointer;opacity:.5">Send</button>
+          <button type="button" id="ski-si-cancel" style="padding:10px 16px;border-radius:10px;border:1px solid rgba(162,164,170,.3);background:none;color:#eef2f7;cursor:pointer">Cancel</button>
+          <button type="button" id="ski-si-send" disabled style="padding:10px 18px;border-radius:10px;border:0;background:#c4278a;color:#fff;font-weight:700;cursor:pointer;opacity:.5">Send</button>
         </div>
       </div>`;
     document.body.appendChild(wrap);
@@ -155,7 +155,7 @@ export function showSendIntentDialog(opts: {
       if (!target) return;
       sendBtn.disabled = true;
       sendBtn.textContent = 'Signing…';
-      status.style.color = '#8f9bb0';
+      status.style.color = '#9b9da4';
       status.textContent = 'Confirm in your wallet';
       try {
         if (toBase) {
@@ -163,11 +163,11 @@ export function showSendIntentDialog(opts: {
           sendBtn.textContent = 'Sent';
           ($('ski-si-cancel') as HTMLButtonElement).textContent = 'Close';
           // The USDC has left Sui: from here never offer Send again, whatever the wait says.
-          status.innerHTML = `Sent from Sui. Waiting for Circle to deliver it on Base\u2026 <a href="https://suiscan.xyz/mainnet/tx/${esc(burn)}" target="_blank" rel="noopener" style="color:#9cc7ff">Track it on Sui</a>`;
+          status.innerHTML = `Sent from Sui. Waiting for Circle to deliver it on Base\u2026 <a href="https://suiscan.xyz/mainnet/tx/${esc(burn)}" target="_blank" rel="noopener" style="color:#f29bd4">Track it on Sui</a>`;
           try {
             const hash = await opts.base!.wait(burn);
             status.style.color = '#7dd3a8';
-            status.innerHTML = `Delivered on Base. <a href="https://basescan.org/tx/${esc(hash)}" target="_blank" rel="noopener" style="color:#9cc7ff">View transaction</a>`;
+            status.innerHTML = `Delivered on Base. <a href="https://basescan.org/tx/${esc(hash)}" target="_blank" rel="noopener" style="color:#f29bd4">View transaction</a>`;
             opts.toast?.(`Sent ${intent.amount} USDC to Base`);
           } catch (err) { status.textContent = err instanceof Error ? err.message : String(err); }
           return;
@@ -176,7 +176,7 @@ export function showSendIntentDialog(opts: {
         status.style.color = '#7dd3a8';
         // WaaP can report success with an empty digest; only link a real one.
         status.innerHTML = digest
-          ? `Sent. <a href="https://suiscan.xyz/mainnet/tx/${esc(digest)}" target="_blank" rel="noopener" style="color:#9cc7ff">View transaction</a>`
+          ? `Sent. <a href="https://suiscan.xyz/mainnet/tx/${esc(digest)}" target="_blank" rel="noopener" style="color:#f29bd4">View transaction</a>`
           : 'Sent. Check your wallet activity for the transaction.';
         sendBtn.textContent = 'Sent';
         ($('ski-si-cancel') as HTMLButtonElement).textContent = 'Close';

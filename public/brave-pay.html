@@ -10,22 +10,22 @@
   <link rel="icon" href="./assets/ski-192.png" type="image/png">
   <style>
     :root {
-      --bg: #0d1117;
-      --bg-deep: #080b10;
-      --surface: #161b22;
-      --surface-elevated: #1c222d;
-      --surface-code: #0b0f16;
-      --border: rgba(163, 184, 211, 0.16);
-      --border-strong: rgba(163, 184, 211, 0.28);
-      --text: #e6ebf5;
-      --text-secondary: #c8cde0;
-      --muted: #8b949e;
+      --bg: #131014;
+      --bg-deep: #0c0a0c;
+      --surface: #1e191f;
+      --surface-elevated: #272128;
+      --surface-code: #120f12;
+      --border: rgba(184, 185, 190, 0.16);
+      --border-strong: rgba(184, 185, 190, 0.28);
+      --text: #ededee;
+      --text-secondary: #d2d3d6;
+      --muted: #8f929a;
       --green: #00d26a;
       --green-soft: rgba(0, 210, 106, 0.12);
       --green-border: rgba(0, 210, 106, 0.38);
-      --blue: #4da2ff;
-      --blue-soft: rgba(77, 162, 255, 0.12);
-      --blue-border: rgba(77, 162, 255, 0.36);
+      --blue: #f29bd4;
+      --blue-soft: rgba(242, 155, 212, 0.12);
+      --blue-border: rgba(242, 155, 212, 0.36);
       --red: #f87171;
       --red-deep: #ef4444;
       --red-soft: rgba(239, 68, 68, 0.12);
@@ -33,7 +33,7 @@
       --amber: #f7931a;
       --amber-soft: rgba(247, 147, 26, 0.13);
       --amber-border: rgba(247, 147, 26, 0.42);
-      --purple: #a78bfa;
+      --purple: #f29bd4;
       --rose: #ee2b5b;
       --radius-lg: 14px;
       --radius-md: 10px;
@@ -58,8 +58,8 @@
 
     body {
       background-image:
-        radial-gradient(900px 420px at 15% -5%, rgba(77, 162, 255, 0.08), transparent 60%),
-        radial-gradient(760px 380px at 85% 0%, rgba(0, 210, 106, 0.07), transparent 55%);
+        radial-gradient(900px 420px at 15% -5%, rgba(242, 155, 212, 0.08), transparent 60%),
+        radial-gradient(760px 380px at 85% 0%, rgba(196, 39, 138, 0.07), transparent 55%);
       min-height: 100vh;
     }
 
@@ -103,7 +103,7 @@
       width: 34px;
       height: 34px;
       border-radius: 9px;
-      background: #141424;
+      background: #1e191f;
       border: 1px solid var(--border-strong);
       display: grid;
       place-items: center;
@@ -273,7 +273,7 @@
     }
     .btn:hover:not(:disabled) {
       border-color: var(--blue);
-      background: #222a38;
+      background: #302832;
     }
     .btn:active:not(:disabled) {
       transform: translateY(1px);
@@ -284,15 +284,14 @@
     }
 
     .btn-primary {
-      background: var(--green);
-      color: #06130b;
-      border-color: var(--green);
+      background: #c4278a;
+      color: #fff;
+      border-color: #c4278a;
       font-weight: 700;
     }
     .btn-primary:hover:not(:disabled) {
-      background: #14e67b;
-      border-color: #14e67b;
-      color: #06130b;
+      background: #b0247a;
+      border-color: #f29bd4;
     }
 
     .btn-danger {
@@ -391,7 +390,7 @@
     }
     .wallet-card.is-brave {
       border-color: var(--amber-border);
-      background: linear-gradient(180deg, rgba(247, 147, 26, 0.08), rgba(8, 11, 16, 0.96));
+      background: linear-gradient(180deg, rgba(247, 147, 26, 0.08), rgba(12, 10, 12, 0.96));
     }
 
     .wallet-head {
@@ -745,7 +744,7 @@
     .alert-note.good {
       border-color: var(--green-border);
       background: var(--green-soft);
-      color: #86efac;
+      color: #7ee2a8;
     }
     .alert-note.warn {
       border-color: var(--amber-border);
@@ -772,7 +771,7 @@
       font-size: 11px;
       line-height: 1.45;
       overflow-x: auto;
-      color: #c9d1d9;
+      color: #cfd0d3;
       max-height: 260px;
     }
 
@@ -1021,7 +1020,7 @@
       font-size: 11px;
       line-height: 1.45;
       overflow-x: auto;
-      color: #c9d1d9;
+      color: #cfd0d3;
       max-height: 300px;
     }
   </style>
@@ -1032,8 +1031,8 @@
       <div class="brand">
         <div class="brand-mark" aria-hidden="true">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
-            <path d="M12 2L21 12L12 22L3 12L12 2Z" fill="#00d26a" fill-opacity="0.2" stroke="#00d26a" stroke-width="2"/>
-            <path d="M12 7L16.5 12L12 17L7.5 12L12 7Z" fill="#00d26a"/>
+            <path d="M12 2L21 12L12 22L3 12L12 2Z" fill="#c4278a" fill-opacity="0.2" stroke="#c4278a" stroke-width="2"/>
+            <path d="M12 7L16.5 12L12 17L7.5 12L12 7Z" fill="#c4278a"/>
           </svg>
         </div>
         <div>
@@ -2176,7 +2175,7 @@ curl -s -X POST https://passki.xyz/mcp \
         merchantNodes.forEach(function (m) {
           lines +=
             '<line x1="250" y1="36" x2="' + m.x + '" y2="104" stroke="' +
-            (m.active ? '#ef4444' : 'rgba(163,184,211,0.18)') +
+            (m.active ? '#ef4444' : 'rgba(184,185,190,0.18)') +
             '" stroke-width="' + (m.active ? '2.2' : '1.2') +
             '" stroke-dasharray="' + (m.active ? '' : '4 4') + '"/>';
         });
@@ -2196,9 +2195,9 @@ curl -s -X POST https://passki.xyz/mcp \
           escapeHtml(shortHex(state.staticAddress, 8, 6)) + ' (STATIC)</text>';
 
         merchantNodes.forEach(function (m) {
-          const fill = m.active ? '#241418' : '#111620';
-          const stroke = m.active ? '#f87171' : 'rgba(163,184,211,0.28)';
-          const txt = m.active ? '#fecaca' : '#8b949e';
+          const fill = m.active ? '#241418' : '#1a161b';
+          const stroke = m.active ? '#f87171' : 'rgba(184,185,190,0.28)';
+          const txt = m.active ? '#fecaca' : '#8f929a';
           nodes +=
             '<rect x="' + (m.x - 62) + '" y="104" width="124" height="32" rx="7" fill="' + fill + '" stroke="' + stroke + '" stroke-width="1.4"/>' +
             '<text x="' + m.x + '" y="124" text-anchor="middle" fill="' + txt + '" font-size="11" font-family="sans-serif" font-weight="600">' +
@@ -2226,22 +2225,22 @@ curl -s -X POST https://passki.xyz/mcp \
         cols.forEach(function (c, idx) {
           const active = idx < done && c.run;
           const topLabel = active ? shortHex(c.run.stealthAddress, 6, 4) : 'ephemeral #' + (idx + 1);
-          const stroke = active ? '#00d26a' : 'rgba(163,184,211,0.25)';
-          const fillTop = active ? '#0d261a' : '#111620';
-          const fillBot = active ? '#102119' : '#111620';
-          const txt = active ? '#86efac' : '#8b949e';
+          const stroke = active ? '#c4278a' : 'rgba(184,185,190,0.25)';
+          const fillTop = active ? '#1b171c' : '#1a161b';
+          const fillBot = active ? '#1a161b' : '#1a161b';
+          const txt = active ? '#d2d3d6' : '#8f929a';
 
           svgBody +=
             '<line x1="' + c.x + '" y1="42" x2="' + c.x + '" y2="104" stroke="' + stroke + '" stroke-width="' + (active ? '2.2' : '1.2') + '" stroke-dasharray="' + (active ? '' : '4 4') + '"/>' +
             '<rect x="' + (c.x - 62) + '" y="10" width="124" height="32" rx="7" fill="' + fillTop + '" stroke="' + stroke + '" stroke-width="1.4"/>' +
             '<text x="' + c.x + '" y="30" text-anchor="middle" fill="' + txt + '" font-size="10.5" font-family="monospace">' + escapeHtml(topLabel) + '</text>' +
             '<rect x="' + (c.x - 62) + '" y="104" width="124" height="32" rx="7" fill="' + fillBot + '" stroke="' + stroke + '" stroke-width="1.4"/>' +
-            '<text x="' + c.x + '" y="124" text-anchor="middle" fill="' + (active ? '#e6ebf5' : '#8b949e') + '" font-size="11" font-family="sans-serif" font-weight="600">' + escapeHtml(c.label) + '</text>';
+            '<text x="' + c.x + '" y="124" text-anchor="middle" fill="' + (active ? '#ededee' : '#8f929a') + '" font-size="11" font-family="sans-serif" font-weight="600">' + escapeHtml(c.label) + '</text>';
 
           if (active) {
             svgBody +=
-              '<rect x="' + (c.x - 28) + '" y="62" width="56" height="18" rx="4" fill="#080b10" stroke="rgba(0,210,106,0.45)"/>' +
-              '<text x="' + c.x + '" y="74" text-anchor="middle" fill="#00d26a" font-size="9.5" font-family="monospace">x402 402</text>';
+              '<rect x="' + (c.x - 28) + '" y="62" width="56" height="18" rx="4" fill="#0c0a0c" stroke="rgba(196,39,138,0.45)"/>' +
+              '<text x="' + c.x + '" y="74" text-anchor="middle" fill="#c4278a" font-size="9.5" font-family="monospace">x402 402</text>';
           }
         });
 

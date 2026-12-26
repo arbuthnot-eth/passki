@@ -207,21 +207,21 @@ export function showBuyCallsDialog(o: {
   wrap.setAttribute('role', 'dialog');
   wrap.setAttribute('aria-modal', 'true');
   wrap.setAttribute('aria-label', 'Buy 100 DeepSeek calls');
-  wrap.style.cssText = 'position:fixed;inset:0;z-index:2147483000;display:flex;align-items:center;justify-content:center;background:rgba(2,6,15,.72);font:15px/1.5 Inter,system-ui,sans-serif;color:#eef2f7';
-  const btn = 'padding:10px 16px;border-radius:10px;border:1px solid rgba(148,163,184,.3);background:none;color:#eef2f7;cursor:pointer';
+  wrap.style.cssText = 'position:fixed;inset:0;z-index:2147483000;display:flex;align-items:center;justify-content:center;background:rgba(9,8,9,.72);font:15px/1.5 Inter,system-ui,sans-serif;color:#eef2f7';
+  const btn = 'padding:10px 16px;border-radius:10px;border:1px solid rgba(162,164,170,.3);background:none;color:#eef2f7;cursor:pointer';
   wrap.innerHTML = `
-    <div style="box-sizing:border-box;width:min(440px,calc(100vw - 32px));max-height:calc(100vh - 32px);overflow:auto;background:#0d111b;border:1px solid rgba(148,163,184,.25);border-radius:16px;padding:20px">
-      <div style="font:700 .72rem ui-monospace,monospace;letter-spacing:.1em;color:#7dd3a8;margin-bottom:8px">DEEPSEEK V4.1 FLASH 1214</div>
+    <div style="box-sizing:border-box;width:min(440px,calc(100vw - 32px));max-height:calc(100vh - 32px);overflow:auto;background:#151216;border:1px solid rgba(162,164,170,.25);border-radius:16px;padding:20px">
+      <div style="font:700 .72rem ui-monospace,monospace;letter-spacing:.1em;color:#d2d3d6;margin-bottom:8px">DEEPSEEK V4.1 FLASH 1214</div>
       <div style="font-size:1.6rem;font-weight:700">100 calls for 0.50 USDC</div>
-      <div style="font-size:.85rem;color:#8f9bb0;margin-bottom:12px">Pay once on Sui. Good for 30 days. No account, no API key. Your calls are kept in this browser until you copy the secret.</div>
+      <div style="font-size:.85rem;color:#9b9da4;margin-bottom:12px">Pay once on Sui. Good for 30 days. No account, no API key. Your calls are kept in this browser until you copy the secret.</div>
       <div id="ski-bc-have" style="margin-bottom:12px"></div>
-      <div style="font-size:.85rem;color:#8f9bb0">From</div>
-      <div style="font:.78rem ui-monospace,monospace;color:#8f9bb0;word-break:break-all;margin-bottom:12px">${esc(o.from)}</div>
+      <div style="font-size:.85rem;color:#9b9da4">From</div>
+      <div style="font:.78rem ui-monospace,monospace;color:#9b9da4;word-break:break-all;margin-bottom:12px">${esc(o.from)}</div>
       <div id="ski-bc-status" role="status" style="font-size:.85rem;min-height:1.3em;margin-bottom:12px"></div>
       <button type="button" id="ski-bc-details" hidden style="${btn};margin-bottom:12px">Copy payment details</button>
       <div style="display:flex;gap:10px;justify-content:flex-end">
         <button type="button" id="ski-bc-close" style="${btn}">Close</button>
-        <button type="button" id="ski-bc-buy" disabled style="padding:10px 18px;border-radius:10px;border:0;background:#2f855a;color:#fff;font-weight:700;cursor:pointer;opacity:.5">Buy 100 calls</button>
+        <button type="button" id="ski-bc-buy" disabled style="padding:10px 18px;border-radius:10px;border:0;background:#c4278a;color:#fff;font-weight:700;cursor:pointer;opacity:.5">Buy 100 calls</button>
       </div>
     </div>`;
   document.body.appendChild(wrap);
@@ -234,7 +234,7 @@ export function showBuyCallsDialog(o: {
   $('ski-bc-close').addEventListener('click', close);
   wrap.addEventListener('click', (e) => { if (e.target === wrap) close(); });
 
-  const say = (text: string, color = '#8f9bb0') => { $('ski-bc-status').textContent = text; $('ski-bc-status').style.color = color; };
+  const say = (text: string, color = '#9b9da4') => { $('ski-bc-status').textContent = text; $('ski-bc-status').style.color = color; };
   const button = (text: string, on: boolean) => { buyBtn.textContent = text; buyBtn.disabled = !on; buyBtn.style.opacity = on ? '1' : '.5'; };
   const copy = async (el: HTMLElement, text: string) => {
     const label = (el.dataset.label ??= el.textContent ?? '');
@@ -258,9 +258,9 @@ export function showBuyCallsDialog(o: {
     const actions = secret
       ? `<div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" data-copy="secret" style="${btn}">Copy secret</button><button type="button" data-copy="curl" style="${btn}">Copy example command</button></div>`
       : '';
-    $('ski-bc-have').innerHTML = `<div style="border:1px solid rgba(125,211,168,.4);border-radius:12px;padding:12px">
+    $('ski-bc-have').innerHTML = `<div style="border:1px solid rgba(210,211,214,.4);border-radius:12px;padding:12px">
       <div style="font-weight:700;color:#7dd3a8">${Number(b.callsLeft)} calls ready</div>
-      <div style="font-size:.85rem;color:#8f9bb0;margin-bottom:8px">Until ${esc(new Date(b.expiresAt).toLocaleDateString())}. Save your secret somewhere safe: it can\u2019t be recovered, and anyone who has it can use your calls.</div>
+      <div style="font-size:.85rem;color:#9b9da4;margin-bottom:8px">Until ${esc(new Date(b.expiresAt).toLocaleDateString())}. Save your secret somewhere safe: it can\u2019t be recovered, and anyone who has it can use your calls.</div>
       ${actions}</div>`;
     if (secret) {
       for (const el of $('ski-bc-have').querySelectorAll<HTMLButtonElement>('[data-copy]')) el.addEventListener('click', () => void copy(el, el.dataset.copy === 'curl' ? curlFor(secret, n.origin) : secret));

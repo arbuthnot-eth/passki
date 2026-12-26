@@ -28,22 +28,22 @@ export function renderSpendPageHtml(rawHandle?: string | null): string {
   <style>
     * { box-sizing: border-box; }
     :root {
-      --bg: #060913;
-      --surface: #0d1324;
-      --surface-2: #080d1a;
-      --border: rgba(148, 163, 184, 0.2);
+      --bg: #0d0b0e;
+      --surface: #1a161b;
+      --surface-2: #120f13;
+      --border: rgba(162, 164, 170, 0.2);
       --text: #f1f5f9;
-      --muted: #94a3b8;
-      --blue: #4da2ff;
-      --green: #34d399;
+      --muted: #a2a4aa;
+      --blue: #f29bd4;
+      --green: #f29bd4;
       --amber: #fbbf24;
       --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     }
     body {
       margin: 0; min-height: 100vh;
       background:
-        radial-gradient(880px 460px at 15% 0%, rgba(52, 211, 153, 0.14), transparent 58%),
-        radial-gradient(760px 500px at 88% 92%, rgba(77, 162, 255, 0.14), transparent 58%),
+        radial-gradient(880px 460px at 15% 0%, rgba(210, 211, 214, 0.14), transparent 58%),
+        radial-gradient(760px 500px at 88% 92%, rgba(242, 155, 212, 0.14), transparent 58%),
         var(--bg);
       color: var(--text);
       font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
@@ -51,7 +51,7 @@ export function renderSpendPageHtml(rawHandle?: string | null): string {
     }
     .top {
       position: sticky; top: 0; z-index: 20; backdrop-filter: blur(16px);
-      background: rgba(6, 9, 19, 0.86); border-bottom: 1px solid var(--border);
+      background: rgba(13, 11, 14, 0.86); border-bottom: 1px solid var(--border);
     }
     .top-in {
       max-width: 960px; margin: 0 auto; padding: 11px 16px;
@@ -67,12 +67,12 @@ export function renderSpendPageHtml(rawHandle?: string | null): string {
 
     .hero {
       padding: 22px; border-radius: 20px;
-      background: linear-gradient(155deg, rgba(15, 23, 42, 0.92), rgba(15, 23, 42, 0.68));
-      border: 1px solid rgba(52, 211, 153, 0.34);
+      background: linear-gradient(155deg, rgba(30, 26, 31, 0.92), rgba(30, 26, 31, 0.68));
+      border: 1px solid rgba(210, 211, 214, 0.34);
     }
     .kicker { font-family: var(--mono); font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.1em; color: var(--green); margin-bottom: 6px; }
     h1 { margin: 0 0 8px; font-size: clamp(1.55rem, 4.5vw, 2.35rem); letter-spacing: -0.03em; line-height: 1.1; }
-    .lead { margin: 0 0 14px; color: #cbd5e1; font-size: 0.92rem; max-width: 680px; }
+    .lead { margin: 0 0 14px; color: #d4d5d8; font-size: 0.92rem; max-width: 680px; }
 
     .identity-bar {
       display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
@@ -84,17 +84,17 @@ export function renderSpendPageHtml(rawHandle?: string | null): string {
     }
     .pill {
       padding: 4px 10px; border-radius: 999px; font-family: var(--mono); font-size: 0.72rem; font-weight: 700;
-      background: rgba(52, 211, 153, 0.12); border: 1px solid rgba(52, 211, 153, 0.38); color: #86efac;
+      background: rgba(210, 211, 214, 0.12); border: 1px solid rgba(210, 211, 214, 0.38); color: #d2d3d6;
     }
     .btn {
       display: inline-flex; align-items: center; justify-content: center; gap: 6px;
       padding: 9px 14px; border-radius: 11px; border: 1px solid var(--border);
-      background: rgba(30, 41, 59, 0.85); color: #fff; font-size: 0.82rem; font-weight: 700;
+      background: rgba(47, 40, 49, 0.85); color: #fff; font-size: 0.82rem; font-weight: 700;
       cursor: pointer; text-decoration: none;
     }
-    .btn:hover { border-color: #93c5fd; }
-    .btn.primary { background: linear-gradient(135deg, #16a34a, #22c55e); color: #03150a; border-color: rgba(134, 239, 172, 0.6); font-weight: 800; }
-    .btn.blue { background: linear-gradient(135deg, #2563eb, #3b82f6); border-color: rgba(147, 197, 253, 0.5); }
+    .btn:hover { border-color: #f29bd4; }
+    .btn.primary { background: #c4278a; color: #fff; border-color: rgba(242, 155, 212, 0.5); font-weight: 800; }
+    .btn.blue { background: #c4278a; border-color: rgba(242, 155, 212, 0.5); }
     .btn.sm { padding: 6px 11px; font-size: 0.75rem; }
 
     .card {
@@ -113,9 +113,9 @@ export function renderSpendPageHtml(rawHandle?: string | null): string {
     .quick-stores { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 16px; }
     .store-chip {
       padding: 6px 12px; border-radius: 999px; border: 1px solid var(--border);
-      background: rgba(15, 23, 42, 0.72); color: #e2e8f0; font-size: 0.78rem; font-weight: 700; cursor: pointer;
+      background: rgba(30, 26, 31, 0.72); color: #e8e8ea; font-size: 0.78rem; font-weight: 700; cursor: pointer;
     }
-    .store-chip:hover, .store-chip.active { border-color: var(--green); background: rgba(52, 211, 153, 0.16); color: #fff; }
+    .store-chip:hover, .store-chip.active { border-color: var(--green); background: rgba(196, 39, 138, 0.28); color: #fff; }
 
     .results-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
     .brand-tile {
@@ -130,7 +130,7 @@ export function renderSpendPageHtml(rawHandle?: string | null): string {
     }
     .brand-name { font-size: 0.92rem; font-weight: 800; color: #fff; }
     .brand-cat { font-family: var(--mono); font-size: 0.7rem; color: var(--muted); }
-    .brand-range { font-family: var(--mono); font-size: 0.74rem; color: #86efac; }
+    .brand-range { font-family: var(--mono); font-size: 0.74rem; color: #d2d3d6; }
 
     .quotes-box {
       margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border);
@@ -140,19 +140,19 @@ export function renderSpendPageHtml(rawHandle?: string | null): string {
       padding: 12px 14px; border-radius: 12px; background: var(--surface-2); border: 1px solid var(--border); margin-top: 8px;
     }
     .q-title { font-size: 0.88rem; font-weight: 700; color: #fff; }
-    .q-sub { font-family: var(--mono); font-size: 0.74rem; color: #93c5fd; }
+    .q-sub { font-family: var(--mono); font-size: 0.74rem; color: #f29bd4; }
 
     .samsung-card {
       display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px;
       padding: 20px; border-radius: 18px;
-      background: linear-gradient(135deg, rgba(37, 99, 235, 0.2), rgba(15, 23, 42, 0.92));
-      border: 1px solid rgba(96, 165, 250, 0.42);
+      background: linear-gradient(135deg, rgba(220, 59, 160, 0.2), rgba(30, 26, 31, 0.92));
+      border: 1px solid rgba(242, 155, 212, 0.42);
     }
     .samsung-card h2 { margin: 0 0 6px; font-size: 1.08rem; }
-    .samsung-card p { margin: 0; font-size: 0.84rem; color: #cbd5e1; max-width: 620px; }
-    .status { font-family: var(--mono); font-size: 0.78rem; color: #93c5fd; margin-top: 8px; min-height: 1.1em; }
-    footer { text-align: center; font-size: 0.76rem; color: #64748b; font-family: var(--mono); }
-    footer a { color: #94a3b8; text-decoration: none; }
+    .samsung-card p { margin: 0; font-size: 0.84rem; color: #d4d5d8; max-width: 620px; }
+    .status { font-family: var(--mono); font-size: 0.78rem; color: #f29bd4; margin-top: 8px; min-height: 1.1em; }
+    footer { text-align: center; font-size: 0.76rem; color: #72757d; font-family: var(--mono); }
+    footer a { color: #a2a4aa; text-decoration: none; }
   </style>
 </head>
 <body>
@@ -211,7 +211,7 @@ export function renderSpendPageHtml(rawHandle?: string | null): string {
       <div class="status" id="catalog-status">Querying live CryptoRefills MCP catalog…</div>
       <div class="results-grid" id="brands-grid"></div>
       <div class="quotes-box" id="quotes-box" style="display:none">
-        <div style="font-family:var(--mono);font-size:0.74rem;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:#86efac" id="quotes-title">Quotes</div>
+        <div style="font-family:var(--mono);font-size:0.74rem;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:#d2d3d6" id="quotes-title">Quotes</div>
         <div id="quotes-list"></div>
       </div>
     </section>
@@ -403,14 +403,14 @@ export function renderInboxPageHtml(rawHandle?: string | null): string {
   <style>
     :root{color-scheme:dark}*{box-sizing:border-box}
     body{margin:0;min-height:100vh;font-family:Inter,system-ui,-apple-system,Segoe UI,sans-serif;color:#e6edf9;line-height:1.55;
-      background:radial-gradient(60% 50% at 85% -5%,rgba(77,162,255,.18),transparent 70%),#05070d}
+      background:radial-gradient(60% 50% at 85% -5%,rgba(242,155,212,.18),transparent 70%),#090709}
     main{max-width:640px;margin:0 auto;padding:72px 22px}
     .tag{display:inline-block;padding:3px 10px;border-radius:999px;font-size:.75rem;font-weight:700;letter-spacing:.05em;text-transform:uppercase;
       color:#fde68a;background:rgba(250,204,21,.1);border:1px solid rgba(250,204,21,.35)}
     h1{font-size:2rem;margin:.5em 0 .3em}
-    p{color:#a9b7d0}
-    ol{color:#cbd5e1;padding-left:1.2em}li{margin:.4em 0}
-    a{color:#7dd3fc}
+    p{color:#b9bbc0}
+    ol{color:#d4d5d8;padding-left:1.2em}li{margin:.4em 0}
+    a{color:#f29bd4}
   </style>
 </head>
 <body><main>

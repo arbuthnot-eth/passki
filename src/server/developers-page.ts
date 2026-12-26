@@ -49,25 +49,25 @@ if (r.ok) {
 <style>
 :root{color-scheme:dark}*{box-sizing:border-box}
 body{margin:0;font-family:Inter,system-ui,-apple-system,Segoe UI,sans-serif;color:#e6edf9;line-height:1.55;
-background:radial-gradient(60% 50% at 85% -5%,rgba(77,162,255,.20),transparent 70%),radial-gradient(45% 40% at 5% 105%,rgba(99,102,241,.14),transparent 70%),#05070d;min-height:100vh}
+background:radial-gradient(60% 50% at 85% -5%,rgba(242,155,212,.20),transparent 70%),radial-gradient(45% 40% at 5% 105%,rgba(242,155,212,.14),transparent 70%),#090709;min-height:100vh}
 main{max-width:860px;margin:0 auto;padding:64px 22px 80px}
-.kicker{color:#60a5fa;font-weight:700;letter-spacing:.06em;font-size:.8rem;text-transform:uppercase}
+.kicker{color:#f29bd4;font-weight:700;letter-spacing:.06em;font-size:.8rem;text-transform:uppercase}
 h1{font-size:clamp(2rem,5vw,3.1rem);line-height:1.08;margin:.3em 0 .35em;letter-spacing:-.02em}
-h1 em{font-style:normal;background:linear-gradient(135deg,#60a5fa,#22d3ee);-webkit-background-clip:text;background-clip:text;color:transparent}
-.lede{font-size:1.1rem;color:#a9b7d0;max-width:640px}
+h1 em{font-style:normal;background:linear-gradient(135deg,#f29bd4,#dc3ba0);-webkit-background-clip:text;background-clip:text;color:transparent}
+.lede{font-size:1.1rem;color:#b9bbc0;max-width:640px}
 .row{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;margin:34px 0}
-.cell{padding:16px;border-radius:14px;background:rgba(255,255,255,.03);border:1px solid rgba(148,180,255,.12)}
-.cell b{display:block;margin-bottom:4px}.cell span{color:#93a4c3;font-size:.9rem}
+.cell{padding:16px;border-radius:14px;background:rgba(255,255,255,.03);border:1px solid rgba(242,155,212,.12)}
+.cell b{display:block;margin-bottom:4px}.cell span{color:#a7a9af;font-size:.9rem}
 h2{font-size:1.25rem;margin:46px 0 12px}
-pre{margin:0;padding:16px 18px;border-radius:14px;overflow:auto;background:#0a0f1c;border:1px solid rgba(148,180,255,.14);font:13px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;color:#cfe0ff}
-.demo{margin-top:26px;padding:22px;border-radius:16px;background:linear-gradient(180deg,#0d1424,#080c16);border:1px solid rgba(148,180,255,.16)}
-button.pk{padding:12px 20px;border:0;border-radius:12px;cursor:pointer;font-weight:700;font-size:1rem;color:#04101f;background:linear-gradient(135deg,#3b82f6,#22d3ee)}
-#out{margin-top:16px;font:13px/1.6 ui-monospace,monospace;white-space:pre-wrap;color:#a9b7d0}
+pre{margin:0;padding:16px 18px;border-radius:14px;overflow:auto;background:#141115;border:1px solid rgba(242,155,212,.14);font:13px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;color:#e6e6e8}
+.demo{margin-top:26px;padding:22px;border-radius:16px;background:linear-gradient(180deg,#1a161b,#100d10);border:1px solid rgba(242,155,212,.16)}
+button.pk{padding:12px 20px;border:0;border-radius:12px;cursor:pointer;font-weight:700;font-size:1rem;color:#fff;background:#c4278a}
+#out{margin-top:16px;font:13px/1.6 ui-monospace,monospace;white-space:pre-wrap;color:#b9bbc0}
 .badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:.78rem;font-weight:700}
-.pq{background:rgba(34,211,238,.15);color:#a5f3fc;border:1px solid rgba(34,211,238,.4)}
-.cl{background:rgba(255,255,255,.06);color:#cbd5e1;border:1px solid rgba(255,255,255,.12)}
-a{color:#7dd3fc}
-footer{margin-top:60px;color:#64748b;font-size:.85rem}
+.pq{background:rgba(220,59,160,.15);color:#f29bd4;border:1px solid rgba(220,59,160,.4)}
+.cl{background:rgba(255,255,255,.06);color:#d4d5d8;border:1px solid rgba(255,255,255,.12)}
+a{color:#f29bd4}
+footer{margin-top:60px;color:#72757d;font-size:.85rem}
 </style></head><body><main>
 <div class="kicker">Sign in with Passki</div>
 <h1>One username, every site.<br><em>Quantum-safe</em> when you want it.</h1>

@@ -16,6 +16,6 @@ describe('handle profile page on small screens', () => {
 describe('partners and privacy headers on small screens', () => {
   test('nav links wrap as whole links ("Live Demo" never splits over two lines)', () => {
     expect(src).not.toContain('    .nav { display: flex; gap: 14px; font-size: 0.82rem; }');
-    expect(src.match(/\.nav a \{ color: #94a3b8; text-decoration: none; white-space: nowrap; \}/g)?.length).toBe(2);
+    expect(src.match(/\.nav a \{ color: #[0-9a-f]{6}; text-decoration: none; white-space: nowrap; \}/g)?.length).toBe(2);
   });
 });

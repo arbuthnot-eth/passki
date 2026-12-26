@@ -16,13 +16,13 @@ export function renderDemoPageHtml(): string {
 <meta name="description" content="Verify Passki live in 60 seconds: RFC 9421 ML-DSA-65 KYA, HTTP 402 SuiPay MPP, Cloudflare Code-Mode MCP, and selective-disclosure post-quantum receipts." />
 <style>
   :root {
-    --bg: #070b14;
-    --panel: #0d1424;
-    --panel-2: #111b30;
-    --border: rgba(148, 163, 184, 0.16);
-    --text: #e2e8f0;
-    --muted: #94a3b8;
-    --accent: #38bdf8;
+    --bg: #0e0c0f;
+    --panel: #1a161b;
+    --panel-2: #231d24;
+    --border: rgba(162, 164, 170, 0.16);
+    --text: #e8e8ea;
+    --muted: #a2a4aa;
+    --accent: #dc3ba0;
     --green: #34d399;
     --amber: #fbbf24;
     --red: #f87171;
@@ -33,7 +33,7 @@ export function renderDemoPageHtml(): string {
   body {
     margin: 0;
     font-family: var(--sans);
-    background: radial-gradient(1200px 600px at 20% -10%, rgba(56, 189, 248, 0.12), transparent 60%), var(--bg);
+    background: radial-gradient(1200px 600px at 20% -10%, rgba(220, 59, 160, 0.12), transparent 60%), var(--bg);
     color: var(--text);
     line-height: 1.5;
   }
@@ -56,8 +56,8 @@ export function renderDemoPageHtml(): string {
     transition: border-color .15s, transform .08s;
   }
   button.primary {
-    background: linear-gradient(135deg, #0284c7, #0ea5e9);
-    border-color: rgba(56, 189, 248, 0.5);
+    background: #c4278a;
+    border-color: rgba(220, 59, 160, 0.5);
     color: #fff;
   }
   button:hover, .btn-link:hover { border-color: var(--accent); }
@@ -82,7 +82,7 @@ export function renderDemoPageHtml(): string {
     border-radius: 999px;
     border: 1px solid var(--border);
     color: var(--muted);
-    background: rgba(15, 23, 42, 0.8);
+    background: rgba(30, 26, 31, 0.8);
   }
   .badge.pass { color: var(--green); border-color: rgba(52, 211, 153, 0.4); }
   .badge.warn { color: var(--amber); border-color: rgba(251, 191, 36, 0.4); }
@@ -95,7 +95,7 @@ export function renderDemoPageHtml(): string {
     padding: 8px 11px;
     border-radius: 8px;
     border: 1px solid var(--border);
-    background: #060a12;
+    background: #0d0b0d;
     color: var(--text);
     font-family: var(--mono);
     font-size: 0.84rem;
@@ -104,19 +104,19 @@ export function renderDemoPageHtml(): string {
     margin: 0;
     padding: 12px;
     border-radius: 10px;
-    background: #050810;
-    border: 1px solid rgba(148, 163, 184, 0.12);
+    background: #0b090c;
+    border: 1px solid rgba(162, 164, 170, 0.12);
     font-family: var(--mono);
     font-size: 0.78rem;
     overflow: auto;
     max-height: 280px;
     white-space: pre-wrap;
     word-break: break-word;
-    color: #cbd5e1;
+    color: #d4d5d8;
   }
   .snippet { margin-top: 24px; }
   footer { margin-top: 28px; color: var(--muted); font-size: 0.85rem; display: flex; flex-wrap: wrap; gap: 14px; justify-content: space-between; }
-  footer a { color: var(--accent); text-decoration: none; }
+  footer a { color: #f29bd4; text-decoration: none; }
 </style>
 </head>
 <body>

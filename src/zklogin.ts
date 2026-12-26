@@ -1097,10 +1097,10 @@ export function showZkLoginPicker(): Promise<OAuthProvider | null> {
       'max-width:92vw',
       'padding:24px',
       'background:#000',
-      'border:1px solid #00ff9c',
+      'border:1px solid #d2d3d6',
       'border-radius:10px',
-      'box-shadow:0 0 24px rgba(0,255,156,0.25)',
-      'color:#00ff9c',
+      'box-shadow:0 0 24px rgba(210,211,214,0.25)',
+      'color:#d2d3d6',
       'display:flex',
       'flex-direction:column',
       'gap:14px',
@@ -1112,7 +1112,7 @@ export function showZkLoginPicker(): Promise<OAuthProvider | null> {
       'font-size:13px',
       'letter-spacing:0.12em',
       'text-transform:uppercase',
-      'color:#7ef9d6',
+      'color:#d2d3d6',
       'margin-bottom:4px',
     ].join(';');
 
@@ -1134,7 +1134,7 @@ export function showZkLoginPicker(): Promise<OAuthProvider | null> {
         'transition:background 0.12s ease',
       ].join(';');
       b.addEventListener('mouseenter', () => {
-        b.style.background = 'rgba(0,255,156,0.08)';
+        b.style.background = 'rgba(210,211,214,0.08)';
       });
       b.addEventListener('mouseleave', () => {
         b.style.background = '#000';
@@ -1154,8 +1154,8 @@ export function showZkLoginPicker(): Promise<OAuthProvider | null> {
       'margin-top:4px',
       'padding:8px 12px',
       'background:transparent',
-      'color:#6b7a75',
-      'border:1px dashed #2a3a34',
+      'color:#6d7078',
+      'border:1px dashed #352d37',
       'border-radius:6px',
       'font:inherit',
       'font-size:12px',

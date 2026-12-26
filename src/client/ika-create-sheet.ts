@@ -25,8 +25,8 @@ function openSheet(canClose: () => boolean = () => true): { root: HTMLDivElement
   root.className = 'ika-pay-overlay';
   root.setAttribute('role', 'dialog');
   root.style.cssText = 'position:fixed;inset:0;z-index:10000;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.6)';
-  root.innerHTML = `<div class="ika-pay-sheet" style="background:#0b1020;color:#e5e7eb;border:1px solid #1f2a44;border-radius:16px;padding:20px;width:min(360px,92vw);font:14px Inter,system-ui,sans-serif;text-align:center;position:relative">
-    <button type="button" class="ika-pay-close" aria-label="Close" style="position:absolute;top:8px;right:10px;background:none;border:0;color:#94a3b8;font-size:18px;cursor:pointer">\u2715</button>
+  root.innerHTML = `<div class="ika-pay-sheet" style="background:#171318;color:#e5e7eb;border:1px solid #352d36;border-radius:16px;padding:20px;width:min(360px,92vw);font:14px Inter,system-ui,sans-serif;text-align:center;position:relative">
+    <button type="button" class="ika-pay-close" aria-label="Close" style="position:absolute;top:8px;right:10px;background:none;border:0;color:#a2a4aa;font-size:18px;cursor:pointer">\u2715</button>
     <div class="ika-pay-body"></div></div>`;
   document.body.appendChild(root);
   const closers: Array<() => void> = [];
@@ -37,7 +37,7 @@ function openSheet(canClose: () => boolean = () => true): { root: HTMLDivElement
 }
 
 const btn = (id: string, label: string, primary = true) =>
-  `<button type="button" id="${id}" style="width:100%;margin-top:10px;padding:11px;border-radius:10px;border:${primary ? '0' : '1px solid #334155'};background:${primary ? '#22c55e' : 'transparent'};color:${primary ? '#03130a' : '#e5e7eb'};font-weight:600;cursor:pointer">${esc(label)}</button>`;
+  `<button type="button" id="${id}" style="width:100%;margin-top:10px;padding:11px;border-radius:10px;border:${primary ? '0' : '1px solid #414247'};background:${primary ? '#d2d3d6' : 'transparent'};color:${primary ? '#0c0a0c' : '#e5e7eb'};font-weight:600;cursor:pointer">${esc(label)}</button>`;
 
 const MIN_BRIDGE_MICRO = 100_000n; // Circle CCTP minimum Passki prepares (0.10 USDC)
 
@@ -69,17 +69,17 @@ export async function openIkaCreateSheet(
   const unclaimed = pendingSolBurn(recipient);
   sheet.body.innerHTML = `
     <h3 style="margin:4px 0 6px;font-size:16px">Create your ${label} dWallet</h3>
-    <p style="margin:0 0 8px;color:#94a3b8">Your wallet pays for it in one transaction: about 0.06 SUI of gas, plus 4 IKA,
+    <p style="margin:0 0 8px;color:#a2a4aa">Your wallet pays for it in one transaction: about 0.06 SUI of gas, plus 4 IKA,
       or a few cents of USDC that the same transaction swaps for IKA (and for the 0.1 SUI fee if you are low on SUI).</p>
     ${btn('ika-create-wallet', 'Create with my wallet')}
-    ${solWallet || unclaimed ? `<div style="margin-top:14px;padding-top:12px;border-top:1px solid #1f2a44;text-align:left">
+    ${solWallet || unclaimed ? `<div style="margin-top:14px;padding-top:12px;border-top:1px solid #352d36;text-align:left">
       ${unclaimed
-        ? `<div style="color:#94a3b8;font-size:12px">You already sent USDC from Solana that has not been claimed on Sui yet. Claim it with this wallet (≈0.005 SUI), then create.</div>
+        ? `<div style="color:#a2a4aa;font-size:12px">You already sent USDC from Solana that has not been claimed on Sui yet. Claim it with this wallet (≈0.005 SUI), then create.</div>
       ${btn('ika-create-sol', 'Claim my USDC from Solana, then create', false)}`
-        : `<div style="color:#94a3b8;font-size:12px">Your USDC is on Solana? Move it to this Sui address first. Your Solana wallet pays ~0.004 SOL, and this wallet claims it on Sui (≈0.005 SUI).</div>
-      <div style="display:flex;gap:6px;align-items:center;margin-top:8px"><input id="ika-create-sol-amt" inputmode="decimal" value="1" aria-label="USDC amount" style="flex:1;padding:8px;border-radius:8px;border:1px solid #334155;background:#111a30;color:#e5e7eb"><span style="color:#94a3b8">USDC</span></div>
+        : `<div style="color:#a2a4aa;font-size:12px">Your USDC is on Solana? Move it to this Sui address first. Your Solana wallet pays ~0.004 SOL, and this wallet claims it on Sui (≈0.005 SUI).</div>
+      <div style="display:flex;gap:6px;align-items:center;margin-top:8px"><input id="ika-create-sol-amt" inputmode="decimal" value="1" aria-label="USDC amount" style="flex:1;padding:8px;border-radius:8px;border:1px solid #414247;background:#231d24;color:#e5e7eb"><span style="color:#a2a4aa">USDC</span></div>
       ${btn('ika-create-sol', 'Bring USDC from Solana, then create', false)}`}</div>` : ''}
-    <p class="ika-create-status" style="margin:12px 0 0;color:#60a5fa"></p>`;
+    <p class="ika-create-status" style="margin:12px 0 0;color:#f29bd4"></p>`;
   const status = (msg: string) => { const el = sheet.body.querySelector('.ika-create-status'); if (el) el.textContent = msg; };
   const buttons = () => sheet.body.querySelectorAll<HTMLButtonElement>('#ika-create-wallet,#ika-create-sol');
   const busy = (on: boolean) => { running = on; buttons().forEach((b) => { b.disabled = on; }); };
