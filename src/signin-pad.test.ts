@@ -88,3 +88,12 @@ describe('sign-in pad inside the menu', () => {
     expect(line).toContain('#ski-btn');
   });
 });
+
+test('the passkey button is a dark pink outline with a see-through middle', () => {
+  const css = readFileSync(new URL('../public/styles.css', import.meta.url), 'utf8');
+  const rule = css.match(/\n\.ski-sp-primary \{([^}]*)\}/)?.[1] ?? '';
+  expect(rule).toContain('background: transparent;');
+  expect(rule).toContain('border: 2px solid var(--squid-pink-deep);');
+  expect(rule).not.toContain('box-shadow');
+  expect(css).toContain('--squid-pink-deep: #b0247a;');
+});
