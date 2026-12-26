@@ -382,9 +382,9 @@ describe('Workers AI open model catalog', () => {
     expect(html).not.toContain('.innerHTML');
   });
 
-  test('GET /ai offers OpenRouter models only once they are checked, and counts only what is offered', () => {
+  test('GET /ai offers OpenRouter models only once they are checked, and counts only what is offered', async () => {
     const html = renderWeb4AiConsoleHtml();
-    const shown = html.replace(/<template[\s\S]*?<\/template>/g, '').replace(/<script[\s\S]*?<\/script>/g, '');
+    const shown = await new HTMLRewriter().on('template, script', { element(e) { e.remove(); } }).transform(new Response(html)).text();
     for (const m of PAID_MODELS) {
       const offered = Boolean(m.cfModel);
       expect(shown.includes(`<option value="${m.id}" `) && shown.includes(`<td><code>${m.id}</code></td>`)).toBe(offered);
