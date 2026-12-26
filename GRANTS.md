@@ -9,7 +9,7 @@
 **Project Name:** Passki — Post-Quantum Passkeys, Private Stealth Receive & `$0`-Gas Sui USDC Universal Usernames
 **Live Production:** https://passki.xyz · https://passki.xyz/u/brando · https://passki.xyz/privacy · https://passki.xyz/partners
 **Repository:** https://github.com/arbuthnot-eth/passki (526 passing tests, npm `passki` / `sui.ski` / `suiami` — 227 releases and 39,482 downloads over the 12 months to 2026-12-10)
-**Applicant Track Record:** Merged upstream PRs in `MystenLabs/suins-contracts#356`, `ensdomains/address-encoder#409` (added Sui SLIP-44 784 to ENS), `ensdomains/ens-app-v3#1045` (end-to-end Sui in official ENS app), and open (unmerged) C++/Mojo multichain ENS PRs in `brave/brave-core#41748/#41825/#41826/#42553`.
+**Applicant Track Record:** Merged upstream PRs in `MystenLabs/suins-contracts#356`, `ensdomains/address-encoder#409` (added Sui SLIP-44 784 to ENS), `ensdomains/ens-app-v3#1045` (end-to-end Sui in official ENS app), and `brave/brave-core#41748/#42553` (ENS address records and CCIP-Read fallback in Brave Wallet), with follow-up multichain ENS PRs `brave/brave-core#41825/#41826` open and awaiting review.
 
 ### Problem & Thesis
 Passkeys will outnumber passwords and seed phrases by an order of magnitude, yet Web3 still forces users to manage brittle seed phrases, pay gas before receiving their first dollar, and expose their entire net worth publicly whenever they share a username.
