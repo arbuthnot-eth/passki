@@ -3160,7 +3160,7 @@ subscribeWallet((st) => {
 });
 document.addEventListener('click', (e) => {
   const t = e.target as Element | null;
-  if (t?.closest?.('#ski-modal, #ski-modal-overlay, #ski-menu')) document.body.classList.add('ski-pitch-dismissed');
+  if (t?.closest?.('#ski-modal, #ski-modal-overlay, #ski-menu, #ski-btn')) document.body.classList.add('ski-pitch-dismissed');
 }, true);
 document.getElementById('passki-pitch-cta')?.addEventListener('click', () => {
   document.body.classList.add('ski-pitch-dismissed');

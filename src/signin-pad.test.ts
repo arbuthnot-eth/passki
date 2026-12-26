@@ -73,10 +73,18 @@ describe('sign-in pad inside the menu', () => {
     expect(block.indexOf('dataset.detailCreateWaap')).toBeLessThan(block.indexOf('e.preventDefault()'));
   });
 
-  test('on phones the page steps aside only while a signed-out visitor has the menu open', () => {
+  test('on phones the page steps aside only while a signed-out visitor has the menu or photo card open', () => {
     const css = readFileSync(new URL('../public/styles.css', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
-    const hides = [...css.matchAll(/([^{}]*ski-pitch-dismissed[^{}]*)\{[^}]*display:\s*none/g)].flatMap((m) => m[1]!.split(',').map((x) => x.trim()));
-    const open = 'body.ski-pitch-dismissed:not(.ski-has-wallet):has(.ski-modal-overlay.open)';
-    expect(hides.sort()).toEqual([`${open} .passki-pitch`, `${open} .passki-quick-dock`, `${open} .passki-shipped`]);
+    const hides = [...css.matchAll(/([^{}]*(?:ski-pitch-dismissed|ski-idle-active:not)[^{}]*)\{[^}]*display:\s*none/g)].flatMap((m) => m[1]!.split(',').map((x) => x.trim()));
+    const parts = ['.passki-pitch', '.passki-quick-dock', '.passki-shipped'];
+    const menu = 'body.ski-pitch-dismissed:not(.ski-has-wallet):has(.ski-modal-overlay.open)';
+    const photoCard = 'body.ski-idle-active:not(.ski-has-wallet)';
+    expect(hides.sort()).toEqual([menu, photoCard].flatMap((s) => parts.map((p) => `${s} ${p}`)).sort());
+  });
+
+  test('closing the menu with the SKI button counts as using it, so no empty gap is left', () => {
+    const src = readFileSync(new URL('./ski.ts', import.meta.url), 'utf8');
+    const line = src.split('\n').find((l) => l.includes("closest?.('#ski-modal,") && l.includes('ski-pitch-dismissed'));
+    expect(line).toContain('#ski-btn');
   });
 });
