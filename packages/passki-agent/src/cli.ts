@@ -49,7 +49,7 @@
  * Operator token (skips the daily name limits): PASSKI_OPERATOR_TOKEN env var or
  * --operator-token-file <path>. Never pass the token itself as an argument.
  */
-import { chmodSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, constants, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, statSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve as resolvePath } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -181,6 +181,39 @@ function nameArg(input: string): { label: string; parent: string; fullName: stri
 
 function out(obj: unknown) { obj = JSON.parse(JSON.stringify(obj ?? null, (_k, v) => (typeof v === "bigint" ? v.toString() : v))); process.stdout.write(JSON.stringify(obj, null, 2) + '\n'); }
 function die(msg: string): never { process.stderr.write(`passki-agent: ${msg}\n`); process.exit(1); }
+
+type WebBotAuthStoredKey = { x: string; d: string; keyid: string };
+
+function parseWebBotAuthKeyFile(raw: string): WebBotAuthStoredKey {
+  const stored = JSON.parse(raw) as WebBotAuthStoredKey;
+  if (!/^[A-Za-z0-9_-]{43}$/.test(stored.x) || typeof stored.d !== 'string') die('web-bot-auth key file is not an Ed25519 JWK');
+  return stored;
+}
+
+/** Load the local Web Bot Auth key, or create it with O_EXCL so two processes cannot clobber each other. */
+async function loadOrCreateWebBotAuthKeyFile(keyFile: string): Promise<WebBotAuthStoredKey> {
+  try {
+    return parseWebBotAuthKeyFile(readFileSync(keyFile, 'utf8'));
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
+  }
+  const generated = await generateWebBotAuthKey();
+  const priv = await crypto.subtle.exportKey('jwk', generated.privateKey);
+  if (typeof priv.d !== 'string') die('Ed25519 private key export failed');
+  const stored: WebBotAuthStoredKey = { x: generated.x, d: priv.d, keyid: generated.keyid };
+  mkdirSync(dirname(keyFile), { recursive: true, mode: 0o700 });
+  let fd: number | undefined;
+  try {
+    fd = openSync(keyFile, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY, 0o600);
+    writeSync(fd, JSON.stringify(stored) + '\n');
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
+    return parseWebBotAuthKeyFile(readFileSync(keyFile, 'utf8'));
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+  return stored;
+}
 
 function save(path: string, agent: PasskiAgent) {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -790,19 +823,7 @@ async function main() {
       const lifetime = flag('lifetime');
       if (lifetime && !/^\d{1,3}$/.test(lifetime)) die('--lifetime must be seconds (1-300)');
       const keyFile = flag('key-file') || join(homedir(), '.passki', 'web-bot-auth.json');
-      let stored: { x: string; d: string; keyid: string };
-      if (existsSync(keyFile)) {
-        stored = JSON.parse(readFileSync(keyFile, 'utf8')) as { x: string; d: string; keyid: string };
-        if (!/^[A-Za-z0-9_-]{43}$/.test(stored.x) || typeof stored.d !== 'string') die('web-bot-auth key file is not an Ed25519 JWK');
-      } else {
-        const generated = await generateWebBotAuthKey();
-        const priv = await crypto.subtle.exportKey('jwk', generated.privateKey);
-        if (typeof priv.d !== 'string') die('Ed25519 private key export failed');
-        stored = { x: generated.x, d: priv.d, keyid: generated.keyid };
-        mkdirSync(dirname(keyFile), { recursive: true, mode: 0o700 });
-        writeFileSync(keyFile, JSON.stringify(stored) + '\n', { mode: 0o600 });
-        chmodSync(keyFile, 0o600);
-      }
+      const stored = await loadOrCreateWebBotAuthKeyFile(keyFile);
       const signed = await signWebBotAuthHeaders({
         method,
         url: url!,
