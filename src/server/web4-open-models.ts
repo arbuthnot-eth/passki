@@ -14,6 +14,7 @@
  *   POST /api/ai/v1/chat/completions — chat completion (JSON or stream: true SSE; free quota, signed agent, or prepaid pass via Bearer/X-Passki-Pass)
  *   GET  /api/ai/v1/usage            — caller's usage today + receipts
  */
+import { withPasskiFacts } from './passki-facts.js';
 import {
   attachGroundingToResponse,
   groundWithBraveSearch,
@@ -896,9 +897,9 @@ export function planChat(req: Web4ChatRequest): ChatPlan {
     return out;
   });
 
-  const convo: Array<Record<string, unknown>> = systemMsg
-    ? [...userMessages]
-    : [{ role: 'system', content: toolsEnabled ? WEB4_SYSTEM_PROMPT : WEB4_PLAIN_SYSTEM_PROMPT }, ...userMessages];
+  const convo = withPasskiFacts((systemMsg
+    ? userMessages
+    : [{ role: 'system', content: toolsEnabled ? WEB4_SYSTEM_PROMPT : WEB4_PLAIN_SYSTEM_PROMPT }, ...userMessages]) as Array<Record<string, unknown> & { role: string }>);
   const promptChars = convo.reduce((n, m) => n + String(m.content).length + String(m.reasoning_content || '').length + (m.tool_calls ? JSON.stringify(m.tool_calls).length : 0), 0)
     + (toolsEnabled ? JSON.stringify(PASSKI_WEB3_TOOLS).length : 0);
 
