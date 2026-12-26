@@ -19,7 +19,7 @@ import { normalizeSuiAddress, normalizeStructTag } from '@mysten/sui/utils';
 import { SuinsClient, SuinsTransaction, mainPackage } from '@mysten/suins';
 import { keccak_256 } from '@noble/hashes/sha3.js';
 import { grpcClient, GQL_URL, gqlClient } from './rpc.js';
-import { buildGaslessStableSendTx, isGaslessStableSend } from './gasless-send.js';
+import { buildForAnyWallet, buildGaslessStableSendTx, isGaslessStableSend } from './gasless-send.js';
 import { detectNetwork, isMainnet } from './network.js';
 
 // ─── SuiNS network selection ─────────────────────────────────────────
@@ -82,10 +82,10 @@ async function buildWithTx(tx: InstanceType<typeof Transaction>, client: unknown
     // Prefer gRPC for tx.build(): Sui mainnet GraphQL resolveTransaction now emits
     // TransactionExpiration variant 3 (ValidDuring) which older @mysten/sui BCS
     // decoders reject when resolving via SuiGraphQLClient.
-    bytes = await tx.build({ client: grpcClient as never }) as Uint8Array & { tx?: unknown };
+    bytes = await buildForAnyWallet(tx, grpcClient) as Uint8Array & { tx?: unknown };
   } catch (grpcErr) {
     if (client && client !== grpcClient) {
-      bytes = await tx.build({ client: client as never }) as Uint8Array & { tx?: unknown };
+      bytes = await buildForAnyWallet(tx, client) as Uint8Array & { tx?: unknown };
     } else {
       throw grpcErr;
     }

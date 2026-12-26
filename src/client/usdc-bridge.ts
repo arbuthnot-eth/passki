@@ -29,7 +29,8 @@ export async function mintUsdcOnSuiFromWallet(
 ): Promise<string> {
   const [{ buildSuiMintTransaction }, { grpcClient }] = await Promise.all([import('../cctp-v2.js'), import('../rpc.js')]);
   const tx = await buildSuiMintTransaction({ message, attestation, sender });
-  const bytes = Object.assign(await tx.build({ client: grpcClient as never }), { tx });
+  const { buildForAnyWallet } = await import('../gasless-send.js');
+  const bytes = Object.assign(await buildForAnyWallet(tx, grpcClient), { tx });
   const { digest } = await signAndExecute(bytes);
   return digest; // WaaP can return '' on success; polling confirms on chain either way
 }

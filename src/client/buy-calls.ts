@@ -8,6 +8,7 @@
  * The saved payment is the only thing that can redeem it, so it is removed only when its calls have arrived or when
  * it is certain nothing was paid. A payment that can't be redeemed now is set aside and tried again on every visit.
  */
+import { buildForAnyWallet } from '../gasless-send.js';
 import type { Transaction } from '@mysten/sui/transactions';
 import { normalizeStructTag, normalizeSuiAddress } from '@mysten/sui/utils';
 import {
@@ -88,7 +89,7 @@ export async function buildBuyBytes(from: string, offer: SuiPayOffer, topUp?: To
     sender: from, recipient: offer.payTo, coinType: offer.asset, amount: offer.amount, challengeId: offer.challengeId, recipientRegistryId, expiresAtMs: offer.expiresAt,
     ...(topUp ? { coin: (t: Transaction) => topUpCoin(t, from, BigInt(offer.amount), topUp) } : {}),
   });
-  return Object.assign(await tx.build({ client: grpcClient as never }), { tx });
+  return Object.assign(await buildForAnyWallet(tx, grpcClient), { tx });
 }
 
 type Claim = { pass: Balance } | { refused: string } | { later: true };

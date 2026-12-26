@@ -3,6 +3,7 @@
  * Circle's Forwarding Service submits the mint on Base and takes its fee from the USDC, so nobody needs ETH.
  * The Sui burn still needs a little SUI for the network fee: Sui waives fees only for plain stablecoin sends.
  */
+import { buildForAnyWallet } from '../gasless-send.js';
 import { coinWithBalance, type Transaction } from '@mysten/sui/transactions';
 import { isAddress } from 'viem';
 import { isCancelled, NotConfirmedError, signAndConfirm, type ConfirmOptions } from './sign-once.js';
@@ -88,7 +89,7 @@ export async function buildBurnBytes(sender: string, recipient: string, q: BaseQ
     fromChain: 'sui', toChain: 'base', sender, recipient, amountMicro: q.amountMicro,
     maxFeeMicro: q.feeMicro, minFinalityThreshold: FINALITY_STANDARD, hookData: CCTP_FORWARD_HOOK,
   });
-  return Object.assign(await tx.build({ client: grpcClient as never }), { tx });
+  return Object.assign(await buildForAnyWallet(tx, grpcClient), { tx });
 }
 
 /** Re-checks the fee, then the wallet signs the burn once. Returns only when Sui or the wallet says it went through. */
