@@ -102,7 +102,7 @@ export async function handlePasskiGrpc(request: Request, deps: PasskiGrpcDeps): 
       if (!label) {
         return grpcWebResponse(new Uint8Array(), GRPC_INVALID_ARGUMENT, 'name is required');
       }
-      const addresses = (await deps.resolveName(label)).filter(Boolean);
+      const addresses = [...new Set((await deps.resolveName(label)).filter(Boolean))];
       return grpcWebResponse(encodeResolveResponse({
         name: label,
         found: addresses.length > 0,

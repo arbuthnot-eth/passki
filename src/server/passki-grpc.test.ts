@@ -57,6 +57,19 @@ describe('passki.v1.PasskiService', () => {
     });
   });
 
+  test('Resolve deduplicates addresses while preserving order', async () => {
+    const res = await handlePasskiGrpc(grpcWebRequest('Resolve', encodeResolveRequest('brando')), {
+      resolveName: async () => ['0xabc', '0xdef', '0xabc', '', '0xdef', '0x123'],
+    });
+    const unary = await readUnary(res);
+    expect(unary.status).toBe(0);
+    expect(decodeResolveResponse(unary.message)).toEqual({
+      name: 'brando',
+      found: true,
+      addresses: ['0xabc', '0xdef', '0x123'],
+    });
+  });
+
   test('Quote returns the standard mint price for a label', async () => {
     const res = await handlePasskiGrpc(grpcWebRequest('Quote', encodeQuoteRequest({ action: 'mint', label: 'brando' })), {
       resolveName: async () => [],

@@ -29,14 +29,15 @@ Native clients can call:
 - `POST /passki.v1.PasskiService/Resolve`
 - `POST /passki.v1.PasskiService/Quote`
 
-Schema: [`proto/passki.proto`](../proto/passki.proto).
+Schema in git: [`proto/passki.proto`](../proto/passki.proto).
+Live schema: [`https://passki.xyz/passki.proto`](https://passki.xyz/passki.proto).
+
+```bash
+curl -sS https://passki.xyz/passki.proto
+grpcurl -proto <(curl -sS https://passki.xyz/passki.proto) passki.xyz:443 passki.v1.PasskiService/Health
+```
 
 Local `wrangler dev` does not convert native gRPC. Test with gRPC-Web
-(`content-type: application/grpc-web+proto`). After deploy, native clients
-need one zone setting:
-
-1. Cloudflare Dashboard → **passki.xyz** → **Network**
-2. Turn **gRPC** On
-
-Without that toggle Cloudflare returns `403` to native gRPC before the
-Worker runs. Browser and gRPC-Web callers do not need the toggle.
+(`content-type: application/grpc-web+proto`). **Network → gRPC** is enabled
+on the `passki.xyz` zone in production, so native HTTP/2 clients reach the
+Worker. Browser and gRPC-Web callers do not need that toggle.
