@@ -10,6 +10,7 @@
 - **Open & awaiting review:**
   - [`brave/brave-core#41825`](https://github.com/brave/brave-core/pull/41825) — `[Wallet] Add EnsGetAddr for ENS address lookups on EVM networks` (`JsonRpcService::EnsGetAddr` over Mojo)
   - [`brave/brave-core#41826`](https://github.com/brave/brave-core/pull/41826) — `[Wallet] Resolve ENS names for the send network on EVM chains` (Send-screen UI + unsupported-network guard)
+- **Draft (not yet compiled or ready for review):**
   - [`brave/brave-core#43005`](https://github.com/brave/brave-core/pull/43005) — `Leo: show a payment error when a BYOM endpoint returns HTTP 402` (addresses [`brave/brave-browser#63173`](https://github.com/brave/brave-browser/issues/63173))
 - **Design RFC:**
   - [`brave/brave-browser#62625`](https://github.com/brave/brave-browser/issues/62625) — Native x402 / EIP-3009 stablecoin payment & EIP-5564 stealth checkout utilities (Brave Pay), with C++20 prototype branches
@@ -44,12 +45,12 @@ See [`docs/brave-leo-and-mpp.md`](./docs/brave-leo-and-mpp.md) for copy-pasteabl
 ## 3. How they map onto Brave Wallet & Brave Leo (phased sketch)
 
 1. **Resolution first (in progress):** `#41748` and `#42553` are merged; landing `#41825` and `#41826` completes native ENSv2 + CCIP-Read multichain EVM resolution in Brave Wallet's Send screen so `*.passki.eth` and any ENSIP-11/19 name resolve out of the box.
-2. **Leo HTTP `402 Payment Required` recognition (in review):** reported in [`brave/brave-browser#63173`](https://github.com/brave/brave-browser/issues/63173), fix open in [`brave/brave-core#43005`](https://github.com/brave/brave-core/pull/43005).
+2. **Leo HTTP `402 Payment Required` recognition (draft PR):** reported in [`brave/brave-browser#63173`](https://github.com/brave/brave-browser/issues/63173), draft fix in [`brave/brave-core#43005`](https://github.com/brave/brave-core/pull/43005).
    - Today on `brave/brave-core` `master`:
      - `components/ai_chat/core/common/mojom/common.mojom` (`enum APIError`) lacks a `PaymentRequired` variant.
      - `components/ai_chat/core/browser/engine/oai_api_client.cc` (`OAIAPIClient::MapResponseCodeToError`) only maps `401`, `429`, and `529`, so `402` falls through to `mojom::APIError::ConnectionIssue`.
      - `components/ai_chat/core/browser/engine/oblivious_http_api_client.cc` overrides BYOM-only errors to `ConnectionIssue` for Brave-hosted OHTTP models and needs to do the same for `PaymentRequired`.
-   - `#43005` adds `mojom::APIError::PaymentRequired`, stops the automatic retry, and shows a BYOM alert saying payment is required (with actions to modify the configuration or retry). Brave-hosted OHTTP models keep `ConnectionIssue`. Unit tests cover the status mapping, the retry behavior and the OHTTP override.
+   - `#43005` adds `mojom::APIError::PaymentRequired`, stops the automatic retry, and shows a BYOM alert saying payment is required (with actions to modify the configuration or retry). Brave-hosted OHTTP models keep `ConnectionIssue`. It includes unit tests for the status mapping, the retry behavior and the OHTTP override.
 3. **Browser-native x402 / MPP settlement (Phase 2):** parse `PAYMENT-REQUIRED` (x402 v2) and `WWW-Authenticate: Payment` (MPP) in the browser process, show exact `$` price and origin, enforce per-origin spend caps, and sign EIP-3009 / Tempo `0x76` authorizations from Brave Wallet with user approval.
 4. **Private receive:** publish an `eip5564.stealth` meta-address per account and scan announcements with view tags; open questions (outbound funding unlinkability, deterministic key derivation and recovery, scan cost) are listed in the #62625 RFC.
 
