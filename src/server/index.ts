@@ -35,7 +35,6 @@ import { createBraveSearchRouteApp } from './brave-search-route.js';
 import { createEnsSubnameApp, createXOAuthSubnameApp } from './ens-subname-routes.js';
 import { createAliasRoutesApp } from './alias-routes.js';
 import {
-  extractSimpleMimeEmail,
   parsePasskiEmailHandle,
   BASE_MAINNET_NETWORK,
   SUI_MAINNET_NETWORK,
@@ -4024,33 +4023,20 @@ export default {
     return app.fetch(request, env, ctx);
   },
   async email(message: ForwardableEmailMessage, env: Env, _ctx: ExecutionContext) {
-    const identity = parsePasskiEmailHandle(message.to);
-    if (!identity) {
-      message.setReject(`Unknown recipient domain or invalid Passki handle: ${message.to}`);
-      return;
-    }
-    const stub = getEmailHubStub(env, identity.handle);
-    if (!stub) {
-      message.setReject('Passki email hub unavailable');
-      return;
-    }
-    const rawBuf = await new Response(message.raw).arrayBuffer();
-    const extracted = extractSimpleMimeEmail(new Uint8Array(rawBuf));
-    const headers: Record<string, string> = {};
-    message.headers.forEach((v, k) => {
-      headers[k] = v;
+    const { receiveEmail } = await import('./receive-email.js');
+    await receiveEmail(message, {
+      ownerOf: async (handle) => {
+        const [owner] = await _loginNameAddresses(env, handle);
+        if (owner) return owner;
+        await isNameTaken(handle); // throws when names can't be read, so an outage never looks like a wrong address
+        return null;
+      },
+      inboxFor: (handle) => {
+        const hub = getEmailHubStub(env, handle);
+        if (!hub) throw new Error('PASSKI_X402_HUB is not configured');
+        return hub as never;
+      },
     });
-    const result = await stub.handleInboundEmail({
-      from: message.from,
-      to: message.to,
-      subject: extracted.subject,
-      text: extracted.text,
-      messageId: extracted.messageId,
-      headers,
-    });
-    if (result.action === 'rejected') {
-      message.setReject(`Passki inbox rejected message: ${result.reason}`);
-    }
   },
   async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext) {
     ctx.waitUntil((async () => {

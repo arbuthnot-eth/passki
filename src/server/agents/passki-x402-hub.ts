@@ -57,7 +57,6 @@ import {
   type EmailMessageStatus,
   type InboundEmailInput,
   type InboundEmailResult,
-  type PasskiEmailIdentity,
   type PasskiEmailSender,
   type PasskeyApprovalProof,
   type ReleaseHeldEmailResult,
@@ -71,7 +70,6 @@ import {
   type SqlStorageLike as EmailSqlStorageLike,
 } from './email-paywall.js';
 import { checkBondPayment } from '../email-bond-payment.js';
-import { handleSuiJsonRpc } from '../sui-jsonrpc-shim.js';
 import {
   PasskiEnsSubnameStore,
   type EnsSubnameChains,
@@ -91,26 +89,14 @@ import type { EncryptionKeyBundle } from '../../ika-share-bundle.js';
 
 export interface PasskiHubEnv {
   EMAIL?: { send(message: unknown): Promise<{ messageId?: string } | void> };
-  ULTRON_SUI_RECEIVER?: string;
   PASSKI_X402_HUB?: DurableObjectNamespace<PasskiX402Hub>;
   PASSKI_DOMAIN?: string;
   PASSKI_BASE_URL?: string;
 }
 
-const DEFAULT_ULTRON_SUI_ADDRESS =
-  '0x3db42086e9271787046859d60af7933fa7ea70148df37c9fd693195533eabb57';
-
-function makeNoopEmailSender(): PasskiEmailSender {
-  return {
-    async send(msg) {
-      console.log(
-        '[PasskiX402Hub] EMAIL binding not configured; logged outbound email:',
-        JSON.stringify({ from: msg.from, to: msg.to, subject: msg.subject }),
-      );
-      return { messageId: `noop-${crypto.randomUUID()}` };
-    },
-  };
-}
+const missingEmailBinding: PasskiEmailSender = {
+  send() { throw new Error('EMAIL binding is not configured'); },
+};
 
 export class PasskiX402Hub extends DurableObject<PasskiHubEnv> {
   private _replayStore: SqlStorageReplayStore | null = null;
@@ -159,29 +145,16 @@ export class PasskiX402Hub extends DurableObject<PasskiHubEnv> {
     if (!this._emailEngine) {
       const emailSender: PasskiEmailSender = this.env.EMAIL
         ? createCloudflareEmailSender(this.env.EMAIL as any)
-        : makeNoopEmailSender();
-
-      const fallbackSui = this.env.ULTRON_SUI_RECEIVER || DEFAULT_ULTRON_SUI_ADDRESS;
+        : missingEmailBinding;
 
       this._emailEngine = new EmailPaywallEngine({
         sql: this.ctx.storage.sql as unknown as EmailSqlStorageLike,
         emailSender,
         domain: this.env.PASSKI_DOMAIN || 'passki.xyz',
         baseUrl: this.env.PASSKI_BASE_URL || 'https://passki.xyz',
-        resolvePayTo: async (identity: PasskiEmailIdentity) => {
-          let suiAddress = fallbackSui;
-          try {
-            const resolved = await handleSuiJsonRpc('suix_resolveNameServiceAddress', [
-              identity.suiName,
-            ]);
-            if (typeof resolved === 'string' && /^0x[0-9a-fA-F]{64}$/.test(resolved)) {
-              suiAddress = resolved;
-            }
-          } catch {
-            // Fall back to configured default receiver when SuiNS is unresolved.
-          }
-          return { suiAddress };
-        },
+        authPolicy: 'dmarc',
+        // The owner comes with each email (receive-email.ts). There is no one else a bond may go to.
+        resolvePayTo: () => { throw new Error('This inbox has no owner to pay'); },
         verifyPayment: async (
           challenge: X402PaymentRequired,
           proof: X402PaymentProof,

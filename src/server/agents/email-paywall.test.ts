@@ -34,7 +34,6 @@ import {
   createAgentReplySender,
   createCloudflareEmailSender,
   createPasskiX402Fetch,
-  createWorkersEmailHandler,
   decodeX402Header,
   encodeX402Header,
   parsePasskiEmailHandle,
@@ -260,6 +259,7 @@ describe('EmailPaywallEngine — Allowlist, DKIM/SPF & Seal-to-Walrus privacy', 
       getRaw: async () =>
         new TextEncoder().encode(
           [
+            `Authentication-Results: ${VALID_AUTH_HEADERS['Authentication-Results']}`,
             'From: cold-agent@autonomous.ai',
             'To: alice@passki.xyz',
             'Subject: Agent collaboration proposal',
@@ -289,11 +289,11 @@ describe('EmailPaywallEngine — Allowlist, DKIM/SPF & Seal-to-Walrus privacy', 
     assert.equal(result.action, 'held');
     assert.equal(replies.length, 1);
     assert.equal(replies[0].fromName, 'Alice Passki Inbox');
-    assert.ok(replies[0].headers?.[HEADER_PAYMENT_REQUIRED]);
+    assert.ok(replies[0].headers?.[HEADER_PASSKI_X402]);
     assert.ok(replies[0].body.includes(result.payUrl));
   });
 
-  test('suppresses auto-reply loops and rejects invalid domains in Workers email() handler', async () => {
+  test('suppresses auto-reply loops', async () => {
     const { sql } = createTestSql();
     const { sender, sent } = createMockSendEmailBinding();
     const engine = new EmailPaywallEngine({ sql, emailSender: sender });
@@ -311,36 +311,13 @@ describe('EmailPaywallEngine — Allowlist, DKIM/SPF & Seal-to-Walrus privacy', 
     assert.equal(autoRes.action, 'rejected');
     assert.equal(autoRes.reason, 'auto_reply_suppressed');
     assert.equal(sent.length, 0);
-
-    const rejectedReasons: string[] = [];
-    const handler = createWorkersEmailHandler(() => engine);
-    const foreignMsg = {
-      from: 'someone@example.com',
-      to: 'alice@evil-passki.xyz',
-      headers: new Headers(VALID_AUTH_HEADERS),
-      raw: new ReadableStream({
-        start(ctrl) {
-          ctrl.enqueue(new TextEncoder().encode('Subject: Hi\r\n\r\nHello'));
-          ctrl.close();
-        },
-      }),
-      rawSize: 22,
-      setReject: (reason: string) => rejectedReasons.push(reason),
-      forward: async () => ({ messageId: 'fwd' }),
-      reply: async () => ({ messageId: 'rep' }),
-    } as unknown as ForwardableEmailMessage;
-
-    const workerRes = await handler(foreignMsg, {});
-    assert.equal(workerRes.action, 'rejected');
-    assert.equal(workerRes.reason, 'invalid_recipient');
-    assert.equal(rejectedReasons.length, 1);
   });
 });
 
 // ─── 3. Cold Sender x402 v2 Challenge, Payment Release, Replay & Refund ─
 
 describe('EmailPaywallEngine — x402 v2 bond challenge, release, replay guard & refund', () => {
-  test('holds cold sender / AI agent and replies via env.EMAIL.send with PAYMENT-REQUIRED header & pay URL', async () => {
+  test('holds cold sender / AI agent and replies via env.EMAIL.send with X-Passki-X402 header & pay URL', async () => {
     const { sql } = createTestSql();
     const { sender, sent } = createMockSendEmailBinding();
 
@@ -375,10 +352,10 @@ describe('EmailPaywallEngine — x402 v2 bond challenge, release, replay guard &
     assert.equal(reply.headers['X-Passki-Pay-Url'], res.payUrl);
     assert.equal(reply.headers['In-Reply-To'], '<msg-001@sender.org>');
 
-    // Decode machine-readable PAYMENT-REQUIRED & X-Passki-X402 headers.
-    const encodedHeader = reply.headers[HEADER_PAYMENT_REQUIRED];
+    // Decode the machine-readable X-Passki-X402 header.
+    const encodedHeader = reply.headers[HEADER_PASSKI_X402];
     assert.ok(encodedHeader);
-    assert.equal(reply.headers[HEADER_PASSKI_X402], encodedHeader);
+    assert.equal(reply.headers[HEADER_PAYMENT_REQUIRED], undefined); // Cloudflare would refuse the email
 
     const decoded = decodeX402Header<X402PaymentRequired>(encodedHeader);
     assert.ok(decoded);

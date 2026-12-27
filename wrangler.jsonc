@@ -49,6 +49,9 @@
     "binding": "AI"
   },
 
+  // Cloudflare Email Service. passki.xyz must be onboarded for Email Sending, or every send fails.
+  "send_email": [{ "name": "EMAIL" }],
+
   // Durable Objects
   "durable_objects": {
     "bindings": [
