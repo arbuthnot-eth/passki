@@ -1177,6 +1177,50 @@ app.get('/pay-per-use', async (c) => {
   return c.html(renderLicenseDemoHtml(licenseNet(c.env)));
 });
 
+// ── Verified-human retention receipts (/shows) ──
+async function _showsDeps(env: Env): Promise<import('./shows-retention.js').ShowsDeps> {
+  const hub = env.PASSKI_X402_HUB;
+  const stub = hub ? hub.get(hub.idFromName('shows-retention')) : null;
+  const replay = hub ? hub.get(hub.idFromName('shows-replay')) : null;
+  return {
+    store: stub ? {
+      ensureDemo: (demo) => stub.showsEnsureDemo(demo),
+      putSeries: (s) => stub.showsPutSeries(s),
+      getSeries: (id) => stub.showsGetSeries(id),
+      listSeries: () => stub.showsListSeries(),
+      recordView: (v) => stub.showsRecordView(v),
+      listViews: (id) => stub.showsListViews(id),
+      hitRate: (palias, now, windowMs, limit) => stub.showsHitRate(palias, now, windowMs, limit),
+      consumeDigest: (digest) => stub.showsConsumeDigest(digest),
+      putReceipt: (row) => stub.showsPutReceipt(row),
+      getReceipt: (id) => stub.showsGetReceipt(id),
+    } : null,
+    resolveName: (label: string) => _loginNameAddresses(env, label),
+    consumeNonce: replay
+      ? (nonce, palias) => replay.replayConsume('shows-login:' + palias + ':' + nonce, { expiresAtMs: Date.now() + 24 * 60 * 60 * 1000, network: 'shows-retention' })
+      : async () => false,
+    lookupPq: async (label) => {
+      const { record, pq } = await _pqLookupName(env, label);
+      return { claimed: !!record, pqAddress: pq?.address ?? null };
+    },
+    licenseNetwork: env.LICENSE_SUI_NETWORK,
+    walrusPublisherUrl: env.WALRUS_PUBLISHER_URL,
+    walrusPublisherToken: env.WALRUS_PUBLISHER_TOKEN,
+  };
+}
+app.options('/api/shows', async () => (await import('./shows-retention.js')).showsOptions());
+app.options('/api/shows/*', async () => (await import('./shows-retention.js')).showsOptions());
+app.all('/api/shows', async (c) => (await import('./shows-retention.js')).handleShowsRequest(c.req.raw, await _showsDeps(c.env)));
+app.all('/api/shows/*', async (c) => (await import('./shows-retention.js')).handleShowsRequest(c.req.raw, await _showsDeps(c.env)));
+app.get('/shows', async () => {
+  const { renderShowsPageHtml } = await import('./shows-page.js');
+  return new Response(renderShowsPageHtml(), { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'public, max-age=60' } });
+});
+app.get('/shows.js', async () => {
+  const { renderShowsEmbedJs } = await import('./shows-embed.js');
+  return new Response(renderShowsEmbedJs(), { headers: { 'content-type': 'application/javascript; charset=utf-8', 'cache-control': 'public, max-age=300', 'access-control-allow-origin': '*' } });
+});
+
 // ── Callable names: paid POST /call/:name, owner settings, discovery ──
 async function _callableDeps(env: Env) {
   const { callableStoreFromEnv } = await import('./callable-names.js');

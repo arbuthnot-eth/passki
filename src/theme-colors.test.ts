@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 /** Passki is black, silver, white and pink. Chain and brand marks keep their own colors. */
 const FILES = [
   'public/styles.css', 'public/brave-pay.html', 'public/embed.html', 'src/embed.ts',
-  ...['agent-human-page', 'callable-names-page', 'creator-license-page', 'demo-page', 'developers-page', 'ens-audit-page', 'handle-profile', 'spend-inbox-pages', 'web4-open-models'].map((f) => `src/server/${f}.ts`),
+  ...['agent-human-page', 'callable-names-page', 'creator-license-page', 'demo-page', 'developers-page', 'ens-audit-page', 'handle-profile', 'shows-page', 'spend-inbox-pages', 'web4-open-models'].map((f) => `src/server/${f}.ts`),
   ...['send-intent', 'buy-calls', 'ika-create-sheet'].map((f) => `src/client/${f}.ts`),
 ];
 const BRAND = /--sol|--eth|--sui|-chain|btc|google|discord|apple|purple|theme-keep/i;

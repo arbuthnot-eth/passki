@@ -2,6 +2,13 @@ import type { AnchoredBatchRecord } from '../receipt-batch-anchor.js';
 import { AgentHumanStore, type HumanLinkRequest } from '../agent-human.js';
 import { ReceiptLogStore, type LogEntry } from '../receipt-log.js';
 import {
+  SqlShowsStore,
+  type SeriesRecord,
+  type SqlStorageLike as ShowsSqlStorageLike,
+  type StoredRetentionReceipt,
+  type ViewRecord,
+} from '../shows-retention-store.js';
+import {
   AGENT_CARD_MAX_PER_AGENT,
   AGENT_CARD_STEP_UP_TTL_MS,
   cardStatus,
@@ -1470,6 +1477,26 @@ export class PasskiX402Hub extends DurableObject<PasskiHubEnv> {
     );
     return { ok: true };
   }
+
+  // ── Verified-human retention (src/server/shows-retention.ts), instance "shows-retention" ──
+
+  private _shows: SqlShowsStore | null = null;
+  private shows(): SqlShowsStore {
+    if (!this._shows) this._shows = new SqlShowsStore(this.ctx.storage.sql as unknown as ShowsSqlStorageLike);
+    return this._shows;
+  }
+  async showsEnsureDemo(demo: SeriesRecord): Promise<void> { return this.shows().ensureDemo(demo); }
+  async showsPutSeries(series: SeriesRecord): Promise<{ inserted: boolean }> { return this.shows().putSeries(series); }
+  async showsGetSeries(id: string): Promise<SeriesRecord | null> { return this.shows().getSeries(id); }
+  async showsListSeries(): Promise<SeriesRecord[]> { return this.shows().listSeries(); }
+  async showsRecordView(view: ViewRecord): Promise<{ counted: boolean }> { return this.shows().recordView(view); }
+  async showsListViews(seriesId: string): Promise<ViewRecord[]> { return this.shows().listViews(seriesId); }
+  async showsHitRate(palias: string, now: number, windowMs: number, limit: number): Promise<boolean> {
+    return this.shows().hitRate(palias, now, windowMs, limit);
+  }
+  async showsConsumeDigest(digest: string): Promise<boolean> { return this.shows().consumeDigest(digest); }
+  async showsPutReceipt(row: StoredRetentionReceipt): Promise<void> { return this.shows().putReceipt(row); }
+  async showsGetReceipt(seriesId: string): Promise<StoredRetentionReceipt | null> { return this.shows().getReceipt(seriesId); }
 }
 
 /**
