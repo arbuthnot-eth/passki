@@ -37,7 +37,7 @@
     "directory": "public",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/", "/u/*", "/@*", "/check", "/check/*", "/ai", "/pay-per-use", "/pay/email", "/pay/email/*", "/shows", "/shows.js", "/call/*", "/tv/*", "/manifesto", "/developers", "/demo", "/partners", "/privacy", "/brave", "/spend", "/spend/*", "/inbox", "/inbox/*", "/llms.txt", "/agents/*", "/agent-human/*", "/mandates", "/me", "/api/*", "/mcp", "/ens-resolver/*", "/squids", "/sitemap.xml", "/robots.txt", "/.well-known/*", "/tip", "/passki.v1.PasskiService/*", "/passki.proto"]
+    "run_worker_first": ["/", "/u/*", "/@*", "/check", "/check/*", "/ai", "/pay-per-use", "/pay/email", "/pay/email/*", "/shows", "/shows.js", "/call/*", "/tv/*", "/manifesto", "/developers", "/demo", "/partners", "/privacy", "/brave", "/spend", "/spend/*", "/inbox", "/inbox/*", "/llms.txt", "/agents/*", "/agent-human/*", "/mandates", "/me", "/accounts/*", "/api/*", "/mcp", "/ens-resolver/*", "/squids", "/sitemap.xml", "/robots.txt", "/.well-known/*", "/tip", "/passki.v1.PasskiService/*", "/passki.proto"]
   },
 
   // Cloudflare Workers AI — open-weight models for /api/ai/v1 (metered by PasskiAiAgent)

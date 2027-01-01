@@ -31,7 +31,7 @@ button:disabled{opacity:.5;cursor:default}
 </style></head><body><main>
 <p><a href="/">passki.xyz</a> · <a href="/me">Dashboard</a> · <a href="/developers">Developers</a></p>
 <h1>Spend mandates</h1>
-<p>Sign a budget for your agent with your passkey. The agent can spend only inside that mandate, and you can revoke it any time.</p>
+<p>Sign a budget for your agent with your passkey. The agent can spend only inside that mandate, and you can revoke it any time. Link a Sui Agent Payments (SuiPay) grant to back the mandate with a cap that Sui mainnet enforces. These are loss-capped agent accounts, not bank accounts, and they are not FDIC insured.</p>
 <section class="card">
   <div class="row">
     <label>Your name<input id="owner" placeholder="your name" autocomplete="username"></label>
@@ -159,6 +159,49 @@ button:disabled{opacity:.5;cursor:default}
           btn.disabled = false;
         };
         el.appendChild(btn);
+      }
+      const acct = document.createElement('div');
+      const acctLink = document.createElement('a');
+      acctLink.href = '/accounts/' + labelOf(m.mandate.agentPalias);
+      acctLink.textContent = 'Agent account';
+      acct.appendChild(acctLink);
+      el.appendChild(acct);
+      const grantBox = document.createElement('div');
+      grantBox.className = 'muted';
+      const sg = m.suipayGrant;
+      if (sg && sg.state) {
+        const st = sg.state;
+        grantBox.textContent = 'SuiPay grant ' + sg.grantId + ' · ' + (st.found ? (st.active ? 'active' : 'not active') + ' · budget ' + (st.totalBudget == null ? 'none' : st.totalBudget) + ' · spent ' + st.totalSpent + ' · per payment ' + (st.maxPerPayment == null ? 'none' : st.maxPerPayment) + ' · expires ' + (st.expiresAt || 'never') : (st.error || 'not found')) + ' (USDC base units)';
+      } else {
+        grantBox.textContent = 'No SuiPay grant linked. Linking one puts the cap on Sui mainnet.';
+      }
+      el.appendChild(grantBox);
+      if (m.status === 'active') {
+        const gi = document.createElement('input');
+        gi.placeholder = 'SuiPay grant object id (0x…)';
+        gi.spellcheck = false;
+        if (sg) gi.value = sg.grantId;
+        el.appendChild(gi);
+        const gb = document.createElement('button');
+        gb.className = 'alt'; gb.textContent = sg ? 'Change grant' : 'Link SuiPay grant';
+        const linkGrant = async (grantId) => {
+          gb.disabled = true; say('Waiting for your passkey…');
+          try {
+            const prep = await api('/' + m.mandateId + '/suipay-grant/challenge', { ownerPalias: m.mandate.ownerPalias, grantId });
+            const assertion = await ask(prep.challenge, prep.rpId);
+            await api('/' + m.mandateId + '/suipay-grant', { ownerPalias: m.mandate.ownerPalias, grantId, assertion });
+            say(grantId ? 'SuiPay grant linked.' : 'SuiPay grant unlinked.'); await load();
+          } catch (e) { say(e.name === 'NotAllowedError' ? 'Your passkey wasn’t used.' : e.message, true); }
+          gb.disabled = false;
+        };
+        gb.onclick = () => linkGrant(gi.value.trim() || null);
+        el.appendChild(gb);
+        if (sg) {
+          const ub = document.createElement('button');
+          ub.className = 'alt'; ub.textContent = 'Unlink grant';
+          ub.onclick = () => linkGrant(null);
+          el.appendChild(ub);
+        }
       }
       list.appendChild(el);
     }

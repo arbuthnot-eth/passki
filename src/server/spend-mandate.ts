@@ -98,6 +98,10 @@ export interface SpendMandateStoreApi {
   ticks(mandateId: string, sinceMs: number): Promise<MandateSpendTick[]>;
   revoke(mandateId: string, ownerLabel: string, nowIso: string): Promise<SpendMandateRecord | null>;
   recordSpend(mandateId: string, amount: string, nowMs: number): Promise<MandateCheckResult>;
+  /** Optional: link to a SuiPay on-chain grant (loss-capped agent account backing). */
+  linkGrant?(mandateId: string, grantId: string, nowIso: string): Promise<void>;
+  grantLink?(mandateId: string): Promise<{ grantId: string; linkedAt: string } | null>;
+  unlinkGrant?(mandateId: string): Promise<void>;
 }
 
 export interface MandateIndexApi {
@@ -120,6 +124,7 @@ export class SpendMandateStore {
     sql.exec('CREATE INDEX IF NOT EXISTS idx_spend_mandates_owner ON spend_mandates (owner_label, created_at)');
     sql.exec('CREATE INDEX IF NOT EXISTS idx_spend_mandates_agent ON spend_mandates (agent_label, status)');
     sql.exec('CREATE TABLE IF NOT EXISTS mandate_spend_ticks (mandate_id TEXT NOT NULL, at_ms INTEGER NOT NULL, amount TEXT NOT NULL)');
+    sql.exec('CREATE TABLE IF NOT EXISTS mandate_suipay_grants (mandate_id TEXT PRIMARY KEY, grant_id TEXT NOT NULL, linked_at TEXT NOT NULL)');
     sql.exec('CREATE INDEX IF NOT EXISTS idx_mandate_spend_ticks ON mandate_spend_ticks (mandate_id, at_ms)');
   }
 
@@ -175,6 +180,22 @@ export class SpendMandateStore {
     if (!rec || rec.ownerLabel !== ownerLabel || rec.status !== 'active') return null;
     this.sql.exec("UPDATE spend_mandates SET status = 'revoked', revoked_at = ? WHERE mandate_id = ?", nowIso, mandateId);
     return this.get(mandateId);
+  }
+
+  linkGrant(mandateId: string, grantId: string, nowIso: string): void {
+    this.sql.exec(
+      'INSERT INTO mandate_suipay_grants (mandate_id, grant_id, linked_at) VALUES (?, ?, ?) ON CONFLICT(mandate_id) DO UPDATE SET grant_id = excluded.grant_id, linked_at = excluded.linked_at',
+      mandateId, grantId, nowIso,
+    );
+  }
+
+  grantLink(mandateId: string): { grantId: string; linkedAt: string } | null {
+    const r = this.sql.exec('SELECT grant_id, linked_at FROM mandate_suipay_grants WHERE mandate_id = ?', mandateId).toArray()[0] as Record<string, unknown> | undefined;
+    return r ? { grantId: String(r.grant_id), linkedAt: String(r.linked_at) } : null;
+  }
+
+  unlinkGrant(mandateId: string): void {
+    this.sql.exec('DELETE FROM mandate_suipay_grants WHERE mandate_id = ?', mandateId);
   }
 
   recordSpend(mandateId: string, amount: string, nowMs: number): MandateCheckResult {
@@ -559,7 +580,8 @@ export async function handleMandateListOwner(req: Request, rawOwner: string, dep
   const store = deps.storeForOwner(owner);
   const list = await store.listByOwner(owner);
   const mandates = [];
-  for (const rec of list) mandates.push(mandateView(rec, await store.ticks(rec.mandateId, nowMs - DAY_MS), nowMs));
+  const { grantLinkView } = await import('./suipay-grant-link.js');
+  for (const rec of list) mandates.push({ ...mandateView(rec, await store.ticks(rec.mandateId, nowMs - DAY_MS), nowMs), suipayGrant: await grantLinkView(deps, rec).catch(() => null) });
   const passkey = await store.getPasskey(owner);
   return json({
     ok: true, ownerPalias: asPalias(owner), mandates,
@@ -575,7 +597,9 @@ export async function handleMandateGetAgent(req: Request, rawAgent: string, deps
   const loaded = await loadActive(deps, agent);
   if (!loaded) return json({ ok: true, agentPalias: asPalias(agent), mandate: null }, 200);
   const nowMs = (deps.now?.() ?? new Date()).getTime();
-  return json({ ok: true, agentPalias: asPalias(agent), ...mandateView(loaded.rec, await loaded.store.ticks(loaded.rec.mandateId, nowMs - DAY_MS), nowMs) }, 200);
+  const { grantLinkView } = await import('./suipay-grant-link.js');
+  const suipayGrant = await grantLinkView({ ...deps, storeForOwner: () => loaded.store }, loaded.rec).catch(() => null);
+  return json({ ok: true, agentPalias: asPalias(agent), ...mandateView(loaded.rec, await loaded.store.ticks(loaded.rec.mandateId, nowMs - DAY_MS), nowMs), suipayGrant }, 200);
 }
 
 export async function handleMandateCheck(req: Request, deps: SpendMandateDeps): Promise<Response> {

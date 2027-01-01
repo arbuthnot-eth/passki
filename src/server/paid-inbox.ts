@@ -6,7 +6,8 @@ import { escapeHtml } from './handle-profile.js';
 import { formatUsdc, type StoredEmailRecord } from './agents/email-paywall.js';
 import { verifyPasskiLogin, type NameAddressResolver } from './passki-login.js';
 import { bazaarForHttp } from './x402-bazaar.js';
-import { buildPasskiSuiPayChallenge } from './suipay-verify.js';
+import { buildPasskiSuiPayChallenge, suiPayX402Accept } from './suipay-verify.js';
+import type { SuiPayOffer } from '../suipay.js';
 
 export { postageReceiptHash, type PostageReceipt, type SignedPostageReceipt } from './postage-receipt.js';
 
@@ -57,9 +58,12 @@ export async function verifyInboxOwnerLogin(
   return { ok: true, address: result.address, name: result.name };
 }
 
-export function bondChallengeHeaders(view: PublicBondView): Record<string, string> {
+export function bondChallengeHeaders(view: PublicBondView, suipayOffer?: SuiPayOffer | null): Record<string, string> {
   const challenge = {
     ...view.challenge,
+    ...(suipayOffer && Array.isArray(view.challenge?.accepts)
+      ? { accepts: [...(view.challenge?.accepts ?? []), suiPayX402Accept(suipayOffer)] }
+      : {}),
     extensions: {
       bazaar: bazaarForHttp({ method: 'GET', outputExample: { ok: true, bondId: view.bondId, status: 'delivered' } }),
     },
@@ -72,7 +76,7 @@ export function bondChallengeHeaders(view: PublicBondView): Record<string, strin
   };
 }
 
-export async function suiPayChallengeForBond(view: PublicBondView): Promise<{ wwwAuthenticate: string }> {
+export async function suiPayChallengeForBond(view: PublicBondView): Promise<{ wwwAuthenticate: string; offer: SuiPayOffer }> {
   return buildPasskiSuiPayChallenge({
     resource: view.payUrl,
     description: `Inbox postage for ${view.handle}@passki.xyz`,

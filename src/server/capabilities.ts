@@ -235,6 +235,31 @@ export const CAPABILITIES: readonly Capability[] = [
     keywords: ['mandate', 'budget', 'cap', 'passkey', 'spend', 'revoke', 'ap2', 'allowlist'],
   },
   {
+    id: 'agent-accounts.loss-capped', category: 'agent-cards', title: 'Passki agent accounts (loss-capped, not FDIC insured)',
+    summary: 'One view per agent: the passkey mandate, any linked Sui Agent Payments (SuiPay) grant read from Sui mainnet (budget, per-payment cap, expiry, state), recourse, and the ML-DSA-65 post-quantum key bound to the name. States plainly which losses are capped by code, which are recoverable, and that the account is not FDIC insured.',
+    endpoints: [
+      { method: 'GET', path: '/accounts/:agent', execute: 'read', note: 'HTML page.' },
+      { method: 'GET', path: '/api/accounts/:agent', execute: 'read', note: 'JSON, passki-agent-account/v1.' },
+      { method: 'POST', path: '/api/mandates/:id/suipay-grant/challenge', execute: 'plan', note: 'Owner passkey challenge to link or unlink a SuiPay grant.' },
+      { method: 'POST', path: '/api/mandates/:id/suipay-grant', execute: 'none', note: 'Link (grantId) or unlink (grantId null) a SuiPay mainnet USDC grant with the owner passkey assertion.' },
+      { method: 'GET', path: '/api/mandates/:id/suipay-grant?owner=', execute: 'read' },
+    ],
+    cli: ['passki-agent suipay catalog [query]', 'passki-agent suipay pay <agent> <serviceId> --category ai|search|license|call|inbox [--dry-run] --suipay-grant <id>'],
+    priceUsd: '$0.00', auth: 'owner passkey to link a grant; reads public', kya: 'n/a',
+    keywords: ['agent account', 'loss-capped', 'suipay', 'sui agent payments', 'grant', 'post-quantum', 'ml-dsa-65', 'not fdic insured'],
+  },
+  {
+    id: 'suipay.seller-dialects', category: 'suipay', title: 'Pay Passki endpoints with Sui Agent Payments (MPP and x402 dialects)',
+    summary: 'Paid calls (/call/:name), inbox postage bonds (/api/email/bond/:bondId) and paid show episodes return 402 with one SuiPay USDC offer in both dialects: MPP WWW-Authenticate and an x402 accepts[] entry with scheme "suipay". Retry with Authorization: Payment <proof> or PAYMENT-SIGNATURE carrying the suipay payload. The settlement digest is checked on Sui mainnet (pinned package, recipient, amount, sender) and accepted once; unknown or fake digests are refused.',
+    endpoints: [
+      { method: 'POST', path: '/call/:name', execute: 'plan' },
+      { method: 'GET', path: '/api/email/bond/:bondId', execute: 'read' },
+      { method: 'GET', path: '/api/shows/:series/episodes/:episode', execute: 'plan' },
+    ],
+    priceUsd: 'from $0.005 (endpoint price in its 402)', auth: 'SuiPay settlement proof', kya: 'optional',
+    keywords: ['suipay', 'mpp', 'x402', '402', 'usdc', 'settlement', 'dialect'],
+  },
+  {
     id: 'agent-human.status', category: 'kya', title: 'Agents approved by a human passkey',
     summary: 'Shows whether an agent key was approved with a passkey that reported checking its user (fingerprint, face or PIN). It does not prove who they are.',
     endpoints: [

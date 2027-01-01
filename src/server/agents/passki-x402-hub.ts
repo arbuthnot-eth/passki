@@ -1014,6 +1014,9 @@ export class PasskiX402Hub extends DurableObject<PasskiHubEnv> {
   async mandateTicks(mandateId: string, sinceMs: number) { return this.spendMandates.ticks(mandateId, sinceMs); }
   async mandateRevoke(mandateId: string, ownerLabel: string, nowIso: string) { return this.spendMandates.revoke(mandateId, ownerLabel, nowIso); }
   async mandateRecordSpend(mandateId: string, amount: string, nowMs: number) { return this.spendMandates.recordSpend(mandateId, amount, nowMs); }
+  async mandateLinkGrant(mandateId: string, grantId: string, nowIso: string) { return this.spendMandates.linkGrant(mandateId, grantId, nowIso); }
+  async mandateGrantLink(mandateId: string) { return this.spendMandates.grantLink(mandateId); }
+  async mandateUnlinkGrant(mandateId: string) { return this.spendMandates.unlinkGrant(mandateId); }
   async mandateIndexBind(agentLabel: string, ownerLabel: string, mandateId: string) { return this.mandateIndex.bind(agentLabel, ownerLabel, mandateId); }
   async mandateIndexLookup(agentLabel: string) { return this.mandateIndex.lookup(agentLabel); }
   async mandateIndexUnbind(agentLabel: string, mandateId: string) { return this.mandateIndex.unbind(agentLabel, mandateId); }

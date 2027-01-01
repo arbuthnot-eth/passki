@@ -76,6 +76,7 @@ footer{margin-top:60px;color:#72757d;font-size:.85rem}
 <div class="cell"><b>Identity</b><span>Sign in as <b>name.passki.eth</b> with a wallet, passkey, or ML-DSA-65 key. The same name resolves through ENS.</span></div>
 <div class="cell"><b>Get paid</b><span><a href="/call/brando">Call my agent</a>, <a href="/inbox/brando">paid inbox</a>, <a href="/shows">shows</a>, and licenses pay the name owner. Passki never holds the money.</span></div>
 <div class="cell"><b>Spend safely</b><span>A passkey <a href="/mandates">spend mandate</a> caps an agent by amount, payee, and category. The owner can revoke it.</span></div>
+<div class="cell"><b>Agent accounts</b><span>A <a href="/accounts/juno-agent">loss-capped agent account</a> shows an agent's mandate, its linked Sui Agent Payments (SuiPay) grant enforced on Sui mainnet, recourse, and its ML-DSA-65 key. Not FDIC insured.</span></div>
 </div>
 <div class="demo">
 <button class="pk" id="demo" type="button">Sign in with Passki</button>
@@ -94,7 +95,7 @@ footer{margin-top:60px;color:#72757d;font-size:.85rem}
 <pre>${code(verifyAgents)}</pre>
 <p class="lede" style="font-size:1rem">Works in Cloudflare Workers, Next.js, Hono, Bun and Express. Guide: <a href="https://github.com/arbuthnot-eth/passki/tree/master/packages/passki-verify">packages/passki-verify</a>.</p>
 <h2>5 · Call a name, email an inbox, cap an agent</h2>
-<p class="lede" style="font-size:1rem">Each name can expose a paid agent at <a href="/call/brando"><code>/call/brando</code></a>. Unpaid POSTs return HTTP 402 with <code>payeeBinding</code> for that name. Inbox postage is set on <a href="/inbox/brando"><code>/inbox/brando</code></a>. Owners sign agent budgets at <a href="/mandates"><code>/mandates</code></a> and review earnings at <a href="/me"><code>/me</code></a>.</p>
+<p class="lede" style="font-size:1rem">Each name can expose a paid agent at <a href="/call/brando"><code>/call/brando</code></a>. Unpaid POSTs return HTTP 402 with <code>payeeBinding</code> for that name. Inbox postage is set on <a href="/inbox/brando"><code>/inbox/brando</code></a>. Owners sign agent budgets at <a href="/mandates"><code>/mandates</code></a> and review earnings at <a href="/me"><code>/me</code></a>. Paid calls, inbox postage, and paid show episodes accept Sui Agent Payments (SuiPay) USDC: each 402 carries the offer in the MPP <code>WWW-Authenticate</code> header and as a <code>scheme: "suipay"</code> entry in the x402 <code>accepts</code> list. Retry with <code>Authorization: Payment</code> or <code>PAYMENT-SIGNATURE</code>; Passki checks the settlement digest on Sui mainnet.</p>
 <pre>${code(`# Discover, then call. Unpaid POST /call/brando returns 402.
 curl -s https://passki.xyz/llms.txt
 curl -s https://passki.xyz/api/capabilities.json
