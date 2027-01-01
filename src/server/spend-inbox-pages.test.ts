@@ -15,10 +15,12 @@ describe('Passki Closed-Loop /spend & /inbox Pages', () => {
     }
   });
 
-  test('renders /inbox as an honest coming-soon page (mail is not routed yet)', () => {
+  test('renders /inbox as the owner paid inbox and keeps Email Routing off', () => {
     const html = renderInboxPageHtml('alice.passki.eth');
     expect(html).toContain('alice@passki.xyz');
-    expect(html).toContain('Coming soon');
+    expect(html).toContain('postage');
+    expect(html).toContain('Email Routing stays off');
+    expect(html).not.toContain('Coming soon');
     expect(html).not.toContain('pocketed');
     expect(html).not.toContain('Get paid cents to delete spam');
   });

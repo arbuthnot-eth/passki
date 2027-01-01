@@ -18,6 +18,8 @@
  */
 
 import { bondMessage } from '../email-bond-payment.js';
+import { normalizePayeePalias, paliasResolveUrl } from '../x402-bazaar.js';
+import { buildPostageReceiptEnvelope, type SignedPostageReceipt } from '../postage-receipt.js';
 import type { AgentEmail } from 'agents/email';
 
 // ─── Constants ────────────────────────────────────────────────────────
@@ -158,6 +160,22 @@ function extractAddrSpec(raw: string): string | null {
  * Normalize an arbitrary sender/owner email address to lowercase `local@domain`.
  * Returns `null` if malformed or contains control characters.
  */
+/** Allowlist value stored in SQLite: an email, `@domain`, or `name@passki.xyz`. */
+export function normalizeAllowlistEntry(raw: string): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim().toLowerCase().replace(/^@+/, '');
+  if (!trimmed || /[\r\n\0]/.test(trimmed)) return null;
+  if (trimmed.endsWith('.passki.eth')) {
+    const label = trimmed.slice(0, -'.passki.eth'.length);
+    return HANDLE_RE.test(label) ? `${label}@passki.xyz` : null;
+  }
+  if (trimmed.includes('@')) return normalizeEmailAddress(trimmed);
+  if (/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/.test(trimmed)) {
+    return '@' + trimmed;
+  }
+  return null;
+}
+
 export function normalizeEmailAddress(raw: string): string | null {
   const addr = extractAddrSpec(raw);
   if (!addr || /\s/.test(addr)) return null;
@@ -551,6 +569,16 @@ export interface AllowlistEntry {
   source: 'manual' | 'bond_release' | 'owner';
 }
 
+export interface InboxSettings {
+  handle: string;
+  postageUsdc: string;
+  autoApproveReplied: boolean;
+}
+
+export type OwnerReplyResult =
+  | { ok: true; bondId: string; credited: boolean; allowlisted: boolean; receipt: SignedPostageReceipt | null }
+  | { ok: false; error: 'bond_not_found' | 'bond_not_paid' };
+
 export interface StoredEmailRecord {
   id: string;
   handle: string;
@@ -877,6 +905,44 @@ export class EmailPaywallEngine {
         PRIMARY KEY (agent_handle, utc_day, origin)
       )
     `);
+
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS email_inbox_settings (
+        handle TEXT PRIMARY KEY,
+        postage_usdc TEXT NOT NULL,
+        auto_approve_replied INTEGER NOT NULL DEFAULT 1
+      )
+    `);
+
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS email_postage_credits (
+        bond_id TEXT PRIMARY KEY,
+        handle TEXT NOT NULL,
+        sender_email TEXT NOT NULL,
+        amount_usdc TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        used_at INTEGER
+      )
+    `);
+
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS email_owner_replies (
+        bond_id TEXT PRIMARY KEY,
+        handle TEXT NOT NULL,
+        reply_text TEXT NOT NULL,
+        replied_at INTEGER NOT NULL
+      )
+    `);
+
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS email_postage_receipts (
+        bond_id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        envelope_json TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (bond_id, kind)
+      )
+    `);
   }
 
   // ── Allowlist Management ────────────────────────────────────────────
@@ -916,14 +982,65 @@ export class EmailPaywallEngine {
     const normHandle = this.normalizeHandleInput(handle);
     const normSender = normalizeEmailAddress(senderEmail);
     if (!normHandle || !normSender) return false;
+    const domain = '@' + normSender.slice(normSender.indexOf('@') + 1);
     const rows = this.sql
       .exec<{ sender_email: string }>(
-        `SELECT sender_email FROM email_allowlist WHERE handle = ? AND sender_email = ? LIMIT 1`,
+        `SELECT sender_email FROM email_allowlist
+         WHERE handle = ? AND (sender_email = ? OR sender_email = ?)
+         LIMIT 1`,
         normHandle,
         normSender,
+        domain,
       )
       .toArray();
     return rows.length > 0;
+  }
+
+  /** Address, domain (`partner.example` or `@partner.example`), or `name.passki.eth`. */
+  addAllowlistEntry(handle: string, entry: string, source: 'manual' | 'bond_release' | 'owner' = 'owner'): void {
+    const stored = normalizeAllowlistEntry(entry);
+    if (!stored) throw new Error(`Invalid allowlist entry: ${entry}`);
+    const normHandle = this.normalizeHandleInput(handle);
+    if (!normHandle) throw new Error(`Invalid Passki handle: ${handle}`);
+    this.sql.exec(
+      `INSERT OR REPLACE INTO email_allowlist (handle, sender_email, added_at, source)
+       VALUES (?, ?, ?, ?)`,
+      normHandle, stored, this.nowFn(), source,
+    );
+  }
+
+  getInboxSettings(handle: string): InboxSettings {
+    const normHandle = this.normalizeHandleInput(handle);
+    if (!normHandle) throw new Error(`Invalid Passki handle: ${handle}`);
+    const row = this.sql.exec<{ postage_usdc: string; auto_approve_replied: number }>(
+      `SELECT postage_usdc, auto_approve_replied FROM email_inbox_settings WHERE handle = ? LIMIT 1`,
+      normHandle,
+    ).toArray()[0];
+    return {
+      handle: normHandle,
+      postageUsdc: row?.postage_usdc ?? this.defaultBondUsdc.toString(),
+      autoApproveReplied: row ? row.auto_approve_replied !== 0 : true,
+    };
+  }
+
+  setInboxSettings(handle: string, patch: { postageUsdc?: bigint | string; autoApproveReplied?: boolean }): InboxSettings {
+    const current = this.getInboxSettings(handle);
+    let postage = current.postageUsdc;
+    if (patch.postageUsdc !== undefined) {
+      const n = typeof patch.postageUsdc === 'bigint' ? patch.postageUsdc : BigInt(patch.postageUsdc);
+      if (n < 10_000n || n > 1_000_000n) throw new Error('Postage must be between $0.01 and $1.00 USDC');
+      postage = n.toString();
+    }
+    const auto = patch.autoApproveReplied ?? current.autoApproveReplied;
+    this.sql.exec(
+      `INSERT OR REPLACE INTO email_inbox_settings (handle, postage_usdc, auto_approve_replied) VALUES (?, ?, ?)`,
+      current.handle, postage, auto ? 1 : 0,
+    );
+    return this.getInboxSettings(handle);
+  }
+
+  postageFor(handle: string): bigint {
+    return BigInt(this.getInboxSettings(handle).postageUsdc);
   }
 
   listAllowlist(handle: string): AllowlistEntry[] {
@@ -973,8 +1090,8 @@ export class EmailPaywallEngine {
     const now = input.receivedAt ?? this.nowFn();
     const subject = (input.subject ?? '(no subject)').replace(/[\r\n]+/g, ' ').trim().slice(0, 500);
 
-    // 1. Trusted / allowlisted sender → deliver immediately.
-    if (this.isSenderAllowlisted(identity.handle, sender)) {
+    // 1. Trusted / allowlisted sender, or a postage credit from a previous reply → deliver immediately.
+    if (this.isSenderAllowlisted(identity.handle, sender) || this.consumePostageCredit(identity.handle, sender)) {
       const messageId = randomId('msg');
       let sealed: SealEncryptResult | undefined;
       let storedBody: string | null = input.text;
@@ -1030,7 +1147,8 @@ export class EmailPaywallEngine {
 
     const bondId = randomId('bond');
     const payUrl = `${this.baseUrl}/pay/email/${bondId}`;
-    const amountStr = this.defaultBondUsdc.toString();
+    const postage = this.postageFor(identity.handle);
+    const amountStr = postage.toString();
 
     const payTo: PayToAddresses = input.payToSui
       ? { suiAddress: input.payToSui }
@@ -1044,7 +1162,7 @@ export class EmailPaywallEngine {
       x402Version: X402_VERSION,
       resource: {
         url: payUrl,
-        description: `Refundable $${formatUsdc(this.defaultBondUsdc)} USDC anti-spam inbox bond for ${identity.canonicalEmail}`,
+        description: `Refundable $${formatUsdc(postage)} USDC inbox postage for ${identity.canonicalEmail}`,
         mimeType: 'message/rfc822',
       },
       accepts: [
@@ -1064,6 +1182,12 @@ export class EmailPaywallEngine {
             signMessage: bondMessage(bondId), // the paying wallet signs this and sends it as proof.signature
             handle: identity.handle,
             suiName: identity.suiName,
+            palias: normalizePayeePalias(identity.handle),
+            payeeBinding: {
+              palias: normalizePayeePalias(identity.handle),
+              resolve: paliasResolveUrl(identity.handle),
+              spec: 'passki-palias-v1',
+            },
           },
         },
       ],
@@ -1111,7 +1235,7 @@ export class EmailPaywallEngine {
       subject: `Re: ${subject} [Passki Anti-Spam Bond Required]`,
       headers: replyHeaders,
       text: [
-        `Your message to ${identity.canonicalEmail} (${identity.suiName}) is held pending a refundable $${formatUsdc(this.defaultBondUsdc)} USDC anti-spam bond.`,
+        `Your message to ${identity.canonicalEmail} (${identity.suiName}) is held pending a refundable $${formatUsdc(postage)} USDC inbox postage.`,
         '',
         `Pay to release immediately: ${payUrl}`,
         '',
@@ -1338,6 +1462,17 @@ export class EmailPaywallEngine {
         now,
       );
     }
+
+    await this.storePostageReceipt(await buildPostageReceiptEnvelope({
+      kind: 'payment',
+      bondId,
+      handle: row.handle,
+      sender: row.sender_email,
+      amountUsdc: paidAmount.toString(),
+      payer: proof.payer,
+      paymentId,
+      network: matchingOption.network,
+    }, proof.signature, proof.payer));
 
     return {
       ok: true,
@@ -1760,6 +1895,113 @@ export class EmailPaywallEngine {
       day,
       origin,
       next.toString(),
+    );
+  }
+
+  /**
+   * Owner replied to a delivered message. Postage is credited back to the sender
+   * (the Worker holds no key to send USDC). Idempotent: a second reply does not
+   * issue a second credit.
+   */
+  async recordOwnerReply(
+    bondId: string,
+    input: { text: string; signature?: string; signer?: string },
+  ): Promise<OwnerReplyResult> {
+    const row = this.getRawMessageRow(bondId);
+    if (!row) return { ok: false, error: 'bond_not_found' };
+    if (row.status !== 'delivered' && row.status !== 'refunded') {
+      return { ok: false, error: 'bond_not_paid' };
+    }
+
+    const existing = this.sql.exec<{ bond_id: string }>(
+      `SELECT bond_id FROM email_owner_replies WHERE bond_id = ? LIMIT 1`, bondId,
+    ).toArray();
+    const now = this.nowFn();
+    if (existing.length === 0) {
+      this.sql.exec(
+        `INSERT INTO email_owner_replies (bond_id, handle, reply_text, replied_at) VALUES (?, ?, ?, ?)`,
+        bondId, row.handle, input.text.replace(/[\r\n]+/g, ' ').trim().slice(0, 4000), now,
+      );
+    }
+
+    let credited = false;
+    let receipt: SignedPostageReceipt | null = this.getPostageReceipt(bondId, 'refund');
+    if (row.bond_amount_usdc && row.refund_status === 'refundable') {
+      const claimed = this.sql.exec<{ id: string }>(
+        `UPDATE email_messages SET refund_status = 'refunded', refunded_at = ?, status = 'refunded'
+         WHERE id = ? AND refund_status = 'refundable' RETURNING id`,
+        now, bondId,
+      ).toArray();
+      if (claimed.length > 0) {
+        this.sql.exec(
+          `INSERT OR IGNORE INTO email_postage_credits (bond_id, handle, sender_email, amount_usdc, created_at, used_at)
+           VALUES (?, ?, ?, ?, ?, NULL)`,
+          bondId, row.handle, row.sender_email, row.bond_amount_usdc, now,
+        );
+        receipt = await buildPostageReceiptEnvelope({
+          kind: 'refund',
+          bondId,
+          handle: row.handle,
+          sender: row.sender_email,
+          amountUsdc: row.bond_amount_usdc,
+          payer: row.payer_address ?? '',
+          paymentId: row.payment_id ?? '',
+          network: row.payment_network ?? SUI_MAINNET_NETWORK,
+        }, input.signature ?? 'credit', input.signer ?? row.handle);
+        await this.storePostageReceipt(receipt);
+        credited = true;
+      }
+    }
+
+    let allowlisted = this.isSenderAllowlisted(row.handle, row.sender_email);
+    if (this.getInboxSettings(row.handle).autoApproveReplied) {
+      this.addAllowlistSender(row.handle, row.sender_email, 'owner');
+      allowlisted = true;
+    }
+
+    try {
+      await this.emailSender.send({
+        from: `${row.handle}@${this.domain}`,
+        to: row.sender_email,
+        subject: `Re: ${row.subject}`,
+        text: input.text,
+        headers: { 'Auto-Submitted': 'auto-replied' },
+      });
+    } catch {
+      // The reply is recorded even if outbound mail is not available yet.
+    }
+
+    return { ok: true, bondId, credited, allowlisted, receipt };
+  }
+
+  getPostageReceipt(bondId: string, kind: 'payment' | 'refund'): SignedPostageReceipt | null {
+    const row = this.sql.exec<{ envelope_json: string }>(
+      `SELECT envelope_json FROM email_postage_receipts WHERE bond_id = ? AND kind = ? LIMIT 1`,
+      bondId, kind,
+    ).toArray()[0];
+    if (!row) return null;
+    try { return JSON.parse(row.envelope_json) as SignedPostageReceipt; } catch { return null; }
+  }
+
+  private consumePostageCredit(handle: string, sender: string): boolean {
+    const row = this.sql.exec<{ bond_id: string }>(
+      `SELECT bond_id FROM email_postage_credits
+       WHERE handle = ? AND sender_email = ? AND used_at IS NULL
+       ORDER BY created_at ASC LIMIT 1`,
+      handle, sender,
+    ).toArray()[0];
+    if (!row) return false;
+    const claimed = this.sql.exec<{ bond_id: string }>(
+      `UPDATE email_postage_credits SET used_at = ? WHERE bond_id = ? AND used_at IS NULL RETURNING bond_id`,
+      this.nowFn(), row.bond_id,
+    ).toArray();
+    return claimed.length > 0;
+  }
+
+  private async storePostageReceipt(envelope: SignedPostageReceipt): Promise<void> {
+    this.sql.exec(
+      `INSERT OR IGNORE INTO email_postage_receipts (bond_id, kind, envelope_json, created_at) VALUES (?, ?, ?, ?)`,
+      envelope.receipt.bondId, envelope.receipt.kind, JSON.stringify(envelope), this.nowFn(),
     );
   }
 

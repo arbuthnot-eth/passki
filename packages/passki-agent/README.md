@@ -39,11 +39,12 @@ its balance is its limit. Then `passki-agent dwallet create scout` gives it BTC/
 claude mcp add passki-scout -- node /path/passki-agent.mjs mcp --as scout
 ```
 
-Tools (29 total): identity & KYA (`passki_agent_whoami`, `passki_sign_in`, `passki_sign_in_challenge`, `passki_verify_sign_in`, `passki_kya_sign_request`, `passki_stealth_address`, `passki_human_request`, `passki_human_status`), payments (`passki_x402_fetch`, `passki_suipay_fetch`, `passki_suipay_stealth_address`, `passki_suipay_create_grant`, `passki_suipay_grant_status`, `passki_dwallet_sign`, `passki_dwallet_fetch`), vault/card/disputes (`passki_agent_vault_status`, `passki_agent_card_status`, `passki_dispute_open`, `passki_dispute_status`), Walrus memory & selective-disclosure receipts (`passki_memory_key`, `passki_remember`, `passki_recall`, `passki_verify_receipt`, `passki_receipt_batch_status`, `passki_flush_receipt_batch`, `passki_anchor_stealth_receipts`, `passki_stealth_receipt_reveal`, `passki_verify_stealth_disclosure`), and diagnostics (`passki_doctor`). The key stays on the machine; the server only signs what a tool call asks for.
+Tools (30 total): identity & KYA (`passki_agent_whoami`, `passki_sign_in`, `passki_sign_in_challenge`, `passki_verify_sign_in`, `passki_kya_sign_request`, `passki_stealth_address`, `passki_human_request`, `passki_human_status`), payments (`passki_x402_fetch`, `passki_inbox_pay`, `passki_suipay_fetch`, `passki_suipay_stealth_address`, `passki_suipay_create_grant`, `passki_suipay_grant_status`, `passki_dwallet_sign`, `passki_dwallet_fetch`), vault/card/disputes (`passki_agent_vault_status`, `passki_agent_card_status`, `passki_dispute_open`, `passki_dispute_status`), Walrus memory & selective-disclosure receipts (`passki_memory_key`, `passki_remember`, `passki_recall`, `passki_verify_receipt`, `passki_receipt_batch_status`, `passki_flush_receipt_batch`, `passki_anchor_stealth_receipts`, `passki_stealth_receipt_reveal`, `passki_verify_stealth_disclosure`), and diagnostics (`passki_doctor`). The key stays on the machine; the server only signs what a tool call asks for.
 
 ## x402 auto-pay (Sui USDC)
 
 ```sh
+node passki-agent.mjs inbox-pay scout bond_…                                  # pay inbox postage (checks payeeBinding first)
 node passki-agent.mjs fetch scout https://api.example.com/report               # GET; pays a 402 if asked
 node passki-agent.mjs fetch scout https://api.example.com/q --data '{"q":"…"}' --header 'content-type: application/json'
 ```

@@ -9,6 +9,7 @@
  */
 
 import { escapeHtml } from './handle-profile.js';
+import { renderOwnerInboxHtml } from './paid-inbox.js';
 
 export function renderSpendPageHtml(rawHandle?: string | null): string {
   // No default name: /spend on its own belongs to the visitor, not to any one account.
@@ -387,43 +388,5 @@ export function renderSpendPageHtml(rawHandle?: string | null): string {
 }
 
 export function renderInboxPageHtml(rawHandle?: string | null): string {
-  const handle = (rawHandle || 'you').trim().replace(/^@+/, '').replace(/\.(passki\.eth|passki\.xyz|sui)$/i, '').toLowerCase().replace(/[^a-z0-9-]/g, '') || 'you';
-  const safeEmail = escapeHtml(`${handle}@passki.xyz`);
-  // Honest status page: inbound mail is not routed to passki.xyz yet, so nothing here is live.
-  return `<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <title>Passki Inbox — coming soon</title>
-  <meta name="description" content="Planned: a ${safeEmail} inbox where strangers attach a small refundable USDC bond. Not live yet.">
-  <meta name="robots" content="noindex">
-  <link rel="canonical" href="https://passki.xyz/inbox/${encodeURIComponent(handle)}">
-  <link rel="icon" href="https://passki.xyz/assets/diamond-192.png" type="image/png">
-  <style>
-    :root{color-scheme:dark}*{box-sizing:border-box}
-    body{margin:0;min-height:100vh;font-family:Inter,system-ui,-apple-system,Segoe UI,sans-serif;color:#e6edf9;line-height:1.55;
-      background:radial-gradient(60% 50% at 85% -5%,rgba(242,155,212,.18),transparent 70%),#090709}
-    main{max-width:640px;margin:0 auto;padding:72px 22px}
-    .tag{display:inline-block;padding:3px 10px;border-radius:999px;font-size:.75rem;font-weight:700;letter-spacing:.05em;text-transform:uppercase;
-      color:#fde68a;background:rgba(250,204,21,.1);border:1px solid rgba(250,204,21,.35)}
-    h1{font-size:2rem;margin:.5em 0 .3em}
-    p{color:#b9bbc0}
-    ol{color:#d4d5d8;padding-left:1.2em}li{margin:.4em 0}
-    a{color:#f29bd4}
-  </style>
-</head>
-<body><main>
-  <span class="tag">Coming soon</span>
-  <h1>${safeEmail}</h1>
-  <p>Planned: an inbox that charges strangers a little to reach you, so spam costs the sender instead of you. It isn't live yet. Mail sent to passki.xyz addresses isn't delivered anywhere today.</p>
-  <ol>
-    <li>Someone you haven't approved emails you and attaches a small USDC bond (about $0.05).</li>
-    <li>You read it. If it's welcome, they get their bond back and you can approve them.</li>
-    <li>If it's spam, you keep the bond.</li>
-  </ol>
-  <p>Your name already works today for <a href="/developers">signing in to sites</a> and for receiving payments on Sui, Ethereum, Solana and Bitcoin.</p>
-  <p><a href="/">&larr; passki.xyz</a></p>
-</main></body>
-</html>`;
+  return renderOwnerInboxHtml(rawHandle);
 }
