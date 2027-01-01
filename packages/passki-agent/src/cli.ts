@@ -696,6 +696,29 @@ async function main() {
       out({ evmAddress: evmAccountFromPrivateKey(k!).address, keyFile: isFile(p) ? p : null, network: 'Base (eip155:8453) / Base Sepolia (eip155:84532)' });
       return;
     }
+    case 'inbox-pay': {
+      const agent = load(positional[1]);
+      const target = positional[2];
+      if (!target) die('usage: passki-agent inbox-pay <name> <bondId|payUrl>');
+      const { payInboxPostage, loadInboxPostageChallenge } = await import('./inbox-postage.js');
+      const challenge = await loadInboxPostageChallenge(target, fetch, process.env.PASSKI_API ?? 'https://passki.xyz');
+      const handle = String((challenge.accepts[0]?.extra as { handle?: string } | undefined)?.handle ?? '');
+      const result = await payInboxPostage({
+        challenge,
+        pay: async (choice) => agent.sendX402Payment(choice),
+        signBond: async (message) => agent.signPersonalMessage(message).signature,
+        payer: agent.address,
+        release: async (proof) => {
+          const res = await fetch((process.env.PASSKI_API ?? 'https://passki.xyz').replace(/\/$/, '') + '/api/email/bond/release', {
+            method: 'POST', headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ handle, bondId: proof.bondId, autoAllowlist: false, proof }),
+          });
+          return await res.json() as { ok: boolean; receipt?: unknown; error?: string };
+        },
+      });
+      out(result);
+      return;
+    }
     case 'fetch':
     case 'pay-x402': {
       const agent = withEvmKey(load(positional[1]), positional[1]);

@@ -199,7 +199,36 @@ export class PasskiX402Hub extends DurableObject<PasskiHubEnv> {
   // ── Email Paywall RPC methods ───────────────────────────────────────
 
   async handleInboundEmail(input: InboundEmailInput): Promise<InboundEmailResult> {
-    return this.emailEngine().handleInboundEmail(input);
+    const result = await this.emailEngine().handleInboundEmail(input);
+    if (result.action === 'held') await this.bondIndexPut(result.bondId, result.identity.handle);
+    return result;
+  }
+
+  private bondIndexReady = false;
+  private ensureBondIndex(): void {
+    if (this.bondIndexReady) return;
+    this.ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS email_bond_index (bond_id TEXT PRIMARY KEY, handle TEXT NOT NULL)');
+    this.bondIndexReady = true;
+  }
+
+  async bondIndexPut(bondId: string, handle: string): Promise<void> {
+    const hubs = this.env.PASSKI_X402_HUB;
+    if (hubs && this.ctx.id.toString() !== hubs.idFromName('inbox-bond-index').toString()) {
+      await hubs.get(hubs.idFromName('inbox-bond-index')).bondIndexPut(bondId, handle);
+      return;
+    }
+    this.ensureBondIndex();
+    this.ctx.storage.sql.exec('INSERT OR REPLACE INTO email_bond_index (bond_id, handle) VALUES (?, ?)', bondId, handle);
+  }
+
+  async bondIndexGet(bondId: string): Promise<string | null> {
+    const hubs = this.env.PASSKI_X402_HUB;
+    if (hubs && this.ctx.id.toString() !== hubs.idFromName('inbox-bond-index').toString()) {
+      return hubs.get(hubs.idFromName('inbox-bond-index')).bondIndexGet(bondId);
+    }
+    this.ensureBondIndex();
+    const rows = this.ctx.storage.sql.exec('SELECT handle FROM email_bond_index WHERE bond_id = ? LIMIT 1', bondId).toArray() as { handle: string }[];
+    return rows[0]?.handle ?? null;
   }
 
   async getInboxSummary(handle: string): Promise<{
@@ -251,6 +280,28 @@ export class PasskiX402Hub extends DurableObject<PasskiHubEnv> {
 
   async refundBond(bondId: string): Promise<RefundBondResult> {
     return this.emailEngine().refundBond(bondId);
+  }
+
+  async getInboxSettings(handle: string) {
+    return this.emailEngine().getInboxSettings(handle);
+  }
+
+  async setInboxSettings(handle: string, patch: { postageUsdc?: string; autoApproveReplied?: boolean }) {
+    return this.emailEngine().setInboxSettings(handle, patch);
+  }
+
+  async addAllowlistEntry(handle: string, entry: string) {
+    const engine = this.emailEngine();
+    engine.addAllowlistEntry(handle, entry, 'owner');
+    return engine.listAllowlist(handle);
+  }
+
+  async recordOwnerReply(bondId: string, input: { text: string; signature?: string; signer?: string }) {
+    return this.emailEngine().recordOwnerReply(bondId, input);
+  }
+
+  async getPostageReceipt(bondId: string, kind: 'payment' | 'refund') {
+    return this.emailEngine().getPostageReceipt(bondId, kind);
   }
 
   async getSpendApproval(intentId: string): Promise<AgentSpendApproval | null> {
