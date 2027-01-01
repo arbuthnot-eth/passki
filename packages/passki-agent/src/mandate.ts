@@ -100,12 +100,22 @@ export async function checkAgentMandate(req: MandateCheckRequest, opts: { api?: 
 export async function assertPaymentWithinMandate(
   agent: { fullName: string | null; address: string },
   payment: { url: string; amount: bigint | string; asset: string; payTo: string },
-  opts: { api?: string; fetch?: typeof fetch } = {},
+  opts: { api?: string; fetch?: typeof fetch; catalogCategory?: string } = {},
 ): Promise<void> {
   if (!agent.fullName || !labelOf(agent.fullName)) return;
   const view = await fetchAgentMandate(agent.fullName, opts);
   if (!view.mandate) return;
-  const category = categoryForUrl(payment.url);
+  let category = categoryForUrl(payment.url);
+  if (!category && isSuiPayCatalogUrl(payment.url)) {
+    // Sui Agent Payments catalog services are outside Passki. Use the category the owner named for catalog payments;
+    // otherwise allow only when the mandate allows every category. Payee, caps and expiry are still checked below.
+    const named = sanitizeMandateCategory(opts.catalogCategory ?? process.env.PASSKI_SUIPAY_CATALOG_CATEGORY);
+    const allowed = view.mandate.allowedCategories ?? [];
+    const all: MandateCategory[] = ['ai', 'search', 'license', 'call', 'inbox'];
+    if (named && allowed.includes(named)) category = named;
+    else if (!named && all.every((c) => allowed.includes(c))) category = allowed[0] ?? null;
+    if (!category) throw new Error('spend mandate refused this payment: catalog service category is not allowed by this mandate (set PASSKI_SUIPAY_CATALOG_CATEGORY to an allowed category)');
+  }
   if (!category) throw new Error('spend mandate refused this payment: route category is not allowed by this mandate');
   const asset = sanitizeMandateAsset(payment.asset);
   if (!asset) throw new Error('spend mandate refused this payment: payment asset is not allowed by this mandate');
@@ -120,4 +130,12 @@ export async function assertPaymentWithinMandate(
   if (!checked.allowed) {
     throw new Error('spend mandate refused this payment: ' + (checked.error || checked.reason || 'outside mandate'));
   }
+}
+
+/** https URLs on the Sui Agent Payments gateway or console. */
+export function isSuiPayCatalogUrl(url: string): boolean {
+  try {
+    const u = new URL(url);
+    return u.protocol === 'https:' && (u.hostname === 'suipay-gateway.sui.io' || u.hostname === 'sui.io' || u.hostname.endsWith('.sui.io'));
+  } catch { return false; }
 }

@@ -52,6 +52,7 @@ export function renderOwnerDashboardHtml(): string {
     <section class="card"><h2>Call my agent</h2><p id="call" class="muted">Loading…</p></section>
     <section class="card"><h2>Inbox</h2><p id="inbox" class="muted">Loading…</p></section>
     <section class="card"><h2>Spend mandates</h2><div id="mandates" class="muted">Loading…</div></section>
+    <section class="card"><h2>Agent accounts</h2><p class="muted">Loss-capped agent accounts: on-chain SuiPay grant caps, recourse, and post-quantum identity. Not FDIC insured.</p><div id="accounts" class="muted">Loading…</div></section>
     <section class="card"><h2>Shows</h2><div id="shows" class="muted">Loading…</div></section>
     <section class="card"><h2>License receipts</h2><div id="license" class="muted">Loading…</div></section>
   </div>
@@ -92,6 +93,22 @@ export function renderOwnerDashboardHtml(): string {
     const list = (mandates && mandates.mandates) || [];
     if (!list.length) mBox.appendChild(line('No spend mandates yet.'));
     list.forEach((m) => mBox.appendChild(line((m.mandate && m.mandate.agentPalias) + ' · ' + m.status + ' · spent ' + m.spentTotal + ' / ' + (m.mandate && m.mandate.totalCap))));
+    list.forEach((m) => {
+      const sg = m.suipayGrant;
+      if (!sg) return;
+      const st = sg.state || {};
+      mBox.appendChild(line('SuiPay grant ' + sg.grantId + ' · ' + (st.found ? (st.active ? 'active' : 'not active') + ' · remaining ' + (st.remainingBudget == null ? 'no total budget' : st.remainingBudget) + ' · per payment ' + (st.maxPerPayment == null ? 'none' : st.maxPerPayment) : (st.error || 'not found'))));
+    });
+    const aBox = document.getElementById('accounts');
+    aBox.replaceChildren();
+    if (!list.length) aBox.appendChild(line('No agents have a mandate from this name yet.'));
+    list.forEach((m) => {
+      const agent = labelOf(m.mandate && m.mandate.agentPalias);
+      const p = document.createElement('p'); p.className = 'muted';
+      p.appendChild(link('/accounts/' + agent, agent + '.passki.eth agent account'));
+      p.appendChild(document.createTextNode(' · mandate ' + m.status + (m.suipayGrant ? ' · SuiPay grant linked' : ' · no on-chain grant linked')));
+      aBox.appendChild(p);
+    });
     const shows = await fetch('/api/shows').then((r) => r.json()).catch(() => null);
     const sBox = document.getElementById('shows');
     sBox.replaceChildren();

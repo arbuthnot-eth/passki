@@ -18,6 +18,7 @@ import {
   SUIPAY_MAINNET_PACKAGE,
   SUIPAY_USDC,
   base64ToBytes,
+  bytesToBase64Url,
   bytesToHex,
   encodeSuiPayChallenge,
   encodeSuiPayReceipt,
@@ -520,4 +521,106 @@ export async function buildPasskiSuiPayChallenge(p: {
     registryIdentity: `${normalizeSuiAddress(deployment.packageId)}:${normalizeSuiAddress(deployment.exclusionDirectoryId ?? SUIPAY_MAINNET_EXCLUSION_DIRECTORY)}`,
   };
   return { offer, wwwAuthenticate: encodeSuiPayChallenge(offer) };
+}
+
+// ── x402 dialect of a SuiPay offer ──────────────────────────────────────────
+
+export const SUIPAY_X402_SCHEME = 'suipay';
+
+/**
+ * The same SuiPay offer as the MPP `WWW-Authenticate` challenge, carried as an x402 v2 `accepts[]` entry.
+ * `scheme` is "suipay" (not "exact"): settlement is a SuiPay `spend_account` / `payment` call, not a plain transfer,
+ * and the proof is the MPP-style proof object. Plain x402 payers skip entries whose scheme they do not know.
+ */
+export function suiPayX402Accept(offer: SuiPayOffer): Record<string, unknown> {
+  return {
+    scheme: SUIPAY_X402_SCHEME,
+    network: offer.network,
+    amount: offer.amount,
+    maxAmountRequired: offer.amount,
+    asset: offer.asset,
+    payTo: offer.payTo,
+    maxTimeoutSeconds: Math.max(1, Math.round((offer.expiresAt - offer.issuedAt) / 1000)),
+    extra: {
+      decimals: offer.decimals,
+      paymentFlow: 'upfront',
+      dialect: 'x402',
+      suipay: {
+        challengeId: offer.challengeId,
+        packageId: offer.packageId,
+        digest: offer.digest,
+        settlementRail: offer.settlementRail ?? 'delegate',
+        acceptedRails: offer.acceptedRails ?? ['delegate', 'direct'],
+        resource: offer.resource,
+        issuedAt: offer.issuedAt,
+        expiresAt: offer.expiresAt,
+        registryIdentity: offer.registryIdentity,
+        intent: offer.intent ?? 'charge',
+      },
+      howToPay:
+        'Settle this SuiPay USDC offer on Sui mainnet (spend_account grant or payment::settle), then retry with '
+        + 'PAYMENT-SIGNATURE: base64(JSON {x402Version:2, scheme:"suipay", network:"sui:mainnet", '
+        + 'payload:{digest, payer, challengeId, offer?}}), or with the MPP header Authorization: Payment <proof>. '
+        + 'Passki checks the settlement digest on Sui mainnet before serving.',
+    },
+  };
+}
+
+/** Append the SuiPay x402 accept to a challenge and return the matching base64 PAYMENT-REQUIRED value. */
+export function withSuiPayX402Accept<T extends { accepts?: unknown }>(challenge: T, offer: SuiPayOffer | null): { challenge: T; paymentRequired: string } {
+  const next = offer && Array.isArray(challenge.accepts)
+    ? { ...challenge, accepts: [...(challenge.accepts as unknown[]), suiPayX402Accept(offer)] }
+    : challenge;
+  return { challenge: next, paymentRequired: bytesToBase64(new TextEncoder().encode(JSON.stringify(next))) };
+}
+
+function bytesToBase64(b: Uint8Array): string {
+  let s = '';
+  for (const x of b) s += String.fromCharCode(x);
+  return btoa(s);
+}
+
+export type X402SuiPayCredential =
+  | { kind: 'proof'; authorization: string }
+  | { kind: 'error'; error: string }
+  | null;
+
+/**
+ * Read a SuiPay proof carried in the x402 `PAYMENT-SIGNATURE` header.
+ * Returns null when the header is absent or is an ordinary x402 payment (scheme "exact"), so existing rails are unchanged.
+ */
+export function suiPayCredentialFromX402(header: string | null | undefined): X402SuiPayCredential {
+  if (!header || header.length > MAX_AUTH_HEADER_BYTES) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(new TextDecoder().decode(base64ToBytes(header.trim().replace(/-/g, '+').replace(/_/g, '/'))));
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  const root = parsed as Record<string, unknown>;
+  const accepted = root.accepted && typeof root.accepted === 'object' ? (root.accepted as Record<string, unknown>) : null;
+  const scheme = typeof root.scheme === 'string' ? root.scheme : typeof accepted?.scheme === 'string' ? accepted.scheme : null;
+  if (scheme !== SUIPAY_X402_SCHEME) return null;
+  const payload = root.payload && typeof root.payload === 'object' && !Array.isArray(root.payload)
+    ? (root.payload as Record<string, unknown>)
+    : null;
+  if (!payload) return { kind: 'error', error: 'SuiPay x402 payment is missing payload' };
+  let proof: Record<string, unknown>;
+  if (payload.challenge && payload.payload) {
+    proof = payload;
+  } else {
+    if (typeof payload.challengeId !== 'string' || !payload.challengeId) {
+      return { kind: 'error', error: 'SuiPay x402 payload.challengeId is required' };
+    }
+    proof = {
+      challenge: { id: payload.challengeId, realm: 'suipay', method: 'sui', intent: 'charge' },
+      payload: {
+        digest: payload.digest,
+        payer: payload.payer,
+        ...(payload.offer !== undefined ? { offer: payload.offer } : {}),
+      },
+    };
+  }
+  return { kind: 'proof', authorization: 'Payment ' + bytesToBase64Url(new TextEncoder().encode(JSON.stringify(proof))) };
 }

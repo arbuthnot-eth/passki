@@ -437,6 +437,7 @@ app.get(BRAVE_REWARDS_VERIFICATION_PATH, (c) => {
 });
 
 // Agent & wallet auto-discovery for Passki's x402 v2 rails and MCP server.
+app.get('/.well-known/suipay-seller', async (c) => c.json((await import('./suipay-seller-manifest.js')).suiPaySellerManifest(new URL(c.req.url).origin), 200, { 'cache-control': 'public, max-age=300' }));
 app.get('/.well-known/x402.json', (c) => {
   const origin = new URL(c.req.url).origin;
   c.header('Cache-Control', 'public, max-age=300');
@@ -742,11 +743,12 @@ app.get('/api/email/bond/:bondId', async (c) => {
   const view = record ? publicBondView(record) : null;
   if (!view) return c.json({ error: 'Unknown bond' }, 404);
   if (view.status !== 'held') return c.json({ ok: true, ...view, challenge: undefined });
+  // Both dialects of the same SuiPay offer: MPP in WWW-Authenticate, x402 in accepts[] / PAYMENT-REQUIRED.
+  const offer = await suiPayChallengeForBond(view);
   if (c.req.query('rail') === 'suipay') {
-    const offer = await suiPayChallengeForBond(view);
-    return c.json({ ...view, rail: 'suipay' }, 402, { 'WWW-Authenticate': offer.wwwAuthenticate, 'cache-control': 'no-store' });
+    return c.json({ ...view, rail: 'suipay' }, 402, { 'WWW-Authenticate': offer.wwwAuthenticate, ...bondChallengeHeaders(view, offer.offer), 'cache-control': 'no-store' });
   }
-  return c.json(view, 402, bondChallengeHeaders(view));
+  return c.json(view, 402, { ...bondChallengeHeaders(view, offer.offer), 'WWW-Authenticate': offer.wwwAuthenticate });
 });
 
 async function requireInboxOwner(c: Context<{ Bindings: Env }>, handle: string, login: { message?: unknown; signature?: unknown }) {
@@ -1566,6 +1568,9 @@ function _spendMandateDeps(env: Env): import('./spend-mandate.js').SpendMandateD
       ticks: (id: string, since: number) => stub.mandateTicks(id, since),
       revoke: (id: string, o: string, now: string) => stub.mandateRevoke(id, o, now),
       recordSpend: (id: string, amount: string, nowMs: number) => stub.mandateRecordSpend(id, amount, nowMs),
+      linkGrant: (id: string, grantId: string, now: string) => stub.mandateLinkGrant(id, grantId, now),
+      grantLink: (id: string) => stub.mandateGrantLink(id),
+      unlinkGrant: (id: string) => stub.mandateUnlinkGrant(id),
     };
   } : null;
   const indexStub = hub ? hub.get(hub.idFromName('mandate-index')) : null;
@@ -1591,6 +1596,11 @@ app.post('/api/mandates/check', async (c) => (await import('./spend-mandate.js')
 app.get('/api/mandates/owner/:owner', async (c) => (await import('./spend-mandate.js')).handleMandateListOwner(c.req.raw, c.req.param('owner'), _spendMandateDeps(c.env)));
 app.get('/api/mandates/agent/:agent', async (c) => (await import('./spend-mandate.js')).handleMandateGetAgent(c.req.raw, c.req.param('agent'), _spendMandateDeps(c.env)));
 app.post('/api/mandates/:id/revoke', async (c) => (await import('./spend-mandate.js')).handleMandateRevoke(c.req.raw, c.req.param('id'), _spendMandateDeps(c.env)));
+app.post('/api/mandates/:id/suipay-grant/challenge', async (c) => (await import('./suipay-grant-link.js')).handleGrantLinkChallenge(c.req.raw, c.req.param('id'), _spendMandateDeps(c.env)));
+app.post('/api/mandates/:id/suipay-grant', async (c) => (await import('./suipay-grant-link.js')).handleGrantLink(c.req.raw, c.req.param('id'), _spendMandateDeps(c.env)));
+app.get('/api/mandates/:id/suipay-grant', async (c) => (await import('./suipay-grant-link.js')).handleGrantLinkGet(c.req.raw, c.req.param('id'), _spendMandateDeps(c.env)));
+app.get('/api/accounts/:agent', async (c) => (await import('./agent-accounts.js')).handleAgentAccountApi(c.req.param('agent'), { mandates: _spendMandateDeps(c.env), lookupPq: async (label: string) => { const { record, pq } = await _pqLookupName(c.env, label); return { claimed: !!record, pqAddress: pq?.address ?? null }; } }));
+app.get('/accounts/:agent', async (c) => (await import('./agent-accounts.js')).handleAgentAccountPage(c.req.param('agent'), { mandates: _spendMandateDeps(c.env), lookupPq: async (label: string) => { const { record, pq } = await _pqLookupName(c.env, label); return { claimed: !!record, pqAddress: pq?.address ?? null }; } }));
 app.get('/mandates', async (c) => {
   const { renderMandatesPageHtml } = await import('./spend-mandate-page.js');
   return c.html(renderMandatesPageHtml(), 200, { 'cache-control': 'no-store' });

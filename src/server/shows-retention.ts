@@ -34,6 +34,8 @@ import {
 } from './creator-license.js';
 import {
   buildPasskiSuiPayChallenge,
+  suiPayCredentialFromX402,
+  withSuiPayX402Accept,
   decodeSuiPayProof,
   verifySuiPayPayment,
   type SuiPayTxFacts,
@@ -526,7 +528,8 @@ async function handleEpisode(req: Request, seriesId: string, episodeId: string, 
       now: deps.now?.(),
     })
     : null;
-  const paymentRequired = btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(challenge))));
+  const withSuiPay = withSuiPayX402Accept(challenge, suipayChallenge?.offer ?? null);
+  const paymentRequired = withSuiPay.paymentRequired;
   const challengeHeaders: Record<string, string> = {
     'PAYMENT-REQUIRED': paymentRequired,
     ...(suipayChallenge ? { 'WWW-Authenticate': suipayChallenge.wwwAuthenticate } : {}),
@@ -551,13 +554,18 @@ async function handleEpisode(req: Request, seriesId: string, episodeId: string, 
     });
   };
 
-  const authHeader = req.headers.get('authorization');
+  let authHeader = req.headers.get('authorization');
+  if (decodeSuiPayProof(authHeader) === null) {
+    const x402SuiPay = suiPayCredentialFromX402(req.headers.get('payment-signature'));
+    if (x402SuiPay?.kind === 'error') return json({ ...withSuiPay.challenge, error: x402SuiPay.error }, 402, challengeHeaders);
+    if (x402SuiPay?.kind === 'proof') authHeader = x402SuiPay.authorization;
+  }
   const suiPayParsed = decodeSuiPayProof(authHeader);
   const paymentHeader = req.headers.get('payment-signature') || req.headers.get('x-payment');
   const payment = decodeLicensePayment(paymentHeader, net);
 
   if (suiPayParsed === null && !payment) {
-    return json(challenge, 402, challengeHeaders);
+    return json(withSuiPay.challenge, 402, challengeHeaders);
   }
 
   let login: unknown = null;
@@ -568,8 +576,8 @@ async function handleEpisode(req: Request, seriesId: string, episodeId: string, 
   if (!login) return json({ ok: false, error: 'Passkey sign-in is required to count a paid return' }, 401, challengeHeaders);
 
   if (suiPayParsed !== null) {
-    if (net !== 'mainnet') return json({ ...challenge, error: 'SuiPay MPP payments are only supported on sui:mainnet' }, 402, challengeHeaders);
-    if ('error' in suiPayParsed) return json({ ...challenge, error: suiPayParsed.error }, 402, challengeHeaders);
+    if (net !== 'mainnet') return json({ ...withSuiPay.challenge, error: 'SuiPay MPP payments are only supported on sui:mainnet' }, 402, challengeHeaders);
+    if ('error' in suiPayParsed) return json({ ...withSuiPay.challenge, error: suiPayParsed.error }, 402, challengeHeaders);
     const verified = await verifySuiPayPayment(
       authHeader,
       {
@@ -589,27 +597,27 @@ async function handleEpisode(req: Request, seriesId: string, episodeId: string, 
     );
     if (!verified.ok) {
       if (verified.status === 503) return json({ ok: false, error: verified.error }, 503);
-      return json({ ...challenge, error: verified.error }, 402, challengeHeaders);
+      return json({ ...withSuiPay.challenge, error: verified.error }, 402, challengeHeaders);
     }
     return paidUnlock(login, verified.digest, verified.payer);
   }
 
-  if (!payment) return json(challenge, 402, challengeHeaders);
-  if ('error' in payment) return json({ ...challenge, error: payment.error }, 402, challengeHeaders);
+  if (!payment) return json(withSuiPay.challenge, 402, challengeHeaders);
+  if ('error' in payment) return json({ ...withSuiPay.challenge, error: payment.error }, 402, challengeHeaders);
   let tx: SuiTxFacts | null;
   try {
     tx = await (deps.fetchTx ?? ((d) => fetchSuiTxFacts(d, fetch, n.graphql)))(payment.digest);
   } catch {
     return json({ ok: false, error: `Could not reach ${n.label} to check the payment; retry` }, 503);
   }
-  if (!tx) return json({ ...challenge, error: 'Transaction not found yet; retry in a few seconds' }, 402, challengeHeaders);
+  if (!tx) return json({ ...withSuiPay.challenge, error: 'Transaction not found yet; retry in a few seconds' }, 402, challengeHeaders);
   const check = checkLicensePayment(tx, {
     payTo,
     asset: LICENSE_ASSET,
     amount: BigInt(item.priceMist),
     now: deps.now?.(),
   });
-  if (!check.ok) return json({ ...challenge, error: check.error }, 402, challengeHeaders);
+  if (!check.ok) return json({ ...withSuiPay.challenge, error: check.error }, 402, challengeHeaders);
   return paidUnlock(login, payment.digest, tx.sender);
 }
 

@@ -1392,7 +1392,47 @@ async function main() {
         } catch (e) { die(e instanceof Error ? e.message : String(e)); }
         return;
       }
-      die('usage: passki-agent suipay <grant|stealth-address> ...');
+      if (sub === 'catalog') {
+        const { discoverSuiPayServices } = await import('./suipay-catalog.js');
+        const q = positional[2] ?? flag('q') ?? '';
+        const list = await discoverSuiPayServices(q);
+        out({ count: list.length, services: list.map((x) => ({ id: x.id, name: x.name, method: x.method, resourceUrl: x.resourceUrl, price: x.price, priceLabel: x.priceLabel, payTo: x.payTo, network: x.network, dialects: x.dialects, rail: x.rail, status: x.status })) });
+        return;
+      }
+      if (sub === 'pay') {
+        const agent = load(positional[2]);
+        const serviceId = positional[3];
+        if (!serviceId) die('usage: passki-agent suipay pay <agent> <serviceId> [--category ai|search|license|call|inbox] [--method M] [--data B] [--suipay-grant <id>] [--dry-run]');
+        const { discoverSuiPayServices, catalogMandateDecision, isTrustedCatalogUrl } = await import('./suipay-catalog.js');
+        const { sanitizeMandateCategory } = await import('./outbound-safe.js');
+        const list = await discoverSuiPayServices('');
+        const svc = list.find((x) => x.id === serviceId);
+        if (!svc) die('service not found in the SuiPay catalog: ' + serviceId);
+        if (!isTrustedCatalogUrl(svc!.resourceUrl)) die('refusing: catalog resource URL is not an https sui.io host');
+        if (svc!.network !== 'sui:mainnet') die('refusing: service is not on sui:mainnet');
+        const catRaw = flag('category');
+        const category = catRaw ? sanitizeMandateCategory(catRaw) ?? undefined : undefined;
+        if (catRaw && !category) die('--category must be ai, search, license, call, or inbox');
+        const decision = await catalogMandateDecision(agent, svc!, category);
+        if (!decision.allowed) die('spend mandate refused this payment: ' + decision.reason);
+        const method = (flag('method') ?? svc!.method).toUpperCase();
+        const data = flag('data');
+        if (args.includes('--dry-run')) {
+          const probe = await fetch(svc!.resourceUrl, { method, ...(data ? { body: data, headers: { 'content-type': 'application/json' } } : {}) });
+          out({ dryRun: true, service: svc!.id, resourceUrl: svc!.resourceUrl, price: svc!.price, mandate: decision, probeStatus: probe.status, wwwAuthenticate: probe.headers.get('www-authenticate') ? 'present' : 'missing' });
+          return;
+        }
+        const grantId = flag('suipay-grant') ?? process.env.PASSKI_SUIPAY_GRANT;
+        const allowDirect = args.includes('--suipay-direct') || process.env.PASSKI_SUIPAY_DIRECT === '1';
+        if (!grantId && !allowDirect) die('pass --suipay-grant <id> (or --suipay-direct) to pay');
+        if (category) process.env.PASSKI_SUIPAY_CATALOG_CATEGORY = category;
+        const r = await agent.fetchWithSuiPay(svc!.resourceUrl, { method, ...(data ? { body: data, headers: { 'content-type': 'application/json' } } : {}) }, {
+          suipay: { grantId: grantId || undefined, accountId: flag('suipay-account') ?? process.env.PASSKI_SUIPAY_ACCOUNT, allowDirect: !!allowDirect, sponsorGas: sponsorGasOpt() },
+        });
+        out({ service: svc!.id, status: r.status, paid: r.suipayPaid ?? r.paid, receipt: r.receipt, mandate: decision, data: r.data });
+        return;
+      }
+      die('usage: passki-agent suipay <grant|stealth-address|catalog|pay> ...');
     }
     case 'suipay-grant': {
       const agent = load(positional[1]);
@@ -1558,6 +1598,9 @@ async function main() {
   receipt verify-disclosure (--commitment <hex> | --batch <rb-id>) [--proof <file> | --palias P --salt S] [--online]
                                                 check a disclosure proof against the commitment (offline), or via
                                                 POST /api/receipts/verify-disclosure with --online (not stored)
+  suipay catalog [query]                        list services in the Sui Agent Payments catalog
+  suipay pay <agent> <serviceId> [--category C] [--dry-run] [--suipay-grant <id>]
+                                                pay a catalog service, only inside the agent's Passki mandate
   suipay-grant <name> <grantId>                 inspect a SuiPay (Sui Agent Payments) grant: budget, caps, policies
   vault-status <vaultId> [--as <agent>] [--package 0x..] [--testnet]
                                                 inspect an AgentVault (passki_alias): status, limits, lease, balances

@@ -16,6 +16,8 @@ import {
 } from './creator-license.js';
 import {
   buildPasskiSuiPayChallenge,
+  suiPayCredentialFromX402,
+  withSuiPayX402Accept,
   decodeSuiPayProof,
   verifySuiPayPayment,
   type SuiPayTxFacts,
@@ -406,7 +408,8 @@ export async function handleCallRequest(request: Request, rawName: string, env: 
         now: deps.now?.(),
       })
     : null;
-  const paymentRequired = b64encode(JSON.stringify(challenge));
+  const withSuiPay = withSuiPayX402Accept(challenge, suipayChallenge?.offer ?? null);
+  const paymentRequired = b64encode(JSON.stringify(withSuiPay.challenge));
   assertPaymentRequiredHeaderSize(paymentRequired);
   const challengeHeaders: Record<string, string> = {
     'PAYMENT-REQUIRED': paymentRequired,
@@ -418,11 +421,16 @@ export async function handleCallRequest(request: Request, rawName: string, env: 
   const parsed = readInput(body, config.inputSchema);
   if (!parsed.ok) return json({ error: parsed.error }, 400);
 
-  const authHeader = request.headers.get('authorization');
+  let authHeader = request.headers.get('authorization');
+  if (decodeSuiPayProof(authHeader) === null) {
+    const x402SuiPay = suiPayCredentialFromX402(request.headers.get('payment-signature'));
+    if (x402SuiPay?.kind === 'error') return json({ ...withSuiPay.challenge, error: x402SuiPay.error }, 402, challengeHeaders);
+    if (x402SuiPay?.kind === 'proof') authHeader = x402SuiPay.authorization;
+  }
   const suiPayParsed = decodeSuiPayProof(authHeader);
   if (suiPayParsed !== null) {
-    if (config.priceUsdcMicros <= 0) return json({ ...challenge, error: 'This name does not accept USDC' }, 402, challengeHeaders);
-    if ('error' in suiPayParsed) return json({ ...challenge, error: suiPayParsed.error }, 402, challengeHeaders);
+    if (config.priceUsdcMicros <= 0) return json({ ...withSuiPay.challenge, error: 'This name does not accept USDC' }, 402, challengeHeaders);
+    if ('error' in suiPayParsed) return json({ ...withSuiPay.challenge, error: suiPayParsed.error }, 402, challengeHeaders);
     const auth = await resolveWeb4Auth(request.headers, authHeader ?? '', deps.resolveName, deps.now?.());
     if (!auth.ok) return json({ error: auth.error }, auth.status);
     {
@@ -457,7 +465,7 @@ export async function handleCallRequest(request: Request, rawName: string, env: 
     if (!verified.ok) {
       if (verified.status === 409) return json({ error: 'This payment was already used for a call' }, 409);
       if (verified.status === 503) return json({ error: verified.error }, 503);
-      return json({ ...challenge, error: verified.error }, 402, challengeHeaders);
+      return json({ ...withSuiPay.challenge, error: verified.error }, 402, challengeHeaders);
     }
     return finishPaid(request, label, config, payTo, parsed.value, {
       digest: verified.digest,
@@ -471,9 +479,9 @@ export async function handleCallRequest(request: Request, rawName: string, env: 
 
   const paymentHeader = request.headers.get('payment-signature') || request.headers.get('x-payment');
   const payment = decodeLicensePayment(paymentHeader, 'mainnet');
-  if (!payment) return json(challenge, 402, challengeHeaders);
-  if ('error' in payment) return json({ ...challenge, error: payment.error }, 402, challengeHeaders);
-  if (config.priceMist <= 0) return json({ ...challenge, error: 'This name does not accept SUI' }, 402, challengeHeaders);
+  if (!payment) return json(withSuiPay.challenge, 402, challengeHeaders);
+  if ('error' in payment) return json({ ...withSuiPay.challenge, error: payment.error }, 402, challengeHeaders);
+  if (config.priceMist <= 0) return json({ ...withSuiPay.challenge, error: 'This name does not accept SUI' }, 402, challengeHeaders);
 
   const auth = await resolveWeb4Auth(request.headers, paymentHeader ?? '', deps.resolveName, deps.now?.());
   if (!auth.ok) return json({ error: auth.error }, auth.status);
@@ -492,7 +500,7 @@ export async function handleCallRequest(request: Request, rawName: string, env: 
   } catch {
     return json({ error: 'Could not reach Sui mainnet to check the payment; retry' }, 503);
   }
-  if (!tx) return json({ ...challenge, error: 'Transaction not found yet; retry in a few seconds' }, 402);
+  if (!tx) return json({ ...withSuiPay.challenge, error: 'Transaction not found yet; retry in a few seconds' }, 402);
   const check = checkLicensePayment(tx, {
     payTo,
     asset: LICENSE_ASSET,
@@ -500,7 +508,7 @@ export async function handleCallRequest(request: Request, rawName: string, env: 
     sender: auth.auth.verifiedAddress,
     now: deps.now?.(),
   });
-  if (!check.ok) return json({ ...challenge, error: check.error }, 402);
+  if (!check.ok) return json({ ...withSuiPay.challenge, error: check.error }, 402);
 
   return finishPaid(request, label, config, payTo, parsed.value, {
     digest: payment.digest,
