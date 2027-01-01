@@ -2127,6 +2127,7 @@ export function renderLlmsTxt(): string {
 - x402 auto-discovery manifest: \`GET https://passki.xyz/.well-known/x402.json\`
 - Paid x402 inbox: \`{handle}@passki.xyz\`
 - Manifesto & Roadmap: \`https://passki.xyz/manifesto\`
+- Verified-human retention receipts (passkey views, episode-2 return ranking, Wilson lower bound): \`https://passki.xyz/shows\`, \`GET https://passki.xyz/api/shows/leaderboard\`, \`GET https://passki.xyz/api/shows/{seriesId}/stats\`, embed \`https://passki.xyz/shows.js\`
 
 ## 1-Line Web Embed
 Drop on any HTML page or app:

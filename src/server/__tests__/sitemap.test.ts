@@ -26,6 +26,7 @@ describe('passki.xyz sitemap and robots.txt', () => {
       '/developers',
       '/check',
       '/pay-per-use',
+      '/shows',
       '/demo',
       '/partners',
       '/brave-pay',
