@@ -127,6 +127,7 @@ import {
 } from './agent-recourse.js';
 import { checkReceiptProof, proveReceipt, receiptLogStatus, syncReceiptLog } from './receipt-log.js';
 import { fetchHumanLink, requestHumanLink, unlinkHuman } from './agent-human.js';
+import { checkAgentMandate, fetchAgentMandate, type MandateAsset, type MandateCategory } from './mandate.js';
 import { usdToMicroUsd as dwalletUsdToMicroUsd } from './dwallet-sign.js';
 import { buildAgentNameLookupUrl, buildAiUsageUrl, sanitizeSignedAiHeaders } from './outbound-safe.js';
 
@@ -708,10 +709,13 @@ async function main() {
         pay: async (choice) => agent.sendX402Payment(choice),
         signBond: async (message) => agent.signPersonalMessage(message).signature,
         payer: agent.address,
+        agent: { fullName: agent.fullName, address: agent.address },
+        api: process.env.PASSKI_API ?? 'https://passki.xyz',
         release: async (proof) => {
+          const body = JSON.stringify({ handle, bondId: proof.bondId, autoAllowlist: false, proof });
           const res = await fetch((process.env.PASSKI_API ?? 'https://passki.xyz').replace(/\/$/, '') + '/api/email/bond/release', {
-            method: 'POST', headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ handle, bondId: proof.bondId, autoAllowlist: false, proof }),
+            method: 'POST', headers: { 'content-type': 'application/json', ...(agent.fullName ? await agent.aiHeaders(body) : {}) },
+            body,
           });
           return await res.json() as { ok: boolean; receipt?: unknown; error?: string };
         },
@@ -1234,6 +1238,30 @@ async function main() {
       }
       die('usage: passki-agent card status <cardId> | card authorize <agent> <cardId> --amount-usd <$> --payee P --origin O [--wait] | card step-up-status <stepUpId> [--wait] | card mint <owner> ... | card revoke <owner> <cardId> | card approve|reject <owner> <stepUpId> | card limits <cardId> [<owner> ...]');
     }
+    case 'mandate': {
+      const sub = positional[1], label = positional[2];
+      if (!label || !['show', 'check'].includes(sub ?? '')) die('usage: passki-agent mandate show <agent> | mandate check <agent> --amount <base units> --payee P --category ai|search|license|call|inbox [--asset USDC|SUI] [--api URL]');
+      const mopts = { api: flag('api') ?? api };
+      if (sub === 'show') {
+        out(await fetchAgentMandate(label!, mopts));
+        return;
+      }
+      const amount = flag('amount');
+      const payee = flag('payee');
+      const category = flag('category') as MandateCategory | undefined;
+      const asset = ((flag('asset') ?? 'USDC').toUpperCase()) as MandateAsset;
+      if (!amount || !/^[1-9][0-9]*$/.test(amount)) die('--amount <base units> is required');
+      if (!payee) die('--payee is required');
+      if (!category || !['ai', 'search', 'license', 'call', 'inbox'].includes(category)) die('--category must be ai, search, license, call, or inbox');
+      if (asset !== 'USDC' && asset !== 'SUI') die('--asset must be USDC or SUI');
+      const agent = load(label!);
+      const r = await checkAgentMandate({
+        agentPalias: agent.fullName ?? label!, agentKeyId: agent.address, asset, amount: amount!, payee: payee!, category: category!,
+      }, mopts);
+      out({ ...r.body, httpStatus: r.status });
+      if (!r.allowed) process.exit(1);
+      return;
+    }
     case 'human': {
       const sub = positional[1], label = positional[2];
       if (!label || !['request', 'status', 'unlink'].includes(sub ?? '')) die('usage: passki-agent human request <agent> | human status <agentPalias> | human unlink <agent>   [--api URL]');
@@ -1493,6 +1521,9 @@ async function main() {
   ai-usage <name>                               today's tokens + receipts
   pay <name> <url> [--max-mist N]               pay an x402 price in SUI (cap: 0.1 SUI), get the item
   call <name> <input> --as <agent>              call a paid name after verifying payeeBinding
+  mandate show <agent>                          show the agent's passkey-signed spend mandate
+  mandate check <agent> --amount N --payee P --category ai|search|license|call|inbox [--asset USDC|SUI]
+                                                refuse if the spend is outside the mandate
 
   init <name> [--dev | --parent P] [--check-funds] [--no-claim]
                                                 one command: key + name (+ dWallet funding hint) + MCP config to paste

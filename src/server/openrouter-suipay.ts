@@ -459,6 +459,7 @@ export interface OpenRouterSuiPayDeps {
   resolveBasePayTo?: () => Promise<string | null>;
   /** The caller's name when the KYA boundary verified its identity; such agents get the declared price. */
   declaredAgent?: string | null;
+  mandates?: import('./spend-mandate.js').SpendMandateDeps;
   fetchSuiPayTx?: (digest: string) => Promise<SuiPayTxFacts | null>;
   fetchBaseTx?: (txHash: Hex) => Promise<BaseTxReceiptFacts | null>;
   fetch?: typeof fetch;
@@ -876,6 +877,14 @@ export async function handleBuyPass(request: Request, env: OpenRouterSuiPayEnv, 
     ...(x402 ? { x402: x402.body } : {}),
   };
   const ask = (error?: string) => json({ ...offer, ...(error ? { error } : {}) }, 402, challengeHeaders);
+  const agent = deps.declaredAgent || null;
+  if (agent && hasValidLookingPayment) {
+    const { enforceSignedAgentPayment } = await import('./spend-mandate.js');
+    const denied = await enforceSignedAgentPayment(deps.mandates ?? null, {
+      agentPalias: agent, asset: 'USDC', amount: String(PASS_PRICE_USDC_MICROS), payee: `${OPENROUTER_PAYOUT_LABEL}.passki.eth`, category: 'ai',
+    });
+    if (denied) return denied;
+  }
 
   // ── Rail A: Base mainnet USDC x402 (`PAYMENT-SIGNATURE` / `X-PAYMENT`) ──
   if (baseInput !== null) {
@@ -931,6 +940,10 @@ export async function handleBuyPass(request: Request, env: OpenRouterSuiPayEnv, 
         verified.status === 503 && verified.txHash ? { 'Retry-After': '5' } : {},
       );
     }
+    if (agent) {
+      const { recordSignedAgentPayment } = await import('./spend-mandate.js');
+      await recordSignedAgentPayment(deps.mandates ?? null, { agentPalias: agent, amount: verified.paid.toString() });
+    }
     return json({
       pass: { ...showPass(balance!), use: `Paste your secret into Brave Leo BYOM API key (Authorization: Bearer) on ${url.origin}/api/ai/v1/chat/completions, or send X-Passki-Pass with POST ${url.origin}${OPENROUTER_ROUTE_PATH}` },
       paid: {
@@ -970,6 +983,10 @@ export async function handleBuyPass(request: Request, env: OpenRouterSuiPayEnv, 
     },
   });
   if (!verified.ok) return verified.status === 402 ? ask(verified.error) : json({ ...offer, error: verified.error }, verified.status);
+  if (agent) {
+    const { recordSignedAgentPayment } = await import('./spend-mandate.js');
+    await recordSignedAgentPayment(deps.mandates ?? null, { agentPalias: agent, amount: verified.paid.toString() });
+  }
   return json({
     pass: { ...showPass(balance!), use: `Send X-Passki-Pass: <your secret> with POST ${url.origin}${OPENROUTER_ROUTE_PATH}` },
     paid: { rail: verified.rail, txDigest: verified.digest, amount: verified.paid.toString(), amountUsd: Number(verified.paid) / 1e6, asset: verified.asset, network: verified.network, explorer: `https://suiscan.xyz/mainnet/tx/${verified.digest}` },
@@ -1070,6 +1087,13 @@ async function handlePaidCall(
   const authHeader = request.headers.get('authorization');
   const proof = baseInput === null ? decodeSuiPayProof(authHeader) : null;
   if (baseInput === null && proof === null) return json(offerBody, 402, challengeHeaders);
+  if (agent) {
+    const { enforceSignedAgentPayment } = await import('./spend-mandate.js');
+    const denied = await enforceSignedAgentPayment(deps.mandates ?? null, {
+      agentPalias: agent, asset: 'USDC', amount: String(price), payee: `${OPENROUTER_PAYOUT_LABEL}.passki.eth`, category: 'ai',
+    });
+    if (denied) return denied;
+  }
   if (baseInput !== null && (!basePayTo || !baseRequirement)) {
     return json({ error: { message: 'Base x402 payout address is not configured on this gateway', type: 'unavailable' } }, 503);
   }
@@ -1235,6 +1259,10 @@ async function handlePaidCall(
     explorer: paidCall.explorer,
   }, token)).catch(() => {});
   recordUsage(env.USAGE_STATS, 'paid_call', spec.id, paidCall.isBase ? 'base-x402' : 'suipay', usdcMicrosToUsd(paidCall.paid));
+  if (agent) {
+    const { recordSignedAgentPayment } = await import('./spend-mandate.js');
+    await recordSignedAgentPayment(deps.mandates ?? null, { agentPalias: agent, amount: paidCall.paid.toString() });
+  }
 
   if (parsed.stream) {
     return attachGroundingToResponse(completionSseResponse(answer, paidCall.receiptHeaders, clock(), spec.id), grounded);

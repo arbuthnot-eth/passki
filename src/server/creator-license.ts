@@ -265,6 +265,7 @@ export interface LicenseDeps {
   now?: () => number;
   /** Injectable for tests; defaults to the Agents SDK lookup. */
   getLedger?: LedgerLookup;
+  mandates?: import('./spend-mandate.js').SpendMandateDeps;
 }
 
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
@@ -353,6 +354,14 @@ export async function handleLicenseRequest(request: Request, creator: string, it
     }
     const auth = await resolveWeb4Auth(request.headers, authHeader ?? '', deps.resolveName, deps.now?.());
     if (!auth.ok) return json({ error: auth.error }, auth.status);
+    {
+      const { enforceSignedAgentPayment } = await import('./spend-mandate.js');
+      const denied = await enforceSignedAgentPayment(deps.mandates ?? null, {
+        agentPalias: auth.auth.verifiedHandle, agentKeyId: auth.auth.verifiedAddress,
+        asset: 'USDC', amount: String(item.priceUsdcMicros), payee: `${creator}.passki.eth`, category: 'license',
+      });
+      if (denied) return denied;
+    }
 
     let claimedReceipt: LicenseReceipt | null = null;
     const ledger = await (deps.getLedger ?? defaultLedgerLookup)(env.PASSKI_LICENSE_LEDGER, `creator:${creator}`);
@@ -401,6 +410,10 @@ export async function handleLicenseRequest(request: Request, creator: string, it
       return json({ ...challenge, error: verified.error }, 402, challengeHeaders);
     }
     const receipt = claimedReceipt!;
+    {
+      const { recordSignedAgentPayment } = await import('./spend-mandate.js');
+      await recordSignedAgentPayment(deps.mandates ?? null, { agentPalias: auth.auth.verifiedHandle, amount: String(item.priceUsdcMicros) });
+    }
     return json(
       { item: { creator: receipt.creator, id: item.id, title: item.title, kind: item.kind, content: item.content }, receipt },
       200,
@@ -421,6 +434,14 @@ export async function handleLicenseRequest(request: Request, creator: string, it
   // Optional agent identity, bound to this exact payment header.
   const auth = await resolveWeb4Auth(request.headers, paymentHeader ?? '', deps.resolveName, deps.now?.());
   if (!auth.ok) return json({ error: auth.error }, auth.status);
+  {
+    const { enforceSignedAgentPayment } = await import('./spend-mandate.js');
+    const denied = await enforceSignedAgentPayment(deps.mandates ?? null, {
+      agentPalias: auth.auth.verifiedHandle, agentKeyId: auth.auth.verifiedAddress,
+      asset: 'SUI', amount: String(item.priceMist), payee: `${creator}.passki.eth`, category: 'license',
+    });
+    if (denied) return denied;
+  }
 
   let tx: SuiTxFacts | null;
   try {
@@ -456,6 +477,10 @@ export async function handleLicenseRequest(request: Request, creator: string, it
   const ledger = await (deps.getLedger ?? defaultLedgerLookup)(env.PASSKI_LICENSE_LEDGER, `creator:${creator}`);
   const claimed = await ledger.claim(receipt);
   if (!claimed.ok) return json({ error: 'This payment was already used for a license' }, 409);
+  {
+    const { recordSignedAgentPayment } = await import('./spend-mandate.js');
+    await recordSignedAgentPayment(deps.mandates ?? null, { agentPalias: auth.auth.verifiedHandle, amount: String(item.priceMist) });
+  }
   // Paid in SUI, so no dollar amount; testnet demo payments are not counted.
   if (n.caip === 'sui:mainnet') recordUsage(env.USAGE_STATS, 'license', item.id, 'sui-x402');
 

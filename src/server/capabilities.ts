@@ -215,6 +215,19 @@ export const CAPABILITIES: readonly Capability[] = [
     keywords: ['web bot auth', 'rfc 9421', 'http message signatures', 'ed25519', 'signature-agent', 'directory'],
   },
   {
+    id: 'mandates.spend', category: 'agent-cards', title: 'Passkey-signed agent spend mandates',
+    summary: 'A human signs a daily and total cap, allowed payees and categories (AI, search, license, call, inbox) and expiry for an agent with a passkey. Passki stores the mandate and returns 403 when a signed agent pays outside it. The owner can revoke any time at /mandates.',
+    endpoints: [
+      { method: 'GET', path: '/api/mandates/agent/:agent', params: [{ name: 'agent', in: 'path', required: true, check: 'label', example: 'juno-agent' }], execute: 'read' },
+      { method: 'GET', path: '/api/mandates/owner/:owner', params: [{ name: 'owner', in: 'path', required: true, check: 'label', example: 'brando' }], execute: 'read' },
+      { method: 'POST', path: '/api/mandates/check', execute: 'plan', note: 'Dry-run a proposed spend against the agent mandate.' },
+      { method: 'POST', path: '/api/mandates', execute: 'none', note: 'Create a mandate (owner passkey assertion over the mandate hash).' },
+    ],
+    cli: ['passki-agent mandate show <agent>', 'passki-agent mandate check <agent> --amount N --payee P --category ai|search|license|call|inbox'],
+    priceUsd: '$0.00', auth: 'owner passkey to create/revoke; reads public', kya: 'enforced when a signed agent pays Passki',
+    keywords: ['mandate', 'budget', 'cap', 'passkey', 'spend', 'revoke', 'ap2', 'allowlist'],
+  },
+  {
     id: 'agent-human.status', category: 'kya', title: 'Agents approved by a human passkey',
     summary: 'Shows whether an agent key was approved with a passkey that reported checking its user (fingerprint, face or PIN). It does not prove who they are.',
     endpoints: [

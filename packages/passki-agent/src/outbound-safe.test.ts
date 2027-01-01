@@ -13,6 +13,12 @@ import {
   sanitizeSignedAiHeaders,
   sanitizeSuiAddress,
   sanitizeTimestampMs,
+  sanitizeMandateAmount,
+  sanitizeMandatePayee,
+  sanitizeMandateAsset,
+  sanitizeMandateCategory,
+  buildMandateAgentUrl,
+  buildMandateCheckUrl,
 } from './outbound-safe.js';
 
 const ADDR = '0x' + 'ab'.repeat(32);
@@ -186,5 +192,20 @@ describe('passki-agent CLI whoami / ai-usage outbound requests', () => {
     const r = await run(['ai-usage', 'zq-out-ai2'], 'ftp://example.com');
     expect(r.code).toBe(1);
     expect(r.err).toMatch(/http/);
+  });
+
+  test('mandate sanitizers rebuild check fields and refuse traversal', () => {
+    expect(sanitizeMandateAmount('4000')).toBe('4000');
+    expect(sanitizeMandateAmount('0')).toBeNull();
+    expect(sanitizeMandatePayee('Brando.passki.eth')).toBe('brando.passki.eth');
+    expect(sanitizeMandatePayee('../etc/passwd')).toBeNull();
+    expect(sanitizeMandateAsset('USDC')).toBe('USDC');
+    expect(sanitizeMandateAsset('ETH')).toBeNull();
+    expect(sanitizeMandateCategory('call')).toBe('call');
+    expect(sanitizeMandateCategory('inbox')).toBe('inbox');
+    expect(sanitizeMandateCategory('wire')).toBeNull();
+    expect(buildMandateAgentUrl('https://passki.xyz', 'juno-agent.passki.eth')).toBe('https://passki.xyz/api/mandates/agent/juno-agent');
+    expect(buildMandateAgentUrl('https://passki.xyz', '../x')).toBeNull();
+    expect(buildMandateCheckUrl('https://passki.xyz/')).toBe('https://passki.xyz/api/mandates/check');
   });
 });

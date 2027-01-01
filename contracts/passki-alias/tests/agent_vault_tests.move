@@ -468,6 +468,70 @@ fun test_spend_allowlisted_payee_ok() {
     finish(sc, clk);
 }
 
+#[test]
+fun test_bind_mandate_enforces_total_cap() {
+    let (mut sc, clk, alias_id, vault_id) = setup_vault(vector[PAYEE]);
+    sc.next_tx(HEIR_KEY);
+    {
+        let (alias_obj, mut vault) = take_both(&mut sc, alias_id, vault_id);
+        agent_vault::bind_mandate(&mut vault, &alias_obj, b"mandate-hash-1", 50_000, vector[b"ai", b"license"], sc.ctx());
+        assert!(agent_vault::total_cap(&vault) == 50_000, 0);
+        assert!(agent_vault::category_allowed(&vault, b"ai"), 1);
+        test_scenario::return_shared(alias_obj);
+        test_scenario::return_shared(vault);
+    };
+    sc.next_tx(AGENT);
+    {
+        let (alias_obj, mut vault) = take_both(&mut sc, alias_id, vault_id);
+        agent_vault::spend_in_category<SUI>(&mut vault, &alias_obj, 20_000, PAYEE, b"ai", &clk, sc.ctx());
+        assert!(agent_vault::spent_total(&vault) == 20_000, 2);
+        test_scenario::return_shared(alias_obj);
+        test_scenario::return_shared(vault);
+    };
+    finish(sc, clk);
+}
+
+#[test, expected_failure(abort_code = agent_vault::EOverTotalCap)]
+fun test_spend_exceeding_total_cap_aborts() {
+    let (mut sc, clk, alias_id, vault_id) = setup_vault(vector[]);
+    sc.next_tx(HEIR_KEY);
+    {
+        let (alias_obj, mut vault) = take_both(&mut sc, alias_id, vault_id);
+        agent_vault::bind_mandate(&mut vault, &alias_obj, b"mandate-hash-2", 30_000, vector[], sc.ctx());
+        test_scenario::return_shared(alias_obj);
+        test_scenario::return_shared(vault);
+    };
+    sc.next_tx(AGENT);
+    {
+        let (alias_obj, mut vault) = take_both(&mut sc, alias_id, vault_id);
+        agent_vault::spend<SUI>(&mut vault, &alias_obj, 20_000, PAYEE, &clk, sc.ctx());
+        agent_vault::spend<SUI>(&mut vault, &alias_obj, 20_000, PAYEE, &clk, sc.ctx());
+        test_scenario::return_shared(alias_obj);
+        test_scenario::return_shared(vault);
+    };
+    finish(sc, clk);
+}
+
+#[test, expected_failure(abort_code = agent_vault::ECategoryNotAllowed)]
+fun test_spend_rejects_category_off_mandate() {
+    let (mut sc, clk, alias_id, vault_id) = setup_vault(vector[]);
+    sc.next_tx(HEIR_KEY);
+    {
+        let (alias_obj, mut vault) = take_both(&mut sc, alias_id, vault_id);
+        agent_vault::bind_mandate(&mut vault, &alias_obj, b"mandate-hash-3", 100_000, vector[b"ai"], sc.ctx());
+        test_scenario::return_shared(alias_obj);
+        test_scenario::return_shared(vault);
+    };
+    sc.next_tx(AGENT);
+    {
+        let (alias_obj, mut vault) = take_both(&mut sc, alias_id, vault_id);
+        agent_vault::spend_in_category<SUI>(&mut vault, &alias_obj, 1, PAYEE, b"search", &clk, sc.ctx());
+        test_scenario::return_shared(alias_obj);
+        test_scenario::return_shared(vault);
+    };
+    finish(sc, clk);
+}
+
 #[test, expected_failure(abort_code = agent_vault::ERevoked)]
 fun test_spend_after_revoke_aborts() {
     let (mut sc, clk, alias_id, vault_id) = setup_vault(vector[]);

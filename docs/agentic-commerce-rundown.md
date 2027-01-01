@@ -103,6 +103,10 @@ It is wired into the SDK (`src/agent-vault.ts`), the Settings UI (**Agent Vaults
 mainnet**: `PASSKI_ALIAS_MAINNET_PACKAGE` is `null`, so every builder fails closed with
 `AgentVaultNotPublishedError` until a package id is supplied. See [docs/agent-vault.md](./agent-vault.md).
 
+The vault now also binds a passkey-signed spend mandate (`bind_mandate`): lifetime total cap, optional
+category allowlist, and the mandate hash. Daily window, per-tx cap, expiry, payee allowlist and revocation
+were already enforced on `spend`. See [docs/spend-mandates.md](./spend-mandates.md).
+
 ### 2.4 Dollar-denominated spend controls
 
 - `--max-price-usd <dollars>` (CLI), `maxPriceUsd` (SDK `fetch` / `fetchWithSuiPay`, MCP `passki_x402_fetch`

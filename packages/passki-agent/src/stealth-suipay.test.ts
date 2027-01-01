@@ -107,7 +107,8 @@ describe('stealth SuiPay settlement', () => {
       const r = await agent.fetchWithSuiPay(LIVE_URL, { method: 'POST', body: '{}' }, { stealth: true, suipay: { grantId: GRANT, accountId: ACCOUNT, sponsorGas: true }, fetch: f });
       expect(r.status).toBe(200);
       expect(senders).toEqual([stealth]);
-      expect(proofPayer(srv.calls[1].headers.get('authorization')!)).toBe(stealth);
+      const paid = srv.calls.find((c) => c.headers.get('authorization')?.startsWith('Payment '));
+      expect(proofPayer(paid!.headers.get('authorization')!)).toBe(stealth);
       expect(r.stealth).toEqual({ enabled: true, scope: 'suipay-gateway.sui.io', address: stealth, fresh: false });
       const all = JSON.stringify(r);
       expect(all).not.toContain('zq-stealth-bot');

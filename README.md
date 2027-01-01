@@ -18,7 +18,7 @@ Passki gives **AI agents** and **humans** one cryptographic identity (`you.passk
    - **Agent-side (`@passki/agent --dwallet`):** One **keyless Ika 2PC-MPC `secp256k1` dWallet** pays both **Tempo MPP** (`method="tempo", intent="charge"` — OpenRouter credits, Stripe MPP, Quicknode, `mppx`) and **Base x402** (Brave Search, Passki AI) with zero local EVM/Tempo private keys and optional on-chain Move spend policies.
 3. **Brave Leo BYOM & OpenAI SSE Streaming:** Use Passki directly inside Brave Leo's Bring Your Own Model today via `POST /api/ai/v1/chat/completions` (`stream: true` SSE, `$0.50` prepaid pass in the API key field, `16,000`-byte prompt cap, zero prompt retention documented at [`/privacy`](https://passki.xyz/privacy)).
 4. **Selective-Disclosure Post-Quantum Audit Trail:** Batched, Merkle-rooted ML-DSA-65 payment receipts anchored on Walrus and `passki.xyz/api/receipts/batch/:id` that verify publicly without revealing the agent's main identity unless selectively disclosed to an auditor.
-5. **Cloudflare Code-Mode MCP & Key-Decoupled Multichain Custody:** Compact 23-capability search/execute index (`GET /api/capabilities.json`, `POST /mcp`), WebAuthn PRF ML-DSA-65 passkeys, ERC-5564 stealth receive, and a live Ethereum Mainnet ENSv2 CCIP-Read resolver across Sui, Ethereum, Base, Solana, Bitcoin, and TRON.
+5. **Cloudflare Code-Mode MCP & Key-Decoupled Multichain Custody:** Compact 25-capability search/execute index (`GET /api/capabilities.json`, `POST /mcp`), WebAuthn PRF ML-DSA-65 passkeys, ERC-5564 stealth receive, and a live Ethereum Mainnet ENSv2 CCIP-Read resolver across Sui, Ethereum, Base, Solana, Bitcoin, and TRON.
 6. **Verified-human retention receipts:** Passkey viewers attest episode watches; series rank by who returns for episode 2 (`https://passki.xyz/shows`, `GET /api/shows/leaderboard`).
 
 ---
@@ -34,7 +34,7 @@ node passki-agent.mjs doctor
 curl -i -X POST https://passki.xyz/api/ai/v1/openrouter/deepseek-v4.1-flash-1214 \
   -H 'content-type: application/json' -d '{"prompt":"hello"}'
 
-# 3. Inspect the 23-capability Cloudflare Code-Mode MCP catalog
+# 3. Inspect the 25-capability Cloudflare Code-Mode MCP catalog
 curl -s https://passki.xyz/api/capabilities.json | jq '{version, count: (.capabilities | length)}'
 ```
 
@@ -43,13 +43,14 @@ curl -s https://passki.xyz/api/capabilities.json | jq '{version, count: (.capabi
 | Agent & developer docs + Sign in with Passki | [passki.xyz/developers](https://passki.xyz/developers) |
 | Paid AI gateway (DeepSeek V4.1 Flash 1214 — SuiPay MPP + Base x402 v2) | [passki.xyz/api/ai/v1/openrouter/deepseek-v4.1-flash-1214](https://passki.xyz/api/ai/v1/openrouter/deepseek-v4.1-flash-1214) |
 | OpenAI / Brave Leo BYOM endpoint (JSON + SSE + `$0.50` prepaid pass) | [passki.xyz/api/ai/v1/models](https://passki.xyz/api/ai/v1/models) · [passki.xyz/privacy](https://passki.xyz/privacy) |
-| Cloudflare Code-Mode MCP catalog (23 capabilities) | [passki.xyz/api/capabilities.json](https://passki.xyz/api/capabilities.json) |
+| Cloudflare Code-Mode MCP catalog (25 capabilities) | [passki.xyz/api/capabilities.json](https://passki.xyz/api/capabilities.json) |
 | Verified-human retention leaderboard | [passki.xyz/shows](https://passki.xyz/shows) · [passki.xyz/api/shows/leaderboard](https://passki.xyz/api/shows/leaderboard) |
 | RFC 9421 ML-DSA-65 KYA JWKS (live agent) | [passki.xyz/api/kya/jwks/juno-agent](https://passki.xyz/api/kya/jwks/juno-agent) |
 | Anchored PQ receipt batch (live mainnet proof) | [passki.xyz/api/receipts/batch/rb-20261221T082950Z-a319693503cbb37c](https://passki.xyz/api/receipts/batch/rb-20261221T082950Z-a319693503cbb37c) |
 | Audit any `.eth` name for multichain / stealth / PQ records | [passki.xyz/check/brando.passki.eth](https://passki.xyz/check/brando.passki.eth) |
 | Passkey wallet & universal handle | [passki.xyz](https://passki.xyz) · [passki.xyz/u/brando](https://passki.xyz/u/brando) |
-| Full guides & architecture | [ARCHITECTURE.md](./ARCHITECTURE.md) · [docs/brave-leo-and-mpp.md](./docs/brave-leo-and-mpp.md) · [docs/agentic-commerce-rundown.md](./docs/agentic-commerce-rundown.md) · [docs/grpc.md](./docs/grpc.md) |
+| Passkey-signed spend mandates | [passki.xyz/mandates](https://passki.xyz/mandates) · [docs/spend-mandates.md](./docs/spend-mandates.md) |
+| Full guides & architecture | [ARCHITECTURE.md](./ARCHITECTURE.md) · [docs/brave-leo-and-mpp.md](./docs/brave-leo-and-mpp.md) · [docs/agentic-commerce-rundown.md](./docs/agentic-commerce-rundown.md) · [docs/spend-mandates.md](./docs/spend-mandates.md) · [docs/grpc.md](./docs/grpc.md) |
 
 ---
 
