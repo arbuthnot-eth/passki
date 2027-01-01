@@ -124,6 +124,15 @@ const AGENT_BASE_MCP_TOOLS = [
     },
   },
   {
+    name: 'passki_inbox_pay',
+    description: 'Pay USDC postage for a held Passki inbox message (bond id or /pay/email URL). Checks payeeBinding before signing, then releases the message.',
+    inputSchema: {
+      type: 'object',
+      properties: { bond: { type: 'string', description: 'bondId or https://passki.xyz/pay/email/{bondId}' } },
+      required: ['bond'],
+    },
+  },
+  {
     name: 'passki_x402_fetch',
     description: 'Fetch a URL; if it answers HTTP 402 (x402), pay it in Sui USDC (or SUI) from this agent\'s own wallet and return the paid response. When an EVM key is configured (PASSKI_EVM_PRIVATE_KEY or <agent>.evm.key), Base / Base Sepolia USDC exact options are paid too with a gasless EIP-3009 authorization (Sui first unless preferNetwork is base).',
     inputSchema: {
@@ -513,6 +522,24 @@ export function createAgentMcpServer(agent: PasskiAgent, opts: AgentMcpOptions =
         const expect = { domain: str(args.domain, 'domain'), nonce: str(args.nonce, 'nonce') };
         if (args.local === true || args.allowPseudonymous === true) return verifySignInLocally(login, { ...expect, allowPseudonymous: args.allowPseudonymous === true });
         return verifySignIn(login, { ...expect, api: opts.api, fetch: opts.fetch });
+      }
+      case 'passki_inbox_pay': {
+        const { payInboxPostage, loadInboxPostageChallenge } = await import('./inbox-postage.js');
+        const challenge = await loadInboxPostageChallenge(str(args.bond, 'bond'), opts.fetch ?? fetch, opts.api ?? 'https://passki.xyz');
+        const handle = String((challenge.accepts[0]?.extra as { handle?: string } | undefined)?.handle ?? '');
+        return payInboxPostage({
+          challenge,
+          pay: async (choice) => agent.sendX402Payment(choice),
+          signBond: async (message) => agent.signPersonalMessage(message).signature,
+          payer: agent.address,
+          release: async (proof) => {
+            const res = await (opts.fetch ?? fetch)((opts.api ?? 'https://passki.xyz').replace(/\/$/, '') + '/api/email/bond/release', {
+              method: 'POST', headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ handle, bondId: proof.bondId, autoAllowlist: false, proof }),
+            });
+            return await res.json() as { ok: boolean; receipt?: unknown; error?: string };
+          },
+        });
       }
       case 'passki_x402_fetch': {
         const prefer = args.prefer === 'SUI' || args.prefer === 'USDC' ? (args.prefer as X402AssetKind) : undefined;

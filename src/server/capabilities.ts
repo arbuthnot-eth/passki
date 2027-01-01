@@ -282,6 +282,18 @@ export const CAPABILITIES: readonly Capability[] = [
     keywords: ['ai', 'chat', 'completions', 'inference', 'workers ai', 'llm', 'cloudflare', 'boundary', 'stream', 'sse', 'brave', 'leo', 'byom'],
   },
   {
+    id: 'inbox.postage', category: 'x402', title: 'Paid inbox postage',
+    summary: 'Strangers pay USDC postage to reach name@passki.xyz. The bond reply links to /pay/email/{bondId}. Agents verify payeeBinding, pay on Sui, and release the held message. A reply credits the postage back.',
+    endpoints: [
+      { method: 'GET', path: '/api/email/bond/:bondId', execute: 'plan', note: 'Public held-message view (sender, subject, price). HTTP 402 with PAYMENT-REQUIRED when still held. Never returns the body. :bondId is bond_ plus 24 hex chars.' },
+      { method: 'POST', path: '/api/email/bond/release', execute: 'plan', note: 'Body { handle, bondId, proof: { paymentId, txDigest, network, amountUsdc, payer, signature } }. Paying releases the message.' },
+    ],
+    cli: ['passki-agent inbox-pay <agent> <bondId|payUrl>'],
+    mcp: ['passki_inbox_pay'],
+    priceUsd: 'inbox postage set by the owner (default $0.05 USDC)', auth: 'payer signs Release Passki email bond <bondId>', kya: 'verifyX402Payee checks payeeBinding before pay',
+    keywords: ['inbox', 'email', 'postage', 'bond', 'x402', 'suipay', 'payee'],
+  },
+  {
     id: 'x402.fetch', category: 'x402', title: 'x402 payments (Sui / Base)',
     summary: 'Pay HTTP 402 resources in USDC on Sui or Base (EIP-3009) under a $ max price. Challenges include compact x402 v2 extensions.bazaar discovery metadata. When payTo belongs to a Passki palias, accepts[].extra names that palias so agents can verify the payee before signing.',
     endpoints: [{ method: 'GET', path: '/.well-known/x402.json', execute: 'read' }],

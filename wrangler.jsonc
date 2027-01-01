@@ -37,7 +37,7 @@
     "directory": "public",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/", "/u/*", "/@*", "/check", "/check/*", "/ai", "/pay-per-use", "/shows", "/shows.js", "/call/*", "/tv/*", "/manifesto", "/developers", "/demo", "/partners", "/privacy", "/brave", "/spend", "/spend/*", "/inbox", "/inbox/*", "/llms.txt", "/agents/*", "/agent-human/*", "/api/*", "/mcp", "/ens-resolver/*", "/squids", "/sitemap.xml", "/robots.txt", "/.well-known/*", "/tip", "/passki.v1.PasskiService/*", "/passki.proto"]
+    "run_worker_first": ["/", "/u/*", "/@*", "/check", "/check/*", "/ai", "/pay-per-use", "/pay/email", "/pay/email/*", "/shows", "/shows.js", "/call/*", "/tv/*", "/manifesto", "/developers", "/demo", "/partners", "/privacy", "/brave", "/spend", "/spend/*", "/inbox", "/inbox/*", "/llms.txt", "/agents/*", "/agent-human/*", "/api/*", "/mcp", "/ens-resolver/*", "/squids", "/sitemap.xml", "/robots.txt", "/.well-known/*", "/tip", "/passki.v1.PasskiService/*", "/passki.proto"]
   },
 
   // Cloudflare Workers AI — open-weight models for /api/ai/v1 (metered by PasskiAiAgent)
@@ -48,6 +48,9 @@
   "ai": {
     "binding": "AI"
   },
+
+  // Cloudflare Email Service. The binding deploys before passki.xyz is onboarded; sends then report "sending not enabled". See docs/paid-inbox.md.
+  "send_email": [{ "name": "EMAIL" }],
 
   // Durable Objects
   "durable_objects": {

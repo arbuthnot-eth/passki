@@ -18,6 +18,8 @@
  */
 
 import { bondMessage } from '../email-bond-payment.js';
+import { normalizePayeePalias, paliasResolveUrl } from '../x402-bazaar.js';
+import { buildPostageReceiptEnvelope, type SignedPostageReceipt } from '../postage-receipt.js';
 import type { AgentEmail } from 'agents/email';
 
 // ─── Constants ────────────────────────────────────────────────────────
@@ -158,6 +160,23 @@ function extractAddrSpec(raw: string): string | null {
  * Normalize an arbitrary sender/owner email address to lowercase `local@domain`.
  * Returns `null` if malformed or contains control characters.
  */
+/** Allowlist value stored in SQLite: an email, `@domain`, or `name@passki.xyz`. */
+export function normalizeAllowlistEntry(raw: string): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim().toLowerCase().replace(/^@+/, '');
+  if (!trimmed || /[\r\n\0]/.test(trimmed)) return null;
+  if (trimmed === '*.passki.eth' || trimmed === 'passki.eth') return '@passki.xyz';
+  if (trimmed.endsWith('.passki.eth')) {
+    const label = trimmed.slice(0, -'.passki.eth'.length);
+    return HANDLE_RE.test(label) ? `${label}@passki.xyz` : null;
+  }
+  if (trimmed.includes('@')) return normalizeEmailAddress(trimmed);
+  if (/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/.test(trimmed)) {
+    return '@' + trimmed;
+  }
+  return null;
+}
+
 export function normalizeEmailAddress(raw: string): string | null {
   const addr = extractAddrSpec(raw);
   if (!addr || /\s/.test(addr)) return null;
@@ -218,10 +237,12 @@ export interface EmailAuthResults {
   spf: string;
   dkimPass: boolean;
   spfPass: boolean;
+  /** The domain in the From address is confirmed. SPF or DKIM alone may have passed for another domain. */
+  dmarcPass: boolean;
   raw: string | null;
 }
 
-export type EmailAuthPolicy = 'any' | 'both' | 'none';
+export type EmailAuthPolicy = 'any' | 'both' | 'dmarc' | 'none';
 
 function getHeaderValue(
   headers: Headers | Record<string, string> | undefined,
@@ -238,27 +259,26 @@ function getHeaderValue(
   return null;
 }
 
+/** Who writes the only `Authentication-Results` we believe. Senders can add their own, claiming anything. */
+const AUTH_SERVER = 'mx.cloudflare.net';
+
 /**
- * Parse `Authentication-Results` header for `dkim=...` and `spf=...` verdicts.
+ * Read Cloudflare's `Authentication-Results` header (RFC 8601). Pass the first one in the message, as
+ * extractSimpleMimeEmail does: Cloudflare adds its own on top.
  */
 export function parseAuthenticationResults(
   headers?: Headers | Record<string, string>,
 ): EmailAuthResults {
   const raw = getHeaderValue(headers, 'Authentication-Results');
-  if (!raw) {
-    return { dkim: 'none', spf: 'none', dkimPass: false, spfPass: false, raw: null };
-  }
-  const dkimMatch = raw.match(/\bdkim\s*=\s*([a-z0-9_-]+)/i);
-  const spfMatch = raw.match(/\bspf\s*=\s*([a-z0-9_-]+)/i);
-  const dkim = (dkimMatch?.[1] ?? 'none').toLowerCase();
-  const spf = (spfMatch?.[1] ?? 'none').toLowerCase();
-  return {
-    dkim,
-    spf,
-    dkimPass: dkim === 'pass',
-    spfPass: spf === 'pass',
-    raw,
+  // Quoted values and comments hold text the sender chose, so they go before the results are split.
+  const [server, ...results] = (raw ?? '').replace(/"(?:[^"\\]|\\.)*"/g, '').replace(/\([^()]*\)/g, '').toLowerCase().split(';');
+  const verdict = (method: string): string => {
+    if (server!.trim().split(/\s/)[0] !== AUTH_SERVER) return 'none';
+    const found = results.map((r) => r.match(/^\s*([a-z0-9-]+)\s*=\s*([a-z]+)/)).filter((m) => m?.[1] === method).map((m) => m![2]!);
+    return found.includes('pass') ? 'pass' : found[0] ?? 'none';
   };
+  const dkim = verdict('dkim'), spf = verdict('spf');
+  return { dkim, spf, dkimPass: dkim === 'pass', spfPass: spf === 'pass', dmarcPass: verdict('dmarc') === 'pass', raw };
 }
 
 /**
@@ -289,6 +309,8 @@ export function extractSimpleMimeEmail(raw: Uint8Array): {
   subject: string;
   text: string;
   messageId?: string;
+  /** The one From address. Null when there is none, or more than one to choose from. */
+  from: string | null;
   headers: Record<string, string>;
 } {
   const decoded = new TextDecoder().decode(raw);
@@ -306,18 +328,23 @@ export function extractSimpleMimeEmail(raw: Uint8Array): {
   // Unfold RFC 5322 folded headers (CRLF/LF followed by linear whitespace).
   const unfolded = headerBlock.replace(/\r?\n[ \t]+/g, ' ');
   const headers: Record<string, string> = {};
+  const fromLines: string[] = [];
   for (const line of unfolded.split(/\r?\n/)) {
     const colon = line.indexOf(':');
     if (colon <= 0) continue;
     const key = line.slice(0, colon).trim().toLowerCase();
     const val = line.slice(colon + 1).trim();
+    if (key === 'from') fromLines.push(val);
+    if (key === 'authentication-results' && headers[key] !== undefined) continue; // only the first is Cloudflare's
     headers[key] = headers[key] ? `${headers[key]}; ${val}` : val;
   }
+  const from = fromLines.length === 1 ? fromLines[0]!.replace(/"(?:[^"\\]|\\.)*"/g, '') : '';
 
   return {
     subject: headers['subject'] ?? '(no subject)',
     text: body.trim(),
     ...(headers['message-id'] ? { messageId: headers['message-id'] } : {}),
+    from: from.includes(',') ? null : normalizeEmailAddress(from),
     headers,
   };
 }
@@ -338,22 +365,43 @@ export interface PasskiEmailSender {
   send(message: OutboundEmailMessage): Promise<{ messageId?: string } | void>;
 }
 
+/** Reported when the Worker has no send binding, or passki.xyz is not onboarded for Email Sending. */
+export const EMAIL_SENDING_NOT_ENABLED = 'sending not enabled';
+
+const EMAIL_SENDING_NOT_READY = new Set([
+  'E_SENDER_DOMAIN_NOT_CONFIGURED',
+  'E_SENDER_DOMAIN_NOT_AVAILABLE',
+  'E_EMAIL_SENDING_NOT_READY',
+]);
+
+export function emailSendingNotEnabled(err: unknown): boolean {
+  if (err instanceof Error && err.message === EMAIL_SENDING_NOT_ENABLED) return true;
+  const code = err && typeof err === 'object' && 'code' in err ? String((err as { code?: unknown }).code ?? '') : '';
+  return EMAIL_SENDING_NOT_READY.has(code);
+}
+
 /**
  * Wraps Cloudflare Workers Email Service `env.EMAIL` (`SendEmail` binding).
+ * A domain that is not onboarded fails the send, not the Worker deploy.
  */
 export function createCloudflareEmailSender(binding: SendEmail): PasskiEmailSender {
   return {
     async send(message: OutboundEmailMessage): Promise<{ messageId?: string }> {
-      const result = await binding.send({
-        from: message.from,
-        to: message.to,
-        subject: message.subject,
-        text: message.text,
-        ...(message.html ? { html: message.html } : {}),
-        ...(message.headers ? { headers: message.headers } : {}),
-        ...(message.replyTo ? { replyTo: message.replyTo } : {}),
-      });
-      return { messageId: result?.messageId };
+      try {
+        const result = await binding.send({
+          from: message.from,
+          to: message.to,
+          subject: message.subject,
+          text: message.text,
+          ...(message.html ? { html: message.html } : {}),
+          ...(message.headers ? { headers: message.headers } : {}),
+          ...(message.replyTo ? { replyTo: message.replyTo } : {}),
+        });
+        return { messageId: result?.messageId };
+      } catch (err) {
+        if (emailSendingNotEnabled(err)) throw new Error(EMAIL_SENDING_NOT_ENABLED);
+        throw err;
+      }
     },
   };
 }
@@ -532,6 +580,8 @@ export interface InboundEmailInput {
   messageId?: string;
   headers?: Headers | Record<string, string>;
   receivedAt?: number;
+  /** Sui address the bond is paid to. Without it, resolvePayTo decides. */
+  payToSui?: string;
 }
 
 export interface AllowlistEntry {
@@ -540,6 +590,16 @@ export interface AllowlistEntry {
   addedAt: number;
   source: 'manual' | 'bond_release' | 'owner';
 }
+
+export interface InboxSettings {
+  handle: string;
+  postageUsdc: string;
+  autoApproveReplied: boolean;
+}
+
+export type OwnerReplyResult =
+  | { ok: true; bondId: string; credited: boolean; allowlisted: boolean; receipt: SignedPostageReceipt | null }
+  | { ok: false; error: 'bond_not_found' | 'bond_not_paid' };
 
 export interface StoredEmailRecord {
   id: string;
@@ -588,7 +648,7 @@ export type InboundEmailResult =
     }
   | {
       action: 'rejected';
-      reason: 'invalid_recipient' | 'invalid_sender' | 'dkim_spf_failed' | 'auto_reply_suppressed';
+      reason: 'invalid_recipient' | 'invalid_sender' | 'dkim_spf_failed' | 'auto_reply_suppressed' | 'reply_not_sent';
       auth?: EmailAuthResults;
     };
 
@@ -867,6 +927,44 @@ export class EmailPaywallEngine {
         PRIMARY KEY (agent_handle, utc_day, origin)
       )
     `);
+
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS email_inbox_settings (
+        handle TEXT PRIMARY KEY,
+        postage_usdc TEXT NOT NULL,
+        auto_approve_replied INTEGER NOT NULL DEFAULT 1
+      )
+    `);
+
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS email_postage_credits (
+        bond_id TEXT PRIMARY KEY,
+        handle TEXT NOT NULL,
+        sender_email TEXT NOT NULL,
+        amount_usdc TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        used_at INTEGER
+      )
+    `);
+
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS email_owner_replies (
+        bond_id TEXT PRIMARY KEY,
+        handle TEXT NOT NULL,
+        reply_text TEXT NOT NULL,
+        replied_at INTEGER NOT NULL
+      )
+    `);
+
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS email_postage_receipts (
+        bond_id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        envelope_json TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (bond_id, kind)
+      )
+    `);
   }
 
   // ── Allowlist Management ────────────────────────────────────────────
@@ -906,14 +1004,65 @@ export class EmailPaywallEngine {
     const normHandle = this.normalizeHandleInput(handle);
     const normSender = normalizeEmailAddress(senderEmail);
     if (!normHandle || !normSender) return false;
+    const domain = '@' + normSender.slice(normSender.indexOf('@') + 1);
     const rows = this.sql
       .exec<{ sender_email: string }>(
-        `SELECT sender_email FROM email_allowlist WHERE handle = ? AND sender_email = ? LIMIT 1`,
+        `SELECT sender_email FROM email_allowlist
+         WHERE handle = ? AND (sender_email = ? OR sender_email = ?)
+         LIMIT 1`,
         normHandle,
         normSender,
+        domain,
       )
       .toArray();
     return rows.length > 0;
+  }
+
+  /** Address, domain (`partner.example` or `@partner.example`), or `name.passki.eth`. */
+  addAllowlistEntry(handle: string, entry: string, source: 'manual' | 'bond_release' | 'owner' = 'owner'): void {
+    const stored = normalizeAllowlistEntry(entry);
+    if (!stored) throw new Error(`Invalid allowlist entry: ${entry}`);
+    const normHandle = this.normalizeHandleInput(handle);
+    if (!normHandle) throw new Error(`Invalid Passki handle: ${handle}`);
+    this.sql.exec(
+      `INSERT OR REPLACE INTO email_allowlist (handle, sender_email, added_at, source)
+       VALUES (?, ?, ?, ?)`,
+      normHandle, stored, this.nowFn(), source,
+    );
+  }
+
+  getInboxSettings(handle: string): InboxSettings {
+    const normHandle = this.normalizeHandleInput(handle);
+    if (!normHandle) throw new Error(`Invalid Passki handle: ${handle}`);
+    const row = this.sql.exec<{ postage_usdc: string; auto_approve_replied: number }>(
+      `SELECT postage_usdc, auto_approve_replied FROM email_inbox_settings WHERE handle = ? LIMIT 1`,
+      normHandle,
+    ).toArray()[0];
+    return {
+      handle: normHandle,
+      postageUsdc: row?.postage_usdc ?? this.defaultBondUsdc.toString(),
+      autoApproveReplied: row ? row.auto_approve_replied !== 0 : true,
+    };
+  }
+
+  setInboxSettings(handle: string, patch: { postageUsdc?: bigint | string; autoApproveReplied?: boolean }): InboxSettings {
+    const current = this.getInboxSettings(handle);
+    let postage = current.postageUsdc;
+    if (patch.postageUsdc !== undefined) {
+      const n = typeof patch.postageUsdc === 'bigint' ? patch.postageUsdc : BigInt(patch.postageUsdc);
+      if (n < 10_000n || n > 1_000_000n) throw new Error('Postage must be between $0.01 and $1.00 USDC');
+      postage = n.toString();
+    }
+    const auto = patch.autoApproveReplied ?? current.autoApproveReplied;
+    this.sql.exec(
+      `INSERT OR REPLACE INTO email_inbox_settings (handle, postage_usdc, auto_approve_replied) VALUES (?, ?, ?)`,
+      current.handle, postage, auto ? 1 : 0,
+    );
+    return this.getInboxSettings(handle);
+  }
+
+  postageFor(handle: string): bigint {
+    return BigInt(this.getInboxSettings(handle).postageUsdc);
   }
 
   listAllowlist(handle: string): AllowlistEntry[] {
@@ -961,10 +1110,10 @@ export class EmailPaywallEngine {
     }
 
     const now = input.receivedAt ?? this.nowFn();
-    const subject = (input.subject ?? '(no subject)').replace(/[\r\n]+/g, ' ').trim();
+    const subject = (input.subject ?? '(no subject)').replace(/[\r\n]+/g, ' ').trim().slice(0, 500);
 
-    // 1. Trusted / allowlisted sender → deliver immediately.
-    if (this.isSenderAllowlisted(identity.handle, sender)) {
+    // 1. Trusted / allowlisted sender, or a postage credit from a previous reply → deliver immediately.
+    if (this.isSenderAllowlisted(identity.handle, sender) || this.consumePostageCredit(identity.handle, sender)) {
       const messageId = randomId('msg');
       let sealed: SealEncryptResult | undefined;
       let storedBody: string | null = input.text;
@@ -1020,9 +1169,12 @@ export class EmailPaywallEngine {
 
     const bondId = randomId('bond');
     const payUrl = `${this.baseUrl}/pay/email/${bondId}`;
-    const amountStr = this.defaultBondUsdc.toString();
+    const postage = this.postageFor(identity.handle);
+    const amountStr = postage.toString();
 
-    const payTo: PayToAddresses = this.resolvePayTo
+    const payTo: PayToAddresses = input.payToSui
+      ? { suiAddress: input.payToSui }
+      : this.resolvePayTo
       ? await this.resolvePayTo(identity)
       : {
           suiAddress: identity.suiName,
@@ -1032,7 +1184,7 @@ export class EmailPaywallEngine {
       x402Version: X402_VERSION,
       resource: {
         url: payUrl,
-        description: `Refundable $${formatUsdc(this.defaultBondUsdc)} USDC anti-spam inbox bond for ${identity.canonicalEmail}`,
+        description: `Refundable $${formatUsdc(postage)} USDC inbox postage for ${identity.canonicalEmail}`,
         mimeType: 'message/rfc822',
       },
       accepts: [
@@ -1052,6 +1204,12 @@ export class EmailPaywallEngine {
             signMessage: bondMessage(bondId), // the paying wallet signs this and sends it as proof.signature
             handle: identity.handle,
             suiName: identity.suiName,
+            palias: normalizePayeePalias(identity.handle),
+            payeeBinding: {
+              palias: normalizePayeePalias(identity.handle),
+              resolve: paliasResolveUrl(identity.handle),
+              spec: 'passki-palias-v1',
+            },
           },
         },
       ],
@@ -1079,8 +1237,8 @@ export class EmailPaywallEngine {
       now,
     );
 
+    // Cloudflare refuses the whole email over one header it doesn't allow, and PAYMENT-REQUIRED is not allowed.
     const replyHeaders: Record<string, string> = {
-      [HEADER_PAYMENT_REQUIRED]: encodedChallenge,
       [HEADER_PASSKI_X402]: encodedChallenge,
       'X-Passki-Bond-Id': bondId,
       'X-Passki-Pay-Url': payUrl,
@@ -1088,28 +1246,36 @@ export class EmailPaywallEngine {
     };
 
     const inboundMsgId = input.messageId ?? getHeaderValue(input.headers, 'Message-ID');
-    if (inboundMsgId) {
+    if (inboundMsgId && /^<[^<>\s]{1,900}>$/.test(inboundMsgId)) {
       replyHeaders['In-Reply-To'] = inboundMsgId;
       replyHeaders['References'] = inboundMsgId;
     }
 
-    await this.emailSender.send({
+    const reply: OutboundEmailMessage = {
       from: identity.canonicalEmail,
       to: sender,
       subject: `Re: ${subject} [Passki Anti-Spam Bond Required]`,
       headers: replyHeaders,
       text: [
-        `Your message to ${identity.canonicalEmail} (${identity.suiName}) is held pending a refundable $${formatUsdc(this.defaultBondUsdc)} USDC anti-spam bond.`,
+        `Your message to ${identity.canonicalEmail} (${identity.suiName}) is held pending a refundable $${formatUsdc(postage)} USDC inbox postage.`,
         '',
         `Pay to release immediately: ${payUrl}`,
         '',
         `Accepted rails (x402 v2):`,
         `  - Sui mainnet gas-sponsored USDC (${SUI_MAINNET_NETWORK}, $0 gas)`,
         '',
-        `AI email agents: parse the PAYMENT-REQUIRED or X-Passki-X402 header to auto-pay and release this bond (${bondId}).`,
+        `AI email agents: parse the X-Passki-X402 header to auto-pay and release this bond (${bondId}).`,
         `Legitimate senders receive a 1-click refund from ${identity.handle}.`,
       ].join('\n'),
-    });
+    };
+    try {
+      await this.emailSender.send(reply);
+    } catch (err) {
+      // Nobody would ever pay a bond they never heard about, so the email isn't kept.
+      console.error('[email] bond reply not sent:', emailSendingNotEnabled(err) ? EMAIL_SENDING_NOT_ENABLED : ((err as { code?: string })?.code ?? 'send failed'));
+      this.sql.exec(`DELETE FROM email_messages WHERE id = ?`, bondId);
+      return { action: 'rejected', reason: 'reply_not_sent', auth };
+    }
 
     return {
       action: 'held',
@@ -1134,13 +1300,11 @@ export class EmailPaywallEngine {
     let text = parsed?.text;
     let messageId = parsed?.messageId;
 
-    if (subject === undefined || text === undefined) {
-      const raw = await email.getRaw();
-      const extracted = extractSimpleMimeEmail(raw);
-      subject = subject ?? extracted.subject;
-      text = text ?? extracted.text;
-      messageId = messageId ?? extracted.messageId;
-    }
+    // Always from the raw message: `email.headers` joins repeated headers, so a forged result can't be told apart.
+    const extracted = extractSimpleMimeEmail(await email.getRaw());
+    subject = subject ?? extracted.subject;
+    text = text ?? extracted.text;
+    messageId = messageId ?? extracted.messageId;
 
     return this.handleInboundEmail({
       from: email.from,
@@ -1149,7 +1313,7 @@ export class EmailPaywallEngine {
       text,
       html: parsed?.html,
       messageId,
-      headers: email.headers,
+      headers: extracted.headers,
     });
   }
 
@@ -1320,6 +1484,17 @@ export class EmailPaywallEngine {
         now,
       );
     }
+
+    await this.storePostageReceipt(await buildPostageReceiptEnvelope({
+      kind: 'payment',
+      bondId,
+      handle: row.handle,
+      sender: row.sender_email,
+      amountUsdc: paidAmount.toString(),
+      payer: proof.payer,
+      paymentId,
+      network: matchingOption.network,
+    }, proof.signature, proof.payer));
 
     return {
       ok: true,
@@ -1745,10 +1920,118 @@ export class EmailPaywallEngine {
     );
   }
 
+  /**
+   * Owner replied to a delivered message. Postage is credited back to the sender
+   * (the Worker holds no key to send USDC). Idempotent: a second reply does not
+   * issue a second credit.
+   */
+  async recordOwnerReply(
+    bondId: string,
+    input: { text: string; signature?: string; signer?: string },
+  ): Promise<OwnerReplyResult> {
+    const row = this.getRawMessageRow(bondId);
+    if (!row) return { ok: false, error: 'bond_not_found' };
+    if (row.status !== 'delivered' && row.status !== 'refunded') {
+      return { ok: false, error: 'bond_not_paid' };
+    }
+
+    const existing = this.sql.exec<{ bond_id: string }>(
+      `SELECT bond_id FROM email_owner_replies WHERE bond_id = ? LIMIT 1`, bondId,
+    ).toArray();
+    const now = this.nowFn();
+    if (existing.length === 0) {
+      this.sql.exec(
+        `INSERT INTO email_owner_replies (bond_id, handle, reply_text, replied_at) VALUES (?, ?, ?, ?)`,
+        bondId, row.handle, input.text.replace(/[\r\n]+/g, ' ').trim().slice(0, 4000), now,
+      );
+    }
+
+    let credited = false;
+    let receipt: SignedPostageReceipt | null = this.getPostageReceipt(bondId, 'refund');
+    if (row.bond_amount_usdc && row.refund_status === 'refundable') {
+      const claimed = this.sql.exec<{ id: string }>(
+        `UPDATE email_messages SET refund_status = 'refunded', refunded_at = ?, status = 'refunded'
+         WHERE id = ? AND refund_status = 'refundable' RETURNING id`,
+        now, bondId,
+      ).toArray();
+      if (claimed.length > 0) {
+        this.sql.exec(
+          `INSERT OR IGNORE INTO email_postage_credits (bond_id, handle, sender_email, amount_usdc, created_at, used_at)
+           VALUES (?, ?, ?, ?, ?, NULL)`,
+          bondId, row.handle, row.sender_email, row.bond_amount_usdc, now,
+        );
+        receipt = await buildPostageReceiptEnvelope({
+          kind: 'refund',
+          bondId,
+          handle: row.handle,
+          sender: row.sender_email,
+          amountUsdc: row.bond_amount_usdc,
+          payer: row.payer_address ?? '',
+          paymentId: row.payment_id ?? '',
+          network: row.payment_network ?? SUI_MAINNET_NETWORK,
+        }, input.signature ?? 'credit', input.signer ?? row.handle);
+        await this.storePostageReceipt(receipt);
+        credited = true;
+      }
+    }
+
+    let allowlisted = this.isSenderAllowlisted(row.handle, row.sender_email);
+    if (this.getInboxSettings(row.handle).autoApproveReplied) {
+      this.addAllowlistSender(row.handle, row.sender_email, 'owner');
+      allowlisted = true;
+    }
+
+    try {
+      await this.emailSender.send({
+        from: `${row.handle}@${this.domain}`,
+        to: row.sender_email,
+        subject: `Re: ${row.subject}`,
+        text: input.text,
+        headers: { 'Auto-Submitted': 'auto-replied' },
+      });
+    } catch {
+      // The reply is recorded even if outbound mail is not available yet.
+    }
+
+    return { ok: true, bondId, credited, allowlisted, receipt };
+  }
+
+  getPostageReceipt(bondId: string, kind: 'payment' | 'refund'): SignedPostageReceipt | null {
+    const row = this.sql.exec<{ envelope_json: string }>(
+      `SELECT envelope_json FROM email_postage_receipts WHERE bond_id = ? AND kind = ? LIMIT 1`,
+      bondId, kind,
+    ).toArray()[0];
+    if (!row) return null;
+    try { return JSON.parse(row.envelope_json) as SignedPostageReceipt; } catch { return null; }
+  }
+
+  private consumePostageCredit(handle: string, sender: string): boolean {
+    const row = this.sql.exec<{ bond_id: string }>(
+      `SELECT bond_id FROM email_postage_credits
+       WHERE handle = ? AND sender_email = ? AND used_at IS NULL
+       ORDER BY created_at ASC LIMIT 1`,
+      handle, sender,
+    ).toArray()[0];
+    if (!row) return false;
+    const claimed = this.sql.exec<{ bond_id: string }>(
+      `UPDATE email_postage_credits SET used_at = ? WHERE bond_id = ? AND used_at IS NULL RETURNING bond_id`,
+      this.nowFn(), row.bond_id,
+    ).toArray();
+    return claimed.length > 0;
+  }
+
+  private async storePostageReceipt(envelope: SignedPostageReceipt): Promise<void> {
+    this.sql.exec(
+      `INSERT OR IGNORE INTO email_postage_receipts (bond_id, kind, envelope_json, created_at) VALUES (?, ?, ?, ?)`,
+      envelope.receipt.bondId, envelope.receipt.kind, JSON.stringify(envelope), this.nowFn(),
+    );
+  }
+
   // ── Internal Helpers ────────────────────────────────────────────────
 
   private passesAuthPolicy(auth: EmailAuthResults): boolean {
     if (this.authPolicy === 'none') return true;
+    if (this.authPolicy === 'dmarc') return auth.dmarcPass;
     if (this.authPolicy === 'both') return auth.dkimPass && auth.spfPass;
     return auth.dkimPass || auth.spfPass;
   }
@@ -2221,47 +2504,5 @@ export function createPasskiX402Fetch(
       if (!signatureSent) refundDaily(origin, amountUsdc);
       throw err;
     }
-  };
-}
-
-// ─── Cloudflare Workers `email()` Handler Bridge ──────────────────────
-
-/**
- * Helper to wire Cloudflare Workers' top-level `export default { async email(message, env, ctx) }`
- * directly into an `EmailPaywallEngine` resolved per recipient handle.
- */
-export function createWorkersEmailHandler<Env>(
-  resolveEngine: (
-    identity: PasskiEmailIdentity,
-    env: Env,
-    message: ForwardableEmailMessage,
-  ) => Promise<EmailPaywallEngine> | EmailPaywallEngine,
-  domain: string = DEFAULT_PASSKI_DOMAIN,
-): (message: ForwardableEmailMessage, env: Env) => Promise<InboundEmailResult> {
-  return async (message: ForwardableEmailMessage, env: Env): Promise<InboundEmailResult> => {
-    const identity = parsePasskiEmailHandle(message.to, domain);
-    if (!identity) {
-      message.setReject(`Unknown recipient domain or invalid Passki handle: ${message.to}`);
-      return { action: 'rejected', reason: 'invalid_recipient' };
-    }
-
-    const engine = await resolveEngine(identity, env, message);
-    const rawBuf = await new Response(message.raw).arrayBuffer();
-    const extracted = extractSimpleMimeEmail(new Uint8Array(rawBuf));
-
-    const result = await engine.handleInboundEmail({
-      from: message.from,
-      to: message.to,
-      subject: extracted.subject,
-      text: extracted.text,
-      messageId: extracted.messageId,
-      headers: message.headers,
-    });
-
-    if (result.action === 'rejected') {
-      message.setReject(`Passki inbox rejected message: ${result.reason}`);
-    }
-
-    return result;
   };
 }

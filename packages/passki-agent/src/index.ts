@@ -100,6 +100,7 @@ export * from './memory.js';
 export * from './rfc9421.js';
 export * from './web-bot-auth.js';
 export * from './x402-payee.js';
+export * from './inbox-postage.js';
 export * from './call.js';
 export { isPasskiHost, kyaSigningFetch } from './kya-fetch.js';
 export * from './agent-card.js'; // usdToMicroUsd (number) is the SDK name

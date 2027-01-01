@@ -35,7 +35,6 @@ import { createBraveSearchRouteApp } from './brave-search-route.js';
 import { createEnsSubnameApp, createXOAuthSubnameApp } from './ens-subname-routes.js';
 import { createAliasRoutesApp } from './alias-routes.js';
 import {
-  extractSimpleMimeEmail,
   parsePasskiEmailHandle,
   BASE_MAINNET_NETWORK,
   SUI_MAINNET_NETWORK,
@@ -691,8 +690,98 @@ app.post('/api/email/bond/release', async (c) => {
     ...(paymentSig && !body.proof.signature ? { signature: paymentSig } : {}),
     ...(authHeader && /^Payment\s/i.test(authHeader.trim()) && !body.proof.authorization ? { authorization: authHeader } : {}),
   };
-  const result = await stub.releaseHeldEmail(body.bondId, proof, body.autoAllowlist !== false);
-  return c.json(result, result.ok ? 200 : 402);
+  const result = await stub.releaseHeldEmail(body.bondId, proof, body.autoAllowlist === true);
+  if (result.ok) {
+    const receipt = await stub.getPostageReceipt(body.bondId, 'payment');
+    return c.json({ ...result, receipt }, 200);
+  }
+  return c.json(result, 402);
+});
+
+app.get('/pay/email/:bondId', async (c) => {
+  const bondId = (c.req.param('bondId') || '').trim();
+  const { BOND_ID_RE, publicBondView, renderPostagePayPageHtml } = await import('./paid-inbox.js');
+  if (!BOND_ID_RE.test(bondId)) return c.text('Unknown postage link', 404);
+  const handle = c.env.PASSKI_X402_HUB ? await c.env.PASSKI_X402_HUB.get(c.env.PASSKI_X402_HUB.idFromName('inbox-bond-index')).bondIndexGet(bondId) : null;
+  if (!handle) return c.text('Unknown postage link', 404);
+  const stub = getEmailHubStub(c.env, handle);
+  const record = stub ? await stub.getMessage(bondId) : null;
+  const view = record ? publicBondView(record) : null;
+  if (!view) return c.text('Unknown postage link', 404);
+  return new Response(renderPostagePayPageHtml(view), { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
+});
+
+app.get('/api/email/bond/:bondId', async (c) => {
+  const bondId = (c.req.param('bondId') || '').trim();
+  const { BOND_ID_RE, publicBondView, bondChallengeHeaders, suiPayChallengeForBond } = await import('./paid-inbox.js');
+  if (!BOND_ID_RE.test(bondId) || !c.env.PASSKI_X402_HUB) return c.json({ error: 'Unknown bond' }, 404);
+  const handle = await c.env.PASSKI_X402_HUB.get(c.env.PASSKI_X402_HUB.idFromName('inbox-bond-index')).bondIndexGet(bondId);
+  if (!handle) return c.json({ error: 'Unknown bond' }, 404);
+  const stub = getEmailHubStub(c.env, handle);
+  const record = stub ? await stub.getMessage(bondId) : null;
+  const view = record ? publicBondView(record) : null;
+  if (!view) return c.json({ error: 'Unknown bond' }, 404);
+  if (view.status !== 'held') return c.json({ ok: true, ...view, challenge: undefined });
+  if (c.req.query('rail') === 'suipay') {
+    const offer = await suiPayChallengeForBond(view);
+    return c.json({ ...view, rail: 'suipay' }, 402, { 'WWW-Authenticate': offer.wwwAuthenticate, 'cache-control': 'no-store' });
+  }
+  return c.json(view, 402, bondChallengeHeaders(view));
+});
+
+async function requireInboxOwner(c: Context<{ Bindings: Env }>, handle: string, login: { message?: unknown; signature?: unknown }) {
+  const { verifyInboxOwnerLogin } = await import('./paid-inbox.js');
+  return verifyInboxOwnerLogin(login, handle, (label, parent) => _loginNameAddresses(c.env, label, parent));
+}
+
+app.post('/api/email/inbox/:handle/settings', async (c) => {
+  const identity = parsePasskiEmailHandle(`${c.req.param('handle') || ''}@passki.xyz`);
+  if (!identity) return c.json({ error: 'Invalid Passki handle' }, 400);
+  const body = await c.req.json().catch(() => ({})) as { login?: { message?: unknown; signature?: unknown }; postageUsdc?: string; autoApproveReplied?: boolean; allow?: string };
+  const owner = await requireInboxOwner(c, identity.handle, body.login ?? {});
+  if (!owner.ok) return c.json({ error: owner.error }, 403);
+  const stub = getEmailHubStub(c.env, identity.handle);
+  if (!stub) return c.json({ error: 'Email hub unavailable' }, 503);
+  try {
+    const settings = await stub.setInboxSettings(identity.handle, {
+      ...(body.postageUsdc ? { postageUsdc: body.postageUsdc } : {}),
+      ...(typeof body.autoApproveReplied === 'boolean' ? { autoApproveReplied: body.autoApproveReplied } : {}),
+    });
+    const entries = body.allow ? await stub.addAllowlistEntry(identity.handle, body.allow) : await stub.listAllowlist(identity.handle);
+    return c.json({ ok: true, settings, entries });
+  } catch (err) {
+    return c.json({ error: err instanceof Error ? err.message : 'Could not save settings' }, 400);
+  }
+});
+
+app.post('/api/email/inbox/:handle/owner-messages', async (c) => {
+  const identity = parsePasskiEmailHandle(`${c.req.param('handle') || ''}@passki.xyz`);
+  if (!identity) return c.json({ error: 'Invalid Passki handle' }, 400);
+  const body = await c.req.json().catch(() => ({})) as { login?: { message?: unknown; signature?: unknown } };
+  const owner = await requireInboxOwner(c, identity.handle, body.login ?? {});
+  if (!owner.ok) return c.json({ error: owner.error }, 403);
+  const stub = getEmailHubStub(c.env, identity.handle);
+  if (!stub) return c.json({ error: 'Email hub unavailable' }, 503);
+  const messages = ((await stub.listMessages(identity.handle)) as Array<{
+    id: string; senderEmail: string; subject: string; status: string; createdAt: number; bodyText: string | null;
+  }>).map((m) => ({
+    id: m.id, senderEmail: m.senderEmail, subject: m.subject, status: m.status, createdAt: m.createdAt,
+    bodyText: m.status === 'held' ? null : m.bodyText,
+  }));
+  return c.json({ ok: true, messages });
+});
+
+app.post('/api/email/inbox/:handle/reply', async (c) => {
+  const identity = parsePasskiEmailHandle(`${c.req.param('handle') || ''}@passki.xyz`);
+  if (!identity) return c.json({ error: 'Invalid Passki handle' }, 400);
+  const body = await c.req.json().catch(() => ({})) as { login?: { message?: unknown; signature?: unknown }; bondId?: string; text?: string };
+  const owner = await requireInboxOwner(c, identity.handle, body.login ?? {});
+  if (!owner.ok) return c.json({ error: owner.error }, 403);
+  if (!body.bondId || !body.text) return c.json({ error: 'bondId and text are required' }, 400);
+  const stub = getEmailHubStub(c.env, identity.handle);
+  if (!stub) return c.json({ error: 'Email hub unavailable' }, 503);
+  const result = await stub.recordOwnerReply(body.bondId, { text: body.text, signature: String(body.login?.signature ?? ''), signer: owner.address });
+  return c.json(result, result.ok ? 200 : 400);
 });
 
 app.post('/api/email/bond/refund', async (c) => {
@@ -913,14 +1002,14 @@ app.get('/inbox', async () => {
   const { renderInboxPageHtml } = await import('./spend-inbox-pages.js');
   return new Response(renderInboxPageHtml(null), {
     status: 200,
-    headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'public, max-age=60, s-maxage=180' },
+    headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' },
   });
 });
 app.get('/inbox/:handle', async (c) => {
   const { renderInboxPageHtml } = await import('./spend-inbox-pages.js');
   return new Response(renderInboxPageHtml(c.req.param('handle')), {
     status: 200,
-    headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'public, max-age=60, s-maxage=180' },
+    headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' },
   });
 });
 
@@ -4155,33 +4244,20 @@ export default {
     return app.fetch(request, env, ctx);
   },
   async email(message: ForwardableEmailMessage, env: Env, _ctx: ExecutionContext) {
-    const identity = parsePasskiEmailHandle(message.to);
-    if (!identity) {
-      message.setReject(`Unknown recipient domain or invalid Passki handle: ${message.to}`);
-      return;
-    }
-    const stub = getEmailHubStub(env, identity.handle);
-    if (!stub) {
-      message.setReject('Passki email hub unavailable');
-      return;
-    }
-    const rawBuf = await new Response(message.raw).arrayBuffer();
-    const extracted = extractSimpleMimeEmail(new Uint8Array(rawBuf));
-    const headers: Record<string, string> = {};
-    message.headers.forEach((v, k) => {
-      headers[k] = v;
+    const { receiveEmail } = await import('./receive-email.js');
+    await receiveEmail(message, {
+      ownerOf: async (handle) => {
+        const [owner] = await _loginNameAddresses(env, handle);
+        if (owner) return owner;
+        await isNameTaken(handle); // throws when names can't be read, so an outage never looks like a wrong address
+        return null;
+      },
+      inboxFor: (handle) => {
+        const hub = getEmailHubStub(env, handle);
+        if (!hub) throw new Error('PASSKI_X402_HUB is not configured');
+        return hub as never;
+      },
     });
-    const result = await stub.handleInboundEmail({
-      from: message.from,
-      to: message.to,
-      subject: extracted.subject,
-      text: extracted.text,
-      messageId: extracted.messageId,
-      headers,
-    });
-    if (result.action === 'rejected') {
-      message.setReject(`Passki inbox rejected message: ${result.reason}`);
-    }
   },
   async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext) {
     ctx.waitUntil((async () => {
