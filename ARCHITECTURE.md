@@ -27,7 +27,10 @@ It unifies five production subsystems:
    - Stealth batches verify publicly at `GET /api/receipts/batch/:batchId` (`verified: true`) without revealing the owning palias; a salted SHA-256 `paliasCommitment` enables selective auditor disclosure.
 
 4. **Cloudflare Code-Mode MCP (`src/server/capabilities.ts`, `src/server/mcp.ts`):**
-   - Exposes the entire 19-capability Passki stack through two compact MCP tools (`passki_search_capabilities`, `passki_execute_capability`) over hosted Streamable HTTP (`POST /mcp`) and `passki-agent` stdio MCP (`packages/passki-agent/src/mcp.ts`), with an explicit read-only allowlist, strict SSRF guard, and in-process `selfFetch`.
+   - Exposes the entire 23-capability Passki stack through two compact MCP tools (`passki_search_capabilities`, `passki_execute_capability`) over hosted Streamable HTTP (`POST /mcp`) and `passki-agent` stdio MCP (`packages/passki-agent/src/mcp.ts`), with an explicit read-only allowlist, strict SSRF guard, and in-process `selfFetch`.
+
+4b. **Verified-human retention receipts (`src/server/shows-retention.ts`, `/shows`):**
+   - Creators register ordered series. Passkey viewers attest a watch past 70%. One palias counts once per episode. Public leaderboard ranks by the Wilson lower bound of episode-to-episode returns. Creators sign ML-DSA-65 stats receipts that can be mirrored to Walrus. Optional paid episode unlock reuses the creator-license x402/SuiPay flow.
 
 5. **Key-Decoupled Multichain Custody & ENSv2 CCIP-Read (`src/sui-pq.ts`, `contracts/passki-alias`, `src/stealth-eip5564.ts`, `src/server/ens-resolver.ts`):**
    - WebAuthn PRF → deterministic ML-DSA-65 (`0x07`, Sui Protocol 145) passkeys + WaaP 2PC-MPC social recovery + IKA `DWalletCap` custody so keys rotate without changing public ETH, Base, SOL, BTC, SUI, or TRON addresses.
@@ -48,7 +51,7 @@ flowchart TB
   subgraph Edge["Cloudflare Workers Edge (passki.xyz)"]
     API["Hono Edge Router\n(src/server/index.ts)"]
     KYA["RFC 9421 KYA & Web Bot Auth Gate\n(kya-gate.ts · ai-boundary-kya.ts)"]
-    MCP["Code-Mode MCP Server (/mcp)\n19-Capability Search + SSRF-Guarded Execute"]
+    MCP["Code-Mode MCP Server (/mcp)\n23-Capability Search + SSRF-Guarded Execute"]
     AI["Paid AI Gateway\nCloudflare Workers AI + OpenRouter Fallback"]
     HUB["Durable Objects (SQLite)\nPasskiX402Hub · PasskiLicenseLedger\nSponsorQuota · WeavileScannerAgent"]
   end
@@ -81,7 +84,8 @@ flowchart TB
 |---|---|---|
 | **KYA & Web Bot Auth Verifier** | `POST /api/kya/verify` · `GET /api/kya/jwks/:name` · `packages/passki-verify` | Live on `passki.xyz`; checks Passki ML-DSA-65 + IETF Web Bot Auth + passkey human approval |
 | **Paid AI over SuiPay MPP** | `POST /api/ai/v1/openrouter/deepseek-v4.1-flash-1214` (`GET .../pass`, `POST .../pass/:hash`) | Live on `passki.xyz`; `$0.005` USDC/call (`$0.004` for verified KYA agents) or `$0.50` 100-call pass, fail-closed SuiPay verification |
-| **Cloudflare Code-Mode MCP** | `GET /api/capabilities.json` · `POST /mcp` | Live; 19 capabilities, SSRF-guarded read execution, in-process `selfFetch` |
+| **Cloudflare Code-Mode MCP** | `GET /api/capabilities.json` · `POST /mcp` | Live; 23 capabilities, SSRF-guarded read execution, in-process `selfFetch` |
+| **Verified-human retention** | `GET /shows` · `GET /api/shows/leaderboard` · `GET /api/shows/:id/stats` | Passkey-attested views; Wilson-ranked episode-2 returns; signed stats receipts |
 | **Anchored Stealth PQ Receipts** | `POST /api/receipts/batch` · `GET /api/receipts/batch/:batchId` | Live on `passki.xyz`; mainnet proof `rb-20261221T082950Z-a319693503cbb37c` (`verified: true`) |
 | **SuiPay Sponsored Gas Policy** | `POST /api/sponsor-gas` · SuiPay pkg `0x7a7f4273…87e90e` | Live; co-signs delegate USDC settlements for `$0`-SUI stealth ML-DSA-65 addresses |
 | **Ethereum Mainnet ENSv2 Resolver** | `0x02cb45e7b49a97ec314ac45d66d8819c98a7e0c5` (`passki.eth`) | Live on Mainnet; verified via `viem` UniversalResolver (8 chains, `eip5564.stealth`, `passki.pq`) |

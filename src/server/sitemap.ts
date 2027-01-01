@@ -16,6 +16,7 @@ export const SITEMAP_PATHS = [
   '/developers',
   '/check',
   '/pay-per-use',
+  '/shows',
   '/demo',
   '/partners',
   '/brave-pay',

@@ -93,6 +93,14 @@ footer{margin-top:60px;color:#72757d;font-size:.85rem}
 <p class="lede" style="font-size:1rem">Checks signed requests from Passki agents and from any agent using the open Web Bot Auth standard. Ordinary visitors are answered on your own server and nothing about them is sent to Passki. For a signed request, Passki receives the method, URL, body and a short fixed list of headers, never cookies or authorization headers. A valid signature tells you which agent it is, not that you should trust it.</p>
 <pre>${code(verifyAgents)}</pre>
 <p class="lede" style="font-size:1rem">Works in Cloudflare Workers, Next.js, Hono, Bun and Express. Guide: <a href="https://github.com/arbuthnot-eth/passki/tree/master/packages/passki-verify">packages/passki-verify</a>.</p>
+<h2>5 · Rank shows by verified returns</h2>
+<p class="lede" style="font-size:1rem">A creator platform can rank series by how many passkey viewers come back for episode 2. Public JSON is at <a href="/api/shows/leaderboard"><code>/api/shows/leaderboard</code></a>. Embed <a href="/shows.js"><code>shows.js</code></a> after <code>login.js</code>. Demo: <a href="/shows">/shows</a>.</p>
+<pre>${code(`<script src="https://passki.xyz/login.js"></script>
+<script src="https://passki.xyz/shows.js"></script>
+<script>
+  PasskiShows.leaderboard().then(console.log);
+  PasskiShows.attest({ seriesId: 'passki-returns', episodeId: 'ep1', watchPercent: 80 });
+</script>`)}</pre>
 <h2>What gets checked</h2>
 <p class="lede" style="font-size:1rem">The message names your domain and nonce and expires after 10 minutes. The signature has to be valid for the address, either from the address's own key or from a key on its Sui alias list. The name must currently belong to that address: the SuiNS owner wins, otherwise the .passki.eth record. The popup only sends the result to the site that opened it.</p>
 <footer>passki.xyz · <a href="/api/pq/name/brando">PQ name lookup API</a> · <a href="/">Get a name</a></footer>

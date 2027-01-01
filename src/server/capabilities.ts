@@ -252,6 +252,18 @@ export const CAPABILITIES: readonly Capability[] = [
     keywords: ['receipt', 'receipts', 'anchor', 'batch', 'walrus', 'verify'],
   },
   {
+    id: 'receipts.retention', category: 'receipts', title: 'Verified-human retention receipts',
+    summary: 'Passkey viewers attest they watched an episode. Series rank by who returns for episode 2, using the Wilson lower bound. Public leaderboard and per-series stats; creators sign ML-DSA-65 stats receipts.',
+    endpoints: [
+      { method: 'GET', path: '/api/shows/leaderboard', execute: 'read' },
+      { method: 'GET', path: '/api/shows/:id/stats', params: [{ name: 'id', in: 'path', required: true, check: 'seriesId', example: 'passki-returns' }], execute: 'read' },
+      { method: 'GET', path: '/api/shows/:id/receipt', params: [{ name: 'id', in: 'path', required: true, check: 'seriesId', example: 'passki-returns' }], execute: 'read' },
+      { method: 'POST', path: '/api/shows/:id/views', execute: 'plan', note: 'Passkey sign-in required. Body { episodeId, watchPercent, login }.' },
+    ],
+    priceUsd: '$0.00', auth: 'passkey Sign in with Passki to attest; reads public', kya: 'optional',
+    keywords: ['retention', 'shows', 'episode', 'leaderboard', 'wilson', 'passkey', 'sybil', 'receipt', 'creator'],
+  },
+  {
     id: 'workers-ai.models', category: 'workers-ai', title: 'Cloudflare Workers AI model catalog',
     summary: 'Open-weight models on Cloudflare Workers AI with $ per-call pricing, payment requirements and supported KYA headers.',
     endpoints: [{ method: 'GET', path: '/api/ai/v1/models', execute: 'read' }],
@@ -311,20 +323,21 @@ export const CAPABILITY_CATEGORIES: readonly CapabilityCategory[] =
 
 // ── Parameter validators ────────────────────────────────────────────────────
 
-export type ParamCheck = 'label' | 'cardId' | 'stepUpId' | 'batchId';
+export type ParamCheck = 'label' | 'cardId' | 'stepUpId' | 'batchId' | 'seriesId';
 
 const CHECKS: Record<ParamCheck, RegExp> = {
   label: /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.(?:passki\.eth|sui))?$/,
   cardId: /^ac-[a-z0-9]{16}$/,
   stepUpId: /^su-[a-z0-9]{16}$/,
   batchId: /^rb-[0-9TZ]{16}-[0-9a-f]{16}$/,
+  seriesId: /^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$/,
 };
 
 /** Validate and normalize one path parameter; null when it fails its allowlist check. */
 export function safeParam(check: ParamCheck, raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
   let v = raw.trim().toLowerCase();
-  if (check === 'cardId' || check === 'stepUpId' || check === 'batchId') v = raw.trim();
+  if (check === 'cardId' || check === 'stepUpId' || check === 'batchId' || check === 'seriesId') v = raw.trim();
   if (check === 'label') v = v.replace(/^@+/, '').replace(/\.(passki\.eth|sui)$/, '');
   if (!CHECKS[check].test(v)) return null;
   return v;

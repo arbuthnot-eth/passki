@@ -234,6 +234,9 @@ describe('advertise and keep routing off', () => {
     expect(readFileSync(new URL('../../wrangler.jsonc', import.meta.url), 'utf8')).not.toMatch(/email.?routing/i);
     expect(readFileSync(new URL('../../wrangler.jsonc', import.meta.url), 'utf8')).toContain('/pay/email');
     expect(readFileSync(new URL('../../wrangler.jsonc', import.meta.url), 'utf8')).toContain('/call/*');
+    expect(readFileSync(new URL('../../wrangler.jsonc', import.meta.url), 'utf8')).toContain('/shows');
+    expect(llms).toContain('/shows');
+    expect(CAPABILITIES.some((c) => c.id === 'receipts.retention')).toBe(true);
     expect(llms).toContain('/call/');
     expect(CAPABILITIES.some((c) => c.id === 'x402.callable-names')).toBe(true);
     expect(docs).toContain('Onboard Domain');
