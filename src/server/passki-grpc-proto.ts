@@ -11,6 +11,8 @@ import {
   firstBool,
   firstString,
   allStrings,
+  encodeVarintField,
+  firstVarint,
 } from './proto-codec.js';
 
 export function encodeHealthRequest(): Uint8Array {
@@ -97,5 +99,57 @@ export function decodeQuoteResponse(buf: Uint8Array): {
     label: firstString(fields, 2),
     priceUsd: firstString(fields, 3),
     currency: firstString(fields, 4),
+  };
+}
+
+export function encodeCallRequest(req: { name: string; inputJson: string; paymentSignature: string; authorization: string }): Uint8Array {
+  const parts: Uint8Array[] = [];
+  if (req.name) parts.push(encodeStringField(1, req.name));
+  if (req.inputJson) parts.push(encodeStringField(2, req.inputJson));
+  if (req.paymentSignature) parts.push(encodeStringField(3, req.paymentSignature));
+  if (req.authorization) parts.push(encodeStringField(4, req.authorization));
+  return encodeMessage(parts);
+}
+
+export function decodeCallRequest(buf: Uint8Array): { name: string; inputJson: string; paymentSignature: string; authorization: string } {
+  const fields = decodeFields(buf);
+  return {
+    name: firstString(fields, 1),
+    inputJson: firstString(fields, 2),
+    paymentSignature: firstString(fields, 3),
+    authorization: firstString(fields, 4),
+  };
+}
+
+export function encodeCallResponse(res: {
+  paymentRequired: boolean;
+  httpStatus: number;
+  challengeJson: string;
+  resultJson: string;
+  receiptJson: string;
+}): Uint8Array {
+  const parts: Uint8Array[] = [];
+  if (res.paymentRequired) parts.push(encodeBoolField(1, true));
+  if (res.httpStatus) parts.push(encodeVarintField(2, res.httpStatus));
+  if (res.challengeJson) parts.push(encodeStringField(3, res.challengeJson));
+  if (res.resultJson) parts.push(encodeStringField(4, res.resultJson));
+  if (res.receiptJson) parts.push(encodeStringField(5, res.receiptJson));
+  return encodeMessage(parts);
+}
+
+export function decodeCallResponse(buf: Uint8Array): {
+  paymentRequired: boolean;
+  httpStatus: number;
+  challengeJson: string;
+  resultJson: string;
+  receiptJson: string;
+} {
+  const fields = decodeFields(buf);
+  return {
+    paymentRequired: firstBool(fields, 1),
+    httpStatus: Number(firstVarint(fields, 2) ?? 0n),
+    challengeJson: firstString(fields, 3),
+    resultJson: firstString(fields, 4),
+    receiptJson: firstString(fields, 5),
   };
 }
