@@ -150,6 +150,23 @@ describe('passkey-signed mandate API', () => {
     expect(after.body.reason).toBe('no_mandate');
   });
 
+  test('missing passkey assertion is 401; a malformed body stays 400', async () => {
+    const s = setup();
+    const mandate = draft({ nonce: 'noassertionnonce1' });
+    const missing = await s.api('', { mandate });
+    expect(missing.status).toBe(401);
+    expect(String(missing.body.error)).toMatch(/passkey assertion/i);
+    const malformed = await handleMandateCreate(new Request('https://passki.xyz/api/mandates', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: 'not-json',
+    }), s.deps);
+    expect(malformed.status).toBe(400);
+    const revokeMissing = await s.api('/md-' + 'a'.repeat(24) + '/revoke', { ownerPalias: 'brando' });
+    expect(revokeMissing.status).toBe(401);
+    expect(String(revokeMissing.body.error)).toMatch(/passkey assertion/i);
+    const revokeBadOwner = await s.api('/md-' + 'a'.repeat(24) + '/revoke', {});
+    expect(revokeBadOwner.status).toBe(400);
+  });
+
   test('refuses a passkey assertion that did not verify the person or signed a different hash', async () => {
     const s = setup(), pk = passkey();
     const mandate = draft({ nonce: 'ponmlkjihgfedcba' });
@@ -214,5 +231,7 @@ describe('/mandates page', () => {
     expect(html).not.toContain('.innerHTML');
     expect(html).toContain('input[type=checkbox]{width:auto');
     expect(html).toContain('value="inbox"');
+    expect(html).toContain('Your name');
+    expect(html).toContain('href="/me"');
   });
 });

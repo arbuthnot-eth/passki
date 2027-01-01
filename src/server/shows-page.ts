@@ -26,7 +26,7 @@ export function renderShowsPageHtml(): string {
     h2 { font-size:1.1rem; margin:28px 0 12px; }
     .panel { border:1px solid var(--line); border-radius:14px; padding:16px; background:var(--panel); margin-bottom:12px; }
     .table-scroll { overflow-x:auto; -webkit-overflow-scrolling:touch; }
-    table { width:100%; border-collapse:collapse; font-size:.88rem; }
+    table { width:100%; min-width:640px; border-collapse:collapse; font-size:.88rem; }
     th, td { text-align:left; padding:9px 8px; border-bottom:1px solid var(--line); }
     th { color:var(--muted); font-size:.75rem; text-transform:uppercase; letter-spacing:.06em; }
     button, .btn { background:#c4278a; color:#fff; border:0; border-radius:10px; padding:10px 14px; font-weight:700; cursor:pointer; }
@@ -44,13 +44,15 @@ export function renderShowsPageHtml(): string {
       <a class="brand" href="/"><img src="/assets/ski-192.png" alt="" />Passki</a>
       <nav>
         <a href="/developers">Developers</a>
-        <a href="/pay-per-use">Pay per use</a>
+        <a href="/me">Dashboard</a>
+        <a href="/mandates">Mandates</a>
         <a href="/llms.txt">llms.txt</a>
       </nav>
     </header>
     <h1>Rank shows by who comes back</h1>
     <p class="lede">A view counts only when a person signs in with a passkey and attests they watched. One palias, one view per episode. Series rank by the Wilson lower bound of episode 1 to episode 2 returns, so a tiny perfect sample cannot beat a large solid one.</p>
     <p id="status" class="muted">Loading leaderboard…</p>
+    <p class="muted">On a phone, swipe the table sideways to see the score.</p>
     <div class="panel table-scroll">
       <table>
         <thead><tr><th>Series</th><th>Creator</th><th>Ep1 viewers</th><th>Returned for Ep2</th><th>Score</th></tr></thead>
@@ -117,13 +119,13 @@ export function renderShowsPageHtml(): string {
         btn.textContent = ep.gated ? 'Paid unlock counts as a return' : 'Attest watched';
         btn.onclick = function () {
           if (ep.gated) {
-            say('Episode ' + ep.index + ' is gated. Pay via /api/shows/${DEMO_SERIES.id}/episodes/' + ep.id + ' with a passkey login; payment counts as a strong return.');
+            say('Episode ' + ep.index + ' is paid. Sign in with a passkey and pay to unlock; a paid unlock counts as a return.');
             return;
           }
           say('Waiting for passkey…');
           PasskiShows.attest({ seriesId: '${DEMO_SERIES.id}', episodeId: ep.id, watchPercent: 80 }).then(function (r) {
             say(r.ok ? ('Counted ' + r.palias + ' for ' + ep.id + (r.counted ? '' : ' (already counted)')) : (r.error || 'Could not attest'));
-          }).catch(function (e) { say(e.message || 'Cancelled'); });
+          }).catch(function (e) { say(e && (e.message === 'closed' || e.message === 'cancelled') ? 'Sign-in cancelled.' : (e.message || 'Sign-in cancelled.')); });
         };
         row.appendChild(btn);
         demo.appendChild(row);

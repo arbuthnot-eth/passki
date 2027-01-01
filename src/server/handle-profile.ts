@@ -456,7 +456,7 @@ export function sanitizeTvSessionId(raw: string | null | undefined): string | nu
 export function renderHandleProfileHtml(
   data: HandleProfileData,
   payment?: RequestedPaymentAmount | null,
-  opts?: { tvSessionId?: string | null; callable?: { description: string; priceUsdcMicros: number; priceMist: number; handler: string; call: string } | null },
+  opts?: { tvSessionId?: string | null; callable?: { description: string; priceUsdcMicros: number; priceMist: number; handler: string; call: string } | null; postageUsdc?: string | null },
 ): string {
   const safeLabel = escapeHtml(data.label);
   const safeEns = escapeHtml(data.ensName);
@@ -502,6 +502,43 @@ export function renderHandleProfileHtml(
   const xShareUrl = `https://x.com/intent/tweet?text=${encodeURIComponent(tweetText)}`;
 
   const firstChain = data.chains[0] ?? null;
+  const postageUsd = opts?.postageUsdc && /^[0-9]+$/.test(opts.postageUsdc)
+    ? (Number(opts.postageUsdc) / 1e6).toFixed(2)
+    : '0.05';
+  const callPrice = opts?.callable
+    ? `${opts.callable.priceUsdcMicros ? `${(opts.callable.priceUsdcMicros / 1e6).toFixed(3)} USDC` : ''}${opts.callable.priceUsdcMicros && opts.callable.priceMist ? ' / ' : ''}${opts.callable.priceMist ? `${(opts.callable.priceMist / 1e9).toFixed(3)} SUI` : ''}`
+    : '';
+  const nameHub = data.registered && !payment ? `<section class="pay-card name-hub" id="name-hub">
+      <div class="section-head">
+        <span class="section-title">Reach ${safeLabel}</span>
+      </div>
+      <div class="hub-grid">
+        ${opts?.callable ? `<article class="hub-card" id="callable-name">
+          <h2>Call my agent</h2>
+          <p>${escapeHtml(opts.callable.description)} · ${escapeHtml(callPrice)}</p>
+          <a class="btn primary" href="/call/${encodeURIComponent(data.label)}">Call my agent</a>
+        </article>` : ''}
+        <article class="hub-card">
+          <h2>Email me</h2>
+          <p>${escapeHtml(data.paidInbox)} · $${escapeHtml(postageUsd)} postage for strangers. Approved senders get through free.</p>
+          <a class="btn primary" href="/inbox/${encodeURIComponent(data.label)}">Email me</a>
+        </article>
+        <article class="hub-card">
+          <h2>My shows</h2>
+          <p>Verified-human returns for series this name publishes.</p>
+          <a class="btn" href="/shows">My shows</a>
+        </article>
+      </div>
+      <div id="owner-hub" hidden>
+        <p class="section-title" style="margin:8px 0">Owner controls</p>
+        <div class="hero-actions">
+          <a class="btn" href="/me">Your dashboard</a>
+          <a class="btn" href="/call/${encodeURIComponent(data.label)}/settings">Call price</a>
+          <a class="btn" href="/inbox/${encodeURIComponent(data.label)}">Inbox settings</a>
+          <a class="btn" href="/mandates">Spend mandates</a>
+        </div>
+      </div>
+    </section>` : '';
 
   const chainTabsHtml = data.chains.map((ch, idx) => `
     <button type="button" class="chain-tab${idx === 0 ? ' active' : ''}" data-chain-idx="${idx}" style="--accent:${ch.color}">
@@ -886,6 +923,13 @@ export function renderHandleProfileHtml(
       border-radius: 999px;
       border: 1px solid var(--border);
     }
+    .name-hub { display: grid; gap: 12px; }
+    .hub-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
+    .hub-card { padding: 16px; border-radius: 16px; border: 1px solid var(--border); background: rgba(26, 22, 26, 0.86); }
+    .hub-card h2 { margin: 0 0 6px; font-size: 1.02rem; }
+    .hub-card p { margin: 0 0 12px; color: var(--muted); font-size: 0.9rem; }
+    .hub-card .btn { width: 100%; }
+    #owner-hub[hidden] { display: none !important; }
     .roster-grid { display: flex; flex-wrap: wrap; gap: 8px; }
     .handle-pill {
       display: inline-flex;
@@ -1164,17 +1208,9 @@ export function renderHandleProfileHtml(
       </div>` : ''}
     </section>
 
-    ${mainBody}
+    ${nameHub}
 
-    ${opts?.callable ? `<section class="pay-card" id="callable-name">
-      <h2 style="margin:0 0 8px;font-size:1.05rem">Call this name</h2>
-      <p style="margin:0 0 10px;color:var(--muted)">${escapeHtml(opts.callable.description)}</p>
-      <p style="margin:0 0 12px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.85rem">POST ${escapeHtml(opts.callable.call)} · ${escapeHtml(opts.callable.handler)} · ${opts.callable.priceUsdcMicros ? `${(opts.callable.priceUsdcMicros / 1e6).toFixed(3)} USDC` : ''}${opts.callable.priceUsdcMicros && opts.callable.priceMist ? ' / ' : ''}${opts.callable.priceMist ? `${(opts.callable.priceMist / 1e9).toFixed(3)} SUI` : ''}</p>
-      <div class="hero-actions">
-        <a class="btn primary" href="${escapeHtml(opts.callable.call)}">Schema</a>
-        <a class="btn" href="/call/${encodeURIComponent(data.label)}/settings">Owner settings</a>
-      </div>
-    </section>` : ''}
+    ${mainBody}
 
     <section class="claim-banner">
       <div class="claim-copy">
@@ -1281,6 +1317,14 @@ export function renderHandleProfileHtml(
           });
         });
       });
+
+      try {
+        var ownerHub = document.getElementById('owner-hub');
+        var addr = localStorage.getItem('ski:last-address') || '';
+        var cached = addr ? (localStorage.getItem('ski:passki-eth:' + addr) || localStorage.getItem('ski:passki-eth:' + addr.toLowerCase()) || '') : '';
+        var ownerLabel = String(cached || '').replace(/\\.passki\\.eth$/i, '').toLowerCase();
+        if (ownerHub && ownerLabel && ownerLabel === handleLabel) ownerHub.hidden = false;
+      } catch (e) {}
 
       var jumpForm = document.getElementById('jump-form');
       var jumpInput = document.getElementById('jump-input');
@@ -2138,8 +2182,9 @@ export function renderLlmsTxt(callableNames: Array<{ label: string; description:
 - Web Bot Auth key directory (RFC 9421, Ed25519 JWK Set): \`GET https://passki.xyz/.well-known/http-message-signatures-directory\`
 - x402 v2 402 challenges include \`extensions.bazaar\` discovery metadata and, when \`payTo\` belongs to a Passki palias, \`accepts[].extra.palias\` / \`payeeBinding\` so agents can verify the payee before signing (\`verifyX402Payee\`)
 - x402 auto-discovery manifest: \`GET https://passki.xyz/.well-known/x402.json\`
-- Paid x402 inbox: \`{handle}@passki.xyz\` — strangers pay USDC postage at \`https://passki.xyz/pay/email/{bondId}\`. Agents read \`X-Passki-X402\`, check \`payeeBinding\`, pay, and POST \`/api/email/bond/release\`. If the owner replies, postage is credited back. CLI: \`passki-agent inbox-pay <agent> <bondId>\`. Email Routing stays off until mail is ready.
+- Paid x402 inbox: \`{handle}@passki.xyz\` — owner page \`https://passki.xyz/inbox/{handle}\`. Strangers pay USDC postage at \`https://passki.xyz/pay/email/{bondId}\`. Agents read \`X-Passki-X402\`, check \`payeeBinding\`, pay, and POST \`/api/email/bond/release\`. If the owner replies, postage is credited back. CLI: \`passki-agent inbox-pay <agent> <bondId>\`. Email Routing stays off until mail is ready.
 - Passkey-signed spend mandates: \`https://passki.xyz/mandates\` · \`GET /api/mandates/agent/{agent}\` · \`POST /api/mandates/check\` · \`passki-agent mandate show|check\`
+- Owner dashboard: \`https://passki.xyz/me\` — call price, inbox postage, mandates, shows, and license receipts after Sign in with Passki
 - Manifesto & Roadmap: \`https://passki.xyz/manifesto\`
 - Verified-human retention receipts (passkey views, episode-2 return ranking, Wilson lower bound): \`https://passki.xyz/shows\`, \`GET https://passki.xyz/api/shows/leaderboard\`, \`GET https://passki.xyz/api/shows/{seriesId}/stats\`, embed \`https://passki.xyz/shows.js\`
 ${callableBlock}

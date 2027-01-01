@@ -524,7 +524,7 @@ export async function handleMandateCreate(req: Request, deps: SpendMandateDeps):
   const now = deps.now?.() ?? new Date();
   if (Date.parse(body.expiresAt) <= now.getTime()) return bad('expiresAt must be in the future');
   const assertion = readAssertion(b.body.assertion);
-  if (!assertion) return bad('assertion is required');
+  if (!assertion) return bad('Sign in with your passkey: a passkey assertion is required to create a mandate', 401);
   const ownerLabel = sanitizeAgentCardPaliasLabel(body.ownerPalias)!;
   const agentLabel = sanitizeAgentCardPaliasLabel(body.agentPalias)!;
   let pq: { claimed: boolean; pqAddress: string | null };
@@ -611,7 +611,7 @@ export async function handleMandateRevoke(req: Request, rawId: string, deps: Spe
   const owner = sanitizeAgentCardPaliasLabel(b.body.ownerPalias);
   if (!owner) return bad('invalid owner palias');
   const assertion = readAssertion(b.body.assertion);
-  if (!assertion) return bad('assertion is required');
+  if (!assertion) return bad('Sign in with your passkey: a passkey assertion is required to revoke a mandate', 401);
   const store = deps.storeForOwner(owner);
   const rec = await store.get(rawId);
   if (!rec || rec.ownerLabel !== owner) return bad('mandate not found', 404);

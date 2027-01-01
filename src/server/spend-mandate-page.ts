@@ -29,22 +29,23 @@ button:disabled{opacity:.5;cursor:default}
 .item:first-child{border-top:0}
 #msg{min-height:1.5em}#msg.err{color:#fca5a5}
 </style></head><body><main>
+<p><a href="/">passki.xyz</a> · <a href="/me">Dashboard</a> · <a href="/developers">Developers</a></p>
 <h1>Spend mandates</h1>
 <p>Sign a budget for your agent with your passkey. The agent can spend only inside that mandate, and you can revoke it any time.</p>
 <section class="card">
   <div class="row">
-    <label>Your palias<input id="owner" placeholder="brando" autocomplete="username"></label>
-    <label>Agent palias<input id="agent" placeholder="juno-agent"></label>
+    <label>Your name<input id="owner" placeholder="your name" autocomplete="username"></label>
+    <label>Agent name<input id="agent" placeholder="agent name"></label>
   </div>
   <div class="row">
     <label>Asset<select id="asset"><option>USDC</option><option>SUI</option></select></label>
     <label>Expires<input id="expires" type="datetime-local"></label>
   </div>
   <div class="row">
-    <label>Daily cap (base units)<input id="daily" inputmode="numeric" placeholder="1000000"></label>
-    <label>Total cap (base units)<input id="total" inputmode="numeric" placeholder="10000000"></label>
+    <label>Daily cap (1 USDC = 1000000)<input id="daily" inputmode="numeric" placeholder="1000000 = 1 USDC"></label>
+    <label>Total cap (1 USDC = 1000000)<input id="total" inputmode="numeric" placeholder="10000000 = 10 USDC"></label>
   </div>
-  <label>Allowed payees (comma-separated paliases or 0x addresses)<input id="payees" placeholder="brando.passki.eth"></label>
+    <label>Allowed payees (comma-separated names or 0x addresses)<input id="payees" placeholder="name.passki.eth"></label>
   <div class="cats">
     <label><input type="checkbox" name="cat" value="ai" checked> AI</label>
     <label><input type="checkbox" name="cat" value="search"> Search</label>
@@ -95,7 +96,7 @@ button:disabled{opacity:.5;cursor:default}
   };
   const buildMandate = async () => {
     const owner = labelOf($('owner').value), agent = labelOf($('agent').value);
-    if (!owner || !agent) throw new Error('Enter your palias and the agent palias.');
+    if (!owner || !agent) throw new Error('Enter your name and the agent name.');
     const cats = [...document.querySelectorAll('input[name=cat]:checked')].map((e) => e.value).sort();
     if (!cats.length) throw new Error('Pick at least one category.');
     const payees = $('payees').value.split(',').map((s) => s.trim()).filter(Boolean);
@@ -164,7 +165,7 @@ button:disabled{opacity:.5;cursor:default}
   };
   const load = async () => {
     const owner = labelOf($('owner').value);
-    if (!owner) throw new Error('Enter your palias.');
+    if (!owner) throw new Error('Enter your name.');
     render(await api('/owner/' + owner));
   };
   $('load').onclick = () => load().catch((e) => say(e.message, true));

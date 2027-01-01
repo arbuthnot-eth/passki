@@ -10562,7 +10562,7 @@ body:not(.ski-has-wallet) {
   z-index: 1;
   max-width: 640px;
   margin-top: -84px;
-  padding: 0 32px 120px 40px;
+  padding: 0 32px 160px 40px;
   font-family: 'Sora', system-ui, -apple-system, sans-serif;
 }
 body.ski-has-wallet .passki-shipped { display: none; }

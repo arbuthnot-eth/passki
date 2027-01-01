@@ -9,7 +9,7 @@
  */
 
 import { escapeHtml } from './handle-profile.js';
-import { renderOwnerInboxHtml } from './paid-inbox.js';
+import { renderInboxLandingHtml, renderOwnerInboxHtml } from './paid-inbox.js';
 
 export function renderSpendPageHtml(rawHandle?: string | null): string {
   // No default name: /spend on its own belongs to the visitor, not to any one account.
@@ -388,5 +388,6 @@ export function renderSpendPageHtml(rawHandle?: string | null): string {
 }
 
 export function renderInboxPageHtml(rawHandle?: string | null): string {
+  if (!rawHandle) return renderInboxLandingHtml();
   return renderOwnerInboxHtml(rawHandle);
 }

@@ -236,7 +236,7 @@ describe('discovery surfaces', () => {
     };
     const html = renderHandleProfileHtml(profile, null, { callable: names.find((n) => n.label === 'brando') });
     expect(html).toContain('/call/brando');
-    expect(html).toContain('Call this name');
+    expect(html).toContain('Call my agent');
   });
 
   test('owner settings page uses the current black, silver, white and pink style', () => {

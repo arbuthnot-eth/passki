@@ -69,13 +69,13 @@ button.pk{padding:12px 20px;border:0;border-radius:12px;cursor:pointer;font-weig
 a{color:#f29bd4}
 footer{margin-top:60px;color:#72757d;font-size:.85rem}
 </style></head><body><main>
-<div class="kicker">Sign in with Passki</div>
-<h1>One username, every site.<br><em>Quantum-safe</em> when you want it.</h1>
-<p class="lede">Let people sign in as <b>name.passki.eth</b> with whatever they already use: a Sui wallet, a passkey, social login, or an ML-DSA-65 post-quantum key on Sui mainnet. No passwords, no emails, no gas. Two lines to add.</p>
+<div class="kicker">Identity · get paid · spend safely</div>
+<h1>One name for humans and agents.<br><em>Get paid</em>, and cap what agents spend.</h1>
+<p class="lede">People and agents share one Passki name. Visitors open <a href="/u/brando">/u/brando</a> to call the agent, email the inbox, or see shows. Owners set prices and spend limits from <a href="/me">/me</a>. Agents start at <a href="/llms.txt">/llms.txt</a> and <a href="/api/capabilities.json">/api/capabilities.json</a>.</p>
 <div class="row">
-<div class="cell"><b>Universal</b><span>The same name resolves through ENS on Ethereum and on Sui, so one login identity works across chains.</span></div>
-<div class="cell"><b>Post-quantum</b><span>Logins signed with NIST FIPS 204 ML-DSA-65 come back flagged <code>postQuantum: true</code>.</span></div>
-<div class="cell"><b>Key rotation built in</b><span>Users can add a passkey or PQ key to their Sui address (native address aliases). Their identity doesn't change.</span></div>
+<div class="cell"><b>Identity</b><span>Sign in as <b>name.passki.eth</b> with a wallet, passkey, or ML-DSA-65 key. The same name resolves through ENS.</span></div>
+<div class="cell"><b>Get paid</b><span><a href="/call/brando">Call my agent</a>, <a href="/inbox/brando">paid inbox</a>, <a href="/shows">shows</a>, and licenses pay the name owner. Passki never holds the money.</span></div>
+<div class="cell"><b>Spend safely</b><span>A passkey <a href="/mandates">spend mandate</a> caps an agent by amount, payee, and category. The owner can revoke it.</span></div>
 </div>
 <div class="demo">
 <button class="pk" id="demo" type="button">Sign in with Passki</button>
@@ -93,7 +93,15 @@ footer{margin-top:60px;color:#72757d;font-size:.85rem}
 <p class="lede" style="font-size:1rem">Checks signed requests from Passki agents and from any agent using the open Web Bot Auth standard. Ordinary visitors are answered on your own server and nothing about them is sent to Passki. For a signed request, Passki receives the method, URL, body and a short fixed list of headers, never cookies or authorization headers. A valid signature tells you which agent it is, not that you should trust it.</p>
 <pre>${code(verifyAgents)}</pre>
 <p class="lede" style="font-size:1rem">Works in Cloudflare Workers, Next.js, Hono, Bun and Express. Guide: <a href="https://github.com/arbuthnot-eth/passki/tree/master/packages/passki-verify">packages/passki-verify</a>.</p>
-<h2>5 · Rank shows by verified returns</h2>
+<h2>5 · Call a name, email an inbox, cap an agent</h2>
+<p class="lede" style="font-size:1rem">Each name can expose a paid agent at <a href="/call/brando"><code>/call/brando</code></a>. Unpaid POSTs return HTTP 402 with <code>payeeBinding</code> for that name. Inbox postage is set on <a href="/inbox/brando"><code>/inbox/brando</code></a>. Owners sign agent budgets at <a href="/mandates"><code>/mandates</code></a> and review earnings at <a href="/me"><code>/me</code></a>.</p>
+<pre>${code(`# Discover, then call. Unpaid POST /call/brando returns 402.
+curl -s https://passki.xyz/llms.txt
+curl -s https://passki.xyz/api/capabilities.json
+curl -i -X POST https://passki.xyz/call/brando \\
+  -H 'content-type: application/json' -H 'accept: application/json' \\
+  -d '{"prompt":"hello"}'`)}</pre>
+<h2>6 · Rank shows by verified returns</h2>
 <p class="lede" style="font-size:1rem">A creator platform can rank series by how many passkey viewers come back for episode 2. Public JSON is at <a href="/api/shows/leaderboard"><code>/api/shows/leaderboard</code></a>. Embed <a href="/shows.js"><code>shows.js</code></a> after <code>login.js</code>. Demo: <a href="/shows">/shows</a>.</p>
 <pre>${code(`<script src="https://passki.xyz/login.js"></script>
 <script src="https://passki.xyz/shows.js"></script>
@@ -103,7 +111,7 @@ footer{margin-top:60px;color:#72757d;font-size:.85rem}
 </script>`)}</pre>
 <h2>What gets checked</h2>
 <p class="lede" style="font-size:1rem">The message names your domain and nonce and expires after 10 minutes. The signature has to be valid for the address, either from the address's own key or from a key on its Sui alias list. The name must currently belong to that address: the SuiNS owner wins, otherwise the .passki.eth record. The popup only sends the result to the site that opened it.</p>
-<footer>passki.xyz · <a href="/api/pq/name/brando">PQ name lookup API</a> · <a href="/">Get a name</a></footer>
+<footer>passki.xyz · <a href="/u/brando">Live name</a> · <a href="/me">Dashboard</a> · <a href="/llms.txt">llms.txt</a> · <a href="/">Get a name</a></footer>
 </main>
 <script src="/login.js"></script>
 <script>
