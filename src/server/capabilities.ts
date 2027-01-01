@@ -141,15 +141,27 @@ export const CAPABILITIES: readonly Capability[] = [
   },
   {
     id: 'identity.grpc', category: 'identity', title: 'Native gRPC PasskiService',
-    summary: 'Call passki.v1.PasskiService over native HTTP/2 gRPC or gRPC-Web: Health, Resolve, and Quote. Schema at /passki.proto.',
+    summary: 'Call passki.v1.PasskiService over native HTTP/2 gRPC or gRPC-Web: Health, Resolve, Quote, and Call. Schema at /passki.proto.',
     endpoints: [
       { method: 'GET', path: '/passki.proto', execute: 'read', note: 'Canonical proto3 schema for passki.v1.PasskiService.' },
       { method: 'POST', path: '/passki.v1.PasskiService/Health', execute: 'plan', note: 'gRPC-Web or native gRPC Health.' },
       { method: 'POST', path: '/passki.v1.PasskiService/Resolve', execute: 'plan', note: 'gRPC-Web or native gRPC Resolve.' },
       { method: 'POST', path: '/passki.v1.PasskiService/Quote', execute: 'plan', note: 'gRPC-Web or native gRPC Quote.' },
+      { method: 'POST', path: '/passki.v1.PasskiService/Call', execute: 'plan', note: 'gRPC-Web or native gRPC Call for a callable name.' },
     ],
     priceUsd: '$0.00', auth: 'none (public)', kya: 'optional',
-    keywords: ['grpc', 'grpc-web', 'protobuf', 'passki.proto', 'passkiservice', 'health', 'resolve', 'quote'],
+    keywords: ['grpc', 'grpc-web', 'protobuf', 'passki.proto', 'passkiservice', 'health', 'resolve', 'quote', 'call'],
+  },
+  {
+    id: 'x402.callable-names', category: 'x402', title: 'Callable names',
+    summary: 'Every name.passki.eth can expose POST /call/:name. Unpaid requests return x402 v2 402 with bazaar metadata and payeeBinding to that palias. Payment goes to the name owner. GET /call/:name returns the schema.',
+    endpoints: [
+      { method: 'GET', path: '/call/:name', params: [palias], execute: 'plan', note: 'Public schema: price, description, input/output, handler.' },
+      { method: 'POST', path: '/call/:name', params: [palias], execute: 'plan', note: '402 until paid with Sui x402 or SuiPay. Then the handler runs and a signed receipt is returned.' },
+    ],
+    cli: ['passki-agent call <name> <input> --as <agent>'],
+    priceUsd: '$ set by the name owner (USDC and/or SUI)', auth: 'x402 PAYMENT-SIGNATURE or SuiPay Authorization: Payment', kya: 'optional; payeeBinding names the palias so agents can verify payTo before paying',
+    keywords: ['call', 'callable', 'name', 'agent', 'x402', 'bazaar', 'payee', 'brando'],
   },
   {
     id: 'identity.sign-in', category: 'identity', title: 'Sign in with Passki',
@@ -308,7 +320,17 @@ export function safeParam(check: ParamCheck, raw: unknown): string | null {
 
 // ── Index + search ──────────────────────────────────────────────────────────
 
-export function capabilityIndex() {
+export interface CallableNameIndexEntry {
+  label: string;
+  name: string;
+  description: string;
+  handler: string;
+  priceUsdcMicros: number;
+  priceMist: number;
+  call: string;
+}
+
+export function capabilityIndex(callableNames: CallableNameIndexEntry[] = []) {
   return {
     version: CAPABILITIES_VERSION,
     origin: PASSKI_ORIGIN,
@@ -321,11 +343,12 @@ export function capabilityIndex() {
     categories: CAPABILITY_CATEGORIES.map((c) => ({ id: c, count: CAPABILITIES.filter((x) => x.category === c).length })),
     count: CAPABILITIES.length,
     capabilities: CAPABILITIES,
+    callableNames,
   };
 }
 
-export function handleCapabilitiesRequest(): Response {
-  return new Response(JSON.stringify(capabilityIndex(), null, 2) + '\n', {
+export function handleCapabilitiesRequest(callableNames: CallableNameIndexEntry[] = []): Response {
+  return new Response(JSON.stringify(capabilityIndex(callableNames), null, 2) + '\n', {
     status: 200,
     headers: { 'content-type': 'application/json; charset=utf-8', 'access-control-allow-origin': '*', 'cache-control': 'public, max-age=300' },
   });

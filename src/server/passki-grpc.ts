@@ -15,8 +15,10 @@ import {
   firstGrpcWebMessage,
 } from './grpc-web.js';
 import {
+  decodeCallRequest,
   decodeQuoteRequest,
   decodeResolveRequest,
+  encodeCallResponse,
   encodeHealthResponse,
   encodeQuoteResponse,
   encodeResolveResponse,
@@ -30,6 +32,7 @@ const GRPC_INTERNAL = 13;
 
 export interface PasskiGrpcDeps {
   resolveName: (name: string) => Promise<string[]>;
+  callName?: (req: { name: string; inputJson: string; paymentSignature: string; authorization: string }) => Promise<{ status: number; body: string }>;
 }
 
 export function isPasskiGrpcPath(pathname: string): boolean {
@@ -125,6 +128,40 @@ export async function handlePasskiGrpc(request: Request, deps: PasskiGrpcDeps): 
         label,
         priceUsd: String(standardNamePriceUsd(label)),
         currency: 'USD',
+      }));
+    }
+
+    if (method === 'Call') {
+      if (!deps.callName) {
+        return grpcWebResponse(new Uint8Array(), GRPC_UNIMPLEMENTED, 'Call is not available');
+      }
+      const req = decodeCallRequest(payload);
+      const label = req.name.trim().toLowerCase().replace(/\.sui$/, '').replace(/\.passki\.eth$/, '');
+      if (!label) {
+        return grpcWebResponse(new Uint8Array(), GRPC_INVALID_ARGUMENT, 'name is required');
+      }
+      const called = await deps.callName({ ...req, name: label });
+      let challengeJson = '';
+      let resultJson = '';
+      let receiptJson = '';
+      try {
+        const parsed = JSON.parse(called.body) as { result?: unknown; receipt?: unknown };
+        if (called.status === 402) challengeJson = called.body;
+        else {
+          if (parsed.result !== undefined) resultJson = JSON.stringify(parsed.result);
+          if (parsed.receipt !== undefined) receiptJson = JSON.stringify(parsed.receipt);
+          if (!resultJson) resultJson = called.body;
+        }
+      } catch {
+        if (called.status === 402) challengeJson = called.body;
+        else resultJson = called.body;
+      }
+      return grpcWebResponse(encodeCallResponse({
+        paymentRequired: called.status === 402,
+        httpStatus: called.status,
+        challengeJson,
+        resultJson,
+        receiptJson,
       }));
     }
 

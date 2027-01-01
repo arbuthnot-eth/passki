@@ -456,7 +456,7 @@ export function sanitizeTvSessionId(raw: string | null | undefined): string | nu
 export function renderHandleProfileHtml(
   data: HandleProfileData,
   payment?: RequestedPaymentAmount | null,
-  opts?: { tvSessionId?: string | null },
+  opts?: { tvSessionId?: string | null; callable?: { description: string; priceUsdcMicros: number; priceMist: number; handler: string; call: string } | null },
 ): string {
   const safeLabel = escapeHtml(data.label);
   const safeEns = escapeHtml(data.ensName);
@@ -1165,6 +1165,16 @@ export function renderHandleProfileHtml(
     </section>
 
     ${mainBody}
+
+    ${opts?.callable ? `<section class="pay-card" id="callable-name">
+      <h2 style="margin:0 0 8px;font-size:1.05rem">Call this name</h2>
+      <p style="margin:0 0 10px;color:var(--muted)">${escapeHtml(opts.callable.description)}</p>
+      <p style="margin:0 0 12px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.85rem">POST ${escapeHtml(opts.callable.call)} · ${escapeHtml(opts.callable.handler)} · ${opts.callable.priceUsdcMicros ? `${(opts.callable.priceUsdcMicros / 1e6).toFixed(3)} USDC` : ''}${opts.callable.priceUsdcMicros && opts.callable.priceMist ? ' / ' : ''}${opts.callable.priceMist ? `${(opts.callable.priceMist / 1e9).toFixed(3)} SUI` : ''}</p>
+      <div class="hero-actions">
+        <a class="btn primary" href="${escapeHtml(opts.callable.call)}">Schema</a>
+        <a class="btn" href="/call/${encodeURIComponent(data.label)}/settings">Owner settings</a>
+      </div>
+    </section>` : ''}
 
     <section class="claim-banner">
       <div class="claim-copy">
@@ -2092,7 +2102,10 @@ export async function renderTvPayScreenHtml(
 
 
 /** Machine-readable Web4 AI Agent discovery specification at `/llms.txt`. */
-export function renderLlmsTxt(): string {
+export function renderLlmsTxt(callableNames: Array<{ label: string; description: string; call: string }> = []): string {
+  const callableBlock = callableNames.length
+    ? `\n## Callable names\nEvery listed name has a paid \`POST /call/:name\` endpoint. Unpaid requests return x402 v2 402 with \`extensions.bazaar\` and \`payeeBinding\`. Payment goes to the name owner.\n${callableNames.map((n) => `- \`${n.call}\` — ${n.description}`).join('\n')}\n- Settings (owner passkey): \`https://passki.xyz/call/{name}/settings\`\n- CLI: \`passki-agent call <name> <input> --as <agent>\`\n`
+    : `\n## Callable names\n- \`POST https://passki.xyz/call/{name}\` — paid call to a name's agent; \`GET\` returns the schema\n`;
   return `# Passki (passki.xyz) — Post-Quantum Universal Usernames for Web3 & Web4
 
 > One passkey, one free \`.passki.eth\` handle, payable across ETH, Base, Arbitrum, Optimism, Solana, Bitcoin, Sui, and TRON — with NIST FIPS 204 ML-DSA-65 post-quantum passkey signing, key-decoupled PasskiAlias custody, and x402 HTTP payment rails.
@@ -2104,7 +2117,7 @@ export function renderLlmsTxt(): string {
 - Supported coin types: ETH (60), Base / Optimism / Arbitrum / Polygon / EVM L2s (ENSIP-11 / ENSIP-19), BTC SegWit (0), SOL (501), SUI (784), TRON (195)
 
 ## Agent & Developer API Endpoints
-- Native HTTP/2 gRPC + gRPC-Web \`passki.v1.PasskiService\` (\`Health\`, \`Resolve\`, \`Quote\`): \`https://passki.xyz/passki.v1.PasskiService/*\`
+- Native HTTP/2 gRPC + gRPC-Web \`passki.v1.PasskiService\` (\`Health\`, \`Resolve\`, \`Quote\`, \`Call\`): \`https://passki.xyz/passki.v1.PasskiService/*\`
 - Live protobuf schema: \`GET https://passki.xyz/passki.proto\`
 - Resolve any handle (JSON): \`GET https://passki.xyz/api/agent/resolve/{handle}\`
 - Check availability & profile: \`GET https://passki.xyz/api/ens/profile/{handle}\`
@@ -2127,7 +2140,7 @@ export function renderLlmsTxt(): string {
 - x402 auto-discovery manifest: \`GET https://passki.xyz/.well-known/x402.json\`
 - Paid x402 inbox: \`{handle}@passki.xyz\`
 - Manifesto & Roadmap: \`https://passki.xyz/manifesto\`
-
+${callableBlock}
 ## 1-Line Web Embed
 Drop on any HTML page or app:
 \`\`\`html
