@@ -245,13 +245,15 @@ export class PasskiX402Hub extends DurableObject<PasskiHubEnv> {
     held: number;
     delivered: number;
     allowlistCount: number;
+    postageUsdc: string;
   }> {
     const engine = this.emailEngine();
     const all = engine.listMessages(handle);
     const held = all.filter((m) => m.status === 'held').length;
     const delivered = all.filter((m) => m.status === 'delivered').length;
     const allowlistCount = engine.listAllowlist(handle).length;
-    return { handle, total: all.length, held, delivered, allowlistCount };
+    const postageUsdc = engine.getInboxSettings(handle).postageUsdc;
+    return { handle, total: all.length, held, delivered, allowlistCount, postageUsdc };
   }
 
   async listMessages(handle: string, status?: EmailMessageStatus): Promise<StoredEmailRecord[]> {

@@ -719,14 +719,15 @@ app.post('/api/email/bond/release', async (c) => {
 
 app.get('/pay/email/:bondId', async (c) => {
   const bondId = (c.req.param('bondId') || '').trim();
-  const { BOND_ID_RE, publicBondView, renderPostagePayPageHtml } = await import('./paid-inbox.js');
-  if (!BOND_ID_RE.test(bondId)) return c.text('Unknown postage link', 404);
+  const { BOND_ID_RE, publicBondView, renderPostagePayPageHtml, renderUnknownPostageHtml } = await import('./paid-inbox.js');
+  const missing = () => new Response(renderUnknownPostageHtml(), { status: 404, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
+  if (!BOND_ID_RE.test(bondId)) return missing();
   const handle = c.env.PASSKI_X402_HUB ? await c.env.PASSKI_X402_HUB.get(c.env.PASSKI_X402_HUB.idFromName('inbox-bond-index')).bondIndexGet(bondId) : null;
-  if (!handle) return c.text('Unknown postage link', 404);
+  if (!handle) return missing();
   const stub = getEmailHubStub(c.env, handle);
   const record = stub ? await stub.getMessage(bondId) : null;
   const view = record ? publicBondView(record) : null;
-  if (!view) return c.text('Unknown postage link', 404);
+  if (!view) return missing();
   return new Response(renderPostagePayPageHtml(view), { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
 });
 
@@ -1011,6 +1012,10 @@ app.get('/spend/:handle', async (c) => {
 app.get('/developers', async () => {
   const { renderDevelopersPageHtml } = await import('./developers-page.js');
   return new Response(renderDevelopersPageHtml(), { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'public, max-age=300' } });
+});
+app.get('/me', async () => {
+  const { renderOwnerDashboardHtml } = await import('./owner-dashboard-page.js');
+  return new Response(renderOwnerDashboardHtml(), { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
 });
 app.get('/demo', async () => {
   const { renderDemoPageHtml } = await import('./demo-page.js');
@@ -2382,6 +2387,18 @@ app.get('/u/:handle/card.svg', async (c) => {
   });
 });
 
+async function nameHubOpts(env: Env, label: string) {
+  const { callableStoreFromEnv, listCallableNames } = await import('./callable-names.js');
+  const store = await callableStoreFromEnv(env);
+  const callable = store ? (await listCallableNames(store)).find((n) => n.label === label) ?? null : null;
+  let postageUsdc: string | null = null;
+  try {
+    const stub = env.PASSKI_X402_HUB ? getEmailHubStub(env, label) : null;
+    postageUsdc = stub ? (await stub.getInboxSettings(label)).postageUsdc : null;
+  } catch { postageUsdc = null; }
+  return { callable, postageUsdc };
+}
+
 // Instant Payment Request Page (`/u/:handle/:amount`, e.g. `/u/brando/25`)
 app.get('/u/:handle/:amount', async (c) => {
   const { resolveHandleProfile, renderHandleProfileHtml, parsePaymentAmountUsd } = await import('./handle-profile.js');
@@ -2406,10 +2423,8 @@ app.get('/u/:handle', async (c) => {
   if (!data) return c.redirect('/', 302);
   const priv = await privatePay(c, data);
   const tvSessionId = c.req.query('tv') || null;
-  const { callableStoreFromEnv, listCallableNames } = await import('./callable-names.js');
-  const store = await callableStoreFromEnv(c.env);
-  const callable = store ? (await listCallableNames(store)).find((n) => n.label === data.label) ?? null : null;
-  return new Response(renderHandleProfileHtml(priv.data, null, { tvSessionId, callable }), {
+  const hub = await nameHubOpts(c.env, data.label);
+  return new Response(renderHandleProfileHtml(priv.data, null, { tvSessionId, ...hub }), {
     status: 200,
     headers: {
       'content-type': 'text/html; charset=utf-8',
@@ -2511,7 +2526,8 @@ app.get('/', async (c) => {
     return c.env.ASSETS.fetch(c.req.raw);
   }
   const priv = await privatePay(c, data);
-  return new Response(renderHandleProfileHtml(priv.data), {
+  const hub = await nameHubOpts(c.env, data.label);
+  return new Response(renderHandleProfileHtml(priv.data, null, hub), {
     status: 200,
     headers: {
       'content-type': 'text/html; charset=utf-8',

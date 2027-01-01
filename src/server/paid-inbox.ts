@@ -182,8 +182,54 @@ export function renderPostagePayPageHtml(view: PublicBondView): string {
 </body></html>`;
 }
 
+export function renderInboxLandingHtml(): string {
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Paid inbox · Passki</title>
+<link rel="icon" href="/assets/diamond-192.png" type="image/png">
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box}
+body{margin:0;min-height:100vh;font:16px/1.55 Inter,system-ui,sans-serif;color:#f1f5f9;background:#0d0b0e}
+main{max-width:640px;margin:0 auto;padding:36px 18px} a{color:#f29bd4}
+input,button{font:inherit} input{width:100%;padding:10px;border-radius:10px;border:1px solid rgba(162,164,170,.3);background:#120f13;color:#fff;margin:8px 0}
+button{min-height:42px;padding:0 14px;border:0;border-radius:10px;background:#c4278a;color:#fff;font-weight:700;cursor:pointer}
+</style></head><body><main>
+<p><a href="/">passki.xyz</a> · <a href="/me">Dashboard</a> · <a href="/llms.txt">llms.txt</a></p>
+<h1>Which inbox?</h1>
+<p>Each Passki name has a paid inbox at <code>name@passki.xyz</code>. Strangers pay postage; the owner sets the price.</p>
+<form id="go"><label>Name<input id="name" placeholder="brando" autocomplete="username"></label>
+<button type="submit">Open inbox</button></form>
+<p>Example: <a href="/inbox/brando">brando@passki.xyz</a></p>
+</main>
+<script>
+document.getElementById('go').onsubmit = function (ev) {
+  ev.preventDefault();
+  var v = (document.getElementById('name').value || '').trim().toLowerCase().replace(/^@/, '').replace(/\\.passki\\.eth$/, '');
+  if (v) location.href = '/inbox/' + encodeURIComponent(v);
+};
+</script>
+</body></html>`;
+}
+
+export function renderUnknownPostageHtml(): string {
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Unknown postage link · Passki</title>
+<link rel="icon" href="/assets/diamond-192.png" type="image/png">
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box}
+body{margin:0;min-height:100vh;font:16px/1.55 Inter,system-ui,sans-serif;color:#f1f5f9;background:#0d0b0e}
+main{max-width:560px;margin:0 auto;padding:48px 18px} a{color:#f29bd4}
+</style></head><body><main>
+<h1>Unknown postage link</h1>
+<p>This postage link is missing or already used. Ask the sender for a fresh Passki inbox payment link, or open a name page to see that person's inbox.</p>
+<p><a href="/">passki.xyz</a> · <a href="/inbox">Find an inbox</a></p>
+</main></body></html>`;
+}
+
 export function renderOwnerInboxHtml(rawHandle?: string | null): string {
-  const handle = (rawHandle || 'you').trim().replace(/^@+/, '').replace(/\.(passki\.eth|passki\.xyz|sui)$/i, '').toLowerCase().replace(/[^a-z0-9-]/g, '') || 'you';
+  const handle = (rawHandle || '').trim().replace(/^@+/, '').replace(/\.(passki\.eth|passki\.xyz|sui)$/i, '').toLowerCase().replace(/[^a-z0-9-]/g, '');
+  if (!handle) return renderInboxLandingHtml();
   const safeEmail = escapeHtml(`${handle}@passki.xyz`);
   const safeHandle = escapeHtml(handle);
   return `<!doctype html>
@@ -200,7 +246,7 @@ export function renderOwnerInboxHtml(rawHandle?: string | null): string {
     body{margin:0;min-height:100vh;font:16px/1.55 Inter,system-ui,sans-serif;color:#f1f5f9;
       background:radial-gradient(60% 50% at 85% -5%,rgba(242,155,212,.18),transparent 70%),#0d0b0e}
     main{max-width:720px;margin:0 auto;padding:48px 20px}
-    h1{margin:.2em 0} p,li{color:#d2d3d6} a{color:#f29bd4}
+    h1{margin:.2em 0;overflow-wrap:anywhere} p,li{color:#d2d3d6} a{color:#f29bd4}
     .card{padding:20px;border-radius:16px;background:#1a161b;border:1px solid rgba(210,211,214,.28);margin:14px 0}
     label{display:block;margin:12px 0 0}
     input,textarea{width:100%;margin:6px 0;padding:10px;border-radius:10px;border:1px solid rgba(162,164,170,.3);background:#120f13;color:#fff}
@@ -210,9 +256,10 @@ export function renderOwnerInboxHtml(rawHandle?: string | null): string {
   </style>
 </head>
 <body><main>
+  <p><a href="/u/${safeHandle}">${safeHandle}.passki.eth</a> · <a href="/me">Dashboard</a> · <a href="/">passki.xyz</a></p>
   <h1>${safeEmail}</h1>
   <p>Strangers pay a small USDC postage to land here. If you reply, that postage is credited back to the sender. Approved senders and contacts get through free.</p>
-  <p class="note">Email Routing stays off until passki.xyz is ready to receive mail. Settings and the payment page work now; inbound mail is not delivered while routing is off.</p>
+  <p class="note">Settings and the payment page work now. Email Routing stays off until inbound mail is ready for passki.xyz.</p>
   <div class="card">
     <h2>Owner settings</h2>
     <p class="note">Sign in with Passki as ${safeHandle}.passki.eth. Only the name owner can change postage, the free allowlist, and auto-approve.</p>
@@ -241,7 +288,7 @@ export function renderOwnerInboxHtml(rawHandle?: string | null): string {
       login = await Passki.signIn({ nonce: crypto.randomUUID().replace(/-/g, '').slice(0, 16) });
       say('Signed in as ' + (login.name || HANDLE));
       await load();
-    } catch (e) { say(e.message || 'Sign-in failed'); }
+    } catch (e) { say(e && (e.message === 'closed' || e.message === 'cancelled') ? 'Sign-in cancelled.' : (e.message || 'Sign-in failed')); }
   };
   async function api(path, body) {
     const r = await fetch(path, { method: body ? 'POST' : 'GET', headers: { 'content-type': 'application/json' }, body: body ? JSON.stringify({ ...body, login }) : undefined });

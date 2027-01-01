@@ -27,7 +27,7 @@ It unifies five production subsystems:
    - Stealth batches verify publicly at `GET /api/receipts/batch/:batchId` (`verified: true`) without revealing the owning palias; a salted SHA-256 `paliasCommitment` enables selective auditor disclosure.
 
 4. **Cloudflare Code-Mode MCP (`src/server/capabilities.ts`, `src/server/mcp.ts`):**
-   - Exposes the entire 25-capability Passki stack through two compact MCP tools (`passki_search_capabilities`, `passki_execute_capability`) over hosted Streamable HTTP (`POST /mcp`) and `passki-agent` stdio MCP (`packages/passki-agent/src/mcp.ts`), with an explicit read-only allowlist, strict SSRF guard, and in-process `selfFetch`.
+   - Exposes the entire 26-capability Passki stack through two compact MCP tools (`passki_search_capabilities`, `passki_execute_capability`) over hosted Streamable HTTP (`POST /mcp`) and `passki-agent` stdio MCP (`packages/passki-agent/src/mcp.ts`), with an explicit read-only allowlist, strict SSRF guard, and in-process `selfFetch`.
 
 4b. **Verified-human retention receipts (`src/server/shows-retention.ts`, `/shows`):**
    - Creators register ordered series. Passkey viewers attest a watch past 70%. One palias counts once per episode. Public leaderboard ranks by the Wilson lower bound of episode-to-episode returns. Creators sign ML-DSA-65 stats receipts that can be mirrored to Walrus. Optional paid episode unlock reuses the creator-license x402/SuiPay flow.
@@ -84,7 +84,7 @@ flowchart TB
 |---|---|---|
 | **KYA & Web Bot Auth Verifier** | `POST /api/kya/verify` · `GET /api/kya/jwks/:name` · `packages/passki-verify` | Live on `passki.xyz`; checks Passki ML-DSA-65 + IETF Web Bot Auth + passkey human approval |
 | **Paid AI over SuiPay MPP** | `POST /api/ai/v1/openrouter/deepseek-v4.1-flash-1214` (`GET .../pass`, `POST .../pass/:hash`) | Live on `passki.xyz`; `$0.005` USDC/call (`$0.004` for verified KYA agents) or `$0.50` 100-call pass, fail-closed SuiPay verification |
-| **Cloudflare Code-Mode MCP** | `GET /api/capabilities.json` · `POST /mcp` | Live; 25 capabilities, SSRF-guarded read execution, in-process `selfFetch` |
+| **Cloudflare Code-Mode MCP** | `GET /api/capabilities.json` · `POST /mcp` | Live; 26 capabilities, SSRF-guarded read execution, in-process `selfFetch` |
 | **Verified-human retention** | `GET /shows` · `GET /api/shows/leaderboard` · `GET /api/shows/:id/stats` | Passkey-attested views; Wilson-ranked episode-2 returns; signed stats receipts |
 | **Passkey-signed spend mandates** | `GET /mandates` · `GET /api/mandates/agent/:agent` · `POST /api/mandates/check` | Owner passkey signs daily/total caps, payees, categories, and expiry; signed agents get 403 outside the mandate |
 | **Anchored Stealth PQ Receipts** | `POST /api/receipts/batch` · `GET /api/receipts/batch/:batchId` | Live on `passki.xyz`; mainnet proof `rb-20261221T082950Z-a319693503cbb37c` (`verified: true`) |

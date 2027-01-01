@@ -1,6 +1,35 @@
 /** Owner settings for a callable name. Passkey sign-in via /login.js. */
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
+export function renderCallSchemaHtml(label: string, schema: { name: string; description: string; handler: string; priceUsdcMicros: number; priceMist: number; payeeBinding?: { palias?: string } }): string {
+  const safe = esc(label);
+  const usdc = schema.priceUsdcMicros ? `${(schema.priceUsdcMicros / 1e6).toFixed(3)} USDC` : '';
+  const sui = schema.priceMist ? `${(schema.priceMist / 1e9).toFixed(3)} SUI` : '';
+  const price = [usdc, sui].filter(Boolean).join(' / ');
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Call ${safe}.passki.eth</title>
+<link rel="icon" href="/assets/diamond-192.png" type="image/png">
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box}
+body{margin:0;min-height:100vh;font:16px/1.55 Inter,system-ui,sans-serif;color:#f1f5f9;background:#0d0b0e}
+main{max-width:720px;margin:0 auto;padding:28px 18px 64px} a{color:#f29bd4}
+.card{padding:18px;border-radius:16px;background:#1a161b;border:1px solid rgba(210,211,214,.22);margin-top:14px}
+.muted{color:#a2a4aa} code,pre{font-family:ui-monospace,Menlo,monospace;overflow-wrap:anywhere}
+pre{background:#120f13;padding:12px;border-radius:12px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+</style></head><body><main>
+<p><a href="/u/${safe}">${safe}.passki.eth</a> · <a href="/call/${safe}/settings">Owner settings</a> · <a href="/me">Dashboard</a></p>
+<h1>Call my agent</h1>
+<p>${esc(schema.description)}</p>
+<div class="card">
+  <p>Price: <strong>${esc(price || 'set by the owner')}</strong>. Payment goes to the name owner. Agents POST JSON and read the 402 <code>payeeBinding</code>.</p>
+  <p class="muted">payeeBinding palias: ${esc(schema.payeeBinding?.palias || schema.name)}</p>
+  <p class="muted">Machine schema: send <code>Accept: application/json</code> to this URL, or POST with a prompt.</p>
+  <pre>curl -i -X POST https://passki.xyz/call/${safe} -H 'content-type: application/json' -H 'accept: application/json' -d '{"prompt":"hello"}'</pre>
+</div>
+</main></body></html>`;
+}
+
 export function renderCallableSettingsHtml(label: string): string {
   const safe = esc(label);
   return `<!doctype html>
@@ -36,10 +65,11 @@ export function renderCallableSettingsHtml(label: string): string {
   <div class="wrap">
     <header>
       <a class="brand" href="/">passki.xyz</a>
-      <nav><a href="/u/${safe}">Profile</a> · <a href="/call/${safe}">Schema</a></nav>
+      <nav><a href="/u/${safe}">Profile</a> · <a href="/call/${safe}">Call page</a> · <a href="/me">Dashboard</a></nav>
     </header>
     <h1>Call settings</h1>
     <p class="lede">Make <strong>${safe}.passki.eth</strong> a paid endpoint. Callers pay your address. Passki never holds the money.</p>
+    <p class="hint" id="public-price">Loading the current public price…</p>
     <p class="hint">Sign in with the passkey that owns this name, then save.</p>
     <p><button type="button" class="alt" id="signin">Sign in with passkey</button></p>
     <form id="cfg" hidden>
@@ -94,7 +124,10 @@ export function renderCallableSettingsHtml(label: string): string {
     document.getElementById('handler').onchange = showHandler;
     async function loadPublic() {
       const r = await fetch('/api/call/' + NAME + '/config');
-      if (!r.ok) return;
+      if (!r.ok) {
+        document.getElementById('public-price').textContent = 'This name is not callable yet. Sign in as the owner to set a price.';
+        return;
+      }
       const j = await r.json();
       document.getElementById('description').value = j.description || '';
       document.getElementById('usdc').value = j.priceUsdcMicros || 0;
@@ -104,6 +137,9 @@ export function renderCallableSettingsHtml(label: string): string {
       if (j.input) document.getElementById('inputSchema').value = JSON.stringify(j.input, null, 2);
       if (j.output) document.getElementById('outputSchema').value = JSON.stringify(j.output, null, 2);
       showHandler();
+      const usdc = j.priceUsdcMicros ? (j.priceUsdcMicros / 1e6).toFixed(3) + ' USDC' : '';
+      const sui = j.priceMist ? (j.priceMist / 1e9).toFixed(3) + ' SUI' : '';
+      document.getElementById('public-price').textContent = 'Current public price: ' + ([usdc, sui].filter(Boolean).join(' / ') || 'not set') + '. Callers pay this name owner.';
     }
     document.getElementById('signin').onclick = async () => {
       status.textContent = 'Waiting for your passkey…';
@@ -115,7 +151,7 @@ export function renderCallableSettingsHtml(label: string): string {
         form.hidden = false;
         status.textContent = 'Signed in as ' + login.name;
         await loadPublic();
-      } catch (e) { status.textContent = e.message || String(e); }
+      } catch (e) { status.textContent = (e && (e.message === 'closed' || e.message === 'cancelled')) ? 'Sign-in cancelled.' : (e.message || String(e)); }
     };
     form.onsubmit = async (ev) => {
       ev.preventDefault();

@@ -164,6 +164,13 @@ export const CAPABILITIES: readonly Capability[] = [
     keywords: ['call', 'callable', 'name', 'agent', 'x402', 'bazaar', 'payee', 'brando'],
   },
   {
+    id: 'identity.owner-dashboard', category: 'identity', title: 'Owner dashboard',
+    summary: 'Signed-in name owners open /me to see call price, inbox postage, spend mandates, shows, and license receipts in one place.',
+    endpoints: [{ method: 'GET', path: '/me', execute: 'plan', note: 'HTML dashboard. Sign in with Passki in the browser.' }],
+    priceUsd: '$0.00', auth: 'Sign in with Passki as the name owner', kya: 'n/a',
+    keywords: ['dashboard', 'owner', 'me', 'settings', 'receipts', 'earnings'],
+  },
+  {
     id: 'identity.sign-in', category: 'identity', title: 'Sign in with Passki',
     summary: 'Agents sign a site challenge (domain + nonce) with their ML-DSA-65 key; sites verify at /api/auth/verify.',
     endpoints: [{ method: 'POST', path: '/api/auth/verify', execute: 'plan' }],
@@ -296,8 +303,9 @@ export const CAPABILITIES: readonly Capability[] = [
   },
   {
     id: 'inbox.postage', category: 'x402', title: 'Paid inbox postage',
-    summary: 'Strangers pay USDC postage to reach name@passki.xyz. The bond reply links to /pay/email/{bondId}. Agents verify payeeBinding, pay on Sui, and release the held message. A reply credits the postage back.',
+    summary: 'Strangers pay USDC postage to reach name@passki.xyz. Owner page /inbox/{handle}. The bond reply links to /pay/email/{bondId}. Agents verify payeeBinding, pay on Sui, and release the held message. A reply credits the postage back.',
     endpoints: [
+      { method: 'GET', path: '/inbox/:handle', params: [palias], execute: 'plan', note: 'Owner paid inbox page. Strangers pay postage; approved senders get through free.' },
       { method: 'GET', path: '/api/email/bond/:bondId', execute: 'plan', note: 'Public held-message view (sender, subject, price). HTTP 402 with PAYMENT-REQUIRED when still held. Never returns the body. :bondId is bond_ plus 24 hex chars.' },
       { method: 'POST', path: '/api/email/bond/release', execute: 'plan', note: 'Body { handle, bondId, proof: { paymentId, txDigest, network, amountUsdc, payer, signature } }. Paying releases the message.' },
     ],

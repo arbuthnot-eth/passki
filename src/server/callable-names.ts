@@ -373,7 +373,16 @@ export async function handleCallSchema(request: Request, rawName: string, env: C
   if (!label) return json({ error: 'invalid name' }, 400);
   const config = await loadConfig(label, deps.store);
   if (!config) return json({ error: 'This name is not callable' }, 404);
-  return json(publicCallableSchema(label, config));
+  const schema = publicCallableSchema(label, config);
+  const accept = request.headers.get('accept') || '';
+  if (accept.includes('text/html')) {
+    const { renderCallSchemaHtml } = await import('./callable-names-page.js');
+    return new Response(renderCallSchemaHtml(label, schema), {
+      status: 200,
+      headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' },
+    });
+  }
+  return json(schema);
 }
 
 export async function handleCallRequest(request: Request, rawName: string, env: CallableEnv, deps: CallableDeps): Promise<Response> {
