@@ -138,3 +138,53 @@ export function sanitizeSignedAiHeaders(headers: Record<string, string>): Record
 export function buildAiUsageUrl(api: unknown): string {
   return `${requireHttpApiBase(api)}/api/ai/v1/usage`;
 }
+
+const DIGIT_BODY = '0123456789';
+const PAYEE_ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789._:@-';
+const PAYEE_RE = /^[a-z0-9][a-z0-9._:@-]{0,127}$/;
+const AMOUNT_RE = /^[1-9][0-9]{0,19}$/;
+
+/** Positive integer amount in base units, rebuilt from the digit allowlist. */
+export function sanitizeMandateAmount(amount: unknown): string | null {
+  if (typeof amount !== 'string' || !AMOUNT_RE.test(amount)) return null;
+  return rebuild(amount, DIGIT_BODY);
+}
+
+/** Mandate payee (palias or 0x address), lowercased and rebuilt from the payee allowlist. */
+export function sanitizeMandatePayee(payee: unknown): string | null {
+  if (typeof payee !== 'string') return null;
+  const raw = payee.trim().toLowerCase();
+  if (!PAYEE_RE.test(raw)) return null;
+  return rebuild(raw, PAYEE_ALPHABET);
+}
+
+/** Mandate asset: exactly USDC or SUI (returned as a constant string). */
+export function sanitizeMandateAsset(asset: unknown): 'USDC' | 'SUI' | null {
+  if (asset === 'USDC') return 'USDC';
+  if (asset === 'SUI') return 'SUI';
+  return null;
+}
+
+/** Mandate category: exactly ai, search, license, or call (returned as a constant string). */
+export function sanitizeMandateCategory(category: unknown): 'ai' | 'search' | 'license' | 'call' | null {
+  if (category === 'ai') return 'ai';
+  if (category === 'search') return 'search';
+  if (category === 'license') return 'license';
+  if (category === 'call') return 'call';
+  return null;
+}
+
+/** GET URL for an agent's spend mandate, with the palias rebuilt from the label allowlist. */
+export function buildMandateAgentUrl(api: unknown, agentPalias: unknown): string | null {
+  const base = requireHttpApiBase(api ?? 'https://passki.xyz').replace(/\/$/, '');
+  let raw = typeof agentPalias === 'string' ? agentPalias.trim().toLowerCase() : '';
+  if (raw.startsWith('@')) raw = raw.slice(1);
+  if (raw.endsWith('.passki.eth')) raw = raw.slice(0, -'.passki.eth'.length);
+  const label = sanitizeAgentLabel(raw);
+  return label ? `${base}/api/mandates/agent/${label}` : null;
+}
+
+/** POST URL for a mandate spend check. */
+export function buildMandateCheckUrl(api: unknown): string {
+  return `${requireHttpApiBase(api ?? 'https://passki.xyz').replace(/\/$/, '')}/api/mandates/check`;
+}

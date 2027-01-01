@@ -4,12 +4,16 @@
  *   GET  /api/mandates/agent/:agent
  *   POST /api/mandates/check
  */
+import {
+  buildMandateAgentUrl, buildMandateCheckUrl, sanitizeAgentLabel, sanitizeMandateAmount,
+  sanitizeMandateAsset, sanitizeMandateCategory, sanitizeMandatePayee, sanitizeSuiAddress,
+} from './outbound-safe.js';
+
 function labelOf(name: string): string | null {
   let raw = name.trim().toLowerCase();
   if (raw.startsWith('@')) raw = raw.slice(1);
   if (raw.endsWith('.passki.eth')) raw = raw.slice(0, -'.passki.eth'.length);
-  if (!/^[a-z0-9](?:[a-z0-9-]{1,61}[a-z0-9])?$/.test(raw)) return null;
-  return raw;
+  return sanitizeAgentLabel(raw);
 }
 
 export const SPEND_MANDATE_VERSION = 'passki-spend-mandate/v1';
@@ -50,10 +54,6 @@ export interface MandateCheckRequest {
   agentKeyId?: string;
 }
 
-function apiBase(api?: string): string {
-  return (api ?? 'https://passki.xyz').replace(/\/$/, '');
-}
-
 export function categoryForUrl(url: string): MandateCategory | null {
   try {
     const path = new URL(url, 'https://passki.xyz').pathname;
@@ -66,10 +66,10 @@ export function categoryForUrl(url: string): MandateCategory | null {
 }
 
 export async function fetchAgentMandate(agentPalias: string, opts: { api?: string; fetch?: typeof fetch } = {}): Promise<AgentMandateView> {
-  const label = labelOf(agentPalias);
-  if (!label) return { ok: true, agentPalias, mandate: null };
+  const url = buildMandateAgentUrl(opts.api, agentPalias);
+  if (!url) return { ok: true, agentPalias, mandate: null };
   const f = opts.fetch ?? fetch;
-  const res = await f(apiBase(opts.api) + '/api/mandates/agent/' + encodeURIComponent(label));
+  const res = await f(url);
   const body = await res.json().catch(() => ({})) as AgentMandateView;
   // A missing or non-mandate response means this agent has no mandate on file.
   if (!res.ok || !body || typeof body !== 'object') return { ok: true, agentPalias, mandate: null };
@@ -77,9 +77,19 @@ export async function fetchAgentMandate(agentPalias: string, opts: { api?: strin
 }
 
 export async function checkAgentMandate(req: MandateCheckRequest, opts: { api?: string; fetch?: typeof fetch } = {}): Promise<{ allowed: boolean; reason?: string; error?: string; status: number; body: Record<string, unknown> }> {
+  const agentPalias = labelOf(req.agentPalias);
+  const amount = sanitizeMandateAmount(req.amount);
+  const payee = sanitizeMandatePayee(req.payee);
+  const category = sanitizeMandateCategory(req.category);
+  const asset = sanitizeMandateAsset(req.asset);
+  const agentKeyId = req.agentKeyId ? sanitizeSuiAddress(req.agentKeyId) : undefined;
+  if (!agentPalias || !amount || !payee || !category || !asset || (req.agentKeyId && !agentKeyId)) {
+    return { allowed: false, error: 'mandate check fields are invalid', status: 400, body: { ok: false, allowed: false, error: 'mandate check fields are invalid' } };
+  }
+  const safe = { agentPalias, asset, amount, payee, category, ...(agentKeyId ? { agentKeyId } : {}) };
   const f = opts.fetch ?? fetch;
-  const res = await f(apiBase(opts.api) + '/api/mandates/check', {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(req),
+  const res = await f(buildMandateCheckUrl(opts.api), {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(safe),
   });
   const body = await res.json() as Record<string, unknown>;
   return { allowed: res.ok && body.allowed === true, reason: typeof body.reason === 'string' ? body.reason : undefined, error: typeof body.error === 'string' ? body.error : undefined, status: res.status, body };
@@ -96,7 +106,7 @@ export async function assertPaymentWithinMandate(
   if (!view.mandate) return;
   const category = categoryForUrl(payment.url);
   if (!category) throw new Error('spend mandate refused this payment: route category is not allowed by this mandate');
-  const asset = payment.asset === 'SUI' || payment.asset === 'USDC' ? payment.asset : null;
+  const asset = sanitizeMandateAsset(payment.asset);
   if (!asset) throw new Error('spend mandate refused this payment: payment asset is not allowed by this mandate');
   const checked = await checkAgentMandate({
     agentPalias: agent.fullName,

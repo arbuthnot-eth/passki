@@ -60,6 +60,15 @@ describe('agent spend mandate client', () => {
     expect(called).toBe(0);
   });
 
+  test('check rebuilds fields from allowlists and refuses traversal before sending', async () => {
+    let called = 0;
+    const f = (async () => { called++; return Response.json({ ok: true, allowed: true }); }) as unknown as typeof fetch;
+    const bad = await checkAgentMandate({ agentPalias: 'juno-agent', asset: 'USDC', amount: '4000', payee: '../etc/passwd', category: 'ai' }, { fetch: f });
+    expect(bad.allowed).toBe(false);
+    expect(bad.error).toMatch(/invalid/);
+    expect(called).toBe(0);
+  });
+
   test('a 402 or non-mandate response is treated as no mandate', async () => {
     const f = (async () => new Response('{}', { status: 402 })) as unknown as typeof fetch;
     const view = await fetchAgentMandate('juno-agent.passki.eth', { fetch: f });

@@ -487,9 +487,15 @@ export async function recordSignedAgentPayment(
 
 function newMandateId(): string {
   const alphabet = 'abcdefghijklmnopqrstuvwxyz0123456789';
-  const bytes = crypto.getRandomValues(new Uint8Array(24));
+  const bytes = new Uint8Array(24);
   let id = 'md-';
-  for (const b of bytes) id += alphabet[b % 36];
+  while (id.length < 27) {
+    crypto.getRandomValues(bytes);
+    for (const b of bytes) {
+      if (id.length >= 27) break;
+      if (b < 252) id += alphabet.charAt(b % 36); // reject to avoid modulo bias
+    }
+  }
   return id;
 }
 
@@ -581,7 +587,7 @@ export async function handleMandateCheck(req: Request, deps: SpendMandateDeps): 
   if (!amount) return bad('amount must be a positive integer in base units');
   if (b.body.asset !== 'USDC' && b.body.asset !== 'SUI') return bad('asset must be USDC or SUI');
   const category = parseCategory(b.body.category);
-  if (!category) return bad('category must be ai, search, or license');
+  if (!category) return bad('category must be ai, search, license, or call');
   const payee = parsePayee(b.body.payee);
   if (!payee) return bad('payee is invalid');
   const key = typeof b.body.agentKeyId === 'string' ? b.body.agentKeyId.toLowerCase() : null;

@@ -138,6 +138,9 @@ describe('passkey-signed mandate API', () => {
     expect(off.body.reason).toBe('payee_not_allowed');
     const cat = await s.api('/check', { agentPalias: 'juno-agent', asset: 'USDC', amount: '1', payee: 'brando.passki.eth', category: 'search' });
     expect(cat.body.reason).toBe('category_not_allowed');
+    const badCat = await s.api('/check', { agentPalias: 'juno-agent', asset: 'USDC', amount: '1', payee: 'brando.passki.eth', category: 'wire' });
+    expect(badCat.status).toBe(400);
+    expect(badCat.body.error).toBe('category must be ai, search, license, or call');
 
     const rec = s.store.get(created.body.mandateId)!;
     const { revokeChallengeFor } = await import('../spend-mandate.js');

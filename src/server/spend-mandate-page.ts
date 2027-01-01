@@ -76,7 +76,7 @@ button:disabled{opacity:.5;cursor:default}
     return j;
   };
   const labelOf = (v) => String(v || '').trim().toLowerCase().replace(/^@/, '').replace(/\\.passki\\.eth$/, '');
-  const nonce = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => (b % 36).toString(36)).join('');
+  const nonce = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => 'abcdefghijkmnpqrstuvwxyz23456789'[b % 32]).join('');
   let created = null;
   const ask = async (challenge, rpId) => {
     const c = await navigator.credentials.get({ publicKey: { challenge: dec(challenge), rpId, userVerification: 'required', allowCredentials: created ? [{ type: 'public-key', id: created.rawId }] : [] } });
