@@ -18,7 +18,7 @@ function labelOf(name: string): string | null {
 
 export const SPEND_MANDATE_VERSION = 'passki-spend-mandate/v1';
 
-export type MandateCategory = 'ai' | 'search' | 'license' | 'call';
+export type MandateCategory = 'ai' | 'search' | 'license' | 'call' | 'inbox';
 export type MandateAsset = 'USDC' | 'SUI';
 
 export interface AgentMandateView {
@@ -60,6 +60,7 @@ export function categoryForUrl(url: string): MandateCategory | null {
     if (path.startsWith('/api/license/')) return 'license';
     if (path.startsWith('/api/ai/')) return 'ai';
     if (path.startsWith('/call/')) return 'call';
+    if (path.startsWith('/api/email/') || path.startsWith('/pay/email')) return 'inbox';
     if (path.includes('search') || path.includes('brave')) return 'search';
   } catch { /* ignore */ }
   return null;

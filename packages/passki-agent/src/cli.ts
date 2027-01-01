@@ -709,10 +709,13 @@ async function main() {
         pay: async (choice) => agent.sendX402Payment(choice),
         signBond: async (message) => agent.signPersonalMessage(message).signature,
         payer: agent.address,
+        agent: { fullName: agent.fullName, address: agent.address },
+        api: process.env.PASSKI_API ?? 'https://passki.xyz',
         release: async (proof) => {
+          const body = JSON.stringify({ handle, bondId: proof.bondId, autoAllowlist: false, proof });
           const res = await fetch((process.env.PASSKI_API ?? 'https://passki.xyz').replace(/\/$/, '') + '/api/email/bond/release', {
-            method: 'POST', headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ handle, bondId: proof.bondId, autoAllowlist: false, proof }),
+            method: 'POST', headers: { 'content-type': 'application/json', ...(agent.fullName ? await agent.aiHeaders(body) : {}) },
+            body,
           });
           return await res.json() as { ok: boolean; receipt?: unknown; error?: string };
         },
@@ -1237,7 +1240,7 @@ async function main() {
     }
     case 'mandate': {
       const sub = positional[1], label = positional[2];
-      if (!label || !['show', 'check'].includes(sub ?? '')) die('usage: passki-agent mandate show <agent> | mandate check <agent> --amount <base units> --payee P --category ai|search|license|call [--asset USDC|SUI] [--api URL]');
+      if (!label || !['show', 'check'].includes(sub ?? '')) die('usage: passki-agent mandate show <agent> | mandate check <agent> --amount <base units> --payee P --category ai|search|license|call|inbox [--asset USDC|SUI] [--api URL]');
       const mopts = { api: flag('api') ?? api };
       if (sub === 'show') {
         out(await fetchAgentMandate(label!, mopts));
@@ -1249,7 +1252,7 @@ async function main() {
       const asset = ((flag('asset') ?? 'USDC').toUpperCase()) as MandateAsset;
       if (!amount || !/^[1-9][0-9]*$/.test(amount)) die('--amount <base units> is required');
       if (!payee) die('--payee is required');
-      if (!category || !['ai', 'search', 'license', 'call'].includes(category)) die('--category must be ai, search, license, or call');
+      if (!category || !['ai', 'search', 'license', 'call', 'inbox'].includes(category)) die('--category must be ai, search, license, call, or inbox');
       if (asset !== 'USDC' && asset !== 'SUI') die('--asset must be USDC or SUI');
       const agent = load(label!);
       const r = await checkAgentMandate({
@@ -1519,7 +1522,7 @@ async function main() {
   pay <name> <url> [--max-mist N]               pay an x402 price in SUI (cap: 0.1 SUI), get the item
   call <name> <input> --as <agent>              call a paid name after verifying payeeBinding
   mandate show <agent>                          show the agent's passkey-signed spend mandate
-  mandate check <agent> --amount N --payee P --category ai|search|license|call [--asset USDC|SUI]
+  mandate check <agent> --amount N --payee P --category ai|search|license|call|inbox [--asset USDC|SUI]
                                                 refuse if the spend is outside the mandate
 
   init <name> [--dev | --parent P] [--check-funds] [--no-claim]

@@ -22,7 +22,7 @@ import {
 import type { SqlStorageLike } from './agents/ens-subnames.js';
 
 export const SPEND_MANDATE_VERSION = 'passki-spend-mandate/v1';
-export const MANDATE_CATEGORIES = ['ai', 'call', 'license', 'search'] as const;
+export const MANDATE_CATEGORIES = ['ai', 'call', 'inbox', 'license', 'search'] as const;
 export type MandateCategory = (typeof MANDATE_CATEGORIES)[number];
 export const MANDATE_ASSETS = ['USDC', 'SUI'] as const;
 export type MandateAsset = (typeof MANDATE_ASSETS)[number];
@@ -301,7 +301,7 @@ export function parseMandateBody(input: unknown): { ok: true; body: SpendMandate
   const cats: MandateCategory[] = [];
   for (const c of m.allowedCategories) {
     const n = parseCategory(c);
-    if (!n) return { ok: false, error: 'allowedCategories may only include ai, search, license, call' };
+    if (!n) return { ok: false, error: 'allowedCategories may only include ai, search, license, call, inbox' };
     if (!cats.includes(n)) cats.push(n);
   }
   cats.sort();
@@ -387,6 +387,7 @@ export function categoryForPath(pathname: string): MandateCategory | null {
   if (pathname.startsWith('/api/license/')) return 'license';
   if (pathname.startsWith('/api/ai/')) return 'ai';
   if (pathname.startsWith('/call/')) return 'call';
+  if (pathname.startsWith('/api/email/') || pathname.startsWith('/pay/email')) return 'inbox';
   if (pathname.includes('brave') || pathname.includes('/search')) return 'search';
   return null;
 }
@@ -587,7 +588,7 @@ export async function handleMandateCheck(req: Request, deps: SpendMandateDeps): 
   if (!amount) return bad('amount must be a positive integer in base units');
   if (b.body.asset !== 'USDC' && b.body.asset !== 'SUI') return bad('asset must be USDC or SUI');
   const category = parseCategory(b.body.category);
-  if (!category) return bad('category must be ai, search, license, or call');
+  if (!category) return bad('category must be ai, search, license, call, or inbox');
   const payee = parsePayee(b.body.payee);
   if (!payee) return bad('payee is invalid');
   const key = typeof b.body.agentKeyId === 'string' ? b.body.agentKeyId.toLowerCase() : null;

@@ -165,12 +165,13 @@ export function sanitizeMandateAsset(asset: unknown): 'USDC' | 'SUI' | null {
   return null;
 }
 
-/** Mandate category: exactly ai, search, license, or call (returned as a constant string). */
-export function sanitizeMandateCategory(category: unknown): 'ai' | 'search' | 'license' | 'call' | null {
+/** Mandate category: exactly ai, search, license, call, or inbox (returned as a constant string). */
+export function sanitizeMandateCategory(category: unknown): 'ai' | 'search' | 'license' | 'call' | 'inbox' | null {
   if (category === 'ai') return 'ai';
   if (category === 'search') return 'search';
   if (category === 'license') return 'license';
   if (category === 'call') return 'call';
+  if (category === 'inbox') return 'inbox';
   return null;
 }
 

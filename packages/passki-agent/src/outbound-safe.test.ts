@@ -202,6 +202,7 @@ describe('passki-agent CLI whoami / ai-usage outbound requests', () => {
     expect(sanitizeMandateAsset('USDC')).toBe('USDC');
     expect(sanitizeMandateAsset('ETH')).toBeNull();
     expect(sanitizeMandateCategory('call')).toBe('call');
+    expect(sanitizeMandateCategory('inbox')).toBe('inbox');
     expect(sanitizeMandateCategory('wire')).toBeNull();
     expect(buildMandateAgentUrl('https://passki.xyz', 'juno-agent.passki.eth')).toBe('https://passki.xyz/api/mandates/agent/juno-agent');
     expect(buildMandateAgentUrl('https://passki.xyz', '../x')).toBeNull();

@@ -671,9 +671,10 @@ app.get('/api/email/inbox/:handle/messages', async (c) => {
 });
 
 app.post('/api/email/bond/release', async (c) => {
+  const bodyText = await c.req.text();
   let body: { handle?: string; bondId?: string; proof?: X402PaymentProof; autoAllowlist?: boolean };
   try {
-    body = (await c.req.json()) as typeof body;
+    body = JSON.parse(bodyText) as typeof body;
   } catch {
     return c.json({ error: 'Invalid JSON body' }, 400);
   }
@@ -683,6 +684,20 @@ app.post('/api/email/bond/release', async (c) => {
   }
   const stub = getEmailHubStub(c.env, identity.handle);
   if (!stub) return c.json({ error: 'Email hub unavailable' }, 503);
+  const { resolveWeb4Auth } = await import('./web4-open-models.js');
+  const auth = await resolveWeb4Auth(c.req.raw.headers, bodyText, (label) => _loginNameAddresses(c.env, label));
+  if (!auth.ok) return c.json({ error: auth.error }, auth.status);
+  const record = await stub.getMessage(body.bondId);
+  const { publicBondView } = await import('./paid-inbox.js');
+  const view = record ? publicBondView(record) : null;
+  if (auth.auth.verifiedHandle && view) {
+    const { enforceSignedAgentPayment } = await import('./spend-mandate.js');
+    const denied = await enforceSignedAgentPayment(_spendMandateDeps(c.env), {
+      agentPalias: auth.auth.verifiedHandle, agentKeyId: auth.auth.verifiedAddress,
+      asset: 'USDC', amount: view.amountUsdc, payee: `${identity.handle}.passki.eth`, category: 'inbox',
+    });
+    if (denied) return denied;
+  }
   const paymentSig = c.req.header('PAYMENT-SIGNATURE');
   const authHeader = c.req.header('Authorization');
   const proof: X402PaymentProof = {
@@ -692,6 +707,10 @@ app.post('/api/email/bond/release', async (c) => {
   };
   const result = await stub.releaseHeldEmail(body.bondId, proof, body.autoAllowlist === true);
   if (result.ok) {
+    if (auth.auth.verifiedHandle && view) {
+      const { recordSignedAgentPayment } = await import('./spend-mandate.js');
+      await recordSignedAgentPayment(_spendMandateDeps(c.env), { agentPalias: auth.auth.verifiedHandle, amount: view.amountUsdc });
+    }
     const receipt = await stub.getPostageReceipt(body.bondId, 'payment');
     return c.json({ ...result, receipt }, 200);
   }

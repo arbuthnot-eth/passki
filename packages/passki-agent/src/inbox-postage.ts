@@ -29,9 +29,21 @@ export async function payInboxPostage(opts: {
   signBond: (message: string) => Promise<string>;
   release: (proof: InboxPostageProof) => Promise<{ ok: boolean; receipt?: unknown; error?: string }>;
   payer?: string;
+  agent?: { fullName: string | null; address: string };
+  api?: string;
+  fetch?: typeof fetch;
 }): Promise<{ ok: boolean; digest?: string; receipt?: unknown }> {
   const choice = selectSuiPayment(opts.challenge.accepts, { prefer: 'USDC' });
   if (!choice) throw new Error('No Sui USDC postage option offered');
+  if (opts.agent) {
+    const { assertPaymentWithinMandate } = await import('./mandate.js');
+    await assertPaymentWithinMandate(opts.agent, {
+      url: opts.challenge.resource?.url ?? 'https://passki.xyz/api/email/bond/release',
+      amount: choice.amount,
+      asset: 'USDC',
+      payTo: choice.payTo,
+    }, { api: opts.api, fetch: opts.fetch });
+  }
   const extra = choice.accept.extra ?? {};
   const bound = typeof extra.palias === 'string' || (extra.payeeBinding && typeof extra.payeeBinding === 'object');
   if (!bound) throw new Error('x402 payee verification failed: missing_binding');

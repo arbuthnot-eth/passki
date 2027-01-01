@@ -6,7 +6,7 @@ import {
   SpendMandateStore, MandateIndexStore, parseMandateBody, mandateHashHex, mandateChallenge,
   handleMandateChallenge, handleMandateCreate, handleMandateListOwner, handleMandateGetAgent,
   handleMandateCheck, handleMandateRevoke, enforceSignedAgentPayment, recordSignedAgentPayment,
-  evaluateMandate, type SpendMandateDeps, type SpendMandateBody,
+  evaluateMandate, categoryForPath, type SpendMandateDeps, type SpendMandateBody,
 } from '../spend-mandate.js';
 
 const b64u = (b: Uint8Array) => Buffer.from(b).toString('base64url');
@@ -140,7 +140,7 @@ describe('passkey-signed mandate API', () => {
     expect(cat.body.reason).toBe('category_not_allowed');
     const badCat = await s.api('/check', { agentPalias: 'juno-agent', asset: 'USDC', amount: '1', payee: 'brando.passki.eth', category: 'wire' });
     expect(badCat.status).toBe(400);
-    expect(badCat.body.error).toBe('category must be ai, search, license, or call');
+    expect(badCat.body.error).toBe('category must be ai, search, license, call, or inbox');
 
     const rec = s.store.get(created.body.mandateId)!;
     const { revokeChallengeFor } = await import('../spend-mandate.js');
@@ -175,10 +175,19 @@ describe('paid-path enforcement', () => {
 
     const allowed = await enforceSignedAgentPayment(s.deps, { agentPalias: 'juno-agent.passki.eth', agentKeyId: AGENT_KEY, asset: 'USDC', amount: '4000', payee: 'brando.passki.eth', category: 'license' });
     expect(allowed).toBeNull();
+    const inboxDenied = await enforceSignedAgentPayment(s.deps, { agentPalias: 'juno-agent.passki.eth', agentKeyId: AGENT_KEY, asset: 'USDC', amount: '4000', payee: 'brando.passki.eth', category: 'inbox' });
+    expect(inboxDenied?.status).toBe(403);
+    expect(await inboxDenied!.json()).toMatchObject({ reason: 'category_not_allowed' });
     await recordSignedAgentPayment(s.deps, { agentPalias: 'juno-agent.passki.eth', amount: '4000' });
     const listed = await s.api('/owner/brando');
     expect(listed.body.mandates[0].spentTotal).toBe('4000');
     expect(listed.body.mandates[0].spentToday).toBe('4000');
+  });
+
+  test('maps paid inbox postage to the inbox category', () => {
+    expect(categoryForPath('/api/email/bond/release')).toBe('inbox');
+    expect(categoryForPath('/api/email/bond/bond_abc')).toBe('inbox');
+    expect(categoryForPath('/pay/email/bond_abc')).toBe('inbox');
   });
 
   test('evaluateMandate reports expiry', () => {
@@ -204,5 +213,6 @@ describe('/mandates page', () => {
     expect(html).toContain('Revoke');
     expect(html).not.toContain('.innerHTML');
     expect(html).toContain('input[type=checkbox]{width:auto');
+    expect(html).toContain('value="inbox"');
   });
 });

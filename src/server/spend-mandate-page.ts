@@ -50,6 +50,7 @@ button:disabled{opacity:.5;cursor:default}
     <label><input type="checkbox" name="cat" value="search"> Search</label>
     <label><input type="checkbox" name="cat" value="license" checked> License</label>
     <label><input type="checkbox" name="cat" value="call"> Call</label>
+    <label><input type="checkbox" name="cat" value="inbox"> Inbox</label>
   </div>
   <button id="sign">Sign mandate with passkey</button>
   <button id="make" class="alt" hidden>Create a passkey for mandates</button>

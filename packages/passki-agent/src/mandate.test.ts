@@ -6,6 +6,8 @@ describe('agent spend mandate client', () => {
     expect(categoryForUrl('https://passki.xyz/api/license/brando/ep-1-notes')).toBe('license');
     expect(categoryForUrl('https://passki.xyz/api/ai/v1/openrouter/chat/completions')).toBe('ai');
     expect(categoryForUrl('https://passki.xyz/call/brando')).toBe('call');
+    expect(categoryForUrl('https://passki.xyz/api/email/bond/release')).toBe('inbox');
+    expect(categoryForUrl('https://passki.xyz/pay/email/bond_abc')).toBe('inbox');
     expect(categoryForUrl('https://example.com/other')).toBeNull();
   });
 

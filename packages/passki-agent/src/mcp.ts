@@ -532,10 +532,14 @@ export function createAgentMcpServer(agent: PasskiAgent, opts: AgentMcpOptions =
           pay: async (choice) => agent.sendX402Payment(choice),
           signBond: async (message) => agent.signPersonalMessage(message).signature,
           payer: agent.address,
+          agent: { fullName: agent.fullName, address: agent.address },
+          api: opts.api,
+          fetch: opts.fetch,
           release: async (proof) => {
+            const body = JSON.stringify({ handle, bondId: proof.bondId, autoAllowlist: false, proof });
             const res = await (opts.fetch ?? fetch)((opts.api ?? 'https://passki.xyz').replace(/\/$/, '') + '/api/email/bond/release', {
-              method: 'POST', headers: { 'content-type': 'application/json' },
-              body: JSON.stringify({ handle, bondId: proof.bondId, autoAllowlist: false, proof }),
+              method: 'POST', headers: { 'content-type': 'application/json', ...(agent.fullName ? await agent.aiHeaders(body) : {}) },
+              body,
             });
             return await res.json() as { ok: boolean; receipt?: unknown; error?: string };
           },

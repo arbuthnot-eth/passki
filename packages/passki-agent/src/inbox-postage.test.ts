@@ -33,6 +33,31 @@ describe('payInboxPostage', () => {
     })).rejects.toThrow(/payee/i);
   });
 
+  test('refuses postage when the agent mandate does not allow inbox spend', async () => {
+    const f = (async (url: string) => {
+      if (String(url).includes('/api/mandates/agent/')) {
+        return Response.json({
+          ok: true, agentPalias: 'juno-agent.passki.eth',
+          mandate: {
+            version: 'passki-spend-mandate/v1', ownerPalias: 'brando.passki.eth', agentPalias: 'juno-agent.passki.eth',
+            agentKeyId: '0x' + 'ab'.repeat(32), asset: 'USDC', dailyCap: '10000', totalCap: '20000',
+            allowedPayees: ['alice.passki.eth'], allowedCategories: ['ai'], expiresAt: '2027-06-01T00:00:00.000Z', nonce: 'abcdefghijklmnop',
+          },
+        });
+      }
+      return Response.json({ ok: false, allowed: false, reason: 'category_not_allowed', error: 'route category is not allowed by this mandate' }, { status: 403 });
+    }) as unknown as typeof fetch;
+    await expect(payInboxPostage({
+      challenge: challenge(),
+      resolvePayee: async () => ({ palias: 'alice.passki.eth', sui: PAY_TO }),
+      pay: async () => { throw new Error('must not pay'); },
+      signBond: async () => 'sig',
+      release: async () => ({ ok: true }),
+      agent: { fullName: 'juno-agent.passki.eth', address: '0x' + 'ab'.repeat(32) },
+      fetch: f,
+    })).rejects.toThrow(/mandate/);
+  });
+
   test('pays the bound owner and releases the bond', async () => {
     const paid: string[] = [];
     const result = await payInboxPostage({

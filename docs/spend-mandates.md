@@ -16,7 +16,7 @@ Canonical JSON, keys sorted:
 | `asset` | `USDC` or `SUI` |
 | `dailyCap` / `totalCap` | Positive integer base units (USDC: 6 decimals; SUI: MIST) |
 | `allowedPayees` | Paliases or `0x` addresses |
-| `allowedCategories` | `ai`, `search`, `license`, `call` |
+| `allowedCategories` | `ai`, `search`, `license`, `call`, `inbox` |
 | `expiresAt` | ISO-8601 expiry |
 | `nonce` | Single-use 16–64 lowercase letters or digits |
 
@@ -34,7 +34,7 @@ The WebAuthn challenge is the base64url SHA-256 of that canonical JSON. The serv
 
 Storage reuses the existing `PASSKI_X402_HUB` Durable Object, keyed by owner palias (`mandate:<owner>`), plus a `mandate-index` instance from agent palias to owner.
 
-When a signed agent pays a Passki license, paid AI route, or callable name, Passki checks the active mandate. Over-cap, off-list payee, wrong category, expiry, or revocation returns **403** with a `reason`.
+When a signed agent pays a Passki license, paid AI route, callable name, or inbox postage, Passki checks the active mandate. Over-cap, off-list payee, wrong category, expiry, or revocation returns **403** with a `reason`.
 
 ## On-chain (`passki_alias::agent_vault`)
 
@@ -56,4 +56,4 @@ passki-agent mandate check juno-agent --amount 4000 --payee brando.passki.eth --
 passki-agent pay juno-agent https://passki.xyz/api/license/brando/ep-1-notes
 ```
 
-`pay` / `fetch` refuse to pay when a mandate exists and the spend is outside it.
+`pay` / `fetch` / `inbox-pay` refuse to pay when a mandate exists and the spend is outside it.
