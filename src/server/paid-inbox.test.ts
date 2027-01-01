@@ -74,6 +74,7 @@ describe('postage payment page', () => {
     expect(html).toContain('Pay with Passki');
     expect(html).toContain('x402');
     expect(html).toContain('SuiPay');
+    expect(html).toContain('Authorization');
     expect(html).toContain('#0d0b0e');
     expect(html).toContain('#f29bd4');
     expect(html).not.toContain('secret body');
@@ -128,6 +129,9 @@ describe('owner settings', () => {
     expect(e.isSenderAllowlisted('alice', 'bob@trusted.org')).toBe(true);
     expect(e.isSenderAllowlisted('alice', 'news@partner.example')).toBe(true);
     expect(e.isSenderAllowlisted('alice', 'carol@passki.xyz')).toBe(true);
+    expect(e.isSenderAllowlisted('alice', 'dave@passki.xyz')).toBe(false);
+    e.addAllowlistEntry('alice', '*.passki.eth');
+    expect(e.isSenderAllowlisted('alice', 'dave@passki.xyz')).toBe(true);
     expect(e.isSenderAllowlisted('alice', 'eve@other.example')).toBe(false);
   });
 
@@ -216,6 +220,7 @@ describe('advertise and keep routing off', () => {
     expect(html).toContain('postage');
     expect(html).not.toContain('Coming soon');
     expect(html).toContain('Email Routing stays off');
+    expect(html).toContain('label{display:block');
   });
 
   test('llms.txt, capabilities and docs name the paid inbox', () => {

@@ -23,7 +23,7 @@ The challenge binds `payTo` to `{name}.passki.eth` (`accepts[].extra.payeeBindin
 Only the name's owner can change settings, authenticated with Sign in with Passki (passkey or other Sui signature for that name):
 
 - postage price per name (default $0.05, range $0.01–$1.00)
-- free allowlist: addresses, domains, and `*.passki.eth` names
+- free allowlist: addresses, domains, one `name.passki.eth`, or `*.passki.eth` for every Passki inbox sender
 - auto-approve contacts the owner has replied to
 
 ## Reply refund: credit, not a Worker transfer

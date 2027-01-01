@@ -61,9 +61,9 @@ export async function payInboxPostage(opts: {
 }
 
 /** Load a held bond's x402 challenge from the pay URL or bond API. */
-export async function loadInboxPostageChallenge(payUrlOrBondId: string, fetchFn: typeof fetch = fetch): Promise<InboxPostageChallenge> {
+export async function loadInboxPostageChallenge(payUrlOrBondId: string, fetchFn: typeof fetch = fetch, api = 'https://passki.xyz'): Promise<InboxPostageChallenge> {
   const bondId = payUrlOrBondId.includes('/') ? payUrlOrBondId.split('/').pop()! : payUrlOrBondId;
-  const res = await fetchFn('https://passki.xyz/api/email/bond/' + encodeURIComponent(bondId));
+  const res = await fetchFn(api.replace(/\/$/, '') + '/api/email/bond/' + encodeURIComponent(bondId));
   const header = res.headers.get('payment-required') || res.headers.get('x-passki-x402');
   if (header) {
     const json = JSON.parse(atob(header.replace(/-/g, '+').replace(/_/g, '/')));

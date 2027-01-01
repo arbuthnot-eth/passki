@@ -525,7 +525,7 @@ export function createAgentMcpServer(agent: PasskiAgent, opts: AgentMcpOptions =
       }
       case 'passki_inbox_pay': {
         const { payInboxPostage, loadInboxPostageChallenge } = await import('./inbox-postage.js');
-        const challenge = await loadInboxPostageChallenge(str(args.bond, 'bond'), opts.fetch ?? fetch);
+        const challenge = await loadInboxPostageChallenge(str(args.bond, 'bond'), opts.fetch ?? fetch, opts.api ?? 'https://passki.xyz');
         const handle = String((challenge.accepts[0]?.extra as { handle?: string } | undefined)?.handle ?? '');
         return payInboxPostage({
           challenge,

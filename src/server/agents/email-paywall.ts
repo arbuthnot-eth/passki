@@ -165,6 +165,7 @@ export function normalizeAllowlistEntry(raw: string): string | null {
   if (typeof raw !== 'string') return null;
   const trimmed = raw.trim().toLowerCase().replace(/^@+/, '');
   if (!trimmed || /[\r\n\0]/.test(trimmed)) return null;
+  if (trimmed === '*.passki.eth' || trimmed === 'passki.eth') return '@passki.xyz';
   if (trimmed.endsWith('.passki.eth')) {
     const label = trimmed.slice(0, -'.passki.eth'.length);
     return HANDLE_RE.test(label) ? `${label}@passki.xyz` : null;

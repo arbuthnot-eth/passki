@@ -701,7 +701,7 @@ async function main() {
       const target = positional[2];
       if (!target) die('usage: passki-agent inbox-pay <name> <bondId|payUrl>');
       const { payInboxPostage, loadInboxPostageChallenge } = await import('./inbox-postage.js');
-      const challenge = await loadInboxPostageChallenge(target);
+      const challenge = await loadInboxPostageChallenge(target, fetch, process.env.PASSKI_API ?? 'https://passki.xyz');
       const handle = String((challenge.accepts[0]?.extra as { handle?: string } | undefined)?.handle ?? '');
       const result = await payInboxPostage({
         challenge,

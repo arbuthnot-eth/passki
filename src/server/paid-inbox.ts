@@ -129,6 +129,7 @@ export function renderPostagePayPageHtml(view: PublicBondView): string {
   <label class="meta">Sui transaction digest<input id="digest" autocomplete="off" spellcheck="false"></label>
   <label class="meta">Paying Sui address<input id="payer" autocomplete="off" spellcheck="false"></label>
   <label class="meta">Signature of the bond message<input id="sig" autocomplete="off" spellcheck="false"></label>
+  <label class="meta">SuiPay Authorization<input id="suipay" autocomplete="off" spellcheck="false" placeholder="Payment …"></label>
   <button class="pay" id="release" type="button">Release with this payment</button>
   <p id="msg" role="status"></p>
   <pre class="meta" id="challenge" hidden>${challengeJson}</pre>
@@ -147,16 +148,29 @@ export function renderPostagePayPageHtml(view: PublicBondView): string {
     const offer = r.headers.get('www-authenticate') || '';
     document.getElementById('challenge').hidden = false;
     document.getElementById('challenge').textContent = offer || 'SuiPay offer unavailable';
-    say('Pay the SuiPay USDC offer, then paste the digest. SuiPay release uses Authorization: Payment.');
+    say('Pay the SuiPay USDC offer, then paste the Authorization: Payment value.');
   };
   document.getElementById('release').onclick = async () => {
     const digest = document.getElementById('digest').value.trim();
     const payer = document.getElementById('payer').value.trim();
     const signature = document.getElementById('sig').value.trim();
+    const suipay = document.getElementById('suipay').value.trim();
+    const headers = { 'content-type': 'application/json' };
+    let paymentId = digest;
+    let payPayer = payer;
+    if (suipay) {
+      headers.Authorization = suipay.toLowerCase().startsWith('payment ') ? suipay : 'Payment ' + suipay;
+      try {
+        const token = headers.Authorization.slice(headers.Authorization.indexOf(' ') + 1).trim().replace(/-/g, '+').replace(/_/g, '/');
+        const parsed = JSON.parse(atob(token));
+        if (parsed && parsed.payload && parsed.payload.digest) paymentId = parsed.payload.digest;
+        if (parsed && parsed.payload && parsed.payload.payer) payPayer = parsed.payload.payer;
+      } catch (e) {}
+    }
     const res = await fetch('/api/email/bond/release', {
-      method: 'POST', headers: { 'content-type': 'application/json' },
+      method: 'POST', headers,
       body: JSON.stringify({ handle: HANDLE, bondId: BOND, autoAllowlist: false, proof: {
-        paymentId: digest, txDigest: digest, network: 'sui:mainnet', amountUsdc: ${JSON.stringify(view.amountUsdc)}, payer, signature, bondId: BOND
+        paymentId, txDigest: paymentId, network: 'sui:mainnet', amountUsdc: ${JSON.stringify(view.amountUsdc)}, payer: payPayer, signature, bondId: BOND
       }}),
     });
     const j = await res.json().catch(() => ({}));
@@ -188,8 +202,10 @@ export function renderOwnerInboxHtml(rawHandle?: string | null): string {
     main{max-width:720px;margin:0 auto;padding:48px 20px}
     h1{margin:.2em 0} p,li{color:#d2d3d6} a{color:#f29bd4}
     .card{padding:20px;border-radius:16px;background:#1a161b;border:1px solid rgba(210,211,214,.28);margin:14px 0}
+    label{display:block;margin:12px 0 0}
     input,textarea{width:100%;margin:6px 0;padding:10px;border-radius:10px;border:1px solid rgba(162,164,170,.3);background:#120f13;color:#fff}
-    button{min-height:42px;padding:0 14px;border:0;border-radius:10px;background:#f29bd4;color:#131013;font-weight:600;cursor:pointer}
+    input[type=checkbox]{width:auto;margin:0 8px 0 0;vertical-align:middle}
+    button{min-height:42px;padding:0 14px;border:0;border-radius:10px;background:#f29bd4;color:#131013;font-weight:600;cursor:pointer;margin-top:12px}
     .note{color:#a2a4aa;font-size:.9rem}
   </style>
 </head>
@@ -203,8 +219,9 @@ export function renderOwnerInboxHtml(rawHandle?: string | null): string {
     <button type="button" id="signin">Sign in with Passki</button>
     <label>Postage (USDC)<input id="postage" inputmode="decimal" placeholder="0.05"></label>
     <label><input type="checkbox" id="auto"> Auto-approve contacts I have replied to</label>
-    <label>Allow address, domain, or name.passki.eth<input id="allow" placeholder="bob@example.com or partner.example or carol.passki.eth"></label>
+    <label>Allow address, domain, or *.passki.eth name<input id="allow" placeholder="bob@example.com"></label>
     <button type="button" id="save">Save settings</button>
+    <p id="allowlist" class="note"></p>
     <p id="msg" role="status"></p>
   </div>
   <div class="card">
@@ -237,6 +254,7 @@ export function renderOwnerInboxHtml(rawHandle?: string | null): string {
       document.getElementById('postage').value = (Number(s.settings.postageUsdc) / 1e6).toString();
       document.getElementById('auto').checked = !!s.settings.autoApproveReplied;
     }
+    document.getElementById('allowlist').textContent = (s.entries || []).map((e) => e.senderEmail).join(', ') || 'No free senders yet.';
     const m = await api('/api/email/inbox/' + HANDLE + '/owner-messages', { login });
     const list = document.getElementById('list');
     list.textContent = '';
