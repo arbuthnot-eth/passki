@@ -9,6 +9,7 @@ service PasskiService {
   rpc Health(HealthRequest) returns (HealthResponse);
   rpc Resolve(ResolveRequest) returns (ResolveResponse);
   rpc Quote(QuoteRequest) returns (QuoteResponse);
+  rpc Call(CallRequest) returns (CallResponse);
 }
 
 message HealthRequest {}
@@ -39,4 +40,19 @@ message QuoteResponse {
   string label = 2;
   string price_usd = 3;
   string currency = 4;
+}
+
+message CallRequest {
+  string name = 1;
+  string input_json = 2;
+  string payment_signature = 3;
+  string authorization = 4;
+}
+
+message CallResponse {
+  bool payment_required = 1;
+  int32 http_status = 2;
+  string challenge_json = 3;
+  string result_json = 4;
+  string receipt_json = 5;
 }

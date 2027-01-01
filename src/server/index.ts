@@ -76,6 +76,7 @@ interface Env {
   AI_DAILY_TOKENS_NAMED?: string;
   AI_DAILY_TOKENS_GLOBAL?: string;
   PASSKI_LICENSE_LEDGER?: DurableObjectNamespace<import('./agents/passki-license-ledger.js').PasskiLicenseLedger>;
+  PASSKI_CALLABLE_NAME?: DurableObjectNamespace<import('./agents/passki-callable-name.js').PasskiCallableName>;
   LICENSE_SUI_NETWORK?: string;
   EMAIL?: { send(message: unknown): Promise<{ messageId?: string } | void> };
   ULTRON_STEALTH_META_ADDRESS?: string;
@@ -1129,9 +1130,12 @@ async function _resolveAliasChains(env: Env, label: string): Promise<{ eth?: str
   if (!rec) return null;
   return { eth: rec.chains?.eth || rec.chains?.base || null, sol: rec.chains?.sol || null };
 }
-app.get('/api/capabilities.json', async () => {
+app.get('/api/capabilities.json', async (c) => {
   const { handleCapabilitiesRequest } = await import('./capabilities.js');
-  return handleCapabilitiesRequest();
+  const { callableStoreFromEnv, listCallableNames } = await import('./callable-names.js');
+  const store = await callableStoreFromEnv(c.env);
+  const names = store ? await listCallableNames(store) : [];
+  return handleCapabilitiesRequest(names);
 });
 app.get('/api/ai/v1/models', async (c) => {
   const { handleModelsRequest } = await import('./web4-open-models.js');
@@ -1260,6 +1264,65 @@ app.get('/pay-per-use', async (c) => {
   const { renderLicenseDemoHtml } = await import('./creator-license-page.js');
   const { licenseNet } = await import('./creator-license.js');
   return c.html(renderLicenseDemoHtml(licenseNet(c.env)));
+});
+
+// ── Callable names: paid POST /call/:name, owner settings, discovery ──
+async function _callableDeps(env: Env) {
+  const { callableStoreFromEnv } = await import('./callable-names.js');
+  const store = await callableStoreFromEnv(env);
+  if (!store) return null;
+  return {
+    store,
+    resolveName: (label: string) => _loginNameAddresses(env, label),
+  };
+}
+app.options('/call/*', () => new Response(null, { status: 204, headers: {
+  'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET, POST, OPTIONS',
+  'access-control-allow-headers': 'content-type, authorization, payment-signature, x-payment, x-passki-name, x-passki-address, x-passki-timestamp, x-passki-signature',
+  'access-control-expose-headers': 'payment-required, payment-response, www-authenticate, payment-receipt',
+} }));
+app.options('/api/call/*', () => new Response(null, { status: 204, headers: {
+  'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET, PUT, POST, OPTIONS',
+  'access-control-allow-headers': 'content-type',
+} }));
+app.get('/call/:name/settings', async (c) => {
+  const { normalizeCallableLabel } = await import('./callable-names.js');
+  const { renderCallableSettingsHtml } = await import('./callable-names-page.js');
+  const label = normalizeCallableLabel(c.req.param('name'));
+  if (!label) return c.text('Invalid name', 400);
+  return c.html(renderCallableSettingsHtml(label));
+});
+app.get('/call/:name', async (c) => {
+  const { handleCallSchema } = await import('./callable-names.js');
+  const deps = await _callableDeps(c.env);
+  if (!deps) return c.json({ error: 'Callable names unavailable' }, 503);
+  return handleCallSchema(c.req.raw, c.req.param('name'), c.env, deps);
+});
+app.post('/call/:name', async (c) => {
+  const { handleCallRequest } = await import('./callable-names.js');
+  const deps = await _callableDeps(c.env);
+  if (!deps) return c.json({ error: 'Callable names unavailable' }, 503);
+  const res = await handleCallRequest(c.req.raw, c.req.param('name'), c.env, deps);
+  res.headers.set('access-control-expose-headers', 'payment-required, payment-response, www-authenticate, payment-receipt');
+  return res;
+});
+app.get('/api/call/:name/challenge', async (c) => {
+  const { handleCallChallenge } = await import('./callable-names.js');
+  const deps = await _callableDeps(c.env);
+  if (!deps) return c.json({ error: 'Callable names unavailable' }, 503);
+  return handleCallChallenge(c.req.param('name'), deps);
+});
+app.get('/api/call/:name/config', async (c) => {
+  const { handleCallableConfigGet } = await import('./callable-names.js');
+  const deps = await _callableDeps(c.env);
+  if (!deps) return c.json({ error: 'Callable names unavailable' }, 503);
+  return handleCallableConfigGet(c.req.raw, c.req.param('name'), c.env, deps);
+});
+app.put('/api/call/:name/config', async (c) => {
+  const { handleCallableConfigPut } = await import('./callable-names.js');
+  const deps = await _callableDeps(c.env);
+  if (!deps) return c.json({ error: 'Callable names unavailable' }, 503);
+  return handleCallableConfigPut(c.req.raw, c.req.param('name'), c.env, deps);
 });
 
 app.get('/api/pq/name/:name', async (c) => {
@@ -1806,9 +1869,12 @@ app.get('/manifesto', async () => {
   });
 });
 
-app.get('/llms.txt', async () => {
+app.get('/llms.txt', async (c) => {
   const { renderLlmsTxt } = await import('./handle-profile.js');
-  return new Response(renderLlmsTxt(), {
+  const { callableStoreFromEnv, listCallableNames } = await import('./callable-names.js');
+  const store = await callableStoreFromEnv(c.env);
+  const names = store ? await listCallableNames(store) : [];
+  return new Response(renderLlmsTxt(names), {
     status: 200,
     headers: {
       'content-type': 'text/plain; charset=utf-8',
@@ -1818,9 +1884,12 @@ app.get('/llms.txt', async () => {
   });
 });
 
-app.get('/.well-known/llms.txt', async () => {
+app.get('/.well-known/llms.txt', async (c) => {
   const { renderLlmsTxt } = await import('./handle-profile.js');
-  return new Response(renderLlmsTxt(), {
+  const { callableStoreFromEnv, listCallableNames } = await import('./callable-names.js');
+  const store = await callableStoreFromEnv(c.env);
+  const names = store ? await listCallableNames(store) : [];
+  return new Response(renderLlmsTxt(names), {
     status: 200,
     headers: {
       'content-type': 'text/plain; charset=utf-8',
@@ -2220,7 +2289,10 @@ app.get('/u/:handle', async (c) => {
   if (!data) return c.redirect('/', 302);
   const priv = await privatePay(c, data);
   const tvSessionId = c.req.query('tv') || null;
-  return new Response(renderHandleProfileHtml(priv.data, null, { tvSessionId }), {
+  const { callableStoreFromEnv, listCallableNames } = await import('./callable-names.js');
+  const store = await callableStoreFromEnv(c.env);
+  const callable = store ? (await listCallableNames(store)).find((n) => n.label === data.label) ?? null : null;
+  return new Response(renderHandleProfileHtml(priv.data, null, { tvSessionId, callable }), {
     status: 200,
     headers: {
       'content-type': 'text/html; charset=utf-8',
@@ -4103,6 +4175,21 @@ export default {
           const rec = await lookupSuinsName(label).catch(() => null);
           return rec ? [rec.owner, rec.target].filter((a): a is string => !!a) : [];
         },
+        callName: async (req) => {
+          const { handleCallRequest, callableStoreFromEnv } = await import('./callable-names.js');
+          const store = await callableStoreFromEnv(env);
+          if (!store) return { status: 503, body: JSON.stringify({ error: 'Callable names unavailable' }) };
+          const headers = new Headers({ 'content-type': 'application/json' });
+          if (req.paymentSignature) headers.set('payment-signature', req.paymentSignature);
+          if (req.authorization) headers.set('authorization', req.authorization);
+          const http = await handleCallRequest(
+            new Request(`https://passki.xyz/call/${req.name}`, { method: 'POST', headers, body: req.inputJson || '{}' }),
+            req.name,
+            env,
+            { store, resolveName: (label) => _loginNameAddresses(env, label) },
+          );
+          return { status: http.status, body: await http.text() };
+        },
       });
     }
     // Keep apex passki.xyz / www.passki.xyz / devnet root HTML served directly
@@ -4162,3 +4249,4 @@ export { IntentRegistry } from './agents/intent-registry.js';
 export { PasskiX402Hub } from './agents/passki-x402-hub.js';
 export { PasskiAiAgent } from './agents/passki-ai-agent.js';
 export { PasskiLicenseLedger } from './agents/passki-license-ledger.js';
+export { PasskiCallableName } from './agents/passki-callable-name.js';

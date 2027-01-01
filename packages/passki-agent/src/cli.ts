@@ -1434,6 +1434,22 @@ async function main() {
       out({ status: r.status, paidWith: r.digest, ...r.data });
       return;
     }
+    case 'call': {
+      const asName = flag('as') ?? positional[1];
+      const target = flag('as') ? positional[1] : positional[2];
+      const inputRaw = flag('as') ? positional[2] : positional[3];
+      if (!asName || !target) die('usage: passki-agent call <name> <input> --as <agent>   (verifies payeeBinding before paying)');
+      const agent = load(asName);
+      let input: unknown = {};
+      if (inputRaw) {
+        try { input = JSON.parse(inputRaw); } catch { input = { prompt: inputRaw }; }
+      }
+      const { callCallableName } = await import('./call.js');
+      const r = await callCallableName(agent, target, input, { api, maxPriceUsd: flag('max-price-usd') ? Number(flag('max-price-usd')) : undefined });
+      out({ status: r.status, paidWith: r.digest, ...(r.data && typeof r.data === 'object' ? r.data as Record<string, unknown> : { body: r.data }) });
+      if (r.status !== 200) process.exit(1);
+      return;
+    }
     case 'pq-bind': {
       if (!positional[1]) die('usage: passki-agent pq-bind <agent>   (binds the agent\'s ML-DSA-65 key to its .passki.eth name, for KYA)');
       const agent = load(positional[1]);
@@ -1476,6 +1492,7 @@ async function main() {
   ai <name> "<prompt>" [--model id] [--json]    open-model chat, metered under the name
   ai-usage <name>                               today's tokens + receipts
   pay <name> <url> [--max-mist N]               pay an x402 price in SUI (cap: 0.1 SUI), get the item
+  call <name> <input> --as <agent>              call a paid name after verifying payeeBinding
 
   init <name> [--dev | --parent P] [--check-funds] [--no-claim]
                                                 one command: key + name (+ dWallet funding hint) + MCP config to paste

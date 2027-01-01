@@ -2,7 +2,18 @@
 
 Strangers pay a small USDC postage to land in a Passki inbox. Approved senders, allowlisted domains, `*.passki.eth` names, and contacts the owner has replied to get through free. If the owner replies to a paid message, the postage is credited back to the sender.
 
-Email Routing stays **off** until passki.xyz is ready to receive mail. Do not turn it on as part of this change. Tests never send real email.
+This change does not add Email Routing rules. Leave the catch-all off until passki.xyz is ready to receive inbox mail. Tests never send real email.
+
+## Cloudflare setup (one time)
+
+The Worker declares `"send_email": [{ "name": "EMAIL" }]`. Wrangler accepts that binding without the domain being onboarded, and `npx wrangler deploy --dry-run` packages it. A send fails until the domain is onboarded. The Worker then reports `sending not enabled` and does not crash.
+
+1. In the Cloudflare dashboard, open **Compute → Email Service → Email Sending**.
+2. Choose **Onboard Domain** and select `passki.xyz`.
+3. Confirm the DNS records Cloudflare adds: MX and SPF on `cf-bounce.passki.xyz`, DKIM on `cf-bounce._domainkey.passki.xyz`, and DMARC on `_dmarc.passki.xyz` only if that record is missing.
+4. Wait until the domain shows as ready, then send a bond reply.
+
+Do not turn on the Email Routing catch-all as part of this setup. Sending and routing are separate.
 
 This builds on the email send binding, DMARC sender identity, and owner-only bonds from the email-service work. Bonds are payable only to the name's owner.
 

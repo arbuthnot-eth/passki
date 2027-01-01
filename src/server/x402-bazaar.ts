@@ -101,7 +101,7 @@ export function bazaarForHttp(opts: {
 export function methodFromResourceUrl(resourceUrl: string, fallback = 'GET'): string {
   try {
     const path = new URL(resourceUrl).pathname;
-    if (path.startsWith('/api/ai/') || path.startsWith('/api/search/') || path.startsWith('/api/mint/')) return 'POST';
+    if (path.startsWith('/api/ai/') || path.startsWith('/api/search/') || path.startsWith('/api/mint/') || path.startsWith('/call/')) return 'POST';
   } catch { /* keep fallback */ }
   return fallback;
 }

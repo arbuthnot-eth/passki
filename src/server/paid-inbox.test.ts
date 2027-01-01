@@ -233,5 +233,24 @@ describe('advertise and keep routing off', () => {
     expect(docs).toContain('Email Routing');
     expect(readFileSync(new URL('../../wrangler.jsonc', import.meta.url), 'utf8')).not.toMatch(/email.?routing/i);
     expect(readFileSync(new URL('../../wrangler.jsonc', import.meta.url), 'utf8')).toContain('/pay/email');
+    expect(readFileSync(new URL('../../wrangler.jsonc', import.meta.url), 'utf8')).toContain('/call/*');
+    expect(llms).toContain('/call/');
+    expect(CAPABILITIES.some((c) => c.id === 'x402.callable-names')).toBe(true);
+    expect(docs).toContain('Onboard Domain');
+    expect(docs).toContain('sending not enabled');
+  });
+
+  test('a missing or not-yet-onboarded send binding reports sending not enabled', async () => {
+    const { createCloudflareEmailSender, EMAIL_SENDING_NOT_ENABLED } = await import('./agents/email-paywall.js');
+    expect(EMAIL_SENDING_NOT_ENABLED).toBe('sending not enabled');
+    const sender = createCloudflareEmailSender({
+      send: async () => {
+        const err = new Error('domain not configured') as Error & { code: string };
+        err.code = 'E_SENDER_DOMAIN_NOT_CONFIGURED';
+        throw err;
+      },
+    } as never);
+    await expect(sender.send({ from: 'alice@passki.xyz', to: 'bob@example.com', subject: 'Hi', text: 'hello' }))
+      .rejects.toThrow(EMAIL_SENDING_NOT_ENABLED);
   });
 });

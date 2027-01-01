@@ -365,22 +365,43 @@ export interface PasskiEmailSender {
   send(message: OutboundEmailMessage): Promise<{ messageId?: string } | void>;
 }
 
+/** Reported when the Worker has no send binding, or passki.xyz is not onboarded for Email Sending. */
+export const EMAIL_SENDING_NOT_ENABLED = 'sending not enabled';
+
+const EMAIL_SENDING_NOT_READY = new Set([
+  'E_SENDER_DOMAIN_NOT_CONFIGURED',
+  'E_SENDER_DOMAIN_NOT_AVAILABLE',
+  'E_EMAIL_SENDING_NOT_READY',
+]);
+
+export function emailSendingNotEnabled(err: unknown): boolean {
+  if (err instanceof Error && err.message === EMAIL_SENDING_NOT_ENABLED) return true;
+  const code = err && typeof err === 'object' && 'code' in err ? String((err as { code?: unknown }).code ?? '') : '';
+  return EMAIL_SENDING_NOT_READY.has(code);
+}
+
 /**
  * Wraps Cloudflare Workers Email Service `env.EMAIL` (`SendEmail` binding).
+ * A domain that is not onboarded fails the send, not the Worker deploy.
  */
 export function createCloudflareEmailSender(binding: SendEmail): PasskiEmailSender {
   return {
     async send(message: OutboundEmailMessage): Promise<{ messageId?: string }> {
-      const result = await binding.send({
-        from: message.from,
-        to: message.to,
-        subject: message.subject,
-        text: message.text,
-        ...(message.html ? { html: message.html } : {}),
-        ...(message.headers ? { headers: message.headers } : {}),
-        ...(message.replyTo ? { replyTo: message.replyTo } : {}),
-      });
-      return { messageId: result?.messageId };
+      try {
+        const result = await binding.send({
+          from: message.from,
+          to: message.to,
+          subject: message.subject,
+          text: message.text,
+          ...(message.html ? { html: message.html } : {}),
+          ...(message.headers ? { headers: message.headers } : {}),
+          ...(message.replyTo ? { replyTo: message.replyTo } : {}),
+        });
+        return { messageId: result?.messageId };
+      } catch (err) {
+        if (emailSendingNotEnabled(err)) throw new Error(EMAIL_SENDING_NOT_ENABLED);
+        throw err;
+      }
     },
   };
 }
@@ -1251,7 +1272,7 @@ export class EmailPaywallEngine {
       await this.emailSender.send(reply);
     } catch (err) {
       // Nobody would ever pay a bond they never heard about, so the email isn't kept.
-      console.error('[email] bond reply not sent:', (err as { code?: string })?.code, err);
+      console.error('[email] bond reply not sent:', emailSendingNotEnabled(err) ? EMAIL_SENDING_NOT_ENABLED : ((err as { code?: string })?.code ?? 'send failed'));
       this.sql.exec(`DELETE FROM email_messages WHERE id = ?`, bondId);
       return { action: 'rejected', reason: 'reply_not_sent', auth };
     }

@@ -95,7 +95,7 @@ export interface PasskiHubEnv {
 }
 
 const missingEmailBinding: PasskiEmailSender = {
-  send() { throw new Error('EMAIL binding is not configured'); },
+  send() { throw new Error('sending not enabled'); },
 };
 
 export class PasskiX402Hub extends DurableObject<PasskiHubEnv> {

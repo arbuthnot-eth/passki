@@ -37,7 +37,7 @@
     "directory": "public",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/", "/u/*", "/@*", "/check", "/check/*", "/ai", "/pay-per-use", "/pay/email", "/pay/email/*", "/tv/*", "/manifesto", "/developers", "/demo", "/partners", "/privacy", "/brave", "/spend", "/spend/*", "/inbox", "/inbox/*", "/llms.txt", "/agents/*", "/agent-human/*", "/api/*", "/mcp", "/ens-resolver/*", "/squids", "/sitemap.xml", "/robots.txt", "/.well-known/*", "/tip", "/passki.v1.PasskiService/*", "/passki.proto"]
+    "run_worker_first": ["/", "/u/*", "/@*", "/check", "/check/*", "/ai", "/pay-per-use", "/pay/email", "/pay/email/*", "/call/*", "/tv/*", "/manifesto", "/developers", "/demo", "/partners", "/privacy", "/brave", "/spend", "/spend/*", "/inbox", "/inbox/*", "/llms.txt", "/agents/*", "/agent-human/*", "/api/*", "/mcp", "/ens-resolver/*", "/squids", "/sitemap.xml", "/robots.txt", "/.well-known/*", "/tip", "/passki.v1.PasskiService/*", "/passki.proto"]
   },
 
   // Cloudflare Workers AI — open-weight models for /api/ai/v1 (metered by PasskiAiAgent)
@@ -49,7 +49,7 @@
     "binding": "AI"
   },
 
-  // Cloudflare Email Service. passki.xyz must be onboarded for Email Sending, or every send fails.
+  // Cloudflare Email Service. The binding deploys before passki.xyz is onboarded; sends then report "sending not enabled". See docs/paid-inbox.md.
   "send_email": [{ "name": "EMAIL" }],
 
   // Durable Objects
@@ -114,6 +114,10 @@
       {
         "name": "PASSKI_LICENSE_LEDGER",
         "class_name": "PasskiLicenseLedger"
+      },
+      {
+        "name": "PASSKI_CALLABLE_NAME",
+        "class_name": "PasskiCallableName"
       },
       {
         "name": "AggronBatcher",
@@ -250,11 +254,15 @@
       "tag": "v27",
       "new_sqlite_classes": ["BattleworldArena"]
     },
-    {
-      // Battleworld is dropped. v27 already ran in production, so this tag deletes the class.
-      "tag": "v28",
-      "deleted_classes": ["BattleworldArena"]
-    }
+      {
+        // Battleworld is dropped. v27 already ran in production, so this tag deletes the class.
+        "tag": "v28",
+        "deleted_classes": ["BattleworldArena"]
+      },
+      {
+        "tag": "v29",
+        "new_sqlite_classes": ["PasskiCallableName"]
+      }
   ],
 
   // Cron Triggers. Every 10 minutes the worker's scheduled() handler
