@@ -2139,6 +2139,7 @@ export function renderLlmsTxt(callableNames: Array<{ label: string; description:
 - x402 v2 402 challenges include \`extensions.bazaar\` discovery metadata and, when \`payTo\` belongs to a Passki palias, \`accepts[].extra.palias\` / \`payeeBinding\` so agents can verify the payee before signing (\`verifyX402Payee\`)
 - x402 auto-discovery manifest: \`GET https://passki.xyz/.well-known/x402.json\`
 - Paid x402 inbox: \`{handle}@passki.xyz\` — strangers pay USDC postage at \`https://passki.xyz/pay/email/{bondId}\`. Agents read \`X-Passki-X402\`, check \`payeeBinding\`, pay, and POST \`/api/email/bond/release\`. If the owner replies, postage is credited back. CLI: \`passki-agent inbox-pay <agent> <bondId>\`. Email Routing stays off until mail is ready.
+- Passkey-signed spend mandates: \`https://passki.xyz/mandates\` · \`GET /api/mandates/agent/{agent}\` · \`POST /api/mandates/check\` · \`passki-agent mandate show|check\`
 - Manifesto & Roadmap: \`https://passki.xyz/manifesto\`
 - Verified-human retention receipts (passkey views, episode-2 return ranking, Wilson lower bound): \`https://passki.xyz/shows\`, \`GET https://passki.xyz/api/shows/leaderboard\`, \`GET https://passki.xyz/api/shows/{seriesId}/stats\`, embed \`https://passki.xyz/shows.js\`
 ${callableBlock}

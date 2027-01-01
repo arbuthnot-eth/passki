@@ -54,6 +54,10 @@ const EVaultNotEmpty: u64 = 18;
 const ENotHeirOrAgent: u64 = 19;
 const ESpendLogFull: u64 = 20;
 const EBadHeirObject: u64 = 21;
+const EOverTotalCap: u64 = 22;
+const EMandateAlreadyBound: u64 = 23;
+const ECategoryNotAllowed: u64 = 24;
+const EEmptyMandateHash: u64 = 25;
 
 const MAX_SPEND_TICKS: u64 = 64;
 
@@ -93,6 +97,14 @@ public struct AgentVault has key {
     pay_to: VecSet<address>,
     frozen: bool,
     revoked: bool,
+    /// Lifetime cap in base units of the vault coin. 0 = no extra total cap (window still applies).
+    total_cap: u64,
+    /// Sum of every successful spend, checked against `total_cap` when that cap is set.
+    spent_total: u64,
+    /// SHA-256 of the passkey-signed spend mandate. Empty until the heir binds one.
+    mandate_hash: vector<u8>,
+    /// If non-empty, `spend_in_category` requires the category to be a member.
+    categories: VecSet<vector<u8>>,
     /// True rolling-window spend log (not a fixed window that resets).
     spend_log: vector<SpendTick>,
     /// `TypeName` → `Balance<T>`
@@ -234,6 +246,10 @@ public fun create(
         pay_to: allow,
         frozen: false,
         revoked: false,
+        total_cap: 0,
+        spent_total: 0,
+        mandate_hash: vector[],
+        categories: vec_set::empty(),
         spend_log: vector[],
         balances: bag::new(ctx),
         cap_count: 0,
@@ -322,6 +338,7 @@ public fun spend<T>(
     if (!vault.pay_to.is_empty()) {
         assert!(vault.pay_to.contains(&recipient), ERecipientNotAllowed);
     };
+    assert_total_cap(vault, amount);
 
     let now = clock.timestamp_ms();
     let spent_in_window = record_spend(vault, amount, now);
@@ -614,6 +631,58 @@ public fun pay_to_allowed(vault: &AgentVault, recipient: address): bool {
     vault.pay_to.is_empty() || vault.pay_to.contains(&recipient)
 }
 
+public fun total_cap(vault: &AgentVault): u64 { vault.total_cap }
+public fun spent_total(vault: &AgentVault): u64 { vault.spent_total }
+public fun mandate_hash(vault: &AgentVault): vector<u8> { vault.mandate_hash }
+
+public fun category_allowed(vault: &AgentVault, category: vector<u8>): bool {
+    vault.categories.is_empty() || vault.categories.contains(&category)
+}
+
+/// Heir binds a passkey-signed mandate: lifetime cap, optional category allowlist, mandate hash.
+/// Caps, expiry, payee allowlist and revocation stay enforced by `spend` as before.
+public fun bind_mandate(
+    vault: &mut AgentVault,
+    heir_alias: &PasskiAlias,
+    mandate_hash: vector<u8>,
+    total_cap: u64,
+    categories: vector<vector<u8>>,
+    ctx: &TxContext,
+) {
+    assert_heir_object(vault, heir_alias);
+    assert_heir_controller(heir_alias, ctx.sender());
+    assert!(vault.mandate_hash.is_empty(), EMandateAlreadyBound);
+    assert!(!mandate_hash.is_empty(), EEmptyMandateHash);
+    assert!(total_cap > 0, EInvalidPolicy);
+    vault.mandate_hash = mandate_hash;
+    vault.total_cap = total_cap;
+    let mut i = 0;
+    let n = categories.length();
+    while (i < n) {
+        let cat = *categories.borrow(i);
+        if (!cat.is_empty() && !vault.categories.contains(&cat)) {
+            vault.categories.insert(cat);
+        };
+        i = i + 1;
+    };
+}
+
+/// Same as `spend`, plus the mandate category allowlist when one is bound.
+public fun spend_in_category<T>(
+    vault: &mut AgentVault,
+    heir_alias: &PasskiAlias,
+    amount: u64,
+    recipient: address,
+    category: vector<u8>,
+    clock: &Clock,
+    ctx: &mut TxContext,
+) {
+    if (!vault.categories.is_empty()) {
+        assert!(vault.categories.contains(&category), ECategoryNotAllowed);
+    };
+    spend<T>(vault, heir_alias, amount, recipient, clock, ctx);
+}
+
 // ─── Internals ───────────────────────────────────────────────────────
 
 fun balance_key<T>(): TypeName {
@@ -696,6 +765,12 @@ fun take_balance_to<T>(
     transfer::public_transfer(coin::from_balance(out, ctx), to);
 }
 
+fun assert_total_cap(vault: &AgentVault, amount: u64) {
+    if (vault.total_cap > 0) {
+        assert!(vault.spent_total + amount <= vault.total_cap, EOverTotalCap);
+    };
+}
+
 fun record_spend(vault: &mut AgentVault, amount: u64, now: u64): u64 {
     let window_ms = vault.window_ms;
     let window_limit = vault.window_limit;
@@ -704,6 +779,7 @@ fun record_spend(vault: &mut AgentVault, amount: u64, now: u64): u64 {
     assert!(live + amount <= window_limit, EOverWindowLimit);
     assert!(vault.spend_log.length() < MAX_SPEND_TICKS, ESpendLogFull);
     vault.spend_log.push_back(SpendTick { at_ms: now, amount });
+    vault.spent_total = vault.spent_total + amount;
     live + amount
 }
 
@@ -723,6 +799,10 @@ fun destroy_empty(vault: AgentVault) {
         pay_to: _,
         frozen: _,
         revoked: _,
+        total_cap: _,
+        spent_total: _,
+        mandate_hash: _,
+        categories: _,
         spend_log: _,
         balances,
         cap_count: _,

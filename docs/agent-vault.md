@@ -4,7 +4,8 @@
 `PasskiAlias`. The agent's own address never holds the funds:
 
 - **Heir controllers** create the vault for an agent with a lease, a hard TTL, a rolling spend window, a window limit,
-  a per-payment cap and an optional payTo allowlist. They can deposit, `freeze_vault` / `unfreeze_vault`,
+  a per-payment cap and an optional payTo allowlist. They can deposit, `bind_mandate` (lifetime total cap, mandate
+  hash, optional category allowlist), `freeze_vault` / `unfreeze_vault`,
   `revoke_agent`, `reclaim` / `reclaim_all` (paid to the alias's current primary) and `retire` an empty vault.
 - **Agent** may only `spend` (within the caps, window and allowlist) and `heartbeat` its lease. A heartbeat never
   extends `expires_ms`.

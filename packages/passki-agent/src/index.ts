@@ -106,6 +106,7 @@ export { isPasskiHost, kyaSigningFetch } from './kya-fetch.js';
 export * from './agent-card.js'; // usdToMicroUsd (number) is the SDK name
 export * from './agent-recourse.js';
 export * from './agent-human.js';
+export * from './mandate.js';
 export * from './receipt-log.js';
 export { verifyCheckpoint, verifyReceiptProof, type ReceiptLogCheckpoint, type ReceiptProof, type SignedCheckpoint } from './receipt-log-core.js';
 
@@ -848,6 +849,12 @@ export class PasskiAgent {
       const f = opts.fetch ?? fetch;
       const first = await f(url, init);
       if (first.status === 402) {
+        const { readSuiPayChallenge } = await import('./suipay.js');
+        const offer = readSuiPayChallenge(first.clone(), cfg.deployment);
+        if (offer) {
+          const { assertPaymentWithinMandate } = await import('./mandate.js');
+          await assertPaymentWithinMandate(this, { url, amount: offer.amount, asset: 'USDC', payTo: offer.payTo }, { fetch: opts.fetch });
+        }
         const r = await suiPayFetch(url, init, opts.maxPriceUsd != null && cfg.maxPriceUsd == null ? { ...cfg, maxPriceUsd: opts.maxPriceUsd } : cfg, {
           getSuiUsdPrice: opts.getSuiUsdPrice,
           address: payer.address,
@@ -888,6 +895,12 @@ export class PasskiAgent {
     const first = await rf(url, init);
     let settled: Awaited<ReturnType<typeof suiPayFetch>> = null;
     if (first.status === 402 && cfg && (cfg.grantId || cfg.allowDirect)) {
+      const { readSuiPayChallenge } = await import('./suipay.js');
+      const offer = readSuiPayChallenge(first.clone(), cfg.deployment);
+      if (offer) {
+        const { assertPaymentWithinMandate } = await import('./mandate.js');
+        await assertPaymentWithinMandate(this, { url, amount: offer.amount, asset: 'USDC', payTo: offer.payTo }, { fetch: opts.fetch });
+      }
       settled = await suiPayFetch(url, init, opts.maxPriceUsd != null && cfg.maxPriceUsd == null ? { ...cfg, maxPriceUsd: opts.maxPriceUsd } : cfg, {
         getSuiUsdPrice: opts.getSuiUsdPrice,
         address: signer.address,
@@ -1006,16 +1019,22 @@ export class PasskiAgent {
     normalizeMaxPriceUsd(opts.maxPriceUsd);
     const rc = resolveWalrusReceiptOption(opts.walrusReceipt);
     const evmAccount = this.#evmAccount(opts.evmKey);
+    const innerPay = opts.pay ?? ((c: X402Choice) => this.sendX402Payment(c, { fullnodeUrl: opts.fullnodeUrl }));
+    const pay = async (c: X402Choice) => {
+      const { assertPaymentWithinMandate } = await import('./mandate.js');
+      await assertPaymentWithinMandate(this, { url, amount: c.amount, asset: c.kind, payTo: c.payTo }, { fetch: opts.fetch });
+      return innerPay(c);
+    };
     const run = (f?: typeof fetch) => evmAccount || opts.retryPayment !== undefined
       ? x402FetchMultiChain(url, init, {
         fetch: f ?? opts.fetch, prefer: opts.prefer, maxPrice: opts.maxPrice, maxPriceUsd: opts.maxPriceUsd, getSuiUsdPrice: opts.getSuiUsdPrice, retryDelayMs: opts.retryDelayMs,
-        onPaying: opts.onPaying, pay: opts.pay ?? ((c) => this.sendX402Payment(c, { fullnodeUrl: opts.fullnodeUrl })),
+        onPaying: opts.onPaying, pay,
         signHeaders: this.name ? (payment) => this.aiHeaders(payment) : undefined,
         evmAccount, preferNetwork: opts.preferNetwork, retryPayment: opts.retryPayment,
       })
       : x402Fetch(url, init, {
         fetch: f ?? opts.fetch, prefer: opts.prefer, maxPrice: opts.maxPrice, maxPriceUsd: opts.maxPriceUsd, getSuiUsdPrice: opts.getSuiUsdPrice, retryDelayMs: opts.retryDelayMs,
-        onPaying: opts.onPaying, pay: opts.pay ?? ((c) => this.sendX402Payment(c, { fullnodeUrl: opts.fullnodeUrl })),
+        onPaying: opts.onPaying, pay,
         signHeaders: this.name ? (payment) => this.aiHeaders(payment) : undefined,
       });
     if (rc) {

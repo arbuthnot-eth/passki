@@ -1,5 +1,6 @@
 import type { AnchoredBatchRecord } from '../receipt-batch-anchor.js';
 import { AgentHumanStore, type HumanLinkRequest } from '../agent-human.js';
+import { SpendMandateStore, MandateIndexStore, type SpendMandateRecord } from '../spend-mandate.js';
 import { ReceiptLogStore, type LogEntry } from '../receipt-log.js';
 import {
   SqlShowsStore,
@@ -994,6 +995,26 @@ export class PasskiX402Hub extends DurableObject<PasskiHubEnv> {
   async agentHumanApprove(i: { linkId: string; credentialId: string; publicKey: string; nowIso: string }) { return this.agentHumans.approve(i); }
   async agentHumanGetLink(label: string) { return this.agentHumans.getLink(label); }
   async agentHumanUnlink(label: string, approvedAt: string) { return this.agentHumans.unlink(label, approvedAt); }
+
+  // ── Passkey-signed spend mandates, keyed by owner palias ("mandate:<owner>") plus "mandate-index" ──
+
+  private _spendMandates: SpendMandateStore | null = null;
+  private get spendMandates(): SpendMandateStore { return (this._spendMandates ??= new SpendMandateStore(this.ctx.storage.sql as never)); }
+  private _mandateIndex: MandateIndexStore | null = null;
+  private get mandateIndex(): MandateIndexStore { return (this._mandateIndex ??= new MandateIndexStore(this.ctx.storage.sql as never)); }
+  async mandateGetPasskey(ownerLabel: string) { return this.spendMandates.getPasskey(ownerLabel); }
+  async mandatePutPasskey(ownerLabel: string, credentialId: string, publicKey: string, nowIso: string) { return this.spendMandates.putPasskey(ownerLabel, credentialId, publicKey, nowIso); }
+  async mandateNonceUsed(nonce: string) { return this.spendMandates.nonceUsed(nonce); }
+  async mandateCreate(rec: SpendMandateRecord, nowIso: string) { return this.spendMandates.create(rec, nowIso); }
+  async mandateListByOwner(ownerLabel: string) { return this.spendMandates.listByOwner(ownerLabel); }
+  async mandateGet(mandateId: string) { return this.spendMandates.get(mandateId); }
+  async mandateActiveForAgent(agentLabel: string) { return this.spendMandates.activeForAgent(agentLabel); }
+  async mandateTicks(mandateId: string, sinceMs: number) { return this.spendMandates.ticks(mandateId, sinceMs); }
+  async mandateRevoke(mandateId: string, ownerLabel: string, nowIso: string) { return this.spendMandates.revoke(mandateId, ownerLabel, nowIso); }
+  async mandateRecordSpend(mandateId: string, amount: string, nowMs: number) { return this.spendMandates.recordSpend(mandateId, amount, nowMs); }
+  async mandateIndexBind(agentLabel: string, ownerLabel: string, mandateId: string) { return this.mandateIndex.bind(agentLabel, ownerLabel, mandateId); }
+  async mandateIndexLookup(agentLabel: string) { return this.mandateIndex.lookup(agentLabel); }
+  async mandateIndexUnbind(agentLabel: string, mandateId: string) { return this.mandateIndex.unbind(agentLabel, mandateId); }
 
   // ── Ephemeral $-capped agent cards + passkey step-up (src/server/agent-card.ts) ──
   // Reuses this DO's SQLite storage on the dedicated "agent-cards" instance.

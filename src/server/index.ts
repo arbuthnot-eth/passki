@@ -286,7 +286,7 @@ app.use('*', async (c, next) => {
     `connect-src 'self' https://*.sui.io https://rpc-mainnet.suiscan.xyz https://sui-rpc.publicnode.com https://rpc.ankr.com https://*.blockvision.org https://*.walrus.space https://*.h2o-nodes.com https://*.mirai.cloud https://walrus-aggregator.stakely.io https://walrus-mainnet-aggregator.nami.cloud https://sui-walrus-mainnet-aggregator.bwarelabs.com ${WAAP_CONNECT}`,
     `frame-src 'self' ${WAAP_FRAME}`,
     // An approval page must never sit inside another page.
-    c.req.path.startsWith('/agent-human/') ? "frame-ancestors 'none'" : "frame-ancestors 'self' https://*.sui.ski https://*.passki.xyz",
+    c.req.path.startsWith('/agent-human/') || c.req.path === '/mandates' ? "frame-ancestors 'none'" : "frame-ancestors 'self' https://*.sui.ski https://*.passki.xyz",
     "base-uri 'self'",
     `form-action 'self' ${OAUTH_FORMS}`,
   ].join('; '));
@@ -1162,6 +1162,7 @@ app.post('/api/ai/v1/openrouter/deepseek-v4.1-flash-1214', async (c) => {
     resolveName: (label) => _loginNameAddresses(c.env, label),
     resolveBasePayTo: () => _payoutBaseAddress(c.env),
     declaredAgent: verifiedAgentName(kya),
+    mandates: _spendMandateDeps(c.env),
   }));
 });
 app.get('/api/ai/v1/openrouter/deepseek-v4.1-flash-1214/pass', async (c) => {
@@ -1170,9 +1171,12 @@ app.get('/api/ai/v1/openrouter/deepseek-v4.1-flash-1214/pass', async (c) => {
 });
 app.post('/api/ai/v1/openrouter/deepseek-v4.1-flash-1214/pass/:hash', async (c) => {
   const { handleBuyPass } = await import('./openrouter-suipay.js');
-  return _aiBoundary(c, () => handleBuyPass(c.req.raw, c.env, {
+  const { verifiedAgentName } = await import('./ai-boundary-kya.js');
+  return _aiBoundary(c, (kya) => handleBuyPass(c.req.raw, c.env, {
     resolveName: (label) => _loginNameAddresses(c.env, label),
     resolveBasePayTo: () => _payoutBaseAddress(c.env),
+    declaredAgent: verifiedAgentName(kya),
+    mandates: _spendMandateDeps(c.env),
   }));
 });
 app.post('/api/ai/v1/openrouter/deepseek-v4.1-flash-1214/pass/:hash/bat', async (c) => {
@@ -1192,6 +1196,7 @@ app.post('/api/ai/v1/openrouter/chat/completions', async (c) => {
     resolveName: (label) => _loginNameAddresses(c.env, label),
     resolveBasePayTo: () => _payoutBaseAddress(c.env),
     declaredAgent: verifiedAgentName(kya),
+    mandates: _spendMandateDeps(c.env),
   }));
 });
 app.get('/api/ai/v1/openrouter/*', async (c) => {
@@ -1209,6 +1214,7 @@ app.post('/api/ai/v1/openrouter/*', async (c) => {
     resolveName: (label) => _loginNameAddresses(c.env, label),
     resolveBasePayTo: () => _payoutBaseAddress(c.env),
     declaredAgent: verifiedAgentName(kya),
+    mandates: _spendMandateDeps(c.env),
   }, slug));
 });
 app.get('/api/ai/v1/bat/status', async (c) => {
@@ -1256,6 +1262,7 @@ app.get('/api/license/:creator/:item', async (c) => {
   const { handleLicenseRequest } = await import('./creator-license.js');
   const res = await handleLicenseRequest(c.req.raw, c.req.param('creator').toLowerCase(), c.req.param('item'), c.env, {
     resolveName: (label) => _loginNameAddresses(c.env, label),
+    mandates: _spendMandateDeps(c.env),
   });
   res.headers.set('access-control-expose-headers', 'payment-required, payment-response, www-authenticate, payment-receipt');
   return res;
@@ -1318,6 +1325,7 @@ async function _callableDeps(env: Env) {
   return {
     store,
     resolveName: (label: string) => _loginNameAddresses(env, label),
+    mandates: _spendMandateDeps(env),
   };
 }
 app.options('/call/*', () => new Response(null, { status: 204, headers: {
@@ -1518,6 +1526,52 @@ app.post('/api/agent-human/request/view', async (c) => (await import('./agent-hu
 app.post('/api/agent-human/approve', async (c) => (await import('./agent-human.js')).handleHumanLinkApprove(c.req.raw, _agentHumanDeps(c.env)));
 app.post('/api/agent-human/unlink', async (c) => (await import('./agent-human.js')).handleHumanUnlink(c.req.raw, _agentHumanDeps(c.env)));
 app.get('/api/agent-human/agent/:name', async (c) => (await import('./agent-human.js')).handleHumanLinkGet(c.req.raw, c.req.param('name'), _agentHumanDeps(c.env)));
+// ── Passkey-signed spend mandates (passki-spend-mandate/v1) ──
+function _spendMandateDeps(env: Env): import('./spend-mandate.js').SpendMandateDeps {
+  const hub = env.PASSKI_X402_HUB;
+  const storeForOwner = hub ? (ownerLabel: string) => {
+    const stub = hub.get(hub.idFromName('mandate:' + ownerLabel));
+    return {
+      getPasskey: (o: string) => stub.mandateGetPasskey(o),
+      putPasskey: (o: string, id: string, key: string, now: string) => stub.mandatePutPasskey(o, id, key, now),
+      nonceUsed: (n: string) => stub.mandateNonceUsed(n),
+      create: (rec: import('./spend-mandate.js').SpendMandateRecord, now: string) => stub.mandateCreate(rec, now),
+      listByOwner: (o: string) => stub.mandateListByOwner(o),
+      get: (id: string) => stub.mandateGet(id),
+      activeForAgent: (a: string) => stub.mandateActiveForAgent(a),
+      ticks: (id: string, since: number) => stub.mandateTicks(id, since),
+      revoke: (id: string, o: string, now: string) => stub.mandateRevoke(id, o, now),
+      recordSpend: (id: string, amount: string, nowMs: number) => stub.mandateRecordSpend(id, amount, nowMs),
+    };
+  } : null;
+  const indexStub = hub ? hub.get(hub.idFromName('mandate-index')) : null;
+  return {
+    storeForOwner,
+    index: indexStub ? {
+      bind: (a, o, id) => indexStub.mandateIndexBind(a, o, id),
+      lookup: (a) => indexStub.mandateIndexLookup(a),
+      unbind: (a, id) => indexStub.mandateIndexUnbind(a, id),
+    } : null,
+    lookupPq: async (label: string) => {
+      const { record, pq } = await _pqLookupName(env, label);
+      return { claimed: !!record, pqAddress: pq?.address ?? null };
+    },
+    resolveName: (label: string) => _loginNameAddresses(env, label),
+  };
+}
+app.options('/api/mandates', async () => (await import('./spend-mandate.js')).mandateOptions());
+app.options('/api/mandates/*', async () => (await import('./spend-mandate.js')).mandateOptions());
+app.post('/api/mandates/challenge', async (c) => (await import('./spend-mandate.js')).handleMandateChallenge(c.req.raw, _spendMandateDeps(c.env)));
+app.post('/api/mandates', async (c) => (await import('./spend-mandate.js')).handleMandateCreate(c.req.raw, _spendMandateDeps(c.env)));
+app.post('/api/mandates/check', async (c) => (await import('./spend-mandate.js')).handleMandateCheck(c.req.raw, _spendMandateDeps(c.env)));
+app.get('/api/mandates/owner/:owner', async (c) => (await import('./spend-mandate.js')).handleMandateListOwner(c.req.raw, c.req.param('owner'), _spendMandateDeps(c.env)));
+app.get('/api/mandates/agent/:agent', async (c) => (await import('./spend-mandate.js')).handleMandateGetAgent(c.req.raw, c.req.param('agent'), _spendMandateDeps(c.env)));
+app.post('/api/mandates/:id/revoke', async (c) => (await import('./spend-mandate.js')).handleMandateRevoke(c.req.raw, c.req.param('id'), _spendMandateDeps(c.env)));
+app.get('/mandates', async (c) => {
+  const { renderMandatesPageHtml } = await import('./spend-mandate-page.js');
+  return c.html(renderMandatesPageHtml(), 200, { 'cache-control': 'no-store' });
+});
+
 app.get('/agent-human/:name', async (c) => {
   const { sanitizeAgentCardPaliasLabel } = await import('./agent-card.js');
   const label = sanitizeAgentCardPaliasLabel(c.req.param('name'));

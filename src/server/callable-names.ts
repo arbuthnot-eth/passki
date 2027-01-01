@@ -115,6 +115,7 @@ export interface CallableDeps {
   now?: () => number;
   answerAi?: (model: string, system: string, prompt: string) => Promise<string>;
   fetchForward?: (url: string, body: unknown) => Promise<{ ok: true; status: number; body: unknown } | { ok: false; error: string }>;
+  mandates?: import('./spend-mandate.js').SpendMandateDeps;
 }
 
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
@@ -358,6 +359,10 @@ async function finishPaid(
     resultSha256,
   };
   const receipt: CallableReceipt = { ...unsigned, signature: await signReceipt(unsigned, env) };
+  {
+    const { recordSignedAgentPayment } = await import('./spend-mandate.js');
+    await recordSignedAgentPayment(deps.mandates ?? null, { agentPalias: payment.agentName, amount: payment.paid.toString() });
+  }
   return json({ result: ran.result, receipt }, 200, {
     'PAYMENT-RESPONSE': b64encode(JSON.stringify({ success: true, network: payment.network, transaction: payment.digest, payer: payment.payer })),
   });
@@ -411,6 +416,14 @@ export async function handleCallRequest(request: Request, rawName: string, env: 
     if ('error' in suiPayParsed) return json({ ...challenge, error: suiPayParsed.error }, 402, challengeHeaders);
     const auth = await resolveWeb4Auth(request.headers, authHeader ?? '', deps.resolveName, deps.now?.());
     if (!auth.ok) return json({ error: auth.error }, auth.status);
+    {
+      const { enforceSignedAgentPayment } = await import('./spend-mandate.js');
+      const denied = await enforceSignedAgentPayment(deps.mandates ?? null, {
+        agentPalias: auth.auth.verifiedHandle, agentKeyId: auth.auth.verifiedAddress,
+        asset: 'USDC', amount: String(config.priceUsdcMicros), payee: `${label}.passki.eth`, category: 'call',
+      });
+      if (denied) return denied;
+    }
     let paidInfo: { digest: string; paid: bigint; payer: string } | null = null;
     const verified = await verifySuiPayPayment(
       authHeader,
@@ -455,6 +468,14 @@ export async function handleCallRequest(request: Request, rawName: string, env: 
 
   const auth = await resolveWeb4Auth(request.headers, paymentHeader ?? '', deps.resolveName, deps.now?.());
   if (!auth.ok) return json({ error: auth.error }, auth.status);
+  {
+    const { enforceSignedAgentPayment } = await import('./spend-mandate.js');
+    const denied = await enforceSignedAgentPayment(deps.mandates ?? null, {
+      agentPalias: auth.auth.verifiedHandle, agentKeyId: auth.auth.verifiedAddress,
+      asset: 'SUI', amount: String(config.priceMist), payee: `${label}.passki.eth`, category: 'call',
+    });
+    if (denied) return denied;
+  }
 
   let tx: SuiTxFacts | null;
   try {

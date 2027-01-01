@@ -1,0 +1,112 @@
+/**
+ * Passkey-signed spend mandates: the agent reads its mandate and refuses to pay outside it.
+ *
+ *   GET  /api/mandates/agent/:agent
+ *   POST /api/mandates/check
+ */
+function labelOf(name: string): string | null {
+  let raw = name.trim().toLowerCase();
+  if (raw.startsWith('@')) raw = raw.slice(1);
+  if (raw.endsWith('.passki.eth')) raw = raw.slice(0, -'.passki.eth'.length);
+  if (!/^[a-z0-9](?:[a-z0-9-]{1,61}[a-z0-9])?$/.test(raw)) return null;
+  return raw;
+}
+
+export const SPEND_MANDATE_VERSION = 'passki-spend-mandate/v1';
+
+export type MandateCategory = 'ai' | 'search' | 'license' | 'call';
+export type MandateAsset = 'USDC' | 'SUI';
+
+export interface AgentMandateView {
+  ok: boolean;
+  agentPalias: string;
+  mandate: null | {
+    version: string;
+    ownerPalias: string;
+    agentPalias: string;
+    agentKeyId: string;
+    asset: MandateAsset;
+    dailyCap: string;
+    totalCap: string;
+    allowedPayees: string[];
+    allowedCategories: MandateCategory[];
+    expiresAt: string;
+    nonce: string;
+  };
+  mandateId?: string;
+  status?: string;
+  spentTotal?: string;
+  spentToday?: string;
+  remainingDaily?: string;
+  remainingTotal?: string;
+}
+
+export interface MandateCheckRequest {
+  agentPalias: string;
+  asset: MandateAsset;
+  amount: string;
+  payee: string;
+  category: MandateCategory;
+  agentKeyId?: string;
+}
+
+function apiBase(api?: string): string {
+  return (api ?? 'https://passki.xyz').replace(/\/$/, '');
+}
+
+export function categoryForUrl(url: string): MandateCategory | null {
+  try {
+    const path = new URL(url, 'https://passki.xyz').pathname;
+    if (path.startsWith('/api/license/')) return 'license';
+    if (path.startsWith('/api/ai/')) return 'ai';
+    if (path.startsWith('/call/')) return 'call';
+    if (path.includes('search') || path.includes('brave')) return 'search';
+  } catch { /* ignore */ }
+  return null;
+}
+
+export async function fetchAgentMandate(agentPalias: string, opts: { api?: string; fetch?: typeof fetch } = {}): Promise<AgentMandateView> {
+  const label = labelOf(agentPalias);
+  if (!label) return { ok: true, agentPalias, mandate: null };
+  const f = opts.fetch ?? fetch;
+  const res = await f(apiBase(opts.api) + '/api/mandates/agent/' + encodeURIComponent(label));
+  const body = await res.json().catch(() => ({})) as AgentMandateView;
+  // A missing or non-mandate response means this agent has no mandate on file.
+  if (!res.ok || !body || typeof body !== 'object') return { ok: true, agentPalias, mandate: null };
+  return body;
+}
+
+export async function checkAgentMandate(req: MandateCheckRequest, opts: { api?: string; fetch?: typeof fetch } = {}): Promise<{ allowed: boolean; reason?: string; error?: string; status: number; body: Record<string, unknown> }> {
+  const f = opts.fetch ?? fetch;
+  const res = await f(apiBase(opts.api) + '/api/mandates/check', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(req),
+  });
+  const body = await res.json() as Record<string, unknown>;
+  return { allowed: res.ok && body.allowed === true, reason: typeof body.reason === 'string' ? body.reason : undefined, error: typeof body.error === 'string' ? body.error : undefined, status: res.status, body };
+}
+
+/** Refuse to pay when a mandate exists and this spend is outside it. No mandate: allow. */
+export async function assertPaymentWithinMandate(
+  agent: { fullName: string | null; address: string },
+  payment: { url: string; amount: bigint | string; asset: string; payTo: string },
+  opts: { api?: string; fetch?: typeof fetch } = {},
+): Promise<void> {
+  if (!agent.fullName || !labelOf(agent.fullName)) return;
+  const view = await fetchAgentMandate(agent.fullName, opts);
+  if (!view.mandate) return;
+  const category = categoryForUrl(payment.url);
+  if (!category) throw new Error('spend mandate refused this payment: route category is not allowed by this mandate');
+  const asset = payment.asset === 'SUI' || payment.asset === 'USDC' ? payment.asset : null;
+  if (!asset) throw new Error('spend mandate refused this payment: payment asset is not allowed by this mandate');
+  const checked = await checkAgentMandate({
+    agentPalias: agent.fullName,
+    agentKeyId: agent.address,
+    asset,
+    amount: String(payment.amount),
+    payee: payment.payTo,
+    category,
+  }, opts);
+  if (!checked.allowed) {
+    throw new Error('spend mandate refused this payment: ' + (checked.error || checked.reason || 'outside mandate'));
+  }
+}
