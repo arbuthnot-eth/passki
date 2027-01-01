@@ -281,6 +281,26 @@ function askPayload(messages: ChatMessage[], maxTokens: number, extra?: AskOptio
   return payload;
 }
 
+/** Run a paid catalog model after the caller has already paid. Used by callable-name `ai` handlers. */
+export async function answerWithPaidModel(
+  modelId: string,
+  system: string,
+  prompt: string,
+  env: OpenRouterSuiPayEnv,
+  f: typeof fetch = fetch,
+): Promise<string> {
+  const spec = resolvePaidModel(modelId);
+  if (!spec) throw new Error('unknown model');
+  const messages: ChatMessage[] = [
+    { role: 'system', content: system.slice(0, 4000) },
+    { role: 'user', content: prompt.slice(0, 8000) },
+  ];
+  const { data } = await askPaidModel(spec, env, f, messages, Math.min(spec.maxOutputTokens, 1024), 25_000);
+  const text = data.choices?.[0]?.message?.content;
+  if (typeof text !== 'string' || !text.trim()) throw new Error(`${spec.name} returned no answer`);
+  return text;
+}
+
 /** Cloudflare first when the model is hosted there, then OpenRouter if a slug and key exist. Throws when neither did. */
 async function askPaidModel(spec: PaidModelSpec, env: OpenRouterSuiPayEnv, f: typeof fetch, messages: ChatMessage[], maxTokens: number, timeoutMs: number, extra?: AskOptions): Promise<{ data: Completion; provider: Provider }> {
   let problem = `${spec.name} returned no answer`;
