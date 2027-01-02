@@ -8,6 +8,7 @@
   var script = document.currentScript;
   var BASE = (script && script.getAttribute('data-passki-base')) || 'https://passki.xyz';
   var BASE_ORIGIN = new URL(BASE).origin;
+  var RESULT_KEY = 'passki:login:result';
 
   function randomNonce() {
     var a = new Uint8Array(16);
@@ -36,6 +37,29 @@
     });
   }
 
+  /** Same-tab sign-in for same-origin Passki pages (avoids nested popups on mobile). */
+  function signInRedirect(opts) {
+    opts = opts || {};
+    var nonce = opts.nonce || randomNonce();
+    var returnTo = opts.returnTo || location.href;
+    var url = BASE + '/?passki_login=1&origin=' + encodeURIComponent(location.origin)
+      + '&nonce=' + encodeURIComponent(nonce)
+      + '&return_to=' + encodeURIComponent(returnTo);
+    location.assign(url);
+  }
+
+  /** Read and clear a completed same-tab redirect login result, if any. */
+  function consumeRedirectResult() {
+    try {
+      var raw = sessionStorage.getItem(RESULT_KEY);
+      if (!raw) return null;
+      sessionStorage.removeItem(RESULT_KEY);
+      return JSON.parse(raw);
+    } catch (e) {
+      return null;
+    }
+  }
+
   /** Convenience check from the browser. Real apps verify on their server with the nonce they issued. */
   function verify(login) {
     return fetch(BASE + '/api/auth/verify', {
@@ -57,5 +81,11 @@
     );
   });
 
-  window.Passki = { signIn: signIn, verify: verify, version: '1' };
+  window.Passki = {
+    signIn: signIn,
+    signInRedirect: signInRedirect,
+    consumeRedirectResult: consumeRedirectResult,
+    verify: verify,
+    version: '1',
+  };
 })();

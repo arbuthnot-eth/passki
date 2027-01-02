@@ -222,8 +222,30 @@ button:disabled{opacity:.5;cursor:default}
       if (seq === prepareSeq) prepared = { error: e.message };
     }
   };
-  const signInBound = (nonce) => {
-    if (!window.Passki || !window.Passki.signIn) return Promise.reject(new Error('Sign in with Passki did not load. Reload the page.'));
+  const PENDING_KEY = 'passki:mandate:pending';
+  const snapshotForm = () => ({
+    owner: $('owner').value, agent: $('agent').value, asset: $('asset').value,
+    expires: $('expires').value, daily: $('daily').value, total: $('total').value,
+    payees: $('payees').value,
+    cats: [...document.querySelectorAll('input[name=cat]:checked')].map((c) => c.value),
+  });
+  const restoreForm = (f) => {
+    if (!f || typeof f !== 'object') return;
+    for (const k of ['owner', 'agent', 'asset', 'expires', 'daily', 'total', 'payees']) {
+      if (typeof f[k] === 'string' && $(k)) $(k).value = f[k];
+    }
+    if (Array.isArray(f.cats)) {
+      for (const c of [...document.querySelectorAll('input[name=cat]')]) c.checked = f.cats.includes(c.value);
+    }
+  };
+  const signInBound = (nonce, pending) => {
+    if (!window.Passki) return Promise.reject(new Error('Sign in with Passki did not load. Reload the page.'));
+    if (pending && typeof window.Passki.signInRedirect === 'function') {
+      try { sessionStorage.setItem(PENDING_KEY, JSON.stringify({ ...pending, loginNonce: nonce, form: snapshotForm() })); } catch {}
+      window.Passki.signInRedirect({ nonce, returnTo: location.href });
+      return new Promise(() => {});
+    }
+    if (!window.Passki.signIn) return Promise.reject(new Error('Sign in with Passki did not load. Reload the page.'));
     return window.Passki.signIn({ nonce });
   };
   const canon = (v) => {
@@ -295,7 +317,7 @@ button:disabled{opacity:.5;cursor:default}
           btn.disabled = true; say('Waiting for Sign in with Passki…');
           try {
             if (!m.revokeLoginNonce) throw new Error('Reload your mandates and try again.');
-            const login = await signInBound(m.revokeLoginNonce);
+            const login = await signInBound(m.revokeLoginNonce, { action: 'revoke', mandateId: m.mandateId, ownerPalias: m.mandate.ownerPalias });
             await api('/' + m.mandateId + '/revoke', { ownerPalias: m.mandate.ownerPalias, login: { message: login.message, signature: login.signature } });
             say('Revoked.'); await load();
           } catch (e) { say(e && e.message === 'closed' ? 'Sign in was closed. Try again when you’re ready.' : e.message, true); }
@@ -348,7 +370,7 @@ button:disabled{opacity:.5;cursor:default}
           gb.disabled = true; say('Waiting for Sign in with Passki…');
           try {
             if (!nonce) throw new Error('Wait a moment, then try again.');
-            const login = await signInBound(nonce);
+            const login = await signInBound(nonce, { action: 'grant', mandateId: m.mandateId, ownerPalias: m.mandate.ownerPalias, grantId });
             await api('/' + m.mandateId + '/suipay-grant', { ownerPalias: m.mandate.ownerPalias, grantId, login: { message: login.message, signature: login.signature } });
             say(grantId ? 'SuiPay grant linked.' : 'SuiPay grant unlinked.'); await load();
           } catch (e) { say(e && e.message === 'closed' ? 'Sign in was closed. Try again when you’re ready.' : e.message, true); }
@@ -382,7 +404,7 @@ button:disabled{opacity:.5;cursor:default}
     }
     const ready = prepared;
     $('sign').disabled = true; say('Waiting for Sign in with Passki…');
-    signInBound(ready.loginNonce).then(async (login) => {
+    signInBound(ready.loginNonce, { action: 'create', mandate: ready.mandate }).then(async (login) => {
       await api('', { mandate: ready.mandate, login: { message: login.message, signature: login.signature } });
       say('Mandate signed.'); await load(); await prepare();
     }).catch((e) => {
@@ -459,7 +481,50 @@ button:disabled{opacity:.5;cursor:default}
     };
     update();
   })();
-  prepare();
+  const resumeRedirectLogin = async () => {
+    let pending = null;
+    try {
+      const raw = sessionStorage.getItem(PENDING_KEY);
+      if (raw) { sessionStorage.removeItem(PENDING_KEY); pending = JSON.parse(raw); }
+    } catch {}
+    const result = window.Passki && typeof window.Passki.consumeRedirectResult === 'function'
+      ? window.Passki.consumeRedirectResult()
+      : null;
+    if (pending && pending.form) restoreForm(pending.form);
+    if (!pending || !result) { prepare(); return; }
+    if (result.error) {
+      say(result.error === 'cancelled' || result.error === 'closed' ? 'Sign in was cancelled. Try again when you’re ready.' : String(result.error), true);
+      prepare();
+      return;
+    }
+    if (!result.message || !result.signature || result.nonce !== pending.loginNonce) {
+      say('Sign in did not match this mandate. Try again.', true);
+      prepare();
+      return;
+    }
+    $('sign').disabled = true;
+    say('Finishing your mandate…');
+    try {
+      const login = { message: result.message, signature: result.signature };
+      if (pending.action === 'create') {
+        await api('', { mandate: pending.mandate, login });
+        say('Mandate signed.');
+      } else if (pending.action === 'revoke') {
+        await api('/' + pending.mandateId + '/revoke', { ownerPalias: pending.ownerPalias, login });
+        say('Revoked.');
+      } else if (pending.action === 'grant') {
+        await api('/' + pending.mandateId + '/suipay-grant', { ownerPalias: pending.ownerPalias, grantId: pending.grantId, login });
+        say(pending.grantId ? 'SuiPay grant linked.' : 'SuiPay grant unlinked.');
+      }
+      await load();
+    } catch (e) {
+      say((e && e.message) || 'Could not finish mandate.', true);
+    } finally {
+      $('sign').disabled = false;
+      prepare();
+    }
+  };
+  resumeRedirectLogin();
 })();
 </script>
 </body></html>`;
