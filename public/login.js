@@ -42,10 +42,13 @@
     opts = opts || {};
     var nonce = opts.nonce || randomNonce();
     var returnTo = opts.returnTo || location.href;
-    var url = BASE + '/?passki_login=1&origin=' + encodeURIComponent(location.origin)
-      + '&nonce=' + encodeURIComponent(nonce)
-      + '&return_to=' + encodeURIComponent(returnTo);
-    location.assign(url);
+    var params = new URLSearchParams({
+      passki_login: '1',
+      origin: location.origin,
+      nonce: nonce,
+      return_to: returnTo,
+    });
+    location.assign('/?' + params.toString());
   }
 
   /** Read and clear a completed same-tab redirect login result, if any. */
