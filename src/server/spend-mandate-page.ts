@@ -1,3 +1,127 @@
+export interface MandatePrefill {
+  owner?: string;
+  agent?: string;
+  asset?: 'USDC' | 'SUI';
+  expires?: string;
+  expiresFromDays?: number;
+  daily?: string;
+  total?: string;
+  payees?: string;
+  cats?: string[];
+  invalid: string[];
+  present: boolean;
+}
+
+/** Parse /mandates query parameters. Self-contained: its source is also embedded in the page script. */
+export function parseMandatePrefill(search: string, nowMs: number): MandatePrefill {
+  const out: MandatePrefill = { invalid: [], present: false };
+  const q = new URLSearchParams(search.length > 4000 ? '' : search);
+  const invalid = (k: string) => { if (out.invalid.indexOf(k) < 0) out.invalid.push(k); };
+  if (search.length > 4000) { out.present = true; invalid('query'); return out; }
+  const get = (k: string): string | null => {
+    const all = q.getAll(k);
+    if (!all.length) return null;
+    out.present = true;
+    if (all.length > 1) { invalid(k); return null; }
+    return all[0]!.trim();
+  };
+  const name = (v: string): string | null => {
+    let n = v.toLowerCase();
+    if (n.charAt(0) === '@') n = n.slice(1);
+    if (n.endsWith('.passki.eth')) n = n.slice(0, -('.passki.eth'.length));
+    return /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(n) ? n : null;
+  };
+  const pad = (n: number) => (n < 10 ? '0' : '') + n;
+  const local = (d: Date) => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + 'T' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+
+  const owner = get('owner');
+  if (owner !== null) { const n = name(owner); if (n) out.owner = n; else invalid('owner'); }
+  const agent = get('agent');
+  if (agent !== null) { const n = name(agent); if (n) out.agent = n; else invalid('agent'); }
+
+  const asset = get('asset');
+  if (asset !== null) {
+    const a = asset.toUpperCase();
+    if (a === 'USDC' || a === 'SUI') out.asset = a; else invalid('asset');
+  }
+
+  const days = get('days');
+  const expires = get('expires');
+  let expiry: Date | null = null;
+  let dayCount: number | null = null;
+  const parseDays = (v: string): Date | null => {
+    if (!/^[1-9][0-9]{0,3}$/.test(v) || Number(v) > 3650) return null;
+    dayCount = Number(v);
+    return new Date(nowMs + dayCount * 86400000);
+  };
+  const parseIso = (v: string): Date | null => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})?)?$/.exec(v);
+    if (!m) return null;
+    const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+    const cal = new Date(Date.UTC(y, mo - 1, d));
+    if (cal.getUTCFullYear() !== y || cal.getUTCMonth() !== mo - 1 || cal.getUTCDate() !== d) return null;
+    if (m[4] !== undefined && (Number(m[4]) > 23 || Number(m[5]) > 59 || (m[6] !== undefined && Number(m[6]) > 59))) return null;
+    const t = new Date(v);
+    return Number.isFinite(t.getTime()) && t.getTime() > nowMs ? t : null;
+  };
+  if (q.has('days') && q.has('expires')) {
+    invalid('days'); invalid('expires');
+  } else if (days !== null) {
+    expiry = parseDays(days);
+    if (!expiry) invalid('days');
+  } else if (expires !== null) {
+    expiry = /^[0-9]+$/.test(expires) ? parseDays(expires) : parseIso(expires);
+    if (!expiry) invalid('expires');
+  }
+  if (expiry) {
+    out.expires = local(expiry);
+    if (dayCount !== null) out.expiresFromDays = dayCount;
+  }
+
+  const amount = (k: 'daily' | 'total') => {
+    const v = get(k);
+    if (v === null) return;
+    if (/^[1-9][0-9]{0,19}$/.test(v)) out[k] = v; else invalid(k);
+  };
+  amount('daily'); amount('total');
+  if (out.daily && out.total && BigInt(out.daily) > BigInt(out.total)) {
+    delete out.daily; delete out.total;
+    invalid('daily'); invalid('total');
+  }
+
+  const payees = get('payees');
+  if (payees !== null) {
+    const list: string[] = [];
+    let ok = true;
+    for (const raw of payees.split(',')) {
+      const p = raw.trim();
+      if (!p || p.length > 128 || !/^[A-Za-z0-9._:@-]+$/.test(p)) { ok = false; break; }
+      const normalized = /^0x[0-9a-fA-F]{1,64}$/.test(p) ? p.toLowerCase() : p;
+      if (list.indexOf(normalized) < 0) list.push(normalized);
+    }
+    if (ok && list.length >= 1 && list.length <= 32) out.payees = list.join(', '); else invalid('payees');
+  }
+
+  const cats = get('cats');
+  if (cats !== null) {
+    const allowed = ['ai', 'search', 'license', 'call', 'inbox'];
+    const list: string[] = [];
+    let ok = true;
+    for (const raw of cats.split(',')) {
+      const c = raw.trim().toLowerCase();
+      if (allowed.indexOf(c) < 0) { ok = false; break; }
+      if (list.indexOf(c) < 0) list.push(c);
+    }
+    if (ok && list.length) out.cats = list; else invalid('cats');
+  }
+  return out;
+}
+
+function clientPrefillParser(): string {
+  // The Worker bundle keeps function names by wrapping functions in a __name helper; give the browser a local copy.
+  return 'const parseMandatePrefill = (() => { const __name = (fn) => fn; return ' + parseMandatePrefill.toString() + '; })();';
+}
+
 /** /mandates — the owner signs a spend mandate with a passkey, sees spend vs cap, and revokes. */
 export function renderMandatesPageHtml(): string {
   return `<!doctype html>
@@ -27,6 +151,8 @@ button:disabled{opacity:.5;cursor:default}
 .bar>span{display:block;height:100%;background:#f29bd4}
 .item{padding:14px 0;border-top:1px solid rgba(184,185,190,.12)}
 .item:first-child{border-top:0}
+#mandate-summary{color:#fff;font-weight:600;margin:16px 0 0;overflow-wrap:anywhere}
+#prefill-warning{color:#fca5a5;margin:8px 0 0}
 #msg{min-height:1.5em}#msg.err{color:#fca5a5}
 </style></head><body><main>
 <p><a href="/">passki.xyz</a> · <a href="/me">Dashboard</a> · <a href="/developers">Developers</a></p>
@@ -53,6 +179,8 @@ button:disabled{opacity:.5;cursor:default}
     <label><input type="checkbox" name="cat" value="call"> Call</label>
     <label><input type="checkbox" name="cat" value="inbox"> Inbox</label>
   </div>
+  <p id="prefill-warning" role="alert" hidden></p>
+  <p id="mandate-summary" hidden></p>
   <button id="sign">Sign mandate with passkey</button>
   <button id="make" class="alt" hidden>Create a passkey for mandates</button>
   <p id="msg" role="status" aria-live="polite"></p>
@@ -80,6 +208,8 @@ button:disabled{opacity:.5;cursor:default}
   const labelOf = (v) => String(v || '').trim().toLowerCase().replace(/^@/, '').replace(/\\.passki\\.eth$/, '');
   const nonce = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => 'abcdefghijkmnpqrstuvwxyz23456789'[b % 32]).join('');
   let created = null;
+  let prefillGuard = () => null;
+  ${clientPrefillParser()}
   const ask = async (challenge, rpId) => {
     const c = await navigator.credentials.get({ publicKey: { challenge: dec(challenge), rpId, userVerification: 'required', allowCredentials: created ? [{ type: 'public-key', id: created.rawId }] : [] } });
     const r = c.response;
@@ -95,6 +225,8 @@ button:disabled{opacity:.5;cursor:default}
     return enc(hash);
   };
   const buildMandate = async () => {
+    const guard = prefillGuard();
+    if (guard) throw new Error(guard);
     const owner = labelOf($('owner').value), agent = labelOf($('agent').value);
     if (!owner || !agent) throw new Error('Enter your name and the agent name.');
     const cats = [...document.querySelectorAll('input[name=cat]:checked')].map((e) => e.value).sort();
@@ -243,6 +375,71 @@ button:disabled{opacity:.5;cursor:default}
     } catch (e) { say(e.name === 'NotAllowedError' ? 'Your passkey wasn’t used.' : e.message, true); }
     $('make').disabled = false;
   };
+  // Query prefill only fills the form. Signing still needs the button click and the owner's passkey.
+  (() => {
+    const pre = parseMandatePrefill(location.search, Date.now());
+    if (!pre.present) return;
+    const typed = { owner: pre.owner, agent: pre.agent, asset: pre.asset, expires: pre.expires, daily: pre.daily, total: pre.total, payees: pre.payees };
+    for (const k of Object.keys(typed)) {
+      if (typed[k] !== undefined) $(k).value = typed[k];
+    }
+    const cats = [...document.querySelectorAll('input[name=cat]')];
+    if (pre.cats || pre.invalid.includes('cats')) {
+      for (const c of cats) c.checked = !!pre.cats && pre.cats.includes(c.value);
+    }
+    const warn = $('prefill-warning');
+    if (pre.invalid.length) {
+      warn.textContent = 'Ignored invalid values in this link: ' + pre.invalid.join(', ') + '. Check the form before signing.';
+      warn.hidden = false;
+    }
+    if (pre.invalid.includes('asset') || pre.invalid.includes('query')) {
+      const choose = document.createElement('option');
+      choose.value = ''; choose.textContent = 'Choose an asset'; choose.disabled = true;
+      $('asset').prepend(choose);
+      $('asset').value = '';
+    }
+    let expiryBlocked = pre.invalid.includes('days') || pre.invalid.includes('expires') || pre.invalid.includes('query');
+    const summary = $('mandate-summary');
+    const money = (v, asset, daily) => {
+      if (!/^[1-9][0-9]*$/.test(v)) return null;
+      const n = BigInt(v);
+      const decimals = asset === 'SUI' ? 9 : 6;
+      const base = 10n ** BigInt(decimals);
+      const whole = (n / base).toString();
+      let frac = (n % base).toString().padStart(decimals, '0').replace(/0+$/, '');
+      if (asset === 'SUI') return whole + (frac ? '.' + frac : '') + ' SUI';
+      if (asset !== 'USDC') return null;
+      if (!frac && !daily) return '$' + whole;
+      while (frac.length < 2) frac += '0';
+      return '$' + whole + '.' + frac;
+    };
+    const update = () => {
+      if ($('expires').value) expiryBlocked = false;
+      const agent = labelOf($('agent').value);
+      const asset = $('asset').value;
+      const total = money($('total').value.trim(), asset, false);
+      const daily = money($('daily').value.trim(), asset, true);
+      const pay = $('payees').value.split(',').map((x) => x.trim()).filter(Boolean);
+      const exp = $('expires').value;
+      if (!agent || !total || !daily || !pay.length) { summary.hidden = true; return; }
+      let duration = 'for 7 days';
+      if (exp) {
+        if (pre.expiresFromDays && exp === pre.expires) duration = 'for ' + pre.expiresFromDays + (pre.expiresFromDays === 1 ? ' day' : ' days');
+        else duration = 'until ' + new Date(exp).toLocaleString();
+      } else if (expiryBlocked) duration = '(choose an expiry)';
+      summary.textContent = agent + ' may spend up to ' + total + ' total, ' + daily + '/day, only to ' + pay.join(', ') + ', ' + duration;
+      summary.hidden = false;
+    };
+    const card = $('sign').parentElement;
+    card.addEventListener('input', update);
+    card.addEventListener('change', update);
+    prefillGuard = () => {
+      if (!$('asset').value) return 'Choose an asset before signing.';
+      if (expiryBlocked && !$('expires').value) return 'Choose an expiry before signing.';
+      return null;
+    };
+    update();
+  })();
   if (!window.PublicKeyCredential) say('This browser doesn’t support passkeys.', true);
 })();
 </script>
