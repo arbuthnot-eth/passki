@@ -157,7 +157,7 @@ button:disabled{opacity:.5;cursor:default}
 </style></head><body><main>
 <p><a href="/">passki.xyz</a> · <a href="/me">Dashboard</a> · <a href="/developers">Developers</a></p>
 <h1>Spend mandates</h1>
-<p>Sign a budget for your agent with your passkey. The agent can spend only inside that mandate, and you can revoke it any time. Link a Sui Agent Payments (SuiPay) grant to back the mandate with a cap that Sui mainnet enforces. These are loss-capped agent accounts, not bank accounts, and they are not FDIC insured.</p>
+<p>Sign a budget for your agent by signing in with Passki. That login is the same one the dashboard uses, including WaaP with X. The agent can spend only inside that mandate, and you can revoke it any time. Link a Sui Agent Payments (SuiPay) grant to back the mandate with a cap that Sui mainnet enforces. These are loss-capped agent accounts, not bank accounts, and they are not FDIC insured.</p>
 <section class="card">
   <div class="row">
     <label>Your name<input id="owner" placeholder="your name" autocomplete="username"></label>
@@ -181,8 +181,7 @@ button:disabled{opacity:.5;cursor:default}
   </div>
   <p id="prefill-warning" role="alert" hidden></p>
   <p id="mandate-summary" hidden></p>
-  <button id="sign">Sign mandate with passkey</button>
-  <button id="make" class="alt" hidden>Create a passkey for mandates</button>
+  <button id="sign">Sign in with Passki</button>
   <p id="msg" role="status" aria-live="polite"></p>
 </section>
 <section class="card">
@@ -191,8 +190,9 @@ button:disabled{opacity:.5;cursor:default}
   <div id="list"></div>
 </section>
 <p class="muted"><a href="/">passki.xyz</a> · <a href="/llms.txt">llms.txt</a> · USDC uses 6 decimals (1000000 = 1 USDC). SUI uses MIST.</p>
-<noscript><p>This page needs JavaScript to use your passkey.</p></noscript>
+<noscript><p>This page needs JavaScript to sign in with Passki.</p></noscript>
 </main>
+<script src="/login.js"></script>
 <script>
 (() => {
   const $ = (id) => document.getElementById(id);
@@ -207,13 +207,24 @@ button:disabled{opacity:.5;cursor:default}
   };
   const labelOf = (v) => String(v || '').trim().toLowerCase().replace(/^@/, '').replace(/\\.passki\\.eth$/, '');
   const nonce = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => 'abcdefghijkmnpqrstuvwxyz23456789'[b % 32]).join('');
-  let created = null;
-  let prefillGuard = () => null;
+    let prefillGuard = () => null;
   ${clientPrefillParser()}
-  const ask = async (challenge, rpId) => {
-    const c = await navigator.credentials.get({ publicKey: { challenge: dec(challenge), rpId, userVerification: 'required', allowCredentials: created ? [{ type: 'public-key', id: created.rawId }] : [] } });
-    const r = c.response;
-    return { credentialId: enc(c.rawId), clientDataJSON: enc(r.clientDataJSON), authenticatorData: enc(r.authenticatorData), signature: enc(r.signature), ...(created ? { publicKey: created.key } : {}) };
+  let prepared = null;
+  let prepareSeq = 0;
+  const prepare = async () => {
+    const seq = ++prepareSeq;
+    prepared = null;
+    try {
+      const draft = await buildMandate();
+      const next = await api('/challenge', { mandate: draft });
+      if (seq === prepareSeq) prepared = next;
+    } catch (e) {
+      if (seq === prepareSeq) prepared = { error: e.message };
+    }
+  };
+  const signInBound = (nonce) => {
+    if (!window.Passki || !window.Passki.signIn) return Promise.reject(new Error('Sign in with Passki did not load. Reload the page.'));
+    return window.Passki.signIn({ nonce });
   };
   const canon = (v) => {
     if (v === null || typeof v !== 'object') return JSON.stringify(v);
@@ -279,15 +290,15 @@ button:disabled{opacity:.5;cursor:default}
       el.appendChild(allow);
       if (m.status === 'active') {
         const btn = document.createElement('button');
-        btn.className = 'alt'; btn.textContent = 'Revoke';
+        btn.className = 'alt'; btn.textContent = 'Sign in with Passki to revoke';
         btn.onclick = async () => {
-          btn.disabled = true; say('Waiting for your passkey…');
+          btn.disabled = true; say('Waiting for Sign in with Passki…');
           try {
-            const payload = { version: 'passki-spend-mandate/v1', action: 'revoke', mandateId: m.mandateId, ownerPalias: m.mandate.ownerPalias, mandateHash: m.mandateHash };
-            const assertion = await ask(await sha256b64url(canon(payload)), data.rpId);
-            await api('/' + m.mandateId + '/revoke', { ownerPalias: m.mandate.ownerPalias, assertion });
+            if (!m.revokeLoginNonce) throw new Error('Reload your mandates and try again.');
+            const login = await signInBound(m.revokeLoginNonce);
+            await api('/' + m.mandateId + '/revoke', { ownerPalias: m.mandate.ownerPalias, login: { message: login.message, signature: login.signature } });
             say('Revoked.'); await load();
-          } catch (e) { say(e.name === 'NotAllowedError' ? 'Your passkey wasn’t used.' : e.message, true); }
+          } catch (e) { say(e && e.message === 'closed' ? 'Sign in was closed. Try again when you’re ready.' : e.message, true); }
           btn.disabled = false;
         };
         el.appendChild(btn);
@@ -315,23 +326,40 @@ button:disabled{opacity:.5;cursor:default}
         if (sg) gi.value = sg.grantId;
         el.appendChild(gi);
         const gb = document.createElement('button');
-        gb.className = 'alt'; gb.textContent = sg ? 'Change grant' : 'Link SuiPay grant';
-        const linkGrant = async (grantId) => {
-          gb.disabled = true; say('Waiting for your passkey…');
+        gb.className = 'alt'; gb.textContent = sg ? 'Sign in with Passki to change grant' : 'Sign in with Passki to link grant';
+        const grantNonce = { link: null, unlink: null };
+        const refreshGrantNonce = async () => {
           try {
-            const prep = await api('/' + m.mandateId + '/suipay-grant/challenge', { ownerPalias: m.mandate.ownerPalias, grantId });
-            const assertion = await ask(prep.challenge, prep.rpId);
-            await api('/' + m.mandateId + '/suipay-grant', { ownerPalias: m.mandate.ownerPalias, grantId, assertion });
+            const prep = await api('/' + m.mandateId + '/suipay-grant/challenge', { ownerPalias: m.mandate.ownerPalias, grantId: gi.value.trim() || null });
+            grantNonce.link = prep.loginNonce;
+          } catch (e) { grantNonce.link = null; }
+        };
+        const refreshUnlinkNonce = async () => {
+          if (!sg) return;
+          try {
+            const prep = await api('/' + m.mandateId + '/suipay-grant/challenge', { ownerPalias: m.mandate.ownerPalias, grantId: null });
+            grantNonce.unlink = prep.loginNonce;
+          } catch (e) { grantNonce.unlink = null; }
+        };
+        gi.addEventListener('input', () => { grantNonce.link = null; refreshGrantNonce(); });
+        refreshGrantNonce();
+        refreshUnlinkNonce();
+        const linkGrant = async (grantId, nonce) => {
+          gb.disabled = true; say('Waiting for Sign in with Passki…');
+          try {
+            if (!nonce) throw new Error('Wait a moment, then try again.');
+            const login = await signInBound(nonce);
+            await api('/' + m.mandateId + '/suipay-grant', { ownerPalias: m.mandate.ownerPalias, grantId, login: { message: login.message, signature: login.signature } });
             say(grantId ? 'SuiPay grant linked.' : 'SuiPay grant unlinked.'); await load();
-          } catch (e) { say(e.name === 'NotAllowedError' ? 'Your passkey wasn’t used.' : e.message, true); }
+          } catch (e) { say(e && e.message === 'closed' ? 'Sign in was closed. Try again when you’re ready.' : e.message, true); }
           gb.disabled = false;
         };
-        gb.onclick = () => linkGrant(gi.value.trim() || null);
+        gb.onclick = () => linkGrant(gi.value.trim() || null, grantNonce.link);
         el.appendChild(gb);
         if (sg) {
           const ub = document.createElement('button');
-          ub.className = 'alt'; ub.textContent = 'Unlink grant';
-          ub.onclick = () => linkGrant(null);
+          ub.className = 'alt'; ub.textContent = 'Sign in with Passki to unlink grant';
+          ub.onclick = () => linkGrant(null, grantNonce.unlink);
           el.appendChild(ub);
         }
       }
@@ -344,38 +372,29 @@ button:disabled{opacity:.5;cursor:default}
     render(await api('/owner/' + owner));
   };
   $('load').onclick = () => load().catch((e) => say(e.message, true));
-  $('sign').onclick = async () => {
-    $('sign').disabled = true; say('Waiting for your passkey…');
-    try {
-      const draft = await buildMandate();
-      const prepared = await api('/challenge', { mandate: draft });
-      const assertion = await ask(prepared.challenge, prepared.rpId);
-      await api('', { mandate: prepared.mandate, assertion });
-      created = null; $('make').hidden = true; say('Mandate signed.'); await load();
-    } catch (e) {
-      if (e.reason === 'unknown_passkey') { $('make').hidden = false; say('Passki doesn’t know that passkey yet. Create one for mandates below.', true); }
-      else say(e.name === 'NotAllowedError' ? 'Your passkey wasn’t used. Try again when you’re ready.' : e.message, true);
+  $('sign').onclick = () => {
+    const guard = prefillGuard();
+    if (guard) { say(guard, true); return; }
+    if (!prepared || !prepared.loginNonce) {
+      say((prepared && prepared.error) || 'Preparing the mandate. Tap Sign in with Passki again in a moment.', true);
+      prepare();
+      return;
     }
-    $('sign').disabled = false;
+    const ready = prepared;
+    $('sign').disabled = true; say('Waiting for Sign in with Passki…');
+    signInBound(ready.loginNonce).then(async (login) => {
+      await api('', { mandate: ready.mandate, login: { message: login.message, signature: login.signature } });
+      say('Mandate signed.'); await load(); await prepare();
+    }).catch((e) => {
+      say(e && e.message === 'closed' ? 'Sign in was closed. Try again when you’re ready.' : (e && e.message) || 'Sign in failed.', true);
+    }).finally(() => { $('sign').disabled = false; });
   };
-  $('make').onclick = async () => {
-    $('make').disabled = true; say('Waiting for your passkey…');
-    try {
-      const draft = await buildMandate();
-      const prepared = await api('/challenge', { mandate: draft });
-      const c = await navigator.credentials.create({ publicKey: {
-        challenge: dec(prepared.challenge), rp: { id: prepared.rpId, name: 'Passki' }, attestation: 'none', pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
-        user: { id: crypto.getRandomValues(new Uint8Array(16)), name: 'Passki spend mandates', displayName: 'Passki spend mandates' },
-        authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
-      } });
-      const key = c.response.getPublicKey && c.response.getPublicKey();
-      if (!key) throw new Error('This browser can’t share the new passkey’s public key. Try another browser.');
-      created = { rawId: c.rawId, key: enc(key) }; $('make').hidden = true;
-      say('Passkey created. Sign the mandate once more to confirm.');
-    } catch (e) { say(e.name === 'NotAllowedError' ? 'Your passkey wasn’t used.' : e.message, true); }
-    $('make').disabled = false;
-  };
-  // Query prefill only fills the form. Signing still needs the button click and the owner's passkey.
+  const card = $('sign').parentElement;
+  let prepTimer = 0;
+  const schedulePrepare = () => { prepared = null; clearTimeout(prepTimer); prepTimer = setTimeout(prepare, 250); };
+  card.addEventListener('input', schedulePrepare);
+  card.addEventListener('change', schedulePrepare);
+  // Query prefill only fills the form. Signing still needs the button click and a Sign in with Passki login for the owner.
   (() => {
     const pre = parseMandatePrefill(location.search, Date.now());
     if (!pre.present) return;
@@ -440,7 +459,7 @@ button:disabled{opacity:.5;cursor:default}
     };
     update();
   })();
-  if (!window.PublicKeyCredential) say('This browser doesn’t support passkeys.', true);
+  prepare();
 })();
 </script>
 </body></html>`;

@@ -9,6 +9,7 @@ function loadPage(search: string) {
   const html = renderMandatesPageHtml();
   const script = html.split('<script>')[1]!.split('<\/script>')[0]!;
   const calls: string[] = [];
+  const signins: string[] = [];
   const elements: Record<string, any> = {};
   const cardListeners: Record<string, Array<() => void>> = {};
   const card = {
@@ -29,7 +30,7 @@ function loadPage(search: string) {
   const fetch = async (url: string) => {
     calls.push('fetch ' + url);
     if (url.startsWith('/api/pq/name/')) return { ok: true, json: async () => ({ pqAddress: '0x' + 'ab'.repeat(32) }) };
-    if (url === '/api/mandates/challenge') return { ok: true, json: async () => ({ challenge: 'AAAA', rpId: 'passki.xyz', mandate: {} }) };
+    if (url === '/api/mandates/challenge') return { ok: true, json: async () => ({ challenge: 'AAAA', rpId: 'passki.xyz', mandate: { ownerPalias: 'brando.passki.eth' }, loginNonce: 'm1c' + 'ab'.repeat(32) }) };
     return { ok: false, status: 401, json: async () => ({ error: 'a passkey assertion is required' }) };
   };
   const navigator = {
@@ -38,9 +39,9 @@ function loadPage(search: string) {
       create: async () => { calls.push('passkey create'); throw new Error('cancel'); },
     },
   };
-  runInNewContext(script, { document, location: { search }, fetch, navigator, window: { PublicKeyCredential: function () {} }, URLSearchParams, URL, Date, BigInt, Uint8Array, TextEncoder, crypto, btoa, atob, console });
+  runInNewContext(script, { document, location: { search }, fetch, navigator, window: { PublicKeyCredential: function () {}, Passki: { signIn: async (o) => { calls.push('signin'); signins.push(o && o.nonce); throw new Error('closed'); } } }, setTimeout, clearTimeout, URLSearchParams, URL, Date, BigInt, Uint8Array, TextEncoder, crypto, btoa, atob, console });
   const emit = (type: string) => { for (const fn of cardListeners[type] ?? []) fn(); };
-  return { elements, cats, calls, emit };
+  return { elements, cats, calls, signins, emit };
 }
 
 describe('/mandates URL prefill', () => {
@@ -60,15 +61,19 @@ describe('/mandates URL prefill', () => {
     expect(e['mandate-summary'].hidden).toBe(false);
     expect(e['mandate-summary'].textContent).toBe('juno-agent may spend up to $1 total, $0.10/day, only to brando.passki.eth, for 7 days');
     expect(e['prefill-warning'].hidden).toBe(true);
-    expect(page.calls).toEqual([]);
+    expect(page.calls.filter((c) => c.includes('POST') || c === 'passkey' || c === 'passkey create')).toEqual([]);
+    expect(page.calls.every((c) => c.startsWith('fetch /api/pq/name/') || c === 'fetch /api/mandates/challenge')).toBe(true);
 
     e.total.value = '2000000';
     page.emit('input');
     expect(e['mandate-summary'].textContent).toContain('$2 total');
 
+    await new Promise((r) => setTimeout(r, 20));
     await e.sign.onclick();
-    expect(page.calls).toContain('passkey');
+    await new Promise((r) => setTimeout(r, 20));
+    expect(page.calls).toContain('signin');
     expect(page.calls).not.toContain('fetch /api/mandates');
+    expect(page.calls).not.toContain('passkey');
   });
 
   test('normalizes names and accepts days or ISO dates', () => {
@@ -108,7 +113,8 @@ describe('/mandates URL prefill', () => {
     expect(page.elements['prefill-warning'].hidden).toBe(false);
     expect(page.elements.asset.value).toBe('');
     await page.elements.sign.onclick();
-    expect(page.calls).toEqual([]);
+    expect(page.calls.filter((c) => c.includes('POST') || c === 'passkey' || c === 'passkey create')).toEqual([]);
+    expect(page.calls.every((c) => c.startsWith('fetch /api/pq/name/') || c === 'fetch /api/mandates/challenge')).toBe(true);
     expect(page.elements.msg.textContent).toBe('Choose an asset before signing.');
   });
 
@@ -117,6 +123,7 @@ describe('/mandates URL prefill', () => {
     expect(page.elements.owner.value).toBe('');
     expect(page.cats.filter((c) => c.checked).map((c) => c.value)).toEqual(['ai', 'license']);
     expect(page.elements['mandate-summary'].hidden).toBe(true);
-    expect(page.calls).toEqual([]);
+    expect(page.calls.filter((c) => c.includes('POST') || c === 'passkey' || c === 'passkey create')).toEqual([]);
+    expect(page.calls.every((c) => c.startsWith('fetch /api/pq/name/') || c === 'fetch /api/mandates/challenge')).toBe(true);
   });
 });

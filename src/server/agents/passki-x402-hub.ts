@@ -1007,6 +1007,7 @@ export class PasskiX402Hub extends DurableObject<PasskiHubEnv> {
   async mandateGetPasskey(ownerLabel: string) { return this.spendMandates.getPasskey(ownerLabel); }
   async mandatePutPasskey(ownerLabel: string, credentialId: string, publicKey: string, nowIso: string) { return this.spendMandates.putPasskey(ownerLabel, credentialId, publicKey, nowIso); }
   async mandateNonceUsed(nonce: string) { return this.spendMandates.nonceUsed(nonce); }
+  async mandateConsumeLoginNonce(nonce: string) { return this.spendMandates.consumeLoginNonce(nonce); }
   async mandateCreate(rec: SpendMandateRecord, nowIso: string) { return this.spendMandates.create(rec, nowIso); }
   async mandateListByOwner(ownerLabel: string) { return this.spendMandates.listByOwner(ownerLabel); }
   async mandateGet(mandateId: string) { return this.spendMandates.get(mandateId); }

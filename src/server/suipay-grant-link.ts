@@ -11,7 +11,7 @@
  */
 import { agentCardCanonicalJson, json, readJsonBody, sanitizeAgentCardPaliasLabel } from './agent-card.js';
 import { verifyPasskeyAssertion, type PasskeyAssertion, type RelyingParty } from './agent-human.js';
-import { SPEND_MANDATE_VERSION, type SpendMandateDeps, type SpendMandateRecord, type SpendMandateStoreApi } from './spend-mandate.js';
+import { SPEND_MANDATE_VERSION, authorizeMandateOwner, mandateLoginNonce, type SpendMandateDeps, type SpendMandateRecord, type SpendMandateStoreApi } from './spend-mandate.js';
 import { inspectSuiPayGrant, SUIPAY_MAINNET_PACKAGE, SUIPAY_USDC } from '../suipay.js';
 import { normalizeStructTag, normalizeSuiAddress } from '@mysten/sui/utils';
 
@@ -150,9 +150,15 @@ export async function handleGrantLinkChallenge(req: Request, rawId: string, deps
   if (loaded.error) return loaded.error;
   const g = parseGrantId(b.body.grantId);
   if (!g.ok) return json({ ok: false, error: 'grantId must be a 0x Sui object id, or null to unlink' }, 400);
+  const challenge = await grantLinkChallenge(loaded.rec, g.grantId);
+  const bindingHex = await sha256Hex(agentCardCanonicalJson({
+    version: SPEND_MANDATE_VERSION, action: g.grantId ? 'link-suipay-grant' : 'unlink-suipay-grant',
+    mandateId: loaded.rec.mandateId, ownerPalias: loaded.rec.body.ownerPalias, mandateHash: loaded.rec.mandateHash, grantId: g.grantId,
+  }));
   return json({
     ok: true, mandateId: rawId, grantId: g.grantId,
-    challenge: await grantLinkChallenge(loaded.rec, g.grantId), rpId: relyingParty(req.url).rpId,
+    challenge, rpId: relyingParty(req.url).rpId,
+    loginNonce: mandateLoginNonce(g.grantId ? 'link-suipay-grant' : 'unlink-suipay-grant', bindingHex),
   }, 200);
 }
 
@@ -164,12 +170,16 @@ export async function handleGrantLink(req: Request, rawId: string, deps: SpendMa
   const { store, rec, owner } = loaded;
   const g = parseGrantId(b.body.grantId);
   if (!g.ok) return json({ ok: false, error: 'grantId must be a 0x Sui object id, or null to unlink' }, 400);
-  const assertion = readAssertion(b.body.assertion);
-  if (!assertion) return json({ ok: false, error: 'Sign in with your passkey: a passkey assertion is required to link a SuiPay grant' }, 401);
-  const known = await store.getPasskey(owner);
-  if (!known || assertion.credentialId !== known.credentialId) return json({ ok: false, error: 'this is not the passkey that owns these mandates' }, 403);
-  const failed = await verifyPasskeyAssertion(assertion, known.publicKey, await grantLinkChallenge(rec, g.grantId), relyingParty(req.url));
-  if (failed) return json({ ok: false, error: failed }, 403);
+  const bindingHex = await sha256Hex(agentCardCanonicalJson({
+    version: SPEND_MANDATE_VERSION, action: g.grantId ? 'link-suipay-grant' : 'unlink-suipay-grant',
+    mandateId: rec.mandateId, ownerPalias: rec.body.ownerPalias, mandateHash: rec.mandateHash, grantId: g.grantId,
+  }));
+  const auth = await authorizeMandateOwner(
+    b.body.login, owner,
+    mandateLoginNonce(g.grantId ? 'link-suipay-grant' : 'unlink-suipay-grant', bindingHex),
+    req.url, store, deps,
+  );
+  if (!auth.ok) return auth.res;
   if (!store.linkGrant || !store.unlinkGrant) return json({ ok: false, error: 'storage unavailable' }, 503);
   if (!g.grantId) {
     await store.unlinkGrant(rawId);

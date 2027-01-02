@@ -1561,6 +1561,7 @@ function _spendMandateDeps(env: Env): import('./spend-mandate.js').SpendMandateD
       getPasskey: (o: string) => stub.mandateGetPasskey(o),
       putPasskey: (o: string, id: string, key: string, now: string) => stub.mandatePutPasskey(o, id, key, now),
       nonceUsed: (n: string) => stub.mandateNonceUsed(n),
+      consumeLoginNonce: (n: string) => stub.mandateConsumeLoginNonce(n),
       create: (rec: import('./spend-mandate.js').SpendMandateRecord, now: string) => stub.mandateCreate(rec, now),
       listByOwner: (o: string) => stub.mandateListByOwner(o),
       get: (id: string) => stub.mandateGet(id),
