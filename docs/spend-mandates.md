@@ -1,6 +1,6 @@
 # Passkey-signed spend mandates
 
-A human signs a budget for their agent with a passkey (Face ID, Touch ID, or PIN). The mandate says how much the agent can spend, who it can pay, which Passki route categories it may use, and when the budget expires. The owner can revoke it at any time.
+A human approves a budget for their agent with Sign in with Passki (the same login as /me, including WaaP with X). The login nonce is bound to that mandate and action, and each login is accepted once. The mandate says how much the agent can spend, who it can pay, which Passki route categories it may use, and when the budget expires. The owner can revoke it at any time.
 
 This is the Passki form of an AP2 intent mandate: the human signs with a passkey, the agent still signs payments with ML-DSA-65, and Passki enforces the budget on its own paid paths.
 
@@ -20,16 +20,16 @@ Canonical JSON, keys sorted:
 | `expiresAt` | ISO-8601 expiry |
 | `nonce` | Single-use 16–64 lowercase letters or digits |
 
-The WebAuthn challenge is the base64url SHA-256 of that canonical JSON. The server verifies the ES256 assertion (user verification required) with `verifyPasskeyAssertion`.
+The owner proves the name with a Sign in with Passki login whose nonce is `m1c` plus the mandate hash (hex). Revoke uses `m1r` plus the revoke binding hash; SuiPay grant link and unlink use `m1g` and `m1u`. A raw WebAuthn assertion is not accepted, because a mandate passkey was previously trusted on first use without checking that the signer owned the name.
 
 ## HTTP
 
 - `POST /api/mandates/challenge` — normalize a draft and return the challenge
-- `POST /api/mandates` — create (`mandate` + passkey `assertion`)
+- `POST /api/mandates` — create (`mandate` + `login` `{ message, signature }`)
 - `GET /api/mandates/owner/:owner` — list mandates and spend vs cap
 - `GET /api/mandates/agent/:agent` — the agent's current mandate
 - `POST /api/mandates/check` — dry-run a spend
-- `POST /api/mandates/:id/revoke` — owner passkey revoke
+- `POST /api/mandates/:id/revoke` — owner revoke with a bound Sign in with Passki `login`
 - Page: [`/mandates`](https://passki.xyz/mandates)
 
 Storage reuses the existing `PASSKI_X402_HUB` Durable Object, keyed by owner palias (`mandate:<owner>`), plus a `mandate-index` instance from agent palias to owner.

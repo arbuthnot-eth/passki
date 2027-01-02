@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { p256 } from '@noble/curves/nist.js';
+import { Ed25519Keypair } from '@mysten/sui/keypairs/ed25519';
+import { buildPasskiLoginMessage } from '../../passki-login-message.js';
 import { renderMandatesPageHtml } from '../spend-mandate-page.js';
 import {
   SpendMandateStore, MandateIndexStore, parseMandateBody, mandateHashHex, mandateChallenge,
@@ -41,6 +43,32 @@ function passkey(id = crypto.getRandomValues(new Uint8Array(16))) {
   };
 }
 
+
+const ownerKeys: Record<string, Ed25519Keypair> = {};
+const owners: Record<string, string> = {};
+function ownerKey(label: string): Ed25519Keypair {
+  if (!ownerKeys[label]) {
+    ownerKeys[label] = new Ed25519Keypair();
+    owners[label] = ownerKeys[label].toSuiAddress();
+  }
+  return ownerKeys[label];
+}
+async function loginFor(label: string, nonce: string, o: { domain?: string; name?: string; issuedAt?: string; expiresAt?: string } = {}) {
+  const kp = ownerKey(label);
+  const domain = o.domain ?? 'passki.xyz';
+  const message = buildPasskiLoginMessage({
+    domain,
+    name: o.name ?? label + '.passki.eth',
+    address: kp.toSuiAddress(),
+    uri: 'https://' + domain,
+    nonce,
+    issuedAt: o.issuedAt ?? '2027-01-01T11:55:00.000Z',
+    expirationTime: o.expiresAt ?? '2027-01-01T12:10:00.000Z',
+  });
+  const { signature } = await kp.signPersonalMessage(new TextEncoder().encode(message));
+  return { message, signature };
+}
+
 const AGENT_KEY = '0x' + 'ab'.repeat(32);
 
 function draft(over: Partial<SpendMandateBody> = {}): SpendMandateBody {
@@ -72,6 +100,7 @@ function setup() {
     storeForOwner: () => asyncStore as never,
     index: asyncIndex as never,
     lookupPq: async (label) => label === 'juno-agent' ? { claimed: true, pqAddress: AGENT_KEY } : { claimed: false, pqAddress: null },
+    resolveName: async (label) => owners[label] ? [owners[label]] : [],
     now: () => new Date(clock.t),
   };
   const api = async (path: string, body?: unknown, method?: string) => {
@@ -115,11 +144,11 @@ describe('canonical spend mandate', () => {
 });
 
 describe('passkey-signed mandate API', () => {
-  test('creates, lists spend vs cap, checks, and revokes with the owner passkey', async () => {
+  test('creates, lists spend vs cap, checks, and revokes with a Sign in with Passki login', async () => {
     const s = setup(), pk = passkey();
     const mandate = draft({ nonce: 'abcdefghijklmnop' });
-    const challenge = (await s.api('/challenge', { mandate })).body.challenge as string;
-    const created = await s.api('', { mandate, assertion: pk.assert(challenge) });
+    const prepared = (await s.api('/challenge', { mandate })).body;
+    const created = await s.api('', { mandate, login: await loginFor('brando', prepared.loginNonce as string) });
     expect(created.status).toBe(201);
     expect(created.body.status).toBe('active');
     const listed = await s.api('/owner/brando');
@@ -143,36 +172,71 @@ describe('passkey-signed mandate API', () => {
     expect(badCat.body.error).toBe('category must be ai, search, license, call, or inbox');
 
     const rec = s.store.get(created.body.mandateId)!;
-    const { revokeChallengeFor } = await import('../spend-mandate.js');
-    const revoked = await s.api('/' + rec.mandateId + '/revoke', { ownerPalias: 'brando', assertion: pk.assert(await revokeChallengeFor(rec)) });
+    const revokeNonce = (await s.api('/owner/brando')).body.mandates[0].revokeLoginNonce as string;
+    const revoked = await s.api('/' + rec.mandateId + '/revoke', { ownerPalias: 'brando', login: await loginFor('brando', revokeNonce) });
     expect(revoked.status).toBe(200);
     const after = await s.api('/check', { agentPalias: 'juno-agent', asset: 'USDC', amount: '1', payee: 'brando.passki.eth', category: 'ai' });
     expect(after.body.reason).toBe('no_mandate');
   });
 
-  test('missing passkey assertion is 401; a malformed body stays 400', async () => {
+  test('missing login is 401; a malformed body stays 400', async () => {
     const s = setup();
     const mandate = draft({ nonce: 'noassertionnonce1' });
     const missing = await s.api('', { mandate });
     expect(missing.status).toBe(401);
-    expect(String(missing.body.error)).toMatch(/passkey assertion/i);
+    expect(missing.body.reason).toBe('login_required');
+    expect(String(missing.body.error)).toMatch(/Sign in with Passki/);
     const malformed = await handleMandateCreate(new Request('https://passki.xyz/api/mandates', {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: 'not-json',
     }), s.deps);
     expect(malformed.status).toBe(400);
     const revokeMissing = await s.api('/md-' + 'a'.repeat(24) + '/revoke', { ownerPalias: 'brando' });
-    expect(revokeMissing.status).toBe(401);
-    expect(String(revokeMissing.body.error)).toMatch(/passkey assertion/i);
+    expect(revokeMissing.status).toBe(404);
     const revokeBadOwner = await s.api('/md-' + 'a'.repeat(24) + '/revoke', {});
     expect(revokeBadOwner.status).toBe(400);
   });
 
-  test('refuses a passkey assertion that did not verify the person or signed a different hash', async () => {
+  test('refuses a raw passkey assertion, including a first mandate passkey for the owner', async () => {
     const s = setup(), pk = passkey();
     const mandate = draft({ nonce: 'ponmlkjihgfedcba' });
     const challenge = (await s.api('/challenge', { mandate })).body.challenge as string;
-    expect((await s.api('', { mandate, assertion: pk.assert(challenge, { flags: 0x01 }) })).status).toBe(403);
-    expect((await s.api('', { mandate, assertion: pk.assert('AAAA') })).status).toBe(403);
+    const refused = await s.api('', { mandate, assertion: pk.assert(challenge) });
+    expect(refused.status).toBe(401);
+    expect(refused.body.reason).toBe('login_required');
+    expect(s.store.getPasskey('brando')).toBeNull();
+  });
+
+  test('rejects a login for the wrong name, and a login bound to a different mandate', async () => {
+    const s = setup();
+    ownerKey('juno-agent');
+    const mandate = draft({ nonce: 'wrongnamewrongna' });
+    const nonce = (await s.api('/challenge', { mandate })).body.loginNonce as string;
+    const wrong = await s.api('', { mandate, login: await loginFor('juno-agent', nonce) });
+    expect(wrong.status).toBe(403);
+    expect(wrong.body.reason).toBe('wrong_owner');
+
+    const other = draft({ nonce: 'othermandateother' });
+    const otherNonce = (await s.api('/challenge', { mandate: other })).body.loginNonce as string;
+    expect(otherNonce).not.toBe(nonce);
+    const rebound = await s.api('', { mandate, login: await loginFor('brando', otherNonce) });
+    expect(rebound.status).toBe(403);
+    expect(rebound.body.reason).toBe('login_not_bound');
+
+    const unbound = await s.api('', { mandate, login: await loginFor('brando', 'randomnonce1234') });
+    expect(unbound.status).toBe(403);
+    expect(unbound.body.reason).toBe('login_not_bound');
+    expect((await s.api('/owner/brando')).body.mandates).toHaveLength(0);
+  });
+
+  test('rejects a replayed login', async () => {
+    const s = setup();
+    const mandate = draft({ nonce: 'replayreplayrepl' });
+    const nonce = (await s.api('/challenge', { mandate })).body.loginNonce as string;
+    const login = await loginFor('brando', nonce);
+    expect((await s.api('', { mandate, login })).status).toBe(201);
+    const again = await s.api('', { mandate, login });
+    expect(again.status).toBe(409);
+    expect(again.body.reason).toBe('login_replayed');
   });
 });
 
@@ -183,8 +247,8 @@ describe('paid-path enforcement', () => {
     expect(await enforceSignedAgentPayment(s.deps, { agentPalias: 'juno-agent.passki.eth', asset: 'USDC', amount: '1', payee: 'brando.passki.eth', category: 'ai' })).toBeNull();
 
     const mandate = draft({ nonce: 'zzzzzzzzzzzzzzzz' });
-    const challenge = (await s.api('/challenge', { mandate })).body.challenge as string;
-    expect((await s.api('', { mandate, assertion: pk.assert(challenge) })).status).toBe(201);
+    const nonce = (await s.api('/challenge', { mandate })).body.loginNonce as string;
+    expect((await s.api('', { mandate, login: await loginFor('brando', nonce) })).status).toBe(201);
 
     const denied = await enforceSignedAgentPayment(s.deps, { agentPalias: 'juno-agent.passki.eth', agentKeyId: AGENT_KEY, asset: 'USDC', amount: '10001', payee: 'brando.passki.eth', category: 'ai' });
     expect(denied?.status).toBe(403);
@@ -225,7 +289,9 @@ describe('/mandates page', () => {
     expect(html).toContain('Spend mandates');
     expect(html).toContain('#f29bd4');
     expect(html).toContain('#090709');
-    expect(html).toContain('Sign mandate with passkey');
+    expect(html).toContain('Sign in with Passki');
+    expect(html).toContain('/login.js');
+    expect(html).not.toContain('navigator.credentials');
     expect(html).toContain('/api/mandates');
     expect(html).toContain('Revoke');
     expect(html).not.toContain('.innerHTML');

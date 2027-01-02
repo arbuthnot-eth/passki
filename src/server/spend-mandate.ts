@@ -91,6 +91,8 @@ export interface SpendMandateStoreApi {
   getPasskey(ownerLabel: string): Promise<{ credentialId: string; publicKey: string } | null>;
   putPasskey(ownerLabel: string, credentialId: string, publicKey: string, nowIso: string): Promise<{ ok: true } | { ok: false; error: 'passkey_mismatch' }>;
   nonceUsed(nonce: string): Promise<boolean>;
+  /** Record a Sign in with Passki login nonce as used. False if it was already used (replay). */
+  consumeLoginNonce?(nonce: string): Promise<boolean>;
   create(rec: SpendMandateRecord, nowIso: string): Promise<{ ok: true } | { ok: false; error: 'nonce_used' | 'agent_has_active' }>;
   listByOwner(ownerLabel: string): Promise<SpendMandateRecord[]>;
   get(mandateId: string): Promise<SpendMandateRecord | null>;
@@ -142,6 +144,13 @@ export class SpendMandateStore {
 
   nonceUsed(nonce: string): boolean {
     return this.sql.exec('SELECT 1 FROM mandate_nonces WHERE nonce = ?', nonce).toArray().length > 0;
+  }
+
+  consumeLoginNonce(nonce: string): boolean {
+    const key = 'login:' + nonce;
+    if (this.nonceUsed(key)) return false;
+    this.sql.exec('INSERT INTO mandate_nonces (nonce, owner_label) VALUES (?, ?)', key, '');
+    return true;
   }
 
   create(rec: SpendMandateRecord, _nowIso?: string): { ok: true } | { ok: false; error: 'nonce_used' | 'agent_has_active' } {
@@ -434,7 +443,7 @@ export interface SpendMandateDeps {
   storeForOwner: ((ownerLabel: string) => SpendMandateStoreApi) | null;
   index: MandateIndexApi | null;
   lookupPq: (label: string) => Promise<{ claimed: boolean; pqAddress: string | null }>;
-  resolveName?: (label: string) => Promise<string[]>;
+  resolveName?: (label: string, parent?: string) => Promise<string[]>;
   now?: () => Date;
 }
 
@@ -521,6 +530,83 @@ function newMandateId(): string {
   return id;
 }
 
+
+export type MandateLoginAction = 'create' | 'revoke' | 'link-suipay-grant' | 'unlink-suipay-grant';
+
+const LOGIN_PREFIX: Record<MandateLoginAction, string> = {
+  create: 'm1c',
+  revoke: 'm1r',
+  'link-suipay-grant': 'm1g',
+  'unlink-suipay-grant': 'm1u',
+};
+
+/**
+ * Login nonce that binds a Sign in with Passki login to one mandate action.
+ * The nonce is part of the signed login message, so a login made for another
+ * mandate, another action, or a plain /me sign-in cannot authorize this one.
+ */
+export function mandateLoginNonce(action: MandateLoginAction, bindingHex: string): string {
+  return LOGIN_PREFIX[action] + bindingHex.toLowerCase();
+}
+
+export async function revokeBindingHex(rec: SpendMandateRecord): Promise<string> {
+  return sha256Hex(agentCardCanonicalJson({
+    version: SPEND_MANDATE_VERSION, action: 'revoke', mandateId: rec.mandateId, ownerPalias: rec.body.ownerPalias, mandateHash: rec.mandateHash,
+  }));
+}
+
+function loginDomain(url: string): string {
+  const u = new URL(url);
+  return u.protocol === 'http:' && u.hostname === 'localhost' ? u.host : 'passki.xyz';
+}
+
+/**
+ * Owner authorization for mandate create, revoke, and SuiPay grant link/unlink.
+ * Requires a verified Sign in with Passki login (the same login /me uses, including WaaP with X)
+ * whose name is exactly the owner, whose domain is this site, and whose nonce is the
+ * action-bound nonce. The login nonce is consumed once, so the same login cannot be replayed.
+ * A previously stored mandate passkey is not accepted: those keys were trust-on-first-use
+ * and were never checked against ownership of the name.
+ */
+export async function authorizeMandateOwner(
+  login: unknown,
+  ownerLabel: string,
+  expectedNonce: string,
+  reqUrl: string,
+  store: SpendMandateStoreApi,
+  deps: SpendMandateDeps,
+): Promise<{ ok: true; address: string } | { ok: false; res: Response }> {
+  const need = 'Sign in with Passki as ' + ownerLabel + '.passki.eth to approve this. A passkey assertion is not enough.';
+  if (!login || typeof login !== 'object' || Array.isArray(login)) {
+    return { ok: false, res: bad(need, 401, { reason: 'login_required' }) };
+  }
+  const l = login as { message?: unknown; signature?: unknown };
+  if (typeof l.message !== 'string' || typeof l.signature !== 'string') {
+    return { ok: false, res: bad(need, 401, { reason: 'login_required' }) };
+  }
+  if (!deps.resolveName) return { ok: false, res: bad('name registry unavailable', 503) };
+  if (!store.consumeLoginNonce) return { ok: false, res: bad('storage unavailable', 503) };
+  const { verifyPasskiLogin } = await import('./passki-login.js');
+  const { splitLoginName } = await import('../passki-login-message.js');
+  const now = (deps.now?.() ?? new Date()).getTime();
+  const verified = await verifyPasskiLogin(
+    { message: l.message, signature: l.signature, domain: loginDomain(reqUrl) },
+    (label, parent) => deps.resolveName!(label, parent),
+    now,
+  );
+  if (!verified.ok) return { ok: false, res: bad(verified.error, 401, { reason: 'login_invalid' }) };
+  const split = splitLoginName(verified.name);
+  if (!split || split.parent !== 'passki.eth' || split.label !== ownerLabel) {
+    return { ok: false, res: bad('This login is not ' + ownerLabel + '.passki.eth', 403, { reason: 'wrong_owner' }) };
+  }
+  if (verified.nonce !== expectedNonce) {
+    return { ok: false, res: bad('This login was signed for a different mandate or action', 403, { reason: 'login_not_bound' }) };
+  }
+  const fresh = await store.consumeLoginNonce(expectedNonce);
+  if (!fresh) return { ok: false, res: bad('This login was already used. Sign in with Passki again.', 409, { reason: 'login_replayed' }) };
+  return { ok: true, address: verified.address };
+}
+
 /** Normalize a draft mandate and return the WebAuthn challenge (base64url of the mandate hash). */
 export async function handleMandateChallenge(req: Request, deps: SpendMandateDeps): Promise<Response> {
   const b = await readJsonBody(req);
@@ -532,6 +618,7 @@ export async function handleMandateChallenge(req: Request, deps: SpendMandateDep
   return json({
     ok: true, mandate: parsed.body, mandateHash: await mandateHashHex(parsed.body),
     challenge: await mandateChallenge(parsed.body), rpId: relyingParty(req.url).rpId,
+    loginNonce: mandateLoginNonce('create', await mandateHashHex(parsed.body)),
   }, 200);
 }
 
@@ -544,8 +631,6 @@ export async function handleMandateCreate(req: Request, deps: SpendMandateDeps):
   const body = parsed.body;
   const now = deps.now?.() ?? new Date();
   if (Date.parse(body.expiresAt) <= now.getTime()) return bad('expiresAt must be in the future');
-  const assertion = readAssertion(b.body.assertion);
-  if (!assertion) return bad('Sign in with your passkey: a passkey assertion is required to create a mandate', 401);
   const ownerLabel = sanitizeAgentCardPaliasLabel(body.ownerPalias)!;
   const agentLabel = sanitizeAgentCardPaliasLabel(body.agentPalias)!;
   let pq: { claimed: boolean; pqAddress: string | null };
@@ -553,17 +638,12 @@ export async function handleMandateCreate(req: Request, deps: SpendMandateDeps):
   if (!pq.claimed || !pq.pqAddress) return bad('agent palias has no ML-DSA-65 key binding', 409);
   if (pq.pqAddress.toLowerCase() !== body.agentKeyId) return bad('agentKeyId is not the ML-DSA-65 key bound to this agent', 403, { reason: 'agent_key_mismatch' });
   const store = deps.storeForOwner(ownerLabel);
-  const known = await store.getPasskey(ownerLabel);
-  const publicKey = known?.publicKey ?? assertion.publicKey;
-  if (!publicKey) return bad('Passki does not know this passkey yet; create one for mandates', 409, { reason: 'unknown_passkey' });
-  if (known && assertion.credentialId !== known.credentialId) return bad('this is not the passkey that owns these mandates', 403);
-  const failed = await verifyPasskeyAssertion(assertion, publicKey, await mandateChallenge(body), relyingParty(req.url));
-  if (failed) return bad(failed, 403);
-  const saved = await store.putPasskey(ownerLabel, assertion.credentialId, publicKey, now.toISOString());
-  if (!saved.ok) return bad('passkey does not match the owner', 403);
+  const mandateHash = await mandateHashHex(body);
+  const auth = await authorizeMandateOwner(b.body.login, ownerLabel, mandateLoginNonce('create', mandateHash), req.url, store, deps);
+  if (!auth.ok) return auth.res;
   const rec: SpendMandateRecord = {
     mandateId: newMandateId(), ownerLabel, agentLabel, body,
-    mandateHash: await mandateHashHex(body), credentialId: assertion.credentialId,
+    mandateHash, credentialId: 'login:' + auth.address,
     status: 'active', createdAt: now.toISOString(), revokedAt: null, spentTotal: '0',
   };
   const created = await store.create(rec, now.toISOString());
@@ -581,7 +661,11 @@ export async function handleMandateListOwner(req: Request, rawOwner: string, dep
   const list = await store.listByOwner(owner);
   const mandates = [];
   const { grantLinkView } = await import('./suipay-grant-link.js');
-  for (const rec of list) mandates.push({ ...mandateView(rec, await store.ticks(rec.mandateId, nowMs - DAY_MS), nowMs), suipayGrant: await grantLinkView(deps, rec).catch(() => null) });
+  for (const rec of list) mandates.push({
+    ...mandateView(rec, await store.ticks(rec.mandateId, nowMs - DAY_MS), nowMs),
+    suipayGrant: await grantLinkView(deps, rec).catch(() => null),
+    revokeLoginNonce: mandateLoginNonce('revoke', await revokeBindingHex(rec)),
+  });
   const passkey = await store.getPasskey(owner);
   return json({
     ok: true, ownerPalias: asPalias(owner), mandates,
@@ -634,19 +718,12 @@ export async function handleMandateRevoke(req: Request, rawId: string, deps: Spe
   if (!b.ok) return b.res;
   const owner = sanitizeAgentCardPaliasLabel(b.body.ownerPalias);
   if (!owner) return bad('invalid owner palias');
-  const assertion = readAssertion(b.body.assertion);
-  if (!assertion) return bad('Sign in with your passkey: a passkey assertion is required to revoke a mandate', 401);
   const store = deps.storeForOwner(owner);
   const rec = await store.get(rawId);
   if (!rec || rec.ownerLabel !== owner) return bad('mandate not found', 404);
   if (rec.status !== 'active') return bad('mandate is already revoked', 409);
-  const known = await store.getPasskey(owner);
-  if (!known || assertion.credentialId !== known.credentialId) return bad('this is not the passkey that owns these mandates', 403);
-  const challenge = toB64url(await sha256Hex(agentCardCanonicalJson({
-    version: SPEND_MANDATE_VERSION, action: 'revoke', mandateId: rec.mandateId, ownerPalias: rec.body.ownerPalias, mandateHash: rec.mandateHash,
-  })));
-  const failed = await verifyPasskeyAssertion(assertion, known.publicKey, challenge, relyingParty(req.url));
-  if (failed) return bad(failed, 403);
+  const auth = await authorizeMandateOwner(b.body.login, owner, mandateLoginNonce('revoke', await revokeBindingHex(rec)), req.url, store, deps);
+  if (!auth.ok) return auth.res;
   const now = (deps.now?.() ?? new Date()).toISOString();
   const revoked = await store.revoke(rawId, owner, now);
   if (!revoked) return bad('mandate not found', 404);
