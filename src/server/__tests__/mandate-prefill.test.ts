@@ -126,4 +126,82 @@ describe('/mandates URL prefill', () => {
     expect(page.calls.filter((c) => c.includes('POST') || c === 'passkey' || c === 'passkey create')).toEqual([]);
     expect(page.calls.every((c) => c.startsWith('fetch /api/pq/name/') || c === 'fetch /api/mandates/challenge')).toBe(true);
   });
+
+  test('uses same-tab redirect login when signInRedirect is available and resumes on return', async () => {
+    const html = renderMandatesPageHtml();
+    const script = html.split('<script>')[1]!.split('<\/script>')[0]!;
+    const storage = new Map<string, string>();
+    const sessionStorage = {
+      getItem: (k: string) => storage.get(k) ?? null,
+      setItem: (k: string, v: string) => { storage.set(k, v); },
+      removeItem: (k: string) => { storage.delete(k); },
+    };
+    const makeCtx = (redirectResult: unknown = null) => {
+      const calls: Array<{ url: string; body?: any }> = [];
+      const redirects: Array<{ nonce: string; returnTo: string }> = [];
+      const elements: Record<string, any> = {};
+      const card = { addEventListener() {} };
+      for (const id of ['owner', 'agent', 'asset', 'expires', 'daily', 'total', 'payees', 'sign', 'msg', 'prefill-warning', 'mandate-summary', 'load', 'list']) {
+        elements[id] = {
+          value: id === 'asset' ? 'USDC' : '', textContent: '', hidden: ['prefill-warning', 'mandate-summary'].includes(id),
+          className: '', disabled: false, parentElement: card, prepend() {}, replaceChildren() {}, appendChild() {},
+        };
+      }
+      const cats = ['ai', 'search', 'license', 'call', 'inbox'].map((value) => ({ value, checked: value === 'ai' || value === 'license' }));
+      const document = {
+        getElementById: (id: string) => elements[id],
+        querySelectorAll: (sel: string) => (sel.includes(':checked') ? cats.filter((c) => c.checked) : cats),
+        createElement: () => ({}),
+      };
+      const fetch = async (url: string, init?: { body?: string }) => {
+        const body = init?.body ? JSON.parse(init.body) : undefined;
+        calls.push({ url, body });
+        if (url.startsWith('/api/pq/name/')) return { ok: true, json: async () => ({ pqAddress: '0x' + 'ab'.repeat(32) }) };
+        if (url === '/api/mandates/challenge') return { ok: true, json: async () => ({ challenge: 'AAAA', rpId: 'passki.xyz', mandate: { ownerPalias: 'brando.passki.eth' }, loginNonce: 'm1c' + 'ab'.repeat(32) }) };
+        if (url === '/api/mandates') return { ok: true, json: async () => ({ ok: true, mandateId: 'md-' + 'a'.repeat(24) }) };
+        if (url.startsWith('/api/mandates/owner/')) return { ok: true, json: async () => ({ ok: true, mandates: [] }) };
+        return { ok: false, status: 400, json: async () => ({ error: 'unexpected' }) };
+      };
+      let consumed = false;
+      const Passki = {
+        signInRedirect: (o: { nonce: string; returnTo: string }) => { redirects.push(o); },
+        consumeRedirectResult: () => { if (consumed) return null; consumed = true; return redirectResult; },
+      };
+      runInNewContext(script, {
+        document,
+        location: { search: QUERY, href: 'https://passki.xyz/mandates' + QUERY },
+        sessionStorage,
+        fetch,
+        window: { Passki },
+        setTimeout, clearTimeout, URLSearchParams, URL, Date, BigInt, Uint8Array, TextEncoder, crypto, btoa, atob, console,
+      });
+      return { elements, calls, redirects };
+    };
+
+    // Step 1: tap Sign in with Passki -> saves pending mandate and redirects same-tab with bound m1c nonce
+    const step1 = makeCtx(null);
+    await new Promise((r) => setTimeout(r, 20));
+    step1.elements.sign.onclick();
+    expect(step1.redirects).toHaveLength(1);
+    expect(step1.redirects[0]!.nonce).toBe('m1c' + 'ab'.repeat(32));
+    expect(step1.redirects[0]!.returnTo).toBe('https://passki.xyz/mandates' + QUERY);
+    expect(storage.has('passki:mandate:pending')).toBe(true);
+
+    // Step 2: return with mismatched nonce -> rejected, does not POST /api/mandates
+    const savedPending = storage.get('passki:mandate:pending')!;
+    const badReturn = makeCtx({ message: 'msg', signature: 'sig', nonce: 'm1c' + 'ff'.repeat(32) });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(badReturn.calls.some((c) => c.url === '/api/mandates')).toBe(false);
+    expect(badReturn.elements.msg.textContent).toBe('Sign in did not match this mandate. Try again.');
+
+    // Step 3: return with matching nonce -> automatically submits POST /api/mandates with bound login
+    storage.set('passki:mandate:pending', savedPending);
+    const okReturn = makeCtx({ message: 'signed-msg', signature: 'signed-sig', nonce: 'm1c' + 'ab'.repeat(32) });
+    await new Promise((r) => setTimeout(r, 30));
+    const post = okReturn.calls.find((c) => c.url === '/api/mandates');
+    expect(post).toBeDefined();
+    expect(post!.body.login).toEqual({ message: 'signed-msg', signature: 'signed-sig' });
+    expect(okReturn.elements.msg.textContent).toBe('Mandate signed.');
+    expect(storage.has('passki:mandate:pending')).toBe(false);
+  });
 });
